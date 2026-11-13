@@ -1,4 +1,4 @@
-use crate::{DecisionAnswer, DecisionSnapshot, Timestamp};
+use crate::{DecisionAnswer, DecisionSnapshot, Timestamp, WakeStopReason};
 use serde::{Deserialize, Serialize};
 
 /// A compact decision-history kind, not a copy of decision state.
@@ -34,6 +34,7 @@ pub struct DecisionRecord {
     pub snapshot: DecisionSnapshot,
     pub answer: Option<DecisionAnswer>,
     pub overrides: Vec<DecisionOverride>,
+    pub continuation_stop: Option<WakeStopReason>,
 }
 
 /// A bounded page of decision activity in chronological display order.

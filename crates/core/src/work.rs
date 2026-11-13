@@ -26,6 +26,14 @@ pub struct CreateProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
+/// Why a durable continuation cannot be dispatched.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeStopReason {
+    AttemptsExhausted,
+    SourceInterrupted,
+}
+
 /// Explicit scope and seat for a durable continuation wake.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

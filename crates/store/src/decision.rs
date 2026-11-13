@@ -316,14 +316,14 @@ fn load_decision_record(
     project: Option<ProjectId>,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let row: Option<(String, Option<String>, String)> = transaction
+    let row: Option<(String, Option<String>, String, Option<String>)> = transaction
         .query_row(
-            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions WHERE project_id IS ?1 AND decision_id=?2",
+            "SELECT d.snapshot_json,d.answer_command_json,d.override_reasons_json,w.stop_reason FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
             params![project.map(|id| id.to_string()), decision.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((json, answer, overrides)) = row else {
+    let Some((json, answer, overrides, continuation_stop)) = row else {
         return Err(StoreError::DecisionNotFound);
     };
     Ok(DecisionRecord {
@@ -334,6 +334,10 @@ fn load_decision_record(
             })
             .transpose()?,
         overrides: serde_json::from_str(&overrides)?,
+        continuation_stop: continuation_stop
+            .as_deref()
+            .map(crate::parse_wake_stop_reason)
+            .transpose()?,
     })
 }
 

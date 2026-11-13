@@ -11,11 +11,7 @@ pub enum WakeFailure {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WakeStopReason {
-    AttemptsExhausted,
-}
+pub use hull_core::WakeStopReason;
 
 impl Store {
     /// Records a failed wake delivery while keeping the wake pending for retry.
@@ -199,12 +195,14 @@ impl Store {
 pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
     match reason {
         WakeStopReason::AttemptsExhausted => "attempts_exhausted",
+        WakeStopReason::SourceInterrupted => "source_interrupted",
     }
 }
 
 pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, StoreError> {
     match value {
         "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
+        "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
         _ => Err(StoreError::MalformedRecord),
     }
 }

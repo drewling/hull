@@ -281,7 +281,7 @@ CREATE TABLE wake_intents(
     next_attempt_at TEXT,
     last_failure TEXT CHECK(last_failure IS NULL OR last_failure IN ('transient','target_unavailable','stale_owner','cancelled')),
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
-    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted')),
+    stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted','source_interrupted')),
     continuation_context TEXT,
     CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
 );
