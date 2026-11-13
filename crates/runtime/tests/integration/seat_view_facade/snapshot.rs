@@ -13,7 +13,6 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     let before = runtime.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(before.availability, Ok(()));
     assert_eq!(before.seats.len(), 1);
-    assert_eq!(before.cursor, EventCursor::new(2));
     assert_eq!(before.seats[0].seat, seat);
     assert_eq!(before.seats[0].execution, ExecutionState::Idle);
     assert!(matches!(
@@ -35,7 +34,6 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     let reopened = make_runtime(&directory, &database);
     let reopened_view = reopened.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(reopened_view.project, before.project);
-    assert_eq!(reopened_view.cursor, before.cursor);
     assert_eq!(reopened_view.seats[0].seat, before.seats[0].seat);
     assert_eq!(reopened_view.seats[0].execution, ExecutionState::Idle);
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();

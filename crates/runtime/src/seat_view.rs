@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, EventCursor, Message, ProjectId, Role, RunId, RunState, SeatId,
-    SeatTurnLimit, SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
+    CommandId, ContentBlock, Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit,
+    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 use std::collections::HashSet;
@@ -81,7 +81,6 @@ pub struct TranscriptContentPage {
     /// None for the project-free Hull lead.
     pub project: Option<ProjectId>,
     pub run: RunId,
-    pub snapshot_cursor: EventCursor,
     pub high_water_sequence: Option<u64>,
     pub blocks: Vec<TranscriptMessageBlock>,
     pub next_cursor: Option<TranscriptCursor>,
@@ -300,7 +299,6 @@ impl Runtime {
         Ok(TranscriptContentPage {
             project: page.project,
             run: page.run,
-            snapshot_cursor: page.snapshot_cursor,
             high_water_sequence: page.high_water_sequence,
             blocks,
             next_cursor: page.next_cursor,

@@ -100,7 +100,6 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await
         .unwrap();
-    assert_eq!(second.snapshot_cursor, first.snapshot_cursor);
     assert_eq!(second.high_water_sequence, Some(1));
     assert_eq!(
         second

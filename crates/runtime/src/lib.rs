@@ -32,14 +32,12 @@ mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_definition;
 mod project_edit;
-mod project_events;
 mod project_file_read;
 mod provider_dispatch;
 mod wake_backoff;
 pub use project_file_read::open_project_file;
 mod project_lead;
 mod project_list_dir;
-mod project_list_events;
 mod project_mcp_config;
 mod project_mutation;
 mod project_search;
@@ -111,8 +109,6 @@ pub use project_active_work::{
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
-pub use project_events::ProjectEventSubscription;
-pub use project_list_events::ProjectListEventSubscription;
 pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,

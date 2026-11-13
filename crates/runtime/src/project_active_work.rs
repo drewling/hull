@@ -2,16 +2,15 @@ use super::{
     PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
 };
 use hull_core::{
-    EventCursor, ExecutionState, ProjectId, SeatId, SeatViewSnapshot, TaskId, Timestamp, ViewError,
+    ExecutionState, ProjectId, SeatId, SeatViewSnapshot, TaskId, Timestamp, ViewError,
 };
 use serde::{Deserialize, Serialize};
 
 const ACTIVE_WORK_SEAT_LIMIT: usize = 500;
 
-/// Cursor and observation time for the separately read seat projection.
+/// Observation time for the separately read seat projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWorkSeatFreshness {
-    pub cursor: EventCursor,
     pub observed_at: Timestamp,
 }
 
@@ -42,8 +41,6 @@ pub struct ProjectActiveWorkSnapshot {
     pub items: Vec<ProjectActiveWorkItem>,
     /// More matching Active-work candidates exist beyond this projection.
     pub has_more: bool,
-    /// Durable cursor captured with the task, scope, and pending-obligation reads.
-    pub work_cursor: EventCursor,
     /// Freshness of the independent Runtime-backed seat snapshot.
     pub seat_snapshot: Result<ActiveWorkSeatFreshness, ViewError>,
 }
@@ -68,7 +65,7 @@ impl Runtime {
     }
 
     /// Reads the complete Project Home Active-work projection without claiming a cross-section
-    /// snapshot. Task, scope, pending obligations, and `work_cursor` share one Store transaction;
+    /// snapshot. Task, scope and pending obligations share one Store transaction;
     /// active-seat associations and their freshness come from a separate seat snapshot. If that
     /// read fails, the Store work remains available and seat-derived facts are marked unavailable.
     ///
@@ -134,7 +131,6 @@ fn project_active_work_snapshot_from_seat_source(
     let seat_freshness = match seat_snapshot {
         SeatSnapshotSource::Available(snapshot) => match &snapshot.availability {
             Ok(()) => Ok(ActiveWorkSeatFreshness {
-                cursor: snapshot.cursor,
                 observed_at: snapshot.observed_at,
             }),
             Err(ViewError::Unknown) => Err(ViewError::Unknown),
@@ -170,7 +166,6 @@ fn project_active_work_snapshot_from_seat_source(
         project: work.project,
         items,
         has_more: work.has_more,
-        work_cursor: work.work_cursor,
         seat_snapshot: seat_freshness,
     }
 }
@@ -309,12 +304,10 @@ mod tests {
                     }),
                 }],
                 has_more: false,
-                work_cursor: EventCursor::new(3),
             },
             &Err(ViewError::Unavailable),
         );
 
-        assert_eq!(snapshot.work_cursor, EventCursor::new(3));
         assert_eq!(snapshot.items.len(), 1);
         assert_eq!(snapshot.seat_snapshot, Err(ViewError::Unavailable));
         assert_eq!(
@@ -368,7 +361,6 @@ mod tests {
         assert_eq!(
             snapshot.seat_snapshot,
             Ok(ActiveWorkSeatFreshness {
-                cursor: seat_view.cursor,
                 observed_at: seat_view.observed_at,
             })
         );

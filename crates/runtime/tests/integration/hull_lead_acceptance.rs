@@ -1170,7 +1170,6 @@ async fn assert_shared_host_transcript(
         .transcript_content_page(None, run, Some(cursor), 100, 65536)
         .await
         .unwrap();
-    assert_eq!(rest.snapshot_cursor, first.snapshot_cursor);
     assert!(
         rest.blocks
             .iter()
