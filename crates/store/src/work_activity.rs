@@ -3,6 +3,7 @@ use rusqlite::{Transaction, params};
 
 use crate::StoreError;
 
+#[derive(Clone, Copy)]
 pub(super) enum WorkActivity {
     Blocked,
     Unblocked,

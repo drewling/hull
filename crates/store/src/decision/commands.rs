@@ -227,7 +227,7 @@ impl Store {
                     reason: input.user_override_reason.as_deref(),
                 },
             )?;
-            if let Some(reason) = input.user_override_reason.as_deref() {
+            if let Some(reason) = input.user_override_reason {
                 transaction.execute(
                     "UPDATE decisions SET override_reasons_json=json_insert(override_reasons_json,'$[#]',json_object('activity_id',?2,'reason',?3)) WHERE decision_id=?1",
                     params![input.decision.to_string(), activity_id, reason],
