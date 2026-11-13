@@ -94,9 +94,10 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, EventCursor, PodId,
-    PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome, SeatModelTarget,
-    SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
+    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
+    EventCursor, PodId, PresenceMode, SeatModelRoute, SeatModelSelection,
+    SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, WorkExecutionInputPin,
+    WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
@@ -145,10 +146,9 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
-    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage,
-    MAX_DUE_WAKE_PAGE_SIZE, MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
-    StoreError, WakeFailure, WakeIntent,
+    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, MAX_DUE_WAKE_PAGE_SIZE,
+    MAX_PROJECT_LIST_CHANGE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE,
+    ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store, StoreError, WakeFailure, WakeIntent,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
