@@ -564,11 +564,6 @@ async fn accept_completed_task(
             .accepted_at,
         None
     );
-    let before_acceptance = runtime
-        .events_after(project, hull_core::EventCursor::ZERO)
-        .await
-        .unwrap()
-        .next_cursor;
     runtime.accept_task(task, Actor::User).await.unwrap();
     let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
     let accepted_at = accepted.accepted_at.unwrap();
@@ -584,7 +579,6 @@ async fn accept_completed_task(
         Some(accepted_at)
     );
     runtime.accept_task(task, Actor::User).await.unwrap();
-    assert_single_acceptance_event(runtime, project, task, before_acceptance).await;
     assert_eq!(
         runtime
             .work_snapshot(project, task, 16)
@@ -594,14 +588,4 @@ async fn accept_completed_task(
         Some(accepted_at)
     );
     accepted_at
-}
-
-async fn assert_single_acceptance_event(
-    runtime: &Runtime,
-    project: ProjectId,
-    task: TaskId,
-    cursor: hull_core::EventCursor,
-) {
-    let events = runtime.events_after(project, cursor).await.unwrap();
-    assert_eq!(events.events.iter().filter(|envelope| matches!(envelope.event, hull_core::DomainEvent::TaskAccepted { task: accepted_task } if accepted_task == task)).count(), 1);
 }

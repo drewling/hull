@@ -142,7 +142,7 @@ mod wake_runtime;
 
 pub use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
-    DecisionInboxFilter, DecisionInboxPage, DueWakePage, EventPage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
+    DecisionInboxFilter, DecisionInboxPage, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
     StoreError, WakeFailure, WakeIntent,
 };
@@ -174,7 +174,7 @@ use hull_core::{
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
-use hull_store::{SnapshotWithCursor, WakeState, WakeStopReason};
+use hull_store::{WakeState, WakeStopReason};
 use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
