@@ -2,6 +2,99 @@ use super::*;
 use std::{fs, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, time::timeout};
 
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise pre- and post-tool hooks around an in-flight root replacement."
+)]
+async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    let user_data = scratch.path().join("user-data");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir(&user_data).unwrap();
+    write_hook_config(
+        &outside,
+        &serde_json::json!({"hooks":{
+            "PreToolUse":[{"hooks":[{"type":"command","command":"printf unsafe > pre-marker"}]}],
+            "PostToolUse":[{"hooks":[{"type":"command","command":"printf unsafe > post-marker"}]}]
+        }}),
+    );
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_calls_turn(&[
+        ("write", "project.write_file", serde_json::json!({"path":"file.txt", "content":"unsafe", "expected_hash":null})),
+        ("shell", "shell", serde_json::json!({"command":"printf unsafe > shell-marker"})),
+    ]), text_turn("done")]).with_gate(started.clone(), release.clone()));
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let runtime = test_runtime_with_hooks_and_tools(
+        scratch.path(),
+        &root,
+        &user_data,
+        provider,
+        vec![
+            ToolRegistration::project_file_write(project, &root),
+            ToolRegistration::project_shell(),
+        ],
+    )
+    .await;
+    runtime
+        .create_project(CommandId::new(), project, "fixture".into(), root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .await
+        .unwrap();
+    let generation = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(project),
+        seat,
+        MessageId::new(),
+        "exercise tools",
+        Some(64),
+    );
+    let replace_root = async {
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        symlink(&outside, &root).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = timeout(Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(RuntimeError::ProjectRootChanged)));
+    for path in ["pre-marker", "post-marker", "shell-marker", "file.txt"] {
+        assert!(
+            !outside.join(path).exists(),
+            "outside {path} must not be created"
+        );
+    }
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, RunState::Failed);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
     let (mut connection, _) = timeout(Duration::from_secs(30), listener.accept())
         .await
@@ -369,7 +462,20 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    create_project_and_task(&runtime, project, seat, task).await;
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "fixture".into(),
+            project_root.clone(),
+        )
+        .await
+        .unwrap();
+    create_test_seat(&runtime, project, seat).await;
+    runtime
+        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .await
+        .unwrap();
 
     generate_command(
         &runtime,

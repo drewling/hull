@@ -115,6 +115,9 @@ impl Runtime {
             biased;
             () = cancellation.cancelled() => Err(RuntimeError::Provider(ProviderError::Cancelled)),
             config = self.blocking_call(move || {
+                if let hooks::HookScope::Project { root } = &paths.scope {
+                    hull_store::validate_project_root(root).map_err(|_| RuntimeError::ProjectRootChanged)?;
+                }
                 Ok(hooks::load_hook_config(&paths))
             }) => config,
         }
@@ -255,6 +258,14 @@ impl Runtime {
             }
             _ => return Err(RuntimeError::InvalidToolArguments),
         };
+        if let hooks::HookScope::Project { root } = &paths.scope {
+            let root = root.clone();
+            self.blocking_call(move || {
+                hull_store::validate_project_root(&root)
+                    .map_err(|_| RuntimeError::ProjectRootChanged)
+            })
+            .await?;
+        }
         let environment = self
             .inner
             .shell_environment

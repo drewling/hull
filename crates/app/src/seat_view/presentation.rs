@@ -33,6 +33,9 @@ pub(super) fn turn_failure_message(
                 _ => "The provider could not complete the response. Check the transcript before sending again.",
             }.to_owned())
         }
+        Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
+            "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
+        ),
         Ok(Err(_))
         | Ok(Ok(hull_core::RunState::Failed | hull_core::RunState::Interrupted))
         | Err(_) => Some(
@@ -42,7 +45,6 @@ pub(super) fn turn_failure_message(
         _ => None,
     }
 }
-
 /// The role line of a seat header, or nothing when the title already says it ("Designer" over
 /// "Designer").
 fn header_role(role: &str, title: &str) -> Option<String> {

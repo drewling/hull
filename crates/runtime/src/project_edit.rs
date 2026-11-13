@@ -843,7 +843,7 @@ mod tests {
         std::fs::write(directory.path().join("notes.txt"), source).unwrap();
         let path = ProjectRelativePath::new("notes.txt").unwrap();
         let (mut edited, count) = replace_page_to_file(
-            directory.path(),
+            &std::fs::canonicalize(directory.path()).unwrap(),
             &path,
             0,
             "x",

@@ -1,5 +1,5 @@
 use super::{ReadAdmission, RuntimeHostData, RuntimeProjectData};
-use hull_core::ContentBlock;
+use hull_core::{ContentBlock, Message, MessageId, Role};
 
 pub(super) fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
     instruction
@@ -8,6 +8,22 @@ pub(super) fn message_blocks(instruction: Option<String>, text: String) -> Vec<C
         .flatten()
         .chain(std::iter::once(ContentBlock::Text { text }))
         .collect()
+}
+
+pub(super) fn user_message(
+    instruction: Option<String>,
+    text: String,
+    display_text: Option<String>,
+) -> Message {
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        message_blocks(instruction, text),
+    );
+    match display_text {
+        Some(display_text) => message.with_display_text(display_text),
+        None => message,
+    }
 }
 
 pub(super) fn is_prompt_command(text: &str) -> bool {

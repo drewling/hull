@@ -78,6 +78,7 @@ pub use project_mutation::{
     ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
 };
+pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use runs::NewRun;
 pub(crate) use runs::{

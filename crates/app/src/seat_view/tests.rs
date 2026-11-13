@@ -23,5 +23,6 @@ mod catalog;
 mod drafts;
 mod live_failure;
 mod queued_failure;
+mod schedule_transcript;
 mod send;
 mod two_failures;

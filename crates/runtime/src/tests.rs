@@ -434,6 +434,12 @@ async fn test_runtime_with_hooks(
     test_runtime_with_hooks_and_tools(root, project_root, user_data_dir, adapter, Vec::new()).await
 }
 
+pub(crate) mod canonical_tempfile {
+    pub(crate) fn tempdir() -> std::io::Result<tempfile::TempDir> {
+        tempfile::tempdir_in(std::fs::canonicalize(std::env::temp_dir())?)
+    }
+}
+
 async fn test_runtime_with_hooks_and_tools(
     root: &Path,
     project_root: &Path,
@@ -461,7 +467,7 @@ async fn test_runtime_with_hooks_and_tools(
             user_data_dir: user_data_dir.to_path_buf(),
             user_root: environment.user_root.clone(),
             scope: crate::hooks::HookScope::Project {
-                root: project_root.to_path_buf(),
+                root: std::fs::canonicalize(project_root).unwrap(),
             },
         }),
         Some(environment),
