@@ -101,6 +101,11 @@ impl SeatView {
             text,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
             send_generation: self.composer_send_generation,
+            previous_failures: self
+                .failed_sent_drafts
+                .iter()
+                .map(|(draft, _)| draft.run)
+                .collect(),
         });
     }
 
