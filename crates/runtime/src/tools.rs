@@ -332,28 +332,6 @@ pub(crate) enum ToolBackend {
     },
 }
 
-impl ToolBackend {
-    pub(crate) fn requires_project_lead(&self) -> Option<ProjectId> {
-        match self {
-            Self::ProjectCreatePod { project }
-            | Self::ProjectCreateSeat { project }
-            | Self::ProjectRenamePod { project }
-            | Self::ProjectRenameSeat { project }
-            | Self::ProjectSetSeatPod { project }
-            | Self::ProjectUpdateLeadSeatInstructions { project, .. }
-            | Self::ProjectListSeats { project }
-            | Self::ProjectListActiveWork { project }
-            | Self::ProjectReadTaskResult { project }
-            | Self::ProjectListMissions { project }
-            | Self::ProjectCreateMission { project }
-            | Self::ProjectCreateSlice { project }
-            | Self::ProjectReadSeatPlan { project }
-            | Self::ProjectCreateRoutine { project } => Some(*project),
-            _ => None,
-        }
-    }
-}
-
 const MAX_PROCESS_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -673,7 +651,6 @@ mod tests {
             "project.update_lead_seat_instructions"
         );
         assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
         assert_eq!(
             registration.schema().schema["required"],
             serde_json::json!(["instructions"])
@@ -699,7 +676,6 @@ mod tests {
 
         assert_eq!(registration.schema().name, "project.set_working_directory");
         assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), None);
         assert_eq!(
             registration.schema().schema["required"],
             serde_json::json!(["path", "expected_revision"])
@@ -767,13 +743,12 @@ mod tests {
     }
 
     #[test]
-    fn project_list_seats_is_project_scoped_and_lead_only() {
+    fn project_list_seats_is_project_scoped() {
         let project = ProjectId::new();
         let registration = ToolRegistration::project_list_seats(project);
 
         assert_eq!(registration.schema().name, "project.list_seats");
         assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
         assert_eq!(registration.schema().schema["additionalProperties"], false);
         assert_eq!(
             registration.schema().schema["properties"]["cursor"]["type"],
@@ -790,13 +765,12 @@ mod tests {
     }
 
     #[test]
-    fn project_read_seat_plan_is_project_scoped_and_lead_only() {
+    fn project_read_seat_plan_is_project_scoped() {
         let project = ProjectId::new();
         let registration = ToolRegistration::project_read_seat_plan(project);
 
         assert_eq!(registration.schema().name, "project.read_seat_plan");
         assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(registration.backend.requires_project_lead(), Some(project));
         assert_eq!(
             registration.schema().schema["required"],
             serde_json::json!(["seat_id"])

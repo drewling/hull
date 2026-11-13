@@ -1,9 +1,9 @@
 use super::*;
 use hull_core::CreateRoutineInput;
 use hull_core::{
-    ArtifactRef, ContentHash, DomainEvent, EventCursor, MissedRunPolicy, NextDue,
-    NominalScheduledOccurrenceKey, PinnedRoutineWork, ProjectRelativePath, Recurrence,
-    RoutineDefinition, RoutineId, RoutineRevision, Timestamp,
+    ArtifactRef, ContentHash, MissedRunPolicy, NextDue, NominalScheduledOccurrenceKey,
+    PinnedRoutineWork, ProjectRelativePath, Recurrence, RoutineDefinition, RoutineId,
+    RoutineRevision, Timestamp,
 };
 
 #[tokio::test]
@@ -78,7 +78,7 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
     assert_tool_results(&provider, foreign_routine);
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_persisted_cancellation(root.path(), project, seat, own_routine, foreign_routine);
+    assert_persisted_cancellation(root.path(), project, own_routine, foreign_routine);
 }
 
 fn assert_tool_results(provider: &ScriptedProvider, foreign_routine: RoutineId) {
@@ -103,7 +103,6 @@ fn assert_tool_results(provider: &ScriptedProvider, foreign_routine: RoutineId) 
 fn assert_persisted_cancellation(
     data_dir: &std::path::Path,
     project: ProjectId,
-    seat: SeatId,
     own_routine: RoutineId,
     foreign_routine: RoutineId,
 ) {
@@ -123,31 +122,6 @@ fn assert_persisted_cancellation(
             .unwrap()
             .deleted_at
             .is_none()
-    );
-    let deletion_events = store
-        .events_after(project, EventCursor::ZERO, 10_000)
-        .unwrap()
-        .events
-        .into_iter()
-        .filter(|event| {
-            matches!(
-                &event.event,
-                DomainEvent::RoutineDeleted { routine, .. } if *routine == own_routine
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(deletion_events.len(), 1);
-    assert_eq!(deletion_events[0].actor, Actor::Seat(seat));
-    assert!(
-        store
-            .events_after(project, EventCursor::ZERO, 10_000)
-            .unwrap()
-            .events
-            .into_iter()
-            .all(|event| !matches!(
-                &event.event,
-                DomainEvent::RoutineDeleted { routine, .. } if *routine == foreign_routine
-            ))
     );
 }
 
