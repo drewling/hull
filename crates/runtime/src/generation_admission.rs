@@ -133,7 +133,6 @@ pub(super) async fn prepare(
 
     let routes = runtime
         .prepare_generation_routes(RoutePreparationInput {
-            project: input.project(),
             route_id: &input.route_id,
             tool_dispatch: input.tool_dispatch,
             route_registry: route_registry.as_ref(),

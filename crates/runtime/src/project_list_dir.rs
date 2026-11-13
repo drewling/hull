@@ -1,14 +1,12 @@
-use crate::{RuntimeTool, ToolExecutionContext, ToolFuture, ToolRegistration};
+use crate::{Runtime, ToolExecutionContext};
 use hull_core::{
-    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
-    ToolSchema,
+    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome, ToolSchema,
 };
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -16,82 +14,82 @@ const MAX_DEPTH: usize = 5;
 const DEFAULT_ENTRIES: usize = 500;
 const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".venv"];
 
-struct ListDirTool {
-    project: ProjectId,
-    root: PathBuf,
-    schema: ToolSchema,
-}
-
-impl ToolRegistration {
-    /// Registers an ignore-aware project directory tree.
-    #[must_use]
-    pub fn project_list_dir(project: ProjectId, root: impl Into<PathBuf>) -> Self {
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "depth": {"type": "integer"},
-                "max_entries": {"type": "integer", "description": "Maximum entries to return. Increase this value when the response reports omitted entries."}
-            },
-            "additionalProperties": false
-        });
-        ToolRegistration::new(Arc::new(ListDirTool {
-            project,
-            root: root.into(),
-            schema: ToolSchema {
-                name: "project.list_dir".into(),
-                version: 1,
-                schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
-                schema,
-            },
-        }))
+pub(crate) fn schema() -> ToolSchema {
+    let schema = serde_json::json!({
+        "type": "object",
+        "description": "List a project directory. Pass project_id to select another project; otherwise use the current project.",
+        "properties": {
+            "project_id": {"type": "string"},
+            "path": {"type": "string"},
+            "depth": {"type": "integer"},
+            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries."}
+        },
+        "additionalProperties": false
+    });
+    ToolSchema {
+        name: "project.list_dir".into(),
+        version: 1,
+        schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
+        schema,
     }
 }
 
-impl RuntimeTool for ListDirTool {
-    fn schema(&self) -> &ToolSchema {
-        &self.schema
+pub(crate) async fn targeted(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    let target = match call.arguments().get("project_id") {
+        Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
+        None => context.run.project(),
+    };
+    let Some(target) = target else {
+        return crate::tools::tool_error("invalid_tool_arguments", "Provide a valid project_id.");
+    };
+    let source = context.run.project();
+    let run = context.run.run;
+    let record = match runtime.run_record(source, run).await {
+        Ok(Some(record))
+            if record.context == context.run
+                && record.attempt == context.attempt
+                && record.state == hull_core::RunState::Running =>
+        {
+            record
+        }
+        _ => {
+            return ToolOutcome::Denied {
+                reason: "the source run is no longer active".into(),
+            };
+        }
+    };
+    if source.is_some() {
+        let owner = record.context.owner;
+        let attempt = record.attempt;
+        if runtime
+            .store_call(move |store| store.run_source_task(run, attempt, owner))
+            .await
+            .is_err()
+        {
+            return ToolOutcome::Denied {
+                reason: "the source run is no longer authorized".into(),
+            };
+        }
+    } else if record.context.owner != hull_core::SeatId::HULL_LEAD {
+        return ToolOutcome::Denied {
+            reason: "the host run is not authorized".into(),
+        };
     }
-
-    fn project_scope(&self) -> Option<ProjectId> {
-        Some(self.project)
-    }
-
-    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
-        let args = call.arguments();
-        context.project() == Some(self.project)
-            && args.get("path").is_none_or(|path| {
-                path.as_str().is_some_and(|path| {
-                    path.is_empty()
-                        || path == "."
-                        || ProjectRelativePath::new(path.to_owned()).is_ok()
-                })
-            })
-            && [("depth", 5), ("max_entries", 500)]
-                .into_iter()
-                .all(|(name, max)| {
-                    args.get(name)
-                        .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=max).contains(&n)))
-                })
-    }
-
-    fn invoke(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
-        Box::pin(async move {
-            Ok(list_dir(
-                self.project,
-                self.root.clone(),
-                &context.run,
-                &call,
-                cancellation,
-            )
-            .await)
-        })
-    }
+    let roster = match runtime.project_roster_internal(target, 1).await {
+        Ok(roster) => roster,
+        Err(_) => {
+            return crate::tools::tool_error(
+                "project_unavailable",
+                "The target project is unavailable.",
+            );
+        }
+    };
+    list_dir(roster.project.root, call, cancellation).await
 }
 
 #[derive(Default)]
@@ -101,18 +99,7 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
-pub(super) async fn list_dir(
-    project: ProjectId,
-    root: PathBuf,
-    context: &RunContext,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if context.project() != Some(project) {
-        return ToolOutcome::Denied {
-            reason: "directory listing is outside the authorized project".into(),
-        };
-    }
+async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToken) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
             code: "outcome_unknown".into(),
@@ -120,6 +107,23 @@ pub(super) async fn list_dir(
         };
     }
     let args = call.arguments();
+    let valid_path = args.get("path").is_none_or(|path| {
+        path.as_str().is_some_and(|path| {
+            path.is_empty() || path == "." || ProjectRelativePath::new(path.to_owned()).is_ok()
+        })
+    });
+    let valid_limits = [("depth", 5), ("max_entries", 500)]
+        .into_iter()
+        .all(|(name, max)| {
+            args.get(name)
+                .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=max).contains(&n)))
+        });
+    if !valid_path || !valid_limits {
+        return crate::tools::tool_error(
+            "invalid_tool_arguments",
+            "The directory path or limits are invalid.",
+        );
+    }
     let path = args
         .get("path")
         .and_then(serde_json::Value::as_str)
@@ -154,9 +158,12 @@ fn list_dir_sync(
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
     if truncated > 0 {
-        lines.push(format!(
-            "[{truncated} entries omitted; increase max_entries to see more]"
-        ));
+        let guidance = if limit < DEFAULT_ENTRIES {
+            "increase max_entries to see more"
+        } else {
+            "list a narrower path to see more"
+        };
+        lines.push(format!("[{truncated} entries omitted; {guidance}]"));
     }
     if incomplete {
         lines.push(
@@ -278,6 +285,9 @@ fn collect_children(node: &Node, indent: usize, max_depth: usize, lines: &mut Ve
 
 fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
     let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
+    if canonical_root != root {
+        return Err(());
+    }
     let mut candidate = canonical_root.clone();
     if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
         let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;
@@ -312,8 +322,16 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::list_dir_sync as scan;
-    use std::fs;
+    use std::{fs, path::Path};
+
+    fn scan(root: &Path, selected: Option<&str>, depth: usize, limit: usize) -> Result<String, ()> {
+        super::list_dir_sync(
+            &fs::canonicalize(root).map_err(|_| ())?,
+            selected,
+            depth,
+            limit,
+        )
+    }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
@@ -389,6 +407,16 @@ mod tests {
         assert!(output.contains("2 entries omitted; increase max_entries to see more"));
         assert!(!output.contains("b.txt"));
         assert!(!output.contains("c.txt"));
+    }
+
+    #[test]
+    fn capped_directory_listing_recommends_narrowing_the_path() {
+        let temp = tempfile::tempdir().unwrap();
+        for index in 0..501 {
+            fs::write(temp.path().join(format!("entry-{index:03}.txt")), "").unwrap();
+        }
+        let output = scan(temp.path(), None, 1, 500).unwrap();
+        assert!(output.contains("1 entries omitted; list a narrower path to see more"));
     }
 
     #[test]

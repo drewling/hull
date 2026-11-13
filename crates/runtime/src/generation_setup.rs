@@ -1,11 +1,8 @@
 use crate::{
     ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
 };
-use hull_core::ProjectId;
 
 pub(super) struct RoutePreparationInput<'a> {
-    /// None for the Hull lead, whose tools are all built in.
-    pub(super) project: Option<ProjectId>,
     pub(super) route_id: &'a RouteId,
     pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<&'a RouteRegistry>,
@@ -33,7 +30,7 @@ impl Runtime {
             Some(registry) => registry.clone(),
             None => self.route_registry_snapshot()?,
         };
-        let primary = resolve_primary_route(self, &registry, &input)?;
+        let primary = resolve_primary_route(&registry, &input)?;
         primary
             .provider
             .adapter
@@ -83,7 +80,6 @@ fn fallback_routes(
 }
 
 fn resolve_primary_route(
-    runtime: &Runtime,
     registry: &RouteRegistry,
     input: &RoutePreparationInput<'_>,
 ) -> Result<PrimaryRoute, RuntimeError> {
@@ -92,28 +88,7 @@ fn resolve_primary_route(
         .get(input.route_id)
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
-    let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled
-        && (input.project.is_none()
-            || runtime
-                .inner
-                .tools
-                .keys()
-                .any(|(project, _)| project.is_none() || *project == input.project)
-            || runtime.inner.tools.values().any(|registration| {
-                matches!(
-                    registration.backend,
-                    crate::tools::ToolBackend::Skill { .. }
-                )
-            })
-            || runtime
-                .inner
-                .project_host_contexts
-                .read()
-                .is_ok_and(|contexts| {
-                    input
-                        .project
-                        .is_some_and(|project| contexts.contains_key(&project))
-                }));
+    let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled;
     let provider = registry
         .providers
         .get(&route.provider)
