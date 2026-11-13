@@ -160,12 +160,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the project does not exist, the name is invalid, or persistence fails.
-    pub fn rename_project(
-        &self,
-        _command_id: CommandId,
-        project: ProjectId,
-        name: &str,
-    ) -> Result<(), StoreError> {
+    pub fn rename_project(&self, project: ProjectId, name: &str) -> Result<(), StoreError> {
         let name = super::normalize_project_name(name)?;
         self.with_connection(|connection| {
             let transaction =
@@ -187,7 +182,6 @@ impl Store {
     /// Returns an error if the project does not exist or persistence fails.
     pub fn set_project_archived(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         archived: bool,
     ) -> Result<(), StoreError> {
