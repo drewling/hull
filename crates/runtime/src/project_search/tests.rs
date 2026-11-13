@@ -23,6 +23,7 @@ fn grep_sync(
         context,
         mode,
         limit,
+        tokio_util::sync::CancellationToken::new(),
     )
 }
 
@@ -32,7 +33,13 @@ fn glob_sync(
     pattern: &str,
     limit: usize,
 ) -> Result<String, ()> {
-    super::glob_sync(&std::fs::canonicalize(root).unwrap(), path, pattern, limit)
+    super::glob_sync(
+        &std::fs::canonicalize(root).unwrap(),
+        path,
+        pattern,
+        limit,
+        tokio_util::sync::CancellationToken::new(),
+    )
 }
 use std::fs;
 #[cfg(unix)]
@@ -98,6 +105,31 @@ fn grep_respects_ignore_files_binary_and_result_modes() {
 }
 
 #[test]
+fn grep_and_glob_stop_when_scan_cancellation_is_requested() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("needle.txt"), "needle").unwrap();
+    let root = fs::canonicalize(temp.path()).unwrap();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    assert!(
+        super::grep_sync(
+            &root,
+            None,
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+            cancellation.clone(),
+        )
+        .is_err()
+    );
+    assert!(super::glob_sync(&root, None, "*.txt", 250, cancellation).is_err());
+}
+
+#[test]
 fn grep_discloses_oversized_file_instead_of_reporting_no_matches() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("oversized.txt");
@@ -160,9 +192,9 @@ fn grep_counts_matches_past_the_former_per_file_limit() {
 }
 
 #[test]
-fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
+fn project_search_and_glob_disclose_scan_budget_exhaustion() {
     let temp = tempfile::tempdir().unwrap();
-    let entries = 20_001;
+    let entries = crate::filesystem_scan::max_scan_entries() + 64;
     for index in 0..entries {
         fs::write(
             temp.path().join(format!("entry-{index:05}.txt")),
@@ -184,8 +216,16 @@ fn project_search_and_glob_finish_after_the_former_scan_ceiling() {
     .unwrap();
     let glob = glob_sync(temp.path(), None, "*.txt", entries).unwrap();
 
-    assert_eq!(grep.lines().count(), entries);
-    assert_eq!(glob.lines().count(), entries);
+    assert!(
+        grep.contains("incomplete: scan budget reached"),
+        "got: {grep}"
+    );
+    assert!(
+        glob.contains("incomplete: scan budget reached"),
+        "got: {glob}"
+    );
+    assert!(grep.lines().count() < entries);
+    assert!(glob.lines().count() < entries);
 }
 
 #[cfg(unix)]
@@ -211,7 +251,7 @@ fn glob_discloses_unreadable_subdirectories_instead_of_appearing_complete() {
 }
 
 #[test]
-fn glob_is_confined_and_orders_newest_files_first() {
+fn glob_orders_project_files_newest_first() {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("src")).unwrap();
     fs::write(temp.path().join("src/a.rs"), "a").unwrap();
@@ -229,8 +269,37 @@ fn glob_is_confined_and_orders_newest_files_first() {
     assert_eq!(output.lines().count(), 2);
 }
 
+#[cfg(unix)]
 #[test]
-fn relative_globs_cannot_escape_the_project_root() {
+fn search_tools_follow_symlinks_and_accept_parent_and_absolute_paths() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("needle.txt"), "needle").unwrap();
+    std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+
+    for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
+        let grep = grep_sync(
+            &root,
+            Some(path),
+            "needle",
+            None,
+            false,
+            0,
+            "files_with_matches",
+            250,
+        )
+        .unwrap();
+        let glob = glob_sync(&root, Some(path), "*.txt", 250).unwrap();
+        assert!(grep.contains("needle.txt"), "{path}: {grep}");
+        assert!(glob.contains("needle.txt"), "{path}: {glob}");
+    }
+}
+
+#[test]
+fn glob_patterns_reject_parent_components_and_absolute_paths() {
     assert!(compile_relative_glob("../secret").is_err());
     assert!(compile_relative_glob("src/../../secret").is_err());
     assert!(compile_relative_glob("/etc/passwd").is_err());

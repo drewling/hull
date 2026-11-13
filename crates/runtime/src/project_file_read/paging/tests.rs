@@ -4,12 +4,13 @@ use std::{fs, path::Path};
 
 fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> {
     let request = Request::parse(arguments)?;
-    let page = read(
-        &BoundProjectRoot::open(fs::canonicalize(root).unwrap()).unwrap(),
-        &ProjectRelativePath::new(path.to_owned()).unwrap(),
-        &request,
-        &CancellationToken::new(),
-    )?;
+    let selected = Path::new(path);
+    let path = if selected.is_absolute() {
+        selected.to_path_buf()
+    } else {
+        root.join(selected)
+    };
+    let page = read(&path, &request, &CancellationToken::new())?;
     let outcome = page.outcome;
     let ToolOutcome::Success { content } = outcome else {
         panic!("expected successful read")
@@ -28,9 +29,7 @@ fn opened_first_page_reads_original_file_after_target_replacement() {
     let target = root.path().join("file.txt");
     let original = "trusted".repeat(20_000);
     fs::write(&target, &original).unwrap();
-    let bound = BoundProjectRoot::open(fs::canonicalize(root.path()).unwrap()).unwrap();
-    let relative = ProjectRelativePath::new("file.txt").unwrap();
-    let file = open_bound(&bound, &relative).unwrap();
+    let file = open_path(&target).unwrap();
     assert!(file.metadata().unwrap().len() > super::super::MAX_INLINE_PROJECT_READ_BYTES);
     fs::rename(&target, root.path().join("original.txt")).unwrap();
     fs::write(&target, "replacement secret").unwrap();
@@ -158,38 +157,34 @@ fn cancelled_page_scans_return_no_partial_success() {
 
 #[cfg(unix)]
 #[test]
-fn paged_reads_reject_symlinks_and_nonregular_files() {
+fn paged_reads_follow_symlinks_and_accept_parent_and_absolute_paths() {
     use std::os::unix::fs::symlink;
 
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("secret.txt"), "sibling secret").unwrap();
+    symlink(&sibling, root.join("linked")).unwrap();
+
+    for path in [
+        "../sibling/secret.txt".to_owned(),
+        sibling.join("secret.txt").display().to_string(),
+        "linked/secret.txt".to_owned(),
+    ] {
+        let result = page(&root, &path, &json!({"offset":0})).unwrap();
+        assert_eq!(result["text"], "sibling secret");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn paged_reads_reject_nonregular_files() {
     let root = tempfile::tempdir().unwrap();
-    let external = tempfile::tempdir().unwrap();
-    fs::write(external.path().join("secret.txt"), "secret").unwrap();
-    symlink(
-        external.path().join("secret.txt"),
-        root.path().join("text.txt"),
-    )
-    .unwrap();
+    fs::create_dir(root.path().join("directory")).unwrap();
     assert!(matches!(
-        page(root.path(), "text.txt", &json!({"offset":0})),
-        Err(PageError::Read)
-    ));
-
-    fs::remove_file(root.path().join("text.txt")).unwrap();
-    fs::create_dir(root.path().join("text.txt")).unwrap();
-    assert!(matches!(
-        page(root.path(), "text.txt", &json!({"offset":0})),
-        Err(PageError::Read)
-    ));
-
-    symlink(external.path(), root.path().join("linked")).unwrap();
-    let request = Request::parse(&json!({"offset":0})).unwrap();
-    assert!(matches!(
-        read(
-            &BoundProjectRoot::open(fs::canonicalize(root.path()).unwrap()).unwrap(),
-            &ProjectRelativePath::new("linked/secret.txt".to_owned()).unwrap(),
-            &request,
-            &CancellationToken::new()
-        ),
+        page(root.path(), "directory", &json!({"offset":0})),
         Err(PageError::Read)
     ));
 }

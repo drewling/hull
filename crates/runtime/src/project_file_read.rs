@@ -2,7 +2,11 @@ use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError, project_root::BoundPr
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
-use std::{io::Read, path::Path, sync::Arc};
+use std::{
+    io::{Read, Seek},
+    path::Path,
+    sync::Arc,
+};
 use tokio_util::sync::CancellationToken;
 
 mod open;
@@ -29,32 +33,33 @@ impl Runtime {
                 reason: "project file read is outside the authorized project".into(),
             });
         }
-        let relative = ProjectRelativePath::new(
-            call.arguments()["path"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        )
-        .map_err(|_| RuntimeError::InvalidToolArguments)?;
+        let path = call.arguments()["path"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let relative = ProjectRelativePath::new(path.clone()).ok();
+        let resolved_path = root.path().join(&path);
         if ["offset", "max_bytes", "version"]
             .iter()
             .any(|field| call.arguments().get(field).is_some())
         {
             // A continuation replaces the prior receipt with authority for only this page.
-            crate::project_edit::invalidate_read(
-                self,
-                project,
-                context.owner,
-                context.run,
-                relative.as_str(),
-            );
+            if let Some(relative) = relative.as_ref() {
+                crate::project_edit::invalidate_read(
+                    self,
+                    project,
+                    context.owner,
+                    context.run,
+                    relative.as_str(),
+                );
+            }
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
                 Err(error) => return Ok(error.outcome()),
             };
-            let page_path = relative.clone();
+            let page_path = resolved_path.clone();
             let page = tokio::task::spawn_blocking(move || {
-                paging::read(&root, &page_path, &request, &cancellation)
+                paging::read(&page_path, &request, &cancellation)
             })
             .await
             .map_err(RuntimeError::StoreWorkerFailedCause)?;
@@ -62,58 +67,64 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
-            crate::project_edit::record_read(
-                self,
-                project,
-                context.owner,
-                context.run,
-                tool_round,
-                &relative,
-                crate::project_edit::ReadReceipt {
-                    hash: page.version,
-                    page_range: Some(page.offset..page.end_offset),
-                },
-            );
-            return Ok(page.outcome);
-        }
-        let read_path = relative.clone();
-        let read_cancellation = cancellation.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            read_project_text_or_first_page(&root, &read_path, &read_cancellation)
-        })
-        .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        let text = match result {
-            DefaultProjectRead::Full(text) => text,
-            DefaultProjectRead::Page(page) => {
+            if let Some(relative) = relative.as_ref() {
                 crate::project_edit::record_read(
                     self,
                     project,
                     context.owner,
                     context.run,
                     tool_round,
-                    &relative,
+                    relative,
                     crate::project_edit::ReadReceipt {
                         hash: page.version,
                         page_range: Some(page.offset..page.end_offset),
                     },
                 );
+            }
+            return Ok(page.outcome);
+        }
+        let read_path = resolved_path.clone();
+        let read_cancellation = cancellation.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            read_project_text_or_first_page(&read_path, &read_cancellation)
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        let text = match result {
+            DefaultProjectRead::Full(text) => text,
+            DefaultProjectRead::Page(page) => {
+                if let Some(relative) = relative.as_ref() {
+                    crate::project_edit::record_read(
+                        self,
+                        project,
+                        context.owner,
+                        context.run,
+                        tool_round,
+                        relative,
+                        crate::project_edit::ReadReceipt {
+                            hash: page.version,
+                            page_range: Some(page.offset..page.end_offset),
+                        },
+                    );
+                }
                 return Ok(page.outcome);
             }
             DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
-        crate::project_edit::record_read(
-            self,
-            project,
-            context.owner,
-            context.run,
-            tool_round,
-            &relative,
-            crate::project_edit::ReadReceipt {
-                hash: ContentHash::sha256(text.as_bytes()),
-                page_range: None,
-            },
-        );
+        if let Some(relative) = relative.as_ref() {
+            crate::project_edit::record_read(
+                self,
+                project,
+                context.owner,
+                context.run,
+                tool_round,
+                relative,
+                crate::project_edit::ReadReceipt {
+                    hash: ContentHash::sha256(text.as_bytes()),
+                    page_range: None,
+                },
+            );
+        }
         Ok(ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
         })
@@ -128,20 +139,33 @@ enum DefaultProjectRead {
 
 /// Files over the size cap return their first bounded page and support versioned continuation.
 fn read_project_text_or_first_page(
-    root: &BoundProjectRoot,
-    relative: &ProjectRelativePath,
+    path: &Path,
     cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
-    let file = open::open_bound(root, relative)?;
+    let mut file = open::open_path(path)?;
     if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
-        return Ok(
-            match paging::read_file(file, &paging::Request::first_page(), cancellation) {
-                Ok(page) => DefaultProjectRead::Page(page),
-                Err(error) => DefaultProjectRead::Failed(error.outcome()),
-            },
-        );
+        return Ok(read_first_page(file, cancellation));
     }
-    read_text(file).map(DefaultProjectRead::Full)
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MAX_INLINE_PROJECT_READ_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(project_read_cause)?;
+    if bytes.len() as u64 > MAX_INLINE_PROJECT_READ_BYTES {
+        file.seek(std::io::SeekFrom::Start(0))
+            .map_err(project_read_cause)?;
+        return Ok(read_first_page(file, cancellation));
+    }
+    String::from_utf8(bytes)
+        .map(DefaultProjectRead::Full)
+        .map_err(project_read_cause)
+}
+
+fn read_first_page(file: std::fs::File, cancellation: &CancellationToken) -> DefaultProjectRead {
+    match paging::read_file(file, &paging::Request::first_page(), cancellation) {
+        Ok(page) => DefaultProjectRead::Page(page),
+        Err(error) => DefaultProjectRead::Failed(error.outcome()),
+    }
 }
 
 pub(super) fn read_project_text(
@@ -215,8 +239,7 @@ mod tests {
         .unwrap();
 
         let read = read_project_text_or_first_page(
-            &BoundProjectRoot::open(fs::canonicalize(directory.path()).unwrap()).unwrap(),
-            &path,
+            &directory.path().join(path.as_str()),
             &CancellationToken::new(),
         )
         .unwrap();

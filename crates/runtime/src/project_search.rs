@@ -1,12 +1,15 @@
 mod glob_newest;
 use glob_newest::glob_sync;
 
-use crate::tools::tool_error;
+use crate::{
+    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+    tools::tool_error,
+};
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
-use hull_core::{ContentBlock, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
-use ignore::WalkBuilder;
+use hull_core::{ContentBlock, ProjectId, RunContext, ToolCall, ToolOutcome};
+use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeSet,
     fs,
@@ -63,25 +66,25 @@ pub(super) async fn grep(
         .unwrap_or("files_with_matches")
         .to_owned();
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    let result = tokio::task::spawn_blocking(move || {
-        grep_sync(
-            &root,
-            path_arg.as_deref(),
-            &pattern,
-            glob_pattern.as_deref(),
-            case_insensitive,
-            context_lines,
-            &mode,
-            limit,
-        )
-    })
-    .await;
-    match result {
-        Ok(Ok(text)) => success(text),
-        Ok(Err(())) | Err(_) => {
-            tool_error("search_failed", "project search could not be completed")
-        }
-    }
+    run_scan(
+        cancellation,
+        move |scan_cancellation| {
+            grep_sync(
+                &root,
+                path_arg.as_deref(),
+                &pattern,
+                glob_pattern.as_deref(),
+                case_insensitive,
+                context_lines,
+                &mode,
+                limit,
+                scan_cancellation,
+            )
+        },
+        "search_failed",
+        "project search could not be completed",
+    )
+    .await
 }
 
 pub(super) async fn glob(
@@ -111,13 +114,37 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
-    match tokio::task::spawn_blocking(move || {
-        glob_sync(&root, path_arg.as_deref(), &pattern, limit)
-    })
+    run_scan(
+        cancellation,
+        move |scan_cancellation| {
+            glob_sync(
+                &root,
+                path_arg.as_deref(),
+                &pattern,
+                limit,
+                scan_cancellation,
+            )
+        },
+        "glob_failed",
+        "project glob could not be completed",
+    )
     .await
-    {
+}
+
+async fn run_scan<F>(
+    cancellation: CancellationToken,
+    scan: F,
+    failure_code: &'static str,
+    failure_message: &'static str,
+) -> ToolOutcome
+where
+    F: FnOnce(CancellationToken) -> Result<String, ()> + Send + 'static,
+{
+    let scan_cancellation = cancellation.clone();
+    match tokio::task::spawn_blocking(move || scan(scan_cancellation)).await {
         Ok(Ok(text)) => success(text),
-        _ => tool_error("glob_failed", "project glob could not be completed"),
+        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
+        _ => tool_error(failure_code, failure_message),
     }
 }
 
@@ -135,6 +162,7 @@ fn grep_sync(
     context_lines: usize,
     mode: &str,
     limit: usize,
+    cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
     let matcher = RegexMatcherBuilder::new()
@@ -150,41 +178,28 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
-    let mut incomplete = false;
-    let walker = walker(&base);
-    for entry in walker.build() {
-        let Ok(entry) = entry else {
-            incomplete = true;
-            continue;
+    let (incomplete, budget_reached) = walk_budgeted(&base, cancellation, |entry, incomplete| {
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                *incomplete = true;
+                return;
+            }
         };
-        let Some(file_type) = entry.file_type() else {
-            incomplete = true;
-            continue;
-        };
-        if !file_type.is_file()
-            || file_type.is_symlink()
-            || !is_confined_file(&canonical_root, entry.path())
-        {
-            continue;
+        if !metadata.is_file() {
+            return;
         }
         if glob_matcher.as_ref().is_some_and(|matcher| {
-            !matcher.is_match(relative_display(&canonical_root, entry.path()))
+            !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
         }) {
-            continue;
+            return;
         }
-        match fs::metadata(entry.path()) {
-            Ok(metadata) if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 => {
-                oversized_file_count += 1;
-                if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                    oversized_paths.push(relative_display(&canonical_root, entry.path()));
-                }
-                continue;
+        if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
+            oversized_file_count += 1;
+            if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
+                oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
             }
-            Ok(_) => {}
-            Err(_) => {
-                incomplete = true;
-                continue;
-            }
+            return;
         }
         let mut line_numbers = BTreeSet::new();
         let mut sink = sinks::UTF8(|line_number, _line: &str| {
@@ -197,13 +212,13 @@ fn grep_sync(
             .search_path(&matcher, entry.path(), &mut sink)
             .is_err()
         {
-            incomplete = true;
-            continue;
+            *incomplete = true;
+            return;
         }
         if line_numbers.is_empty() {
-            continue;
+            return;
         }
-        let shown_path = relative_display(&canonical_root, entry.path());
+        let shown_path = relative_display(&canonical_root, &base, entry.path());
         match mode {
             "count" => push_bounded(
                 &mut output,
@@ -213,8 +228,8 @@ fn grep_sync(
             ),
             "content" => {
                 let Ok(text) = fs::read_to_string(entry.path()) else {
-                    incomplete = true;
-                    continue;
+                    *incomplete = true;
+                    return;
                 };
                 let lines: Vec<_> = text.lines().collect();
                 let mut selected = BTreeSet::new();
@@ -243,9 +258,13 @@ fn grep_sync(
             }
             _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
         }
-    }
+    })?;
     if omitted > 0 {
-        output.push(format!("[{omitted} results omitted]"));
+        if incomplete || oversized_file_count > 0 || budget_reached {
+            output.push(format!("[At least {omitted} scanned results omitted]"));
+        } else {
+            output.push(format!("[{omitted} results omitted]"));
+        }
     }
     if oversized_file_count > 0 {
         let disclosed_paths = oversized_paths
@@ -261,6 +280,12 @@ fn grep_sync(
         };
         output.push(format!(
             "[Search incomplete: skipped {oversized_file_count} file(s) larger than 1 MiB; matches may be missing. Skipped paths: {disclosed_paths}{undisclosed}]"
+        ));
+    }
+    if budget_reached {
+        output.push(format!(
+            "[Search incomplete: {}; matches may be missing. Narrow the path or pattern and retry.]",
+            scan_budget_description()
         ));
     }
     if incomplete {
@@ -280,10 +305,36 @@ fn walker(base: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
-        .follow_links(false)
+        .follow_links(true)
         .require_git(false)
         .add_custom_ignore_filename(".agentignore");
     builder
+}
+
+fn walk_budgeted(
+    base: &Path,
+    cancellation: CancellationToken,
+    mut visit: impl FnMut(DirEntry, &mut bool),
+) -> Result<(bool, bool), ()> {
+    let mut incomplete = false;
+    let mut budget_reached = false;
+    let mut budget = ScanBudget::new(cancellation);
+    for entry in walker(base).build() {
+        match budget.visit_entry() {
+            ScanStep::Continue => {}
+            ScanStep::LimitReached => {
+                budget_reached = true;
+                break;
+            }
+            ScanStep::Cancelled => return Err(()),
+        }
+        let Ok(entry) = entry else {
+            incomplete = true;
+            continue;
+        };
+        visit(entry, &mut incomplete);
+    }
+    Ok((incomplete, budget_reached))
 }
 
 fn compile_relative_glob(pattern: &str) -> Result<GlobMatcher, ()> {
@@ -321,37 +372,28 @@ fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
 
 fn resolve_base(root: &Path, path: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
     hull_store::validate_project_root(root).map_err(|_| ())?;
-    let root = root.to_path_buf();
-    let mut base = root.clone();
-    if let Some(path) = path.filter(|path| !path.is_empty() && *path != ".") {
-        let relative = ProjectRelativePath::new(path.to_owned()).map_err(|_| ())?;
-        for component in relative.as_str().split('/') {
-            base.push(component);
-            if fs::symlink_metadata(&base)
-                .map_err(|_| ())?
-                .file_type()
-                .is_symlink()
-            {
-                return Err(());
-            }
-        }
-    }
-    let resolved = fs::canonicalize(&base).map_err(|_| ())?;
-    if !resolved.starts_with(&root) || (!resolved.is_dir() && !resolved.is_file()) {
+    let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
+    let candidate = path
+        .filter(|path| !path.is_empty() && *path != ".")
+        .map_or_else(|| canonical_root.clone(), |path| canonical_root.join(path));
+    let resolved = fs::canonicalize(candidate).map_err(|_| ())?;
+    if !resolved.is_dir() && !resolved.is_file() {
         return Err(());
     }
-    Ok((root, resolved))
+    Ok((canonical_root, resolved))
 }
 
-fn is_confined_file(root: &Path, path: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|resolved| resolved.starts_with(root) && resolved.is_file())
-}
-
-fn relative_display(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
+fn relative_display(root: &Path, base: &Path, path: &Path) -> String {
+    let relative = path
+        .strip_prefix(root)
+        .or_else(|_| path.strip_prefix(base))
+        .unwrap_or(path);
+    let relative = if relative.as_os_str().is_empty() {
+        path.file_name().map(Path::new).unwrap_or(path)
+    } else {
+        relative
+    };
+    relative.to_string_lossy().replace('\\', "/")
 }
 
 fn truncate_line(line: &str) -> String {
