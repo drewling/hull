@@ -480,6 +480,10 @@ impl InboxState {
         match result {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
+                if self.selected() == Some(&snapshot) {
+                    self.answer_status = None;
+                    return true;
+                }
                 if self.direct_detail_id != Some(decision)
                     && self.filter != DecisionInboxFilter::Answered
                     && snapshot.request.state != DecisionState::Open

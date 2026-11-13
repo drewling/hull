@@ -199,6 +199,87 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises answer selection and subsequent project invalidation in a mounted Inbox."
+)]
+async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::{RuntimeProjectData, test_support};
+    use hull_core::{CommandId, ProjectId};
+    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("scratch data");
+    let project = ProjectId::new();
+    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
+    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
+        .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            project,
+            "Inbox".into(),
+            root.path().to_owned(),
+        ))
+        .expect("project");
+    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
+    test_support::create_routed_question(&data, &store);
+    test_support::create_routed_question(&data, &store);
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.rows.len() == 2 && view.state.selected.is_some()
+        })
+        .await;
+    let answered = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let selected = view.state.selected.expect("selected question");
+            view.select_answer_choice(selected, 0, window, cx);
+            view.answer_selected_choice(window, cx);
+            selected
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.status == InboxStatus::Ready
+                && view.state.selected.is_some_and(|id| id != answered)
+                && !view.state.answer_in_flight
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            drop(view.refresh_external_projects(&[project], cx));
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.status == InboxStatus::Ready
+                && view
+                    .state
+                    .answer_status
+                    .as_deref()
+                    .is_none_or(|status| !status.contains("Checking its current status"))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).state.answer_status.is_none(),
+            "unchanged question must not show a stale warning"
+        )
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises retained Inbox content through a real Runtime outage and reload."
 )]
 async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppContext) {
