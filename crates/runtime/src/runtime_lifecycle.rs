@@ -7,7 +7,7 @@ use super::{
 use std::sync::{Arc, atomic::Ordering};
 
 pub(super) struct RuntimeOperationGuard {
-    inner: Arc<RuntimeInner>,
+    pub(super) inner: Arc<RuntimeInner>,
 }
 
 struct CancelWaiterGuard {
