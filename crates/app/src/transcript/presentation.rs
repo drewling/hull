@@ -1022,6 +1022,12 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
     if message.covered_up_to().is_some() {
         return None;
     }
+    if let Some(display) = message.display_text() {
+        return Some((
+            role_label(message.role()),
+            without_control_and_bidi(display),
+        ));
+    }
     let text = message_text(message);
     if message.role() == Role::HookNote
         && let Some(summary) = hook_diagnostic_summary(&text)

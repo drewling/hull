@@ -264,7 +264,13 @@ fn transcript_message_without_paired_results(
     if content.is_empty() {
         return None;
     }
-    let visible = Message::new(message.id(), message.role(), content);
+    let mut visible = Message::new(message.id(), message.role(), content);
+    if let Some(label) = message.sender_label() {
+        visible = visible.with_sender_label(label.to_owned());
+    }
+    if let Some(display) = message.display_text() {
+        visible = visible.with_display_text(display.to_owned());
+    }
     Some(match message.covered_up_to() {
         Some(message_id) => visible.with_covered_up_to(message_id),
         None => visible,
