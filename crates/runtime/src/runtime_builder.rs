@@ -212,7 +212,7 @@ impl Runtime {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
         let store = Arc::new(Mutex::new(Some(store)));
-        let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        let store_workers = Arc::new(StoreWorkerPool::new());
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration(
             store.clone(),
