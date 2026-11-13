@@ -130,7 +130,7 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
     };
     use hull_runtime::{
         AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
-        WakeDispatchInput, WakeDispatchOutcome,
+        WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
     };
 
     let root = tempfile::tempdir().unwrap();
@@ -306,6 +306,27 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
         .unwrap()
         .wakes;
     assert_eq!(wakes.len(), 1);
+    let past = Timestamp::from_utc(jiff::Timestamp::new(1_000_000_000, 0).unwrap()).unwrap();
+    assert!(matches!(
+        runtime
+            .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
+            .await
+            .unwrap(),
+        WakeRetryDecision::RetryAt(_)
+    ));
+    assert!(
+        runtime
+            .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
+            .await
+            .is_err()
+    );
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].attempts, 1);
     assert_eq!(
         wakes[0].target,
         WakeTarget::Host {
@@ -324,7 +345,13 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
     assert!(
         matches!(runtime.dispatch_wake(input.clone()).await.unwrap(), WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
     );
-    assert!(runtime.dispatch_wake(input).await.is_err());
+    assert!(runtime.dispatch_wake(input.clone()).await.is_err());
+    assert!(
+        runtime
+            .defer_wake_failure(input.wake, WakeFailure::Transient, past)
+            .await
+            .is_err()
+    );
     assert!(
         runtime
             .pending_host_wakes_due_page(Timestamp::now(), None, 10)

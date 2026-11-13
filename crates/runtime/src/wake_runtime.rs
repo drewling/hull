@@ -526,12 +526,13 @@ impl Runtime {
         let decision =
             wake_backoff::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
         let _operation = self.begin_public_operation()?;
-        let hull_core::WakeTarget::Project { project, seat, .. } = wake.target else {
-            return Err(RuntimeError::Store(StoreError::WakeNotEligible));
+        let (project, seat) = match wake.target {
+            hull_core::WakeTarget::Project { project, seat, .. } => (Some(project), seat),
+            hull_core::WakeTarget::Host { seat, .. } => (None, seat),
         };
         let persistence = match decision {
             WakeRetryDecision::RetryAt(next_attempt_at) => {
-                self.store_change(Some(project), None, move |store| {
+                self.store_change(project, None, move |store| {
                     store.defer_wake(
                         project,
                         wake.id,
@@ -544,7 +545,7 @@ impl Runtime {
                 .await
             }
             WakeRetryDecision::Stop => {
-                self.store_change(Some(project), None, move |store| {
+                self.store_change(project, None, move |store| {
                     store.stop_wake(
                         project,
                         wake.id,
