@@ -1,11 +1,11 @@
 use crate::{
-    CreateWorkInput, TransactionBehavior, append_event,
+    CreateWorkInput, TransactionBehavior,
     work_creation::{persist_create_work, validate_task_input_artifact},
 };
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
 use hull_core::{
-    Actor, ArtifactRef, ContentBlock, ContentHash, DomainEvent, Message, MessageId, ProjectId,
-    Role, SeatId, TaskId, Timestamp, WorkExecutionInputV1,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, SeatId, TaskId,
+    Timestamp, WorkExecutionInputV1,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -96,12 +96,6 @@ impl Store {
                     transaction.execute(
                         "UPDATE tasks SET execution_input_revision=1,execution_input_json=?2 WHERE id=?1",
                         params![work.task.to_string(), serde_json::to_string(input)?],
-                    )?;
-                    append_event(
-                        &transaction,
-                        &work.scope,
-                        Actor::Seat(message.from_seat),
-                        DomainEvent::WorkExecutionInputPinned { task: work.task, revision: 1, artifact: input.clone() },
                     )?;
                 }
             }
