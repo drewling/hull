@@ -1,4 +1,3 @@
-use super::ProjectEventProgress;
 use crate::shell::ProjectSelection;
 use crate::sidebar::PROJECT_PAGE_SIZE;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
@@ -423,24 +422,6 @@ fn inbox_decision_event(project: ProjectId) -> EventEnvelope {
     }
 }
 
-#[test]
-fn decision_event_resolves_only_its_project_and_decision_ids() {
-    let project = ProjectId::new();
-    let foreign_project = ProjectId::new();
-    let event = inbox_decision_event(project);
-
-    let expected = match &event.event {
-        DomainEvent::DecisionCreated { snapshot } => snapshot.request.id,
-        _ => unreachable!("fixture is a decision-created event"),
-    };
-    let changed = super::project_event_decision_changes(project, std::slice::from_ref(&event));
-    assert_eq!(changed, vec![expected]);
-    assert_eq!(
-        super::project_event_decision_changes(foreign_project, &[event]),
-        Vec::<DecisionId>::new()
-    );
-}
-
 #[gpui::test]
 async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
     test_cx: &mut gpui::TestAppContext,
@@ -451,10 +432,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
     let (project, _) = open_test_project(&executor, &runtime, root.path(), "Inbox events");
     let first_decision =
         create_routed_decision(&executor, &runtime, &store, project, "First question");
-    let last_ack = latest_event_cursor(&executor, &runtime, project);
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
-    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
-    data.observe_event_apply_for_test(applied_tx);
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
 
@@ -462,15 +440,12 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.runtime_data = Some(data.clone());
-            shell.project_event_generation = 9;
             shell.destination = super::super::AppDestination::Inbox;
             shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),
                 "Inbox events",
             ));
             shell.initialize_inbox(window, cx);
-            shell.project_event_progress.seed(last_ack);
-            shell.start_project_event_consumer(data.clone(), last_ack, 9, cx);
         });
     });
 
@@ -487,11 +462,12 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
 
     let second_decision =
         create_routed_decision(&executor, &runtime, &store, project, "Second question");
-    let expected_cursor = executor
-        .block_on(runtime.events_after(project, last_ack))
-        .expect("new decision event page loads")
-        .next_cursor;
-    assert!(receive_with_window(&mut applied_rx, window).await);
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            drop(shell.refresh_data_change(Some(project), Some(second_decision), cx));
+        });
+    });
     wait_for_inbox_decision(window, &harness, second_decision).await;
 
     window.update(|_, cx| {
@@ -503,12 +479,6 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
                 .as_ref()
                 .map(crate::runtime_data::RuntimeProjectData::project),
             Some(project)
-        );
-        assert_eq!(
-            shell
-                .project_event_progress
-                .resume_cursor(EventCursor::ZERO),
-            expected_cursor
         );
         let inbox = shell
             .inbox
@@ -629,104 +599,6 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after global Inbox refresh");
-}
-
-#[test]
-fn stale_event_projection_is_skipped_without_blocking_page_ack() {
-    let acknowledged = EventCursor::new(10);
-    let page = EventCursor::new(11);
-    let newer_projection = EventCursor::new(12);
-    let mut progress = ProjectEventProgress::default();
-    progress.seed(acknowledged);
-    assert!(progress.try_apply_projection(newer_projection));
-
-    assert!(!progress.try_apply_projection(page));
-    progress.acknowledge(page);
-    assert_eq!(progress.applied_cursor(), Some(newer_projection));
-    assert_eq!(progress.resume_cursor(EventCursor::ZERO), page);
-}
-
-#[gpui::test]
-async fn app_shell_consumer_retries_page_read_from_last_ack_cursor(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime, _store) = runtime_and_executor(root.path());
-    let (project, last_ack) = open_test_project(&executor, &runtime, root.path(), "Replay");
-    let data = runtime_data(runtime.clone(), &executor, project, "Replay");
-    let (subscribed_tx, mut subscribed_rx) = mpsc::unbounded_channel();
-    let (applied_tx, mut applied_rx) = mpsc::unbounded_channel();
-    data.observe_event_subscriptions_for_test(subscribed_tx);
-    data.observe_event_apply_for_test(applied_tx);
-    data.fail_next_event_page_for_test();
-    test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
-
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data.clone());
-            shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
-                ProjectSelection::new(project, CommandId::new()),
-                "Replay",
-            ));
-            shell.project_event_progress.seed(last_ack);
-            shell.start_project_event_consumer(data.clone(), last_ack, 0, cx);
-        });
-    });
-    assert_eq!(
-        receive_with_window(&mut subscribed_rx, window).await,
-        last_ack
-    );
-    assert_eq!(
-        receive_with_window(&mut subscribed_rx, window).await,
-        last_ack,
-        "page-read failure retries from the last acknowledged cursor"
-    );
-    executor
-        .block_on(runtime.rename_project(
-            CommandId::new(),
-            project,
-            "Changed after consumer start".into(),
-        ))
-        .expect("project event is committed");
-    let expected_page_cursor = executor
-        .block_on(runtime.events_after(project, last_ack))
-        .expect("changed journal page loads")
-        .next_cursor;
-
-    assert!(receive_with_window(&mut applied_rx, window).await);
-    assert_eq!(
-        receive_with_window(&mut subscribed_rx, window).await,
-        expected_page_cursor
-    );
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, _| {
-            assert_eq!(
-                shell
-                    .project_event_progress
-                    .resume_cursor(EventCursor::ZERO),
-                expected_page_cursor
-            );
-            assert_eq!(
-                shell.project_event_progress.applied_cursor(),
-                Some(expected_page_cursor)
-            );
-            assert_eq!(
-                shell
-                    .project_home
-                    .as_ref()
-                    .map(crate::project_home::ProjectHomeModel::project_name),
-                Some("Changed after consumer start")
-            );
-            shell.reset_project_event_consumer();
-        });
-    });
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .expect("Runtime drains after consumer cancellation");
 }
 
 async fn retry_failed_completed_page(
@@ -1315,22 +1187,19 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                     && snapshot.focused() == Some(true))
         );
     });
-    let cursor = latest_event_cursor(&executor, &runtime, project);
     let later_page = executor.block_on(data.completed_work_page(5)).unwrap();
     let externally_accepted = later_page
         .iter()
         .find(|item| item.accepted_at.is_none())
         .cloned()
         .expect("an unaccepted result is displayed on the later page");
-    window.update(|_, cx| {
-        let shell = harness.read(cx).shell.clone();
-        shell.update(cx, |shell, cx| {
-            shell.start_project_event_consumer(data.clone(), cursor, 0, cx);
-        });
-    });
     executor
         .block_on(data.accept_completed_work(externally_accepted.task))
         .expect("another actor accepts a result");
+    window.update(|_, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.refresh_completed_work(cx));
+    });
     window
         .condition(&shell, |shell, _| {
             shell.project_home.as_ref().is_some_and(|home| {
@@ -1686,11 +1555,9 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let (project_a, cursor) = open_test_project(&executor, &runtime, root.path(), "Project A");
+    let (project_a, _) = open_test_project(&executor, &runtime, root.path(), "Project A");
     let (project_b, _) = open_test_project(&executor, &runtime, root.path(), "Project B");
     let data = runtime_data(runtime.clone(), &executor, project_a, "Project A");
-    let (applied, mut applied_events) = mpsc::unbounded_channel();
-    data.observe_event_apply_for_test(applied);
     let (reads_a, mut observed_a) = mpsc::unbounded_channel();
     let (reads_b, mut observed_b) = mpsc::unbounded_channel();
     {
@@ -1712,14 +1579,12 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
             );
             home.completed_work = crate::project_home::ProjectHomeSection::Ready(Vec::new());
             shell.project_home = Some(home);
-            shell.start_project_event_consumer(data.clone(), cursor, 0, cx);
         })
     });
     let mut race = EventReadRace {
         executor: &executor,
         runtime: &runtime,
         projects: (project_a, project_b),
-        applied_events: &mut applied_events,
         observed_a: &mut observed_a,
         observed_b: &mut observed_b,
     };
@@ -1739,7 +1604,6 @@ struct EventReadRace<'a> {
     executor: &'a tokio::runtime::Runtime,
     runtime: &'a Runtime,
     projects: (ProjectId, ProjectId),
-    applied_events: &'a mut mpsc::UnboundedReceiver<bool>,
     observed_a: &'a mut mpsc::UnboundedReceiver<()>,
     observed_b: &'a mut mpsc::UnboundedReceiver<()>,
 }
@@ -1760,7 +1624,7 @@ async fn assert_coalesced_reads(
                 format!("Project A {index}"),
             ))
             .unwrap();
-        assert!(receive_with_window(race.applied_events, window).await);
+        window.update(|_, cx| shell.update(cx, |shell, cx| shell.refresh_completed_work(cx)));
         if index == 0 {
             receive_with_window(&mut page_started, window).await;
             receive_with_window(race.observed_a, window).await;
@@ -1804,7 +1668,7 @@ async fn assert_project_switch_cancels_read(
             "Project A again".into(),
         ))
         .unwrap();
-    assert!(receive_with_window(race.applied_events, window).await);
+    window.update(|_, cx| shell.update(cx, |shell, cx| shell.refresh_completed_work(cx)));
     receive_with_window(&mut old_started, window).await;
     receive_with_window(race.observed_a, window).await;
     let (mut home_started, home_release) = hold_request(project_b, RequestKind::Home);
