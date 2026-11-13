@@ -594,6 +594,7 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
         }],
     )
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     for away in [false, true] {
         if away {
@@ -798,7 +799,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     runtime
         .send_to_seat(hull_runtime::DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,

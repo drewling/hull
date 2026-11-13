@@ -132,7 +132,13 @@ pub struct ProjectFolderImport {
 /// This function never initializes MCP servers, hooks, providers, schedulers, or work.
 pub(crate) fn discover_project_definition(
     selected_root: &Path,
-) -> Result<ValidatedProjectDefinition, ProjectDefinitionError> {
+) -> Result<
+    (
+        ValidatedProjectDefinition,
+        crate::project_root::BoundProjectRoot,
+    ),
+    ProjectDefinitionError,
+> {
     let (root, root_handle) = open_project_root(selected_root)?;
     if root.to_str().is_none() {
         return Err(ProjectDefinitionError::InvalidRoot);
@@ -153,11 +159,18 @@ pub(crate) fn discover_project_definition(
         references.insert(relative, hash);
     }
 
-    Ok(ValidatedProjectDefinition {
-        root,
-        manifest,
-        references,
-    })
+    let bound = crate::project_root::BoundProjectRoot::from_opened(root.clone(), root_handle);
+    bound
+        .verify_current()
+        .map_err(|_| ProjectDefinitionError::Read)?;
+    Ok((
+        ValidatedProjectDefinition {
+            root,
+            manifest,
+            references,
+        },
+        bound,
+    ))
 }
 
 fn read_project_manifest(
@@ -189,7 +202,7 @@ impl Runtime {
         selected_root: PathBuf,
     ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
         let _operation = self.begin_public_operation()?;
-        let validated =
+        let (validated, bound) =
             match tokio::task::spawn_blocking(move || discover_project_definition(&selected_root))
                 .await
                 .map_err(RuntimeError::StoreWorkerFailedCause)?
@@ -201,9 +214,18 @@ impl Runtime {
         let input = store_import_input(validated)?;
         let project = input.project;
         let name = input.name.clone();
+        let bound = std::sync::Arc::new(bound);
+        let inner = self.inner.clone();
         let outcome = self
             .store_change(None, None, move |store| {
-                store.import_project_definition(input)
+                let outcome = store.import_project_definition(input)?;
+                inner
+                    .project_roots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .entry(project)
+                    .or_insert(Some(bound));
+                Ok(outcome)
             })
             .await?;
         Ok(Some(ProjectFolderImport {
@@ -569,13 +591,28 @@ mod tests {
     }
 
     #[test]
+    fn imported_definition_keeps_the_same_opened_root_capability() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        write_definition(&root, SeatId::new(), "trusted");
+        let (_, bound) = discover_project_definition(&root).unwrap();
+        std::fs::rename(&root, temp.path().join("original")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(matches!(
+            bound.verify_current(),
+            Err(RuntimeError::ProjectRootChanged)
+        ));
+    }
+
+    #[test]
     fn project_definition_pins_exact_reference_bytes() {
         let temp = tempfile::tempdir().unwrap();
         let lead = SeatId::new();
         write_definition(temp.path(), lead, "Build carefully\n");
-        let first = discover_project_definition(temp.path()).unwrap();
+        let (first, _) = discover_project_definition(temp.path()).unwrap();
         std::fs::write(temp.path().join("roles/builder.md"), "Build carefully\r\n").unwrap();
-        let second = discover_project_definition(temp.path()).unwrap();
+        let (second, _) = discover_project_definition(temp.path()).unwrap();
         assert_ne!(
             first.references.values().next().unwrap(),
             second.references.values().next().unwrap()
@@ -648,7 +685,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let lead = SeatId::new();
         write_definition(temp.path(), lead, "Original instructions");
-        let validated = discover_project_definition(temp.path()).unwrap();
+        let (validated, _) = discover_project_definition(temp.path()).unwrap();
         let (path, source) = validated.references.first_key_value().unwrap();
         std::fs::write(temp.path().join(path.as_str()), "Changed instructions").unwrap();
 

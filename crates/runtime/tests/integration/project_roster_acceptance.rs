@@ -218,6 +218,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
         }],
     )
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     let worker = SeatId::new();
     runtime
         .create_seat(
@@ -419,7 +420,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
     runtime
         .send_to_seat(hull_runtime::DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,

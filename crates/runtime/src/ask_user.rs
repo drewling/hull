@@ -59,14 +59,14 @@ struct StrictArtifactRef {
 
 struct AskUserTool {
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     schema: ToolSchema,
 }
 
 pub(super) fn tool_registration(
     store: Arc<Mutex<Option<Store>>>,
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     changes: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
 ) -> Result<ToolRegistration, RuntimeError> {
     let schema_value = json!({
@@ -229,7 +229,8 @@ impl RuntimeTool for AskUserTool {
                 () = cancellation.cancelled() => {
                     return Ok(unknown_outcome());
                 },
-                result = store_workers.call(
+                result = crate::store_workers::call(
+                    &store_workers,
                     store,
                     move |store: Store| {
                         let source_task = store
@@ -269,7 +270,7 @@ impl RuntimeTool for AskUserTool {
 }
 
 async fn load_referenced_run_artifacts(
-    store_workers: Arc<crate::store_workers::StoreWorkerPool>,
+    store_workers: tokio_util::task::TaskTracker,
     store: Arc<Mutex<Option<Store>>>,
     run: hull_core::RunId,
     references: &[ReviewReferenceInput],
@@ -280,12 +281,11 @@ async fn load_referenced_run_artifacts(
     {
         return Some(Vec::new());
     }
-    let records = store_workers
-        .call(store, move |store| {
-            store.transcripts_for_run(run).map_err(RuntimeError::Store)
-        })
-        .await
-        .ok()?;
+    let records = crate::store_workers::call(&store_workers, store, move |store| {
+        store.transcripts_for_run(run).map_err(RuntimeError::Store)
+    })
+    .await
+    .ok()?;
     let messages = records
         .into_iter()
         .map(|record| record.message)
@@ -484,7 +484,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
     if let Err(error) = runtime
         .send_seat_message(crate::tools::messaging::SendSeatMessageInput {
             project: None,
-            from_seat: hull_core::SeatId::HULL_LEAD,
+            from_seat: runtime.hull_seat_id(),
             to: "hull",
             target: None,
             content: (

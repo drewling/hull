@@ -2,10 +2,10 @@ use super::tools::{close_logged, connect_mcp_servers};
 use super::{
     ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
     RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, store_workers::StoreWorkerPool, todo,
+    project_edit, shell, todo,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
@@ -52,6 +52,9 @@ impl Runtime {
     }
 
     /// Constructs a Runtime with immutable host-registered tools behind its sole dispatch broker.
+    ///
+    /// Call [`Self::pin_project_roots`] before accepting work on existing projects. Async host
+    /// constructors perform this startup step automatically.
     ///
     /// Tool implementations receive only a scoped invocation and cancellation token. The Runtime
     /// commits effect intent and dispatch admission before invoking them. When the captured shell
@@ -171,6 +174,13 @@ impl Runtime {
             shell_environment,
         ) {
             Ok(runtime) => {
+                if let Err(error) = runtime.pin_project_roots().await {
+                    if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
+                    {
+                        tracing::warn!(%shutdown_error, "could not drain runtime after project root pin failure");
+                    }
+                    return Err(error);
+                }
                 *runtime
                     .inner
                     .mcp_failures
@@ -201,8 +211,11 @@ impl Runtime {
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
         let mut tools = tools;
+        let hull_seat = store.hull_seat_id();
         let store = Arc::new(Mutex::new(Some(store)));
-        let store_workers = Arc::new(StoreWorkerPool::new(super::STORE_CONCURRENCY));
+        let store_workers = tokio_util::task::TaskTracker::new();
+        // A closed tracker still accepts new tasks; wait() then acts as an idle barrier.
+        store_workers.close();
         let (changes, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         tools.push(ask_user::tool_registration(
             store.clone(),
@@ -251,6 +264,7 @@ impl Runtime {
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
+                hull_seat,
                 store,
                 artifact_root: artifact_root.clone(),
                 shell_environment,
@@ -268,12 +282,12 @@ impl Runtime {
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_write_locks: Mutex::new(HashMap::new()),
+                project_roots: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                reservations: Mutex::new(HashSet::new()),
                 provisional,
                 admitted,
                 changes,

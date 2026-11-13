@@ -1,11 +1,11 @@
 use super::*;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, path::Path};
 
 fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> {
     let request = Request::parse(arguments)?;
     let page = read(
-        &fs::canonicalize(root).unwrap(),
+        &BoundProjectRoot::open(fs::canonicalize(root).unwrap()).unwrap(),
         &ProjectRelativePath::new(path.to_owned()).unwrap(),
         &request,
         &CancellationToken::new(),
@@ -19,6 +19,31 @@ fn page(root: &Path, path: &str, arguments: &Value) -> Result<Value, PageError> 
     };
     assert!(text.len() <= MAX_RESPONSE_BYTES);
     Ok(serde_json::from_str(text).unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn opened_first_page_reads_original_file_after_target_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("file.txt");
+    let original = "trusted".repeat(20_000);
+    fs::write(&target, &original).unwrap();
+    let bound = BoundProjectRoot::open(fs::canonicalize(root.path()).unwrap()).unwrap();
+    let relative = ProjectRelativePath::new("file.txt").unwrap();
+    let file = open_bound(&bound, &relative).unwrap();
+    assert!(file.metadata().unwrap().len() > super::super::MAX_INLINE_PROJECT_READ_BYTES);
+    fs::rename(&target, root.path().join("original.txt")).unwrap();
+    fs::write(&target, "replacement secret").unwrap();
+    let result = read_file(file, &Request::first_page(), &CancellationToken::new()).unwrap();
+    assert_eq!(result.version, ContentHash::sha256(original.as_bytes()));
+    let ToolOutcome::Success { content } = result.outcome else {
+        panic!("expected page");
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("expected text");
+    };
+    assert!(text.contains("trusted"));
+    assert!(!text.contains("replacement secret"));
 }
 
 #[test]
@@ -160,7 +185,7 @@ fn paged_reads_reject_symlinks_and_nonregular_files() {
     let request = Request::parse(&json!({"offset":0})).unwrap();
     assert!(matches!(
         read(
-            root.path(),
+            &BoundProjectRoot::open(fs::canonicalize(root.path()).unwrap()).unwrap(),
             &ProjectRelativePath::new("linked/secret.txt".to_owned()).unwrap(),
             &request,
             &CancellationToken::new()

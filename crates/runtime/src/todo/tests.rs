@@ -55,9 +55,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
 
     let registration = tool_registration(
         store,
-        Arc::new(crate::store_workers::StoreWorkerPool::new(
-            crate::STORE_CONCURRENCY,
-        )),
+        tokio_util::task::TaskTracker::new(),
         tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
@@ -114,9 +112,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
     )));
     let registration = tool_registration(
         store,
-        Arc::new(crate::store_workers::StoreWorkerPool::new(
-            crate::STORE_CONCURRENCY,
-        )),
+        tokio_util::task::TaskTracker::new(),
         tokio::sync::broadcast::channel(1).0,
     )
     .unwrap();
@@ -203,76 +199,50 @@ fn invalid_active_todo_count_explains_the_rule_to_the_model() {
 }
 
 #[tokio::test]
-async fn todo_store_calls_share_bounded_workers_and_drain_after_cancellation() {
+async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(Mutex::new(Some(
         Store::open(root.path().join("store.sqlite")).unwrap(),
     )));
-    let workers = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+    let workers = tokio_util::task::TaskTracker::new();
+    workers.close();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let first_workers = workers.clone();
-    let first_store = store.clone();
-    let first = tokio::spawn(async move {
-        run_todo_store_call(
-            first_workers,
-            first_store,
-            CancellationToken::new(),
-            move |_store| {
-                started_tx
-                    .send(())
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                release_rx
-                    .recv()
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                Ok(())
-            },
-        )
-        .await
-    });
-    tokio::task::spawn_blocking(move || started_rx.recv())
-        .await
-        .unwrap()
-        .unwrap();
-
-    let second_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let second_started_in_worker = second_started.clone();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
     let cancellation = CancellationToken::new();
-    let second = tokio::spawn(run_todo_store_call(
+    let operation = tokio::spawn(run_todo_store_call(
         workers.clone(),
         store,
         cancellation.clone(),
         move |_store| {
-            second_started_in_worker.store(true, Ordering::Release);
+            started_tx
+                .send(())
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            release_rx
+                .recv()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            finished_tx
+                .send(())
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             Ok(())
         },
     ));
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        while workers.in_flight() != 2 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::task::spawn_blocking(move || started_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
     cancellation.cancel();
-    assert!(matches!(second.await.unwrap(), TodoStoreCall::Cancelled));
-    assert!(!second_started.load(Ordering::Acquire));
-    assert_eq!(workers.in_flight(), 1);
-
+    assert!(matches!(operation.await.unwrap(), TodoStoreCall::Cancelled));
     let drain_workers = workers.clone();
-    let drain = tokio::spawn(async move { drain_workers.wait_for_idle().await });
+    let drain = tokio::spawn(async move { drain_workers.wait().await });
     tokio::task::yield_now().await;
     assert!(
         !drain.is_finished(),
-        "drain must wait for the active Store worker"
+        "drain must wait for the started Store worker"
     );
     release_tx.send(()).unwrap();
-    assert!(matches!(
-        first.await.unwrap(),
-        TodoStoreCall::Completed(Ok(()))
-    ));
     drain.await.unwrap();
-    assert_eq!(workers.in_flight(), 0);
+    assert!(finished_rx.try_recv().is_ok());
 }
 
 type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;

@@ -105,7 +105,7 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
     let data_for_assertion = data.clone();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data, target, None, window, cx).unwrap();
@@ -189,7 +189,7 @@ async fn externally_configured_non_oauth_route_recovery_opens_settings(
     ));
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -383,7 +383,7 @@ async fn hull_chat_discovers_user_commands_without_sending_on_selection(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -450,7 +450,7 @@ async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
     let data = host.data();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (harness, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.clone(), target, None, window, cx).unwrap();
@@ -798,7 +798,10 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Hull replied")]));
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            text_turn("Hull replied"),
+            text_turn("Hull continued"),
+        ]));
         let runtime = Runtime::new(
             Store::open(root.path().join("hull.sqlite")).unwrap(),
             root.path().join("artifacts"),
@@ -847,25 +850,39 @@ impl HullChatResponseFixture {
         }
     }
 
-    fn assert_reply_persisted(&self, target: SeatViewTarget) {
+    fn assert_replies_persisted(&self, target: SeatViewTarget, expected_replies: &[&str]) {
         let runs = self
             .executor
             .block_on(self.data.load_seat_transcript_runs(target))
             .unwrap();
-        assert_eq!(runs.len(), 1);
-        let page = self
-            .executor
-            .block_on(
-                self.data
-                    .load_transcript_content_page(target, runs[0].run, None),
-            )
-            .unwrap();
-        assert!(page.blocks.iter().any(|block| {
-            block.message.role() == hull_core::Role::Assistant
-                && block.message.content().iter().any(|content| {
-                    matches!(content, hull_core::ContentBlock::Text { text } if text == "Hull replied")
-                })
-        }));
+        assert_eq!(runs.len(), expected_replies.len());
+        let mut replies = Vec::new();
+        for run in runs {
+            let page = self
+                .executor
+                .block_on(
+                    self.data
+                        .load_transcript_content_page(target, run.run, None),
+                )
+                .unwrap();
+            for block in page.blocks {
+                if block.message.role() == hull_core::Role::Assistant {
+                    replies.extend(block.message.content().iter().filter_map(
+                        |content| match content {
+                            hull_core::ContentBlock::Text { text } => Some(text.to_owned()),
+                            _ => None,
+                        },
+                    ));
+                }
+            }
+        }
+        assert_eq!(replies.len(), expected_replies.len());
+        for expected in expected_replies {
+            assert!(
+                replies.iter().any(|reply| reply.as_str() == *expected),
+                "missing Hull reply: {expected}"
+            );
+        }
     }
 }
 
@@ -880,12 +897,14 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
-async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpui::TestAppContext) {
+async fn hull_chat_continues_without_a_project_after_scripted_replies(
+    test_cx: &mut gpui::TestAppContext,
+) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::new();
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: fixture.data.hull_seat_id(),
     };
     let data = fixture.data.clone();
     let draft_path = fixture.root.path().join("composer-draft.json");
@@ -899,24 +918,11 @@ async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpu
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        view.update(cx, |view, cx| view.focus_composer(window, cx));
-    });
-    window.simulate_input("Hello Hull");
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let send_bounds = window
-        .debug_bounds("seat-chat.send")
-        .expect("the Hull composer renders its Send control");
-    window.simulate_click(send_bounds.center(), Modifiers::default());
-    window
-        .condition(&view, |view, cx| {
-            !view.composer_sending
-                && matches!(view.current_run, Ok(None))
-                && view.editor.read(cx).value().is_empty()
-        })
-        .await;
-    fixture.assert_reply_persisted(target);
+
+    send_hull_message(window, &view, "Hello Hull").await;
+    send_hull_message(window, &view, "Continue without a project").await;
+    fixture.assert_replies_persisted(target, &["Hull replied", "Hull continued"]);
+
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(
@@ -932,6 +938,30 @@ async fn hull_chat_keeps_composer_focus_after_a_scripted_reply(test_cx: &mut gpu
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
+}
+
+async fn send_hull_message(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+    text: &str,
+) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input(text);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send_bounds = window
+        .debug_bounds("seat-chat.send")
+        .expect("the Hull composer renders its Send control");
+    window.simulate_click(send_bounds.center(), Modifiers::default());
+    window
+        .condition(view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
 }
 
 #[gpui::test]

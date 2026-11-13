@@ -64,7 +64,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let data = host.data();
     let target = crate::seat_view::SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
@@ -205,7 +205,7 @@ async fn settle_buffered_context(
 ) {
     let target = SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
@@ -223,7 +223,7 @@ async fn settle_buffered_context(
     let started = StartedRun {
         project: None,
         task: None,
-        owner: hull_core::SeatId::HULL_LEAD,
+        owner: data.hull_seat_id(),
         run,
         attempt,
         tool_activity: None,

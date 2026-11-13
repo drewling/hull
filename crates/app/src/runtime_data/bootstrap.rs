@@ -36,6 +36,7 @@ pub(crate) use project_home::ProjectHomeLoadOutcome;
 use read_admission::ReadAdmission;
 pub(super) use read_admission::{ReadGuard, ReadTracker};
 pub use runtime_host::RuntimeHost;
+pub(crate) use runtime_host::{HostStartupError, HostStartupIssue};
 use std::{
     collections::HashMap,
     future::Future,
@@ -136,6 +137,10 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    pub(crate) fn hull_seat_id(&self) -> SeatId {
+        self.runtime.hull_seat_id()
+    }
+
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }
