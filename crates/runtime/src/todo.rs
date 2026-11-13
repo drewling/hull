@@ -280,7 +280,6 @@ async fn execute_todo_action(
             run_todo_store_call(store_workers, store, cancellation, move |store: Store| {
                 let plan = store
                     .replace_seat_todo_plan(input)
-                    .map(|commit| commit.plan)
                     .map_err(RuntimeError::Store)?;
                 drop(changes.send(crate::RuntimeChange::Data {
                     project: Some(project),
