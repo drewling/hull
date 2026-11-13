@@ -21,7 +21,6 @@ fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
 fn project_cost_sums_seats_and_stays_partial_when_a_response_had_no_price() {
     let snapshot = snapshot(
         ProjectId::new(),
-        hull_core::EventCursor::ZERO,
         vec![usage(1_200_000, 2, 2), usage(300_000, 1, 0)],
     );
     let summary = ProjectCostSummary::from_snapshot(&snapshot).expect("snapshot is available");
@@ -51,11 +50,10 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     let known_running_seat = SeatId::new();
     let mut newest_work = home_outcome(
         selection,
-        snapshot(project, hull_core::EventCursor::new(30), Vec::new()),
+        snapshot(project, Vec::new()),
     );
     newest_work.active_work = Ok(active_work_with_seats(
         project,
-        hull_core::EventCursor::new(10),
         Ok(hull_runtime::ActiveWorkSeatFreshness {
             observed_at: hull_core::Timestamp::now(),
         }),
@@ -66,9 +64,8 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
 
     let mut home = ProjectHomeModel::new(selection, "Project");
     assert!(home.apply_event_sections(&newest_work));
-    for (cursor, freshness, title) in [
+    for (freshness, title) in [
         (
-            11,
             Ok(hull_runtime::ActiveWorkSeatFreshness {
                 observed_at: hull_core::Timestamp::from_utc(
                     hull_core::Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(60),
@@ -77,20 +74,15 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
             }),
             "Renamed work",
         ),
-        (12, Err(ViewError::Unavailable), "Earlier work title"),
-        (13, Err(ViewError::Unknown), "Newest work title"),
+        (Err(ViewError::Unavailable), "Earlier work title"),
+        (Err(ViewError::Unknown), "Newest work title"),
     ] {
         let mut outcome = home_outcome(
             selection,
-            snapshot(
-                project,
-                hull_core::EventCursor::new(cursor + 20),
-                Vec::new(),
-            ),
+            snapshot(project, Vec::new()),
         );
         outcome.active_work = Ok(active_work_with_seats(
             project,
-            hull_core::EventCursor::new(cursor),
             freshness,
             task,
             title,
@@ -109,11 +101,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     );
 }
 
-fn snapshot(
-    project: ProjectId,
-    _cursor: hull_core::EventCursor,
-    usages: Vec<hull_core::UsageTotals>,
-) -> SeatViewSnapshot {
+fn snapshot(project: ProjectId, usages: Vec<hull_core::UsageTotals>) -> SeatViewSnapshot {
     use hull_core::{ExecutionState, LastActivity, SeatAttention, ViewError};
     SeatViewSnapshot {
         project,
@@ -157,10 +145,7 @@ fn home_outcome(
         roster: Err(ProjectLoadError::Busy),
         seat_view: Ok(seat_view),
         mission_tree: Err(ProjectLoadError::Busy),
-        active_work: Ok(empty_active_work(
-            selection.project(),
-            hull_core::EventCursor::ZERO,
-        )),
+        active_work: Ok(empty_active_work(selection.project())),
         completed_work: Ok(Vec::new()),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),
@@ -171,10 +156,7 @@ fn home_outcome(
     }
 }
 
-fn empty_active_work(
-    project: ProjectId,
-    _work_cursor: hull_core::EventCursor,
-) -> ProjectActiveWorkSnapshot {
+fn empty_active_work(project: ProjectId) -> ProjectActiveWorkSnapshot {
     ProjectActiveWorkSnapshot {
         project,
         items: Vec::new(),
@@ -185,7 +167,6 @@ fn empty_active_work(
 
 fn active_work_with_seats(
     project: ProjectId,
-    _work_cursor: hull_core::EventCursor,
     seat_snapshot: Result<hull_runtime::ActiveWorkSeatFreshness, ViewError>,
     task: hull_core::TaskId,
     title: &str,
@@ -286,7 +267,7 @@ fn project_lead_header_role_follows_the_designation_not_the_role_string() {
     let seats = [(former_lead, "operator"), (new_lead, "reviewer")]
         .into_iter()
         .map(|(seat, role)| {
-            let mut view = snapshot(project, hull_core::EventCursor::ZERO, vec![usage(0, 0, 0)])
+            let mut view = snapshot(project, vec![usage(0, 0, 0)])
                 .seats
                 .remove(0);
             view.seat = seat;
