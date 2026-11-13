@@ -89,6 +89,36 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
 }
 
 #[tokio::test]
+async fn dropping_send_waiter_does_not_drop_the_active_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) = runtime(root.path(), started.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let waiter = tokio::spawn(async move { running.send_to_seat(message(run)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    waiter.abort();
+    assert!(matches!(waiter.await, Err(error) if error.is_cancelled()));
+    tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))
+        .await
+        .expect("cancellation must finish")
+        .unwrap();
+    assert_eq!(
+        runtime.run_record(None, run).await.unwrap().unwrap().state,
+        RunState::Cancelled
+    );
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
