@@ -185,7 +185,7 @@ impl DecisionsView {
                 .flex_1()
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
-                .child(div().p_6().child(empty_state(
+                .child(div().p_4().child(empty_state(
                     IconName::Inbox,
                     self.state.empty_message(),
                     guidance,
