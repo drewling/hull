@@ -239,6 +239,12 @@ async fn verify_provider_controls(
     shell: &gpui::Entity<AppShell>,
     chat: &gpui::Entity<crate::seat_view::SeatView>,
 ) {
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
     let provider_button =
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
