@@ -17,6 +17,11 @@ use tempfile::TempDir;
 )]
 async fn worker_and_project_lead_both_use_team_tools() {
     let root = TempDir::new().unwrap();
+    let project_root = root.path().join("project");
+    let outside = root.path().join("outside");
+    std::fs::create_dir(&project_root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("outside.txt"), "outside sibling").unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -28,7 +33,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
             serde_json::json!({"name":"Worker pod"}),
         ),
         tool_turn(
-            "worker-escape",
+            "worker-parent",
             "project.list_dir",
             serde_json::json!({"path":"../outside"}),
         ),
@@ -41,7 +46,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
             serde_json::json!({"name":"Lead pod"}),
         ),
         tool_turn(
-            "lead-escape",
+            "lead-parent",
             "project.list_dir",
             serde_json::json!({"path":"../outside"}),
         ),
@@ -72,12 +77,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Team".into(),
-            root.path().to_owned(),
-        )
+        .create_project(CommandId::new(), project, "Team".into(), project_root)
         .await
         .unwrap();
     runtime
@@ -121,7 +121,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
         }
         for index in [4, 9] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| {
-                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("outside.txt")))))
             }));
         }
     });
@@ -317,14 +317,15 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercise worker and Hull explicit target directory reads and root confinement together."
+    reason = "Exercise worker and Hull explicit target directory reads with bounded results and unrestricted paths."
 )]
-async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
+async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths() {
     let root = TempDir::new().unwrap();
     let source_root = root.path().join("source");
     let target_root = root.path().join("target");
     std::fs::create_dir_all(&source_root).unwrap();
     std::fs::create_dir_all(&target_root).unwrap();
+    std::fs::write(source_root.join("source.txt"), "source fixture").unwrap();
     for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
         std::fs::write(target_root.join(name), "fixture").unwrap();
     }
@@ -336,7 +337,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
         tool_turn(
             "bounded",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":1}),
+            serde_json::json!({"project_id":target, "max_entries":3}),
         ),
         tool_turn(
             "escape",
@@ -362,7 +363,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
         tool_turn(
             "hull",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":1}),
+            serde_json::json!({"project_id":target, "max_entries":3}),
         ),
         text_turn("hull done"),
         tool_turn(
@@ -445,8 +446,8 @@ async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
             if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
         }).collect::<Vec<_>>();
         assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))));
-        assert!(matches!(outcomes.get(1), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"));
-        assert!(matches!(outcomes.get(2), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "list_dir_failed"));
+        assert!(matches!(outcomes.get(1), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
+        assert!(matches!(outcomes.get(2), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
         assert!(matches!(outcomes.get(3), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "project_unavailable"));
         assert!(matches!(outcomes.get(4), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"));
         let worker_schema = requests[0].tools.iter().find(|schema| schema.name == "project.list_dir").unwrap();
