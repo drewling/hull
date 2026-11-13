@@ -193,7 +193,6 @@ impl Store {
     /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         actor: Actor,
@@ -232,6 +231,7 @@ impl Store {
                 .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
                 .transpose()?
                 .unwrap_or(0);
+            // A user can edit the input while another user action is still saving it.
             if current_revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
