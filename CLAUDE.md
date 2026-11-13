@@ -1,6 +1,7 @@
 @AGENTS.md
 
 ## Lessons
+- Assert focus-ring keyboard behavior through its resulting action, since the wrapped button snapshot need not report focus.
 - When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
