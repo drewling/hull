@@ -38,14 +38,27 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
 async fn durable_event_during_empty_descriptor_read_loads_the_new_run(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    held_descriptor_read_reloads_new_run(test_cx, false).await;
+    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Empty).await;
 }
 
 #[gpui::test]
 async fn durable_event_during_existing_descriptor_read_finishes_page_and_refreshes_descriptors(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    held_descriptor_read_reloads_new_run(test_cx, true).await;
+    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Existing).await;
+}
+
+#[gpui::test]
+async fn completing_run_during_descriptor_read_does_not_cancel_the_read(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    held_descriptor_read_reloads_new_run(test_cx, DescriptorCase::Completion).await;
+}
+
+enum DescriptorCase {
+    Empty,
+    Existing,
+    Completion,
 }
 
 #[expect(
@@ -54,8 +67,10 @@ async fn durable_event_during_existing_descriptor_read_finishes_page_and_refresh
 )]
 async fn held_descriptor_read_reloads_new_run(
     test_cx: &mut gpui::TestAppContext,
-    with_prior_run: bool,
+    case: DescriptorCase,
 ) {
+    let with_prior_run = !matches!(case, DescriptorCase::Empty);
+    let finish_during_read = matches!(case, DescriptorCase::Completion);
     use hull_runtime::{
         ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
         testing::{ScriptedProvider, text_turn},
@@ -163,7 +178,8 @@ async fn held_descriptor_read_reloads_new_run(
         project: Some(project),
         seat,
     };
-    let (started, release) = super::hold_descriptor_read((Some(project), seat));
+    let initial_gate =
+        (!finish_during_read).then(|| super::hold_descriptor_read((Some(project), seat)));
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(
             host,
@@ -174,6 +190,20 @@ async fn held_descriptor_read_reloads_new_run(
             cx,
         )
     });
+    let (started, release) = if finish_during_read {
+        window
+            .condition(&view, |view, _| {
+                view.rows.iter().any(|row| {
+                    row.run == prior_run && message_text(row.message()).contains("earlier result")
+                })
+            })
+            .await;
+        let gate = super::hold_descriptor_read((Some(project), seat));
+        window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+        gate
+    } else {
+        initial_gate.unwrap()
+    };
     let timeout = window.executor().timer(std::time::Duration::from_secs(5));
     assert!(
         matches!(
@@ -182,6 +212,22 @@ async fn held_descriptor_read_reloads_new_run(
         ),
         "descriptor snapshot was held"
     );
+    if finish_during_read {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| view.finish_run_stream(target, prior_run, cx))
+        });
+        release.send(()).unwrap();
+        window
+            .condition(&view, |view, _| {
+                view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
+                    && view.rows.iter().any(|row| {
+                        row.run == prior_run
+                            && message_text(row.message()).contains("earlier result")
+                    })
+            })
+            .await;
+        return;
+    }
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
@@ -219,6 +265,9 @@ async fn held_descriptor_read_reloads_new_run(
                 })
                 && view.rows.iter().any(|row| {
                     row.run == prior_run && message_text(row.message()).contains("earlier result")
+                })
+                && view.rows.iter().any(|row| {
+                    row.run == run && message_text(row.message()).contains("late result")
                 })
         } else {
             view.rows
