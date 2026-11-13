@@ -72,7 +72,8 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
             Ok(hull_runtime::ActiveWorkSeatFreshness {
                 observed_at: hull_core::Timestamp::from_utc(
                     hull_core::Timestamp::now().as_utc() - jiff::SignedDuration::from_secs(60),
-                ),
+                )
+                .unwrap(),
             }),
             "Renamed work",
         ),

@@ -7,6 +7,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let mut changes = data.subscribe_changes();
+        let window_handle = self.window_handle;
         self.refresh_decision_notifications(data.clone(), true, cx);
         self.run_change_task = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -23,23 +24,25 @@ impl AppShell {
                         break;
                     }
                 };
-                let Ok(refresh) = this.update(cx, |shell, cx| match change {
-                    Some(hull_runtime::RuntimeChange::Run(change)) => {
-                        shell.refresh_run_change(Some(change), cx)
-                    }
-                    Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
-                        if let Some(data) = shell.host_runtime_data() {
-                            shell.refresh_decision_notifications(data, false, cx);
+                let Ok(Ok(refresh)) = cx.update_window(window_handle, |_, window, app| {
+                    this.update(app, |shell, cx| match change {
+                        Some(hull_runtime::RuntimeChange::Run(change)) => {
+                            shell.refresh_run_change(Some(change), cx)
                         }
-                        shell.refresh_data_change(project, decision, cx)
-                    }
-                    None => {
-                        if let Some(data) = shell.host_runtime_data() {
-                            shell.refresh_decision_notifications(data, true, cx);
+                        Some(hull_runtime::RuntimeChange::Data { project, decision }) => {
+                            if let Some(data) = shell.host_runtime_data() {
+                                shell.refresh_decision_notifications(data, false, cx);
+                            }
+                            shell.refresh_data_change(project, decision, window, cx)
                         }
-                        drop(shell.refresh_data_change(None, None, cx));
-                        shell.refresh_run_change(None, cx)
-                    }
+                        None => {
+                            if let Some(data) = shell.host_runtime_data() {
+                                shell.refresh_decision_notifications(data, true, cx);
+                            }
+                            drop(shell.refresh_data_change(None, None, window, cx));
+                            shell.refresh_run_change(None, cx)
+                        }
+                    })
                 }) else {
                     break;
                 };
@@ -138,14 +141,21 @@ impl AppShell {
         &mut self,
         project: Option<ProjectId>,
         decision: Option<hull_core::DecisionId>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
         self.refresh_inbox_count(cx);
         let projects = project.map(|project| [project]);
         if let Some(inbox) = &self.inbox {
-            drop(inbox.update(cx, |inbox, cx| {
-                inbox.refresh_external_projects(projects.as_ref().map(|ids| ids.as_slice()), cx)
-            }));
+            if let Some(decision) = decision {
+                inbox.update(cx, |inbox, cx| {
+                    inbox.refresh_external(&[decision], window, cx)
+                });
+            } else {
+                drop(inbox.update(cx, |inbox, cx| {
+                    inbox.refresh_external_projects(projects.as_ref().map(|ids| ids.as_slice()), cx)
+                }));
+            }
         }
         let decisions = decision.map(|decision| [decision]);
         if let Some((target, view)) = self.seat_view_target.zip(self.seat_view.as_ref())

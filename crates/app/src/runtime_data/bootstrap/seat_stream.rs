@@ -3,34 +3,6 @@ use hull_core::{RunId, RunState};
 use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
 use tokio::sync::{broadcast, oneshot};
 
-impl RuntimeProjectData {
-    pub(crate) fn changes_since(
-        &self,
-        receiver: &mut broadcast::Receiver<hull_runtime::RuntimeChange>,
-    ) -> Result<bool, ProjectLoadError> {
-        loop {
-            match receiver.try_recv() {
-                Ok(hull_runtime::RuntimeChange::Run(change))
-                    if change.project == Some(self.project()) =>
-                {
-                    return Ok(true);
-                }
-                Ok(hull_runtime::RuntimeChange::Data { project, .. })
-                    if project.is_none_or(|project| project == self.project()) =>
-                {
-                    return Ok(true);
-                }
-                Ok(_) => {}
-                Err(broadcast::error::TryRecvError::Lagged(_)) => return Ok(true),
-                Err(broadcast::error::TryRecvError::Empty) => return Ok(false),
-                Err(broadcast::error::TryRecvError::Closed) => {
-                    return Err(ProjectLoadError::ExecutorStopped);
-                }
-            }
-        }
-    }
-}
-
 impl RuntimeHostData {
     pub async fn cancel_run(&self, run: RunId) -> Result<(), ProjectLoadError> {
         let runtime = self.runtime.clone();
