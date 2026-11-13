@@ -236,6 +236,7 @@ impl Runtime {
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || matches!(name.as_str(), "list_projects" | "answer_decision")
+                || name == "project.list_dir"
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()

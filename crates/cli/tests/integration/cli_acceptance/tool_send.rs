@@ -40,10 +40,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
             name: "CLI tool-send provider".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_list_dir(
-            project,
-            project_root.clone(),
-        )],
+        vec![],
         None,
     )
     .unwrap();

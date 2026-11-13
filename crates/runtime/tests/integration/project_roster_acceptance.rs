@@ -67,7 +67,6 @@ async fn worker_and_project_lead_both_use_team_tools() {
         vec![
             ToolRegistration::project_list_seats(project),
             ToolRegistration::project_create_pod(project),
-            ToolRegistration::project_list_dir(project, root.path()),
         ],
         None,
     )
@@ -133,7 +132,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
 #[test]
 fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
-    for name in ["list_projects", "answer_decision"] {
+    for name in ["list_projects", "answer_decision", "project.list_dir"] {
         let registration = ToolRegistration::bounded_process(
             ProjectId::new(),
             root.path(),
@@ -309,6 +308,138 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             .iter()
             .any(|seat| seat.name == "Helper")
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise worker and Hull explicit target directory reads and root confinement together."
+)]
+async fn seats_list_an_explicit_project_root_with_bounded_confined_results() {
+    let root = TempDir::new().unwrap();
+    let source_root = root.path().join("source");
+    let target_root = root.path().join("target");
+    std::fs::create_dir_all(&source_root).unwrap();
+    std::fs::create_dir_all(&target_root).unwrap();
+    for name in ["alpha.txt", "beta.txt", "gamma.txt"] {
+        std::fs::write(target_root.join(name), "fixture").unwrap();
+    }
+    std::os::unix::fs::symlink(&source_root, target_root.join("outside-link")).unwrap();
+    let source = ProjectId::new();
+    let target = ProjectId::new();
+    let worker = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "bounded",
+            "project.list_dir",
+            serde_json::json!({"project_id":target, "max_entries":1}),
+        ),
+        tool_turn(
+            "escape",
+            "project.list_dir",
+            serde_json::json!({"project_id":target, "path":"../source"}),
+        ),
+        tool_turn(
+            "symlink",
+            "project.list_dir",
+            serde_json::json!({"project_id":target, "path":"outside-link"}),
+        ),
+        tool_turn(
+            "missing",
+            "project.list_dir",
+            serde_json::json!({"project_id":ProjectId::new()}),
+        ),
+        tool_turn(
+            "oversize",
+            "project.list_dir",
+            serde_json::json!({"project_id":target, "max_entries":501}),
+        ),
+        text_turn("worker done"),
+        tool_turn(
+            "hull",
+            "project.list_dir",
+            serde_json::json!({"project_id":target, "max_entries":1}),
+        ),
+        text_turn("hull done"),
+    ]));
+    let provider_id = ProviderId::from("list-target-provider");
+    let route = RouteId::from("list-target-route");
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .await
+        .unwrap();
+    runtime
+        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            source,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    run_team_request(&runtime, source, worker, &route).await;
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "List target".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: Some(128),
+            },
+        })
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let outcomes = requests[5].messages.iter().flat_map(Message::content).filter_map(|block| {
+            if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
+        }).collect::<Vec<_>>();
+        assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))));
+        assert!(matches!(outcomes.get(1), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"));
+        assert!(matches!(outcomes.get(2), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "list_dir_failed"));
+        assert!(matches!(outcomes.get(3), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "project_unavailable"));
+        assert!(matches!(outcomes.get(4), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "invalid_tool_arguments"));
+        let worker_schema = requests[0].tools.iter().find(|schema| schema.name == "project.list_dir").unwrap();
+        let hull_schema = requests[6].tools.iter().find(|schema| schema.name == "project.list_dir").unwrap();
+        assert_eq!(worker_schema.schema, hull_schema.schema);
+        let hull_result = requests[7].messages.iter().flat_map(Message::content).find_map(|block| {
+            if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
+        });
+        assert!(matches!(hull_result, Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt")))));
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
