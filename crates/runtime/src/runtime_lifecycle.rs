@@ -315,7 +315,13 @@ impl Runtime {
     }
 
     async fn wait_for_store_calls(&self) {
-        self.inner.store_workers.wait().await;
+        loop {
+            self.inner.store_workers.wait().await;
+            // A new worker may start after the tracker became empty but before this waiter resumed.
+            if self.inner.store_workers.is_empty() {
+                return;
+            }
+        }
     }
 }
 
@@ -328,5 +334,57 @@ async fn wait_for_provider_stop(active: &ActiveRun) {
             return;
         }
         notified.await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn store_idle_barrier_waits_for_worker_started_before_waiter_resumes() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(
+            hull_store::Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        let tracker = runtime.inner.store_workers.clone();
+        let (started_a, started_a_rx) = std::sync::mpsc::channel();
+        let (release_a, release_a_rx) = std::sync::mpsc::channel();
+        tracker.spawn_blocking(move || {
+            started_a.send(()).unwrap();
+            release_a_rx.recv().unwrap();
+        });
+        started_a_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let runtime_for_wait = runtime.clone();
+        let waiter = tokio::spawn(async move { runtime_for_wait.wait_for_store_calls().await });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        release_a.send(()).unwrap();
+        // Keep this current-thread executor from polling the woken waiter until B is tracked.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !tracker.is_empty() {
+            assert!(Instant::now() < deadline, "first worker did not exit");
+            std::thread::yield_now();
+        }
+        let (started_b, started_b_rx) = std::sync::mpsc::channel();
+        let (release_b, release_b_rx) = std::sync::mpsc::channel();
+        tracker.spawn_blocking(move || {
+            started_b.send(()).unwrap();
+            release_b_rx.recv().unwrap();
+        });
+        started_b_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished(), "barrier must also wait for B");
+        release_b.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
