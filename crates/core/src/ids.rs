@@ -192,31 +192,6 @@ impl<'de> Deserialize<'de> for ProviderCallId {
     }
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
-)]
-#[serde(transparent)]
-pub struct EventCursor(u64);
-
-impl EventCursor {
-    pub const ZERO: Self = Self(0);
-
-    #[must_use]
-    pub const fn new(value: u64) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub const fn get(self) -> u64 {
-        self.0
-    }
-
-    #[must_use]
-    pub fn next(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
-    }
-}
-
 // The first instant whose fixed-width year preserves chronological text ordering.
 const EARLIEST_TIMESTAMP: jiff::Timestamp = jiff::Timestamp::constant(-62_167_219_200, 0);
 

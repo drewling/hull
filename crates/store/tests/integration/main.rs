@@ -142,7 +142,7 @@ fn schema_79_database_is_preserved_and_reported_on_open() {
 }
 
 #[test]
-fn schema_89_is_moved_aside_and_reported_without_losing_data() {
+fn schema_90_is_moved_aside_and_reported_without_losing_data() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -157,13 +157,13 @@ fn schema_89_is_moved_aside_and_reported_without_losing_data() {
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 89).unwrap();
+    connection.pragma_update(None, "user_version", 90).unwrap();
     drop(connection);
 
     let reopened = Store::open(&path).unwrap();
-    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v89.bak"));
+    assert_eq!(reopened.moved_aside_as(), Some("hull.sqlite3.v90.bak"));
     assert!(reopened.list_projects(0, 10).unwrap().projects.is_empty());
-    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v89.bak")).unwrap();
+    let backup = rusqlite::Connection::open(directory.path().join("hull.sqlite3.v90.bak")).unwrap();
     let preserved: String = backup
         .query_row(
             "SELECT name FROM projects WHERE id=?1",
@@ -191,10 +191,12 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection
-        .execute_batch(
-            "PRAGMA ignore_check_constraints = ON;
-             UPDATE events SET payload = json_set(payload, '$.scope', json_extract(payload, '$.scope.id'));
-             PRAGMA ignore_check_constraints = OFF;",
+        .execute_batch("CREATE TABLE events(payload TEXT NOT NULL)")
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO events(payload) VALUES(json_object('scope', json_object('project', ?1)))",
+            [project.to_string()],
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 77).unwrap();

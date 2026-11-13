@@ -93,9 +93,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    EventCursor, PodId, PresenceMode, SeatModelRoute, SeatModelSelection,
-    SeatModelSelectionOutcome, SeatModelTarget, SetPresenceInput, WorkExecutionInputPin,
-    WorkExecutionInputV1,
+    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    SeatModelTarget, SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
@@ -141,8 +140,8 @@ mod tools;
 mod wake_runtime;
 
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CommitReceipt, CreateDecisionInput,
-    DecisionInboxFilter, DecisionInboxPage, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
+    DecisionInboxPage, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
     PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
     StoreError, WakeFailure, WakeIntent,
 };
@@ -257,7 +256,7 @@ pub enum ContextUsageState {
     Reported(ContextUsageSnapshot),
 }
 
-/// Replaceable, non-durable stream data. It is separate from the Store's `EventCursor` sequence;
+/// Replaceable, non-durable stream data;
 /// a context-only update has empty text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProvisionalOutput {

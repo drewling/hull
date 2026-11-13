@@ -1,12 +1,12 @@
 use super::*;
 use hull_core::{
-    AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, DomainEvent, EventEnvelope,
-    PresenceMode, ProjectId, ProjectRelativePath, Scope, SeatId, TaskId,
+    AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId,
+    ProjectRelativePath, Scope, SeatId, TaskId,
 };
 
 #[test]
-fn large_event_does_not_truncate_later_briefing_activity() {
-    const PREVIOUS_EVENT_SCAN_LIMIT_BYTES: usize = 1024 * 1024;
+fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
+    const LARGE_TITLE_BYTES: usize = 1024 * 1024 + 1;
 
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("briefing-large-event.sqlite3");
@@ -41,42 +41,10 @@ fn large_event_does_not_truncate_later_briefing_activity() {
     let large_task = create_work(&store, project, owner);
 
     let connection = rusqlite::Connection::open(&path).unwrap();
-    let events = {
-        let mut statement = connection
-            .prepare("SELECT cursor,payload FROM events WHERE project_id=?1 ORDER BY cursor ASC")
-            .unwrap();
-        statement
-            .query_map([project.to_string()], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-            })
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap()
-    };
-    let (large_cursor, large_payload) = events
-        .into_iter()
-        .find_map(|(cursor, payload)| {
-            let mut envelope: EventEnvelope = serde_json::from_str(&payload).ok()?;
-            if !matches!(
-                &envelope.event,
-                DomainEvent::TaskCreated { task, .. } if *task == large_task
-            ) {
-                return None;
-            }
-            if let DomainEvent::TaskCreated { title, .. } = &mut envelope.event {
-                *title = "x".repeat(PREVIOUS_EVENT_SCAN_LIMIT_BYTES + 1);
-            }
-            Some((cursor, serde_json::to_string(&envelope).unwrap()))
-        })
-        .unwrap();
-    assert!(large_payload.len() > PREVIOUS_EVENT_SCAN_LIMIT_BYTES);
-    connection
-        .execute_batch("PRAGMA ignore_check_constraints = ON;")
-        .unwrap();
     connection
         .execute(
-            "UPDATE events SET payload=?1 WHERE project_id=?2 AND cursor=?3",
-            params![large_payload, project.to_string(), large_cursor],
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            params![large_task.to_string(), "x".repeat(LARGE_TITLE_BYTES)],
         )
         .unwrap();
     drop(connection);

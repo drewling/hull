@@ -5,7 +5,7 @@ use super::{
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
-    DecisionSnapshot, DecisionState, DomainEvent, RunState, Scope, Timestamp,
+    DecisionSnapshot, DecisionState, RunState, Scope, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -390,12 +390,6 @@ impl Store {
                         owner.to_string(),
                         decision_answer_context(&snapshot, answer)?,
                     ],
-                )?;
-                crate::append_event(
-                    &transaction,
-                    &scope,
-                    answer.actor,
-                    DomainEvent::WakeRequested { wake, task },
                 )?;
             }
             transaction.commit()?;
