@@ -153,6 +153,7 @@ fn load_blocker_pin(
     Ok(DecisionBlockerPin { task, owner })
 }
 
+#[derive(Clone, Copy)]
 enum DecisionActivity<'a> {
     Opened,
     Routed {

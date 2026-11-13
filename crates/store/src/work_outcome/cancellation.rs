@@ -55,7 +55,7 @@ impl Store {
             let scope = work_scope(&transaction, declaration.task)?;
             let project = scope.project();
             validate_declaration(&transaction, &declaration, project)?;
-            let receipt = persist_declaration(&transaction, declaration)?;
+            let receipt = persist_declaration(&transaction, &declaration)?;
             transaction.commit()?;
             Ok(receipt)
         })
@@ -121,7 +121,7 @@ fn validate_declaration(
 
 fn persist_declaration(
     transaction: &Transaction<'_>,
-    declaration: WorkCancellationDeclaration,
+    declaration: &WorkCancellationDeclaration,
 ) -> Result<CommitReceipt, StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
