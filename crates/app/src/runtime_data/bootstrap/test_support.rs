@@ -242,8 +242,8 @@ impl RuntimeHostData {
         route_settings: HostProviderRouteSettings,
     ) -> Self {
         Self {
-            project_contexts: Arc::new(ProjectRuntimeContexts::for_test(
-                project,
+            project_contexts: Arc::new(super::project_contexts::test_support::without_data_dir(
+                Some(project),
                 runtime.clone(),
                 route_settings.clone(),
             )),
