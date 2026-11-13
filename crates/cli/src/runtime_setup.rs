@@ -97,24 +97,32 @@ async fn open_runtime_inner(
         eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
     }
     let runtime = opened.runtime;
-    match runtime.project_roster(project, 1).await {
-        Ok(_) => {}
-        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => {
-            runtime
-                .create_project(
-                    CommandId::new(),
-                    project,
-                    "My workspace".to_owned(),
-                    launch_root,
-                )
-                .await?;
-        }
-        Err(error) => return Err(error.into()),
-    }
+    let project = ensure_project_for_root(&runtime, project, "My workspace", launch_root).await?;
     if let Err(_error) = runtime.ensure_default_project_lead(project).await {
         eprintln!("Lead team management is unavailable. Ordinary project work can continue.");
     }
     Ok((runtime, project))
+}
+
+pub(super) async fn ensure_project_for_root(
+    runtime: &Runtime,
+    project: ProjectId,
+    name: &str,
+    root: PathBuf,
+) -> Result<ProjectId, hull_runtime::RuntimeError> {
+    match runtime.project_roster(project, 1).await {
+        Ok(_) => Ok(project),
+        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => Ok(
+            match runtime
+                .create_project(CommandId::new(), project, name.to_owned(), root)
+                .await?
+            {
+                hull_core::ProjectCreationOutcome::Created(project)
+                | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
+            },
+        ),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
@@ -149,4 +157,32 @@ fn parse_project_id(value: &str) -> Result<ProjectId, CliError> {
     uuid::Uuid::parse_str(value.trim())
         .map(ProjectId::from_uuid)
         .map_err(|_| CliError("saved workspace identity is invalid".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hull_runtime::{ShutdownMode, Store};
+
+    #[tokio::test]
+    async fn existing_root_reuses_the_persisted_project_identity() {
+        let data = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        let existing = ProjectId::new();
+        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        assert_eq!(
+            store
+                .create_project(CommandId::new(), existing, "Existing", &root)
+                .unwrap(),
+            hull_core::ProjectCreationOutcome::Created(existing)
+        );
+        let runtime =
+            Runtime::new(store, data.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();
+
+        let selected = ensure_project_for_root(&runtime, ProjectId::new(), "Requested", root)
+            .await
+            .unwrap();
+        assert_eq!(selected, existing);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

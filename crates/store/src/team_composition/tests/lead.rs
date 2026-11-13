@@ -22,14 +22,16 @@ fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRu
     LeadRunAuthority { run }
 }
 
-fn create_lead_project(store: &Store, project: ProjectId, lead: SeatId) {
+fn create_lead_project(
+    store: &Store,
+    root_parent: &std::path::Path,
+    project: ProjectId,
+    lead: SeatId,
+) {
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Lead authority test",
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, "Lead authority test", &root)
         .unwrap();
     store
         .ensure_project_lead(CommandId::new(), project, lead)
@@ -55,7 +57,7 @@ fn revoked_lead_cannot_mutate_pod() {
     let store = Store::open(directory.path().join("team-composition.sqlite3")).unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
     let authority = lead_run_authority(&store, project, lead);
     store
         .revoke_project_lead(CommandId::new(), project, lead)
@@ -84,7 +86,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
     let store = Store::open(&store_path).unwrap();
     let project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
     let authority = lead_run_authority(&store, project, lead);
     let mission_input = CreateMissionInput {
         command_id: CommandId::new(),
@@ -150,13 +152,15 @@ fn lead_slice_creation_checks_run_owner_and_seat_attribution() {
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&other_root).unwrap();
     store
         .create_project(
             CommandId::new(),
             other_project,
             "Other project",
-            std::path::Path::new("/project"),
+            &other_root,
         )
         .unwrap();
     let mission = hull_core::MissionId::new();
@@ -227,13 +231,15 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let lead = SeatId::new();
-    create_lead_project(&store, project, lead);
+    create_lead_project(&store, directory.path(), project, lead);
+    let other_root = directory.path().join(format!("project-{other_project}"));
+    std::fs::create_dir_all(&other_root).unwrap();
     store
         .create_project(
             CommandId::new(),
             other_project,
             "Other project",
-            std::path::Path::new("/project"),
+            &other_root,
         )
         .unwrap();
     let other_mission = hull_core::MissionId::new();

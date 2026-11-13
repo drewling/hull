@@ -5,15 +5,12 @@ use hull_core::{
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
-fn create_project(store: &Store, name: &str) -> ProjectId {
+fn create_project(store: &Store, root_parent: &std::path::Path, name: &str) -> ProjectId {
     let project = ProjectId::new();
+    let root = root_parent.join(format!("project-{project}"));
+    std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            name,
-            std::path::Path::new("/project"),
-        )
+        .create_project(CommandId::new(), project, name, &root)
         .expect("public Store project creation succeeds");
     project
 }
@@ -131,7 +128,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("away-blocker.sqlite3");
     let store = Store::open(&path).unwrap();
-    let project = create_project(&store, "Blocked project");
+    let project = create_project(&store, directory.path(), "Blocked project");
     let owner = SeatId::new();
     store
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
@@ -140,7 +137,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     store
         .create_task(CommandId::new(), project, task, "Work", owner)
         .unwrap();
-    let other_project = create_project(&store, "Other project");
+    let other_project = create_project(&store, directory.path(), "Other project");
     let other_owner = SeatId::new();
     store
         .create_seat(
@@ -224,7 +221,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
 fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("away.sqlite3")).unwrap();
-    let project = create_project(&store, "Many blockers");
+    let project = create_project(&store, directory.path(), "Many blockers");
     let owner = SeatId::new();
     store
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")

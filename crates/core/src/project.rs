@@ -4,6 +4,13 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Whether project creation inserted a record or found the existing canonical root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectCreationOutcome {
+    Created(ProjectId),
+    AlreadyExists(ProjectId),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectRecord {
     pub id: ProjectId,

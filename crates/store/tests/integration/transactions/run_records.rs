@@ -5,7 +5,7 @@ fn transcript_messages_survive_reopen_in_order() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let project = create_project(&store);
+    let project = create_project(&store, directory.path());
     let owner = SeatId::new();
     let (_, _, context) = create_run(&store, project, owner);
     let run = context.id;

@@ -21,16 +21,13 @@ fn make_runtime(directory: &TempDir, database: &std::path::Path) -> (Runtime, St
     (runtime, store)
 }
 
-async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
-    create_project_and_seat_at_root(runtime, project, seat, std::env::temp_dir()).await;
-}
-
 async fn create_project_and_seat_at_root(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
     root: std::path::PathBuf,
 ) {
+    std::fs::create_dir_all(&root).unwrap();
     runtime
         .create_project(
             CommandId::new(),
@@ -173,7 +170,13 @@ async fn runtime_review_url_activation_revalidates_authorized_current_link() {
     let (runtime, store) = make_runtime(&directory, &database);
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat(&runtime, project, requester).await;
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
 
     let link = ReviewLink::Url {
         label: "Review issue".into(),
@@ -249,8 +252,11 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let other_project = ProjectId::new();
     let requester = SeatId::new();
     let other_requester = SeatId::new();
-    create_project_and_seat(&runtime, project, requester).await;
-    create_project_and_seat(&runtime, other_project, other_requester).await;
+    let project_root = directory.path().join("project");
+    let other_project_root = directory.path().join("other-project");
+    create_project_and_seat_at_root(&runtime, project, requester, project_root).await;
+    create_project_and_seat_at_root(&runtime, other_project, other_requester, other_project_root)
+        .await;
 
     let at = |seconds: i64| {
         Timestamp::from_utc(jiff::Timestamp::constant(1_800_000_000 + seconds, 0)).unwrap()

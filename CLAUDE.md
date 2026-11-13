@@ -36,3 +36,7 @@
 - GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields.
 - After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.
 - Derive seat-arrow movement from the actually focused seat row, not a stale rail index or the whole roster focus group.
+- Keep project-root test fixtures under their TempDir; do not synthesize /project-id paths on the host.
+- On macOS, use uptime for load gates and make a failed load query abort before starting a heavy command.
+- After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
+- Use Copy IDs directly; check their trait derives before adding clone calls.
