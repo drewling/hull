@@ -44,7 +44,7 @@ async fn send_message_reports_definite_rejection_before_persistence() {
 async fn store_worker_distinguishes_rejection_before_dispatch_from_a_worker_failure() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let pool = Arc::new(crate::store_workers::StoreWorkerPool::new(1));
+    let pool = Arc::new(crate::store_workers::StoreWorkerPool::new());
     let invoked = Arc::new(AtomicBool::new(false));
     let marker = invoked.clone();
     let closed = Arc::new(Mutex::new(None));

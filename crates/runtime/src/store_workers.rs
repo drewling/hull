@@ -5,7 +5,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 
 impl Runtime {
     /// Notify from the tracked worker after a committed mutation, even if its waiter is dropped.
@@ -31,17 +31,15 @@ impl Runtime {
     }
 }
 
-/// Shared bounded blocking pool for synchronous Store operations and drain-tracked workers.
+/// Tracks synchronous Store operations until their blocking workers exit.
 pub(crate) struct StoreWorkerPool {
-    permits: Arc<Semaphore>,
     in_flight: AtomicUsize,
     changed: Notify,
 }
 
 impl StoreWorkerPool {
-    pub(crate) fn new(concurrency: usize) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            permits: Arc::new(Semaphore::new(concurrency)),
             in_flight: AtomicUsize::new(0),
             changed: Notify::new(),
         }
@@ -57,12 +55,6 @@ impl StoreWorkerPool {
         F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
     {
         let guard = self.begin();
-        let permit = self
-            .permits
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| RuntimeError::ShuttingDown)?;
         let store = store_handle
             .lock()
             .map_err(|_| RuntimeError::StoreWorkerAdmissionFailed)?
@@ -71,7 +63,6 @@ impl StoreWorkerPool {
             .ok_or(RuntimeError::ShuttingDown)?;
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
-            let _permit = permit;
             operation(store)
         })
         .await
