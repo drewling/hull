@@ -8,11 +8,13 @@ use std::{
 use hull_core::ProjectRelativePath;
 use thiserror::Error;
 
-use crate::{Runtime, project_mutation::ProjectMutationContext};
+use crate::{
+    Runtime, project_file_write::atomic_replace_project_file,
+    project_mutation::ProjectMutationContext,
+};
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_store::{
     ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, StoreError,
-    atomic_replace_project_file,
 };
 use tokio_util::sync::CancellationToken;
 

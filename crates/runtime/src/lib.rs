@@ -33,6 +33,7 @@ mod project_apply_patch;
 mod project_definition;
 mod project_edit;
 mod project_file_read;
+mod project_file_write;
 mod provider_dispatch;
 mod wake_backoff;
 pub use project_file_read::open_project_file;
