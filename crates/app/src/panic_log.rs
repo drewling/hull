@@ -1,9 +1,11 @@
 use std::{
     backtrace::Backtrace,
+    fmt,
     fs::{self, OpenOptions},
     io::{self, Write},
     panic::{self, PanicHookInfo},
     path::Path,
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +13,13 @@ use std::{
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const LOG_FILE: &str = "hull-panic.log";
+const ROTATED_LOG_FILE: &str = "hull-panic.log.1";
 const MAX_MESSAGE_CHARS: usize = 2_048;
+const PANIC_BACKTRACE_BYTE_LIMIT: usize = 32 * 1024;
+const PANIC_RECORD_BYTE_LIMIT: usize = 48 * 1024;
+const PANIC_LOG_FILE_BYTE_LIMIT: u64 = 128 * 1024;
+const TRUNCATION_MARKER: &str = "\n[truncated]";
+static PANIC_LOG_LOCK: Mutex<()> = Mutex::new(());
 const SENSITIVE_MARKERS: [&str; 13] = [
     "api_key",
     "api-key",
@@ -39,27 +47,109 @@ pub(crate) fn install(data_dir: Option<&Path>) {
 
 fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     let message = panic_message(info);
-    let location = info.location().map_or_else(
-        || "unavailable".to_owned(),
-        |location| {
-            format!(
-                "{}:{}:{}",
-                location.file(),
-                location.line(),
-                location.column()
-            )
-        },
-    );
+    let location = info
+        .location()
+        .map(|location| (location.file(), location.line(), location.column()));
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
     let backtrace = Backtrace::force_capture();
-    let record = format!(
-        "\n--- Hull panic at unix time {timestamp} ---\nmessage: {message}\nlocation: {location}\nbacktrace:\n{backtrace}\n"
-    );
+    let backtrace = bounded_format(PANIC_BACKTRACE_BYTE_LIMIT, format_args!("{backtrace}"));
+    let record = panic_record(&message, location, timestamp, &backtrace);
     // The default hook prints the unsanitized payload; reporting IO failures could panic again.
     io::stderr().lock().write_all(record.as_bytes()).ok();
+    append_bounded_record(log_path, record.as_bytes());
+}
 
+struct BoundedText {
+    text: String,
+    limit: usize,
+    truncated: bool,
+}
+
+impl BoundedText {
+    fn new(limit: usize) -> Self {
+        Self {
+            text: String::new(),
+            limit,
+            truncated: false,
+        }
+    }
+
+    fn finish(mut self) -> String {
+        if self.truncated {
+            self.text.push_str(TRUNCATION_MARKER);
+        }
+        self.text
+    }
+}
+
+impl fmt::Write for BoundedText {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        if self.truncated {
+            return Ok(());
+        }
+        let content_limit = self.limit.saturating_sub(TRUNCATION_MARKER.len());
+        let remaining = content_limit.saturating_sub(self.text.len());
+        if value.len() <= remaining {
+            self.text.push_str(value);
+        } else {
+            let end = value
+                .char_indices()
+                .take_while(|(start, character)| start + character.len_utf8() <= remaining)
+                .map(|(start, character)| start + character.len_utf8())
+                .last()
+                .unwrap_or(0);
+            self.text.push_str(&value[..end]);
+            self.truncated = true;
+        }
+        Ok(())
+    }
+}
+
+fn bounded_format(limit: usize, arguments: fmt::Arguments<'_>) -> String {
+    let mut text = BoundedText::new(limit);
+    if fmt::write(&mut text, arguments).is_err() {
+        return text.finish();
+    }
+    text.finish()
+}
+
+fn panic_record(
+    message: &str,
+    location: Option<(&str, u32, u32)>,
+    timestamp: u64,
+    backtrace: &str,
+) -> String {
+    let mut record = BoundedText::new(PANIC_RECORD_BYTE_LIMIT);
+    let location_write = if let Some((file, line, column)) = location {
+        fmt::write(
+            &mut record,
+            format_args!(
+                "\n--- Hull panic at unix time {timestamp} ---\nmessage: {message}\nlocation: {file}:{line}:{column}"
+            ),
+        )
+    } else {
+        fmt::write(
+            &mut record,
+            format_args!(
+                "\n--- Hull panic at unix time {timestamp} ---\nmessage: {message}\nlocation: unavailable"
+            ),
+        )
+    };
+    if location_write.is_err() {
+        return record.finish();
+    }
+    if fmt::write(&mut record, format_args!("\nbacktrace:\n{backtrace}\n")).is_err() {
+        return record.finish();
+    }
+    record.finish()
+}
+
+fn append_bounded_record(log_path: &Path, record: &[u8]) {
+    let _guard = PANIC_LOG_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(parent) = log_path.parent()
         && !parent.as_os_str().is_empty()
         && fs::create_dir_all(parent).is_err()
@@ -69,8 +159,44 @@ fn append_panic_record(log_path: &Path, info: &PanicHookInfo<'_>) {
     let Ok(mut file) = open_private_log(log_path) else {
         return;
     };
-    // Panic-hook diagnostics must not recurse when their destination fails.
-    file.write_all(record.as_bytes()).ok();
+    bound_rotated_log(log_path);
+    let Ok(current_size) = file.metadata().map(|metadata| metadata.len()) else {
+        return;
+    };
+    if current_size.saturating_add(record.len() as u64) <= PANIC_LOG_FILE_BYTE_LIMIT {
+        // Panic-hook diagnostics must not recurse when their destination fails.
+        file.write_all(record).ok();
+        return;
+    }
+
+    let rotated_path = log_path.with_file_name(ROTATED_LOG_FILE);
+    if current_size <= PANIC_LOG_FILE_BYTE_LIMIT && fs::rename(log_path, rotated_path).is_ok() {
+        drop(file);
+        if let Ok(mut fresh_file) = open_private_log(log_path) {
+            // Panic-hook diagnostics must not recurse when their destination fails.
+            fresh_file.write_all(record).ok();
+        }
+    } else if file.set_len(0).is_ok() {
+        // Discard an oversized previous file or recover if rotation is unavailable.
+        file.write_all(record).ok();
+    }
+}
+
+fn bound_rotated_log(log_path: &Path) {
+    let rotated_path = log_path.with_file_name(ROTATED_LOG_FILE);
+    if fs::symlink_metadata(&rotated_path).is_err() {
+        return;
+    }
+    let Ok(rotated_file) = open_private_log(&rotated_path) else {
+        return;
+    };
+    if rotated_file
+        .metadata()
+        .is_ok_and(|metadata| metadata.len() > PANIC_LOG_FILE_BYTE_LIMIT)
+    {
+        // Older oversized backups are private and owned before being truncated.
+        rotated_file.set_len(0).ok();
+    }
 }
 
 #[cfg(unix)]
@@ -137,123 +263,4 @@ fn sanitize_message(message: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MAX_MESSAGE_CHARS, sanitize_message};
-
-    #[cfg(unix)]
-    use super::open_private_log;
-
-    #[cfg(unix)]
-    use std::{
-        fs,
-        io::Write,
-        os::unix::fs::{PermissionsExt, symlink},
-    };
-
-    #[test]
-    fn sensitive_panic_messages_are_redacted() {
-        assert_eq!(
-            sanitize_message("request failed with api_key=private-value"),
-            "[redacted sensitive panic message]"
-        );
-    }
-
-    #[test]
-    fn panic_messages_are_bounded_by_characters() {
-        let message = "🧭".repeat(MAX_MESSAGE_CHARS + 1);
-
-        assert_eq!(
-            sanitize_message(&message).chars().count(),
-            MAX_MESSAGE_CHARS
-        );
-    }
-
-    #[test]
-    fn panic_hook_redacts_stderr_when_the_log_destination_is_unavailable() {
-        const CHILD_DIRECTORY: &str = "HULL_PANIC_LOG_TEST_DIRECTORY";
-        if let Some(directory) = std::env::var_os(CHILD_DIRECTORY) {
-            super::install(Some(std::path::Path::new(&directory)));
-            assert!(std::panic::catch_unwind(|| panic!("token=private-panic-value")).is_err());
-            return;
-        }
-
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::create_dir(directory.path().join(super::LOG_FILE)).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "panic_log::tests::panic_hook_redacts_stderr_when_the_log_destination_is_unavailable",
-                "--nocapture",
-            ])
-            .env(CHILD_DIRECTORY, directory.path())
-            .output()
-            .unwrap();
-
-        assert!(output.status.success());
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("[redacted sensitive panic message]"));
-        assert!(!stderr.contains("private-panic-value"));
-        assert!(!String::from_utf8_lossy(&output.stdout).contains("private-panic-value"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn new_panic_logs_are_owner_only_before_they_can_be_written() {
-        let directory = tempfile::tempdir().unwrap();
-        let log_path = directory.path().join("hull-panic.log");
-
-        let mut file = open_private_log(&log_path).unwrap();
-        assert_eq!(
-            fs::metadata(&log_path).unwrap().permissions().mode() & 0o7777,
-            0o600
-        );
-        file.write_all(b"private record").unwrap();
-        assert_eq!(fs::read(log_path).unwrap(), b"private record");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn permissive_existing_panic_logs_are_restricted_before_append() {
-        let directory = tempfile::tempdir().unwrap();
-        let log_path = directory.path().join("hull-panic.log");
-        fs::write(&log_path, b"existing record\n").unwrap();
-        fs::set_permissions(&log_path, fs::Permissions::from_mode(0o644)).unwrap();
-
-        let mut file = open_private_log(&log_path).unwrap();
-        assert_eq!(
-            fs::metadata(&log_path).unwrap().permissions().mode() & 0o7777,
-            0o600
-        );
-        file.write_all(b"new record\n").unwrap();
-        assert_eq!(
-            fs::read(log_path).unwrap(),
-            b"existing record\nnew record\n"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn panic_log_symlinks_are_rejected_without_changing_the_target() {
-        let directory = tempfile::tempdir().unwrap();
-        let target_path = directory.path().join("target.log");
-        let log_path = directory.path().join("hull-panic.log");
-        fs::write(&target_path, b"leave unchanged").unwrap();
-        symlink(&target_path, &log_path).unwrap();
-
-        assert!(open_private_log(&log_path).is_err());
-        assert_eq!(fs::read(target_path).unwrap(), b"leave unchanged");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn panic_log_hardlinks_are_rejected_before_append() {
-        let directory = tempfile::tempdir().unwrap();
-        let log_path = directory.path().join("hull-panic.log");
-        let linked_path = directory.path().join("unrelated.log");
-        fs::write(&log_path, b"leave unchanged").unwrap();
-        fs::hard_link(&log_path, &linked_path).unwrap();
-
-        assert!(open_private_log(&log_path).is_err());
-        assert_eq!(fs::read(&linked_path).unwrap(), b"leave unchanged");
-    }
-}
+mod tests;
