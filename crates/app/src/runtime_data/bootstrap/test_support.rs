@@ -7,6 +7,39 @@ use std::{
 };
 use tokio::runtime::Handle;
 
+pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
+    let route_settings = HostProviderRouteSettings::default();
+    RuntimeHostData {
+        project_contexts: Arc::new(super::project_contexts::test_support::without_data_dir(
+            None,
+            runtime.clone(),
+            route_settings.clone(),
+        )),
+        runtime,
+        executor,
+        route_settings,
+        tracker: Arc::new(ReadTracker::new()),
+        user_root: None,
+    }
+}
+
+pub(crate) fn start_wake_consumer(
+    data: &RuntimeHostData,
+    route: hull_runtime::RouteId,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (stop, receiver) = tokio::sync::oneshot::channel();
+    let task = data.executor.spawn(super::wake_consumer::run(
+        data.project_contexts.clone(),
+        data.runtime.clone(),
+        Some(route),
+        receiver,
+    ));
+    (stop, task)
+}
+
 pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
     data.tracker.reads.lock().unwrap().foreground
 }

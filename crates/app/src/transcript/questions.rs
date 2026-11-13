@@ -42,14 +42,14 @@ impl TranscriptView {
             .flat_map(|row| {
                 row_question_decisions(row, &pairs)
                     .into_iter()
-                    .map(move |decision| (decision, row.run))
+                    .map(move |decision| (decision, row.run, row.message().id()))
             })
             .collect();
         let window = self.window;
         let target = self.target;
-        let (Some(project), false) = (target.project, decisions.is_empty()) else {
+        if decisions.is_empty() {
             return;
-        };
+        }
         let weak = cx.entity().downgrade();
         cx.defer(move |cx| {
             // The window or transcript may have closed before this deferred update.
@@ -59,15 +59,21 @@ impl TranscriptView {
                         if this.target != target {
                             return;
                         }
-                        for (decision, run) in decisions {
+                        for (decision, run, message) in decisions {
                             if this.question_answers.contains_key(&decision) {
                                 continue;
                             }
-                            let data = this.data.for_project(project, "");
+                            let data = this.data.clone();
                             let answer = cx.new(|cx| {
                                 DecisionsView::new_inline(
-                                    &data,
-                                    (project, target.seat, run),
+                                    data,
+                                    (
+                                        target.project,
+                                        target.seat,
+                                        run,
+                                        message,
+                                        hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+                                    ),
                                     decision,
                                     window,
                                     cx,

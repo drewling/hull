@@ -166,11 +166,12 @@ impl DecisionsView {
             request.origin.requester,
             &self.state.seat_names,
         );
-        let project = self
-            .state
-            .project_names
-            .get(&request.scope.project())
-            .map_or("Unknown project", String::as_str);
+        let project = request.scope.project().map_or("Hull", |project| {
+            self.state
+                .project_names
+                .get(&project)
+                .map_or("Unknown project", String::as_str)
+        });
         let blocking = if request.blocked.items.is_empty() {
             "Doesn't block other work".to_owned()
         } else {

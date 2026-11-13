@@ -95,7 +95,12 @@ enum ConfirmationButtonFocus {
 )]
 pub(crate) struct DecisionsView {
     inline: bool,
-    inline_source: Option<(SeatId, hull_core::RunId)>,
+    inline_source: Option<(
+        SeatId,
+        hull_core::RunId,
+        hull_core::MessageId,
+        hull_core::ToolCallId,
+    )>,
     inline_refresh_pending: bool,
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
@@ -146,7 +151,7 @@ pub(crate) struct DecisionsView {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PendingReviewUrlConfirmation {
-    project: ProjectId,
+    project: Option<ProjectId>,
     decision: DecisionId,
     link: hull_core::ReviewLink,
 }
@@ -261,24 +266,24 @@ impl DecisionsView {
     }
 
     pub(crate) fn new_inline(
-        data: &RuntimeProjectData,
-        target: (ProjectId, SeatId, hull_core::RunId),
+        data: RuntimeHostData,
+        target: (
+            Option<ProjectId>,
+            SeatId,
+            hull_core::RunId,
+            hull_core::MessageId,
+            hull_core::ToolCallId,
+        ),
         decision: DecisionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (project, seat, run) = target;
-        let mut view = Self::build(
-            data.host_data(),
-            DecisionInboxFilter::WaitingOnYou,
-            Some(project),
-            window,
-            cx,
-        );
+        let (project, seat, run, message, call) = target;
+        let mut view = Self::build(data, DecisionInboxFilter::WaitingOnYou, project, window, cx);
         view.inline = true;
-        view.inline_source = Some((seat, run));
+        view.inline_source = Some((seat, run, message, call));
         view.state.status = InboxStatus::Ready;
-        view.open_decision(Some(project), decision, window, cx);
+        view.open_decision(project, decision, window, cx);
         view
     }
 
@@ -480,8 +485,13 @@ impl DecisionsView {
             .state
             .selected()
             .filter(|snapshot| {
-                changed_projects
-                    .is_none_or(|projects| projects.contains(&snapshot.request.scope.project()))
+                changed_projects.is_none_or(|projects| {
+                    snapshot
+                        .request
+                        .scope
+                        .project()
+                        .is_some_and(|project| projects.contains(&project))
+                })
             })
             .cloned()
         {
@@ -842,13 +852,16 @@ async fn load_project_seat_names(
 }
 
 fn seat_name(
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
     names: &HashMap<(ProjectId, SeatId), String>,
 ) -> &str {
-    names
-        .get(&(project, seat))
-        .map_or("Unknown seat", String::as_str)
+    match project {
+        Some(project) => names
+            .get(&(project, seat))
+            .map_or("Unknown seat", String::as_str),
+        None => "Hull",
+    }
 }
 
 impl DecisionsView {

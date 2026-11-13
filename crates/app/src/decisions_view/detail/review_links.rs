@@ -6,7 +6,7 @@ impl DecisionsView {
     pub(super) fn render_review_links(
         &self,
         links: &[hull_core::ReviewLink],
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -181,7 +181,7 @@ impl DecisionsView {
     }
 
     fn render_review_url_confirmation(
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         link: &hull_core::ReviewLink,
         index: usize,
@@ -264,7 +264,7 @@ impl DecisionsView {
 
     fn activate_review_link(
         &mut self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         link: hull_core::ReviewLink,
         cx: &mut Context<Self>,
@@ -295,7 +295,7 @@ impl DecisionsView {
 
     fn confirm_review_url_confirmation(
         &mut self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         link: hull_core::ReviewLink,
         cx: &mut Context<Self>,
@@ -324,7 +324,7 @@ impl DecisionsView {
 
     fn cancel_review_url_confirmation(
         &mut self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         link: &hull_core::ReviewLink,
         cx: &mut Context<Self>,
@@ -345,7 +345,7 @@ impl DecisionsView {
 
     fn start_review_link_activation(
         &mut self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
         link: hull_core::ReviewLink,
         cx: &mut Context<Self>,
@@ -576,7 +576,9 @@ mod review_link_display_tests {
             view.update(cx, |view, _| {
                 view.load_task = None;
                 let (mut snapshot, _) = crate::decisions::test_support::fixture();
-                snapshot.request.scope = Scope::new(project, None, None).expect("project scope");
+                snapshot.request.scope = hull_core::DecisionScope::Project(
+                    Scope::new(project, None, None).expect("project scope"),
+                );
                 let link = ReviewLink::Url {
                     label: "Review issue".into(),
                     target: "https://example.test/issues/42".into(),
@@ -605,7 +607,7 @@ mod review_link_display_tests {
             view.update(cx, |view, cx| {
                 assert!(!view.detail_open);
                 assert!(view.detail_visible);
-                view.activate_review_link(project, decision, link.clone(), cx);
+                view.activate_review_link(Some(project), decision, link.clone(), cx);
             });
         });
         assert_eq!(window.opened_url(), None);
@@ -629,7 +631,7 @@ mod review_link_display_tests {
         };
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.confirm_review_url_confirmation(project, decision, link.clone(), cx);
+                view.confirm_review_url_confirmation(Some(project), decision, link.clone(), cx);
                 let request_id = view.review_link_activation_request_id;
                 assert!(view.review_link_activation_is_current(request_id, decision, &link));
                 view.complete_review_link_activation(

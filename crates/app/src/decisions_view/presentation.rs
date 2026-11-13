@@ -124,15 +124,19 @@ impl DecisionsView {
     }
 
     pub(super) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
-        let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
+        let mut groups: Vec<(Option<ProjectId>, String, Vec<DecisionId>)> = Vec::new();
         for row in &self.state.rows {
             let project = row.request.scope.project();
-            let name = self
-                .state
-                .project_names
-                .get(&project)
-                .cloned()
-                .unwrap_or_else(|| project.to_string());
+            let name = project.map_or_else(
+                || "Hull".to_owned(),
+                |project| {
+                    self.state
+                        .project_names
+                        .get(&project)
+                        .cloned()
+                        .unwrap_or_else(|| project.to_string())
+                },
+            );
             if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
                 ids.push(row.request.id);
             } else {

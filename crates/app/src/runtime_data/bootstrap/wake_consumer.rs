@@ -25,11 +25,16 @@ enum ScanOutcome {
 
 pub(super) async fn run(
     contexts: std::sync::Arc<ProjectRuntimeContexts>,
+    host_runtime: Runtime,
+    host_route: Option<hull_runtime::RouteId>,
     mut stop: oneshot::Receiver<()>,
 ) {
     loop {
         let changed = contexts.changed().notified();
         tokio::pin!(changed);
+        if scan_host_wakes(&host_runtime, host_route.clone(), &mut stop).await {
+            return;
+        }
         let paused_projects = contexts.discover_due_projects().await;
         for context in contexts.opened().await {
             if shutdown_requested(&mut stop) {
@@ -68,7 +73,8 @@ pub(super) async fn run(
                     continue;
                 }
             };
-            match scan_due_wakes(&context.runtime, project, route, scan_now, &mut stop).await {
+            match scan_due_wakes(&context.runtime, Some(project), route, scan_now, &mut stop).await
+            {
                 Ok((ScanOutcome::Complete, report)) => {
                     tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
                 }
@@ -90,9 +96,48 @@ pub(super) async fn run(
     }
 }
 
+async fn scan_host_wakes(
+    runtime: &Runtime,
+    fallback_route: Option<hull_runtime::RouteId>,
+    stop: &mut oneshot::Receiver<()>,
+) -> bool {
+    let route = match runtime.active_host_provider_route_settings() {
+        Ok(Some(routes)) => routes.default_route,
+        Ok(None) => fallback_route,
+        Err(error) => {
+            report_runtime_error(
+                Severity::Warning,
+                None,
+                "active_provider_route_snapshot",
+                &error,
+            );
+            return false;
+        }
+    };
+    let now = match runtime.scheduler_now() {
+        Ok(now) => now,
+        Err(error) => {
+            report_runtime_error(Severity::Warning, None, "wake_scan_clock", &error);
+            return false;
+        }
+    };
+    match scan_due_wakes(runtime, None, route, now, stop).await {
+        Ok((ScanOutcome::Stopping, _)) => true,
+        Ok((ScanOutcome::CursorStalled, _)) => {
+            tracing::error!("host wake scan cursor did not advance");
+            false
+        }
+        Err(error) => {
+            report_runtime_error(Severity::Warning, None, "wake_scan", &error);
+            false
+        }
+        Ok((ScanOutcome::Complete, _)) => false,
+    }
+}
+
 async fn scan_due_wakes(
     runtime: &Runtime,
-    project: ProjectId,
+    project: Option<ProjectId>,
     route: Option<hull_runtime::RouteId>,
     scan_now: Timestamp,
     stop: &mut oneshot::Receiver<()>,
@@ -103,9 +148,18 @@ async fn scan_due_wakes(
         if shutdown_requested(stop) {
             return Ok((ScanOutcome::Stopping, report));
         }
-        let page = runtime
-            .pending_wakes_due_page(project, scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
-            .await?;
+        let page = match project {
+            Some(project) => {
+                runtime
+                    .pending_wakes_due_page(project, scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+                    .await?
+            }
+            None => {
+                runtime
+                    .pending_host_wakes_due_page(scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+                    .await?
+            }
+        };
         for wake in page.wakes {
             if shutdown_requested(stop) {
                 return Ok((ScanOutcome::Stopping, report));
@@ -122,14 +176,19 @@ async fn scan_due_wakes(
                 .await
             {
                 Ok(WakeDispatchOutcome::Dispatched { wake, .. }) => {
-                    tracing::debug!(%project, %wake, "host dispatched due wake");
+                    tracing::debug!(?project, %wake, "host dispatched due wake");
                     report.dispatched += 1;
                 }
                 Ok(WakeDispatchOutcome::Unavailable { wake, reason }) => {
-                    tracing::debug!(%project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
+                    tracing::debug!(?project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
                 }
                 Err(error) => {
-                    handle_dispatch_error(runtime, project, &wake, &error).await;
+                    if let Some(project) = project {
+                        handle_dispatch_error(runtime, project, &wake, &error).await;
+                    } else {
+                        // Admission consumes a wake atomically. Never retry this in-memory wake.
+                        report_runtime_error(Severity::Warning, None, "host_wake_dispatch", &error);
+                    }
                 }
             }
         }

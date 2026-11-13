@@ -49,8 +49,14 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new_inline(
-            &inline_data,
-            (project, seat, hull_core::RunId::new()),
+            inline_data.host_data(),
+            (
+                Some(project),
+                seat,
+                hull_core::RunId::new(),
+                hull_core::MessageId::new(),
+                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+            ),
             decision,
             window,
             cx,
@@ -212,8 +218,14 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let wrong_data = data.clone();
     let (wrong_view, wrong_window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new_inline(
-            &wrong_data,
-            (project, SeatId::new(), hull_core::RunId::new()),
+            wrong_data.host_data(),
+            (
+                Some(project),
+                SeatId::new(),
+                hull_core::RunId::new(),
+                hull_core::MessageId::new(),
+                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+            ),
             decision,
             window,
             cx,
@@ -226,8 +238,14 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let wrong_run_data = data.clone();
     let (wrong_run_view, wrong_run_window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new_inline(
-            &wrong_run_data,
-            (project, seat, hull_core::RunId::new()),
+            wrong_run_data.host_data(),
+            (
+                Some(project),
+                seat,
+                hull_core::RunId::new(),
+                hull_core::MessageId::new(),
+                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+            ),
             decision,
             window,
             cx,
@@ -240,8 +258,14 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new_inline(
-            &inline_data,
-            (project, seat, hull_core::RunId::new()),
+            inline_data.host_data(),
+            (
+                Some(project),
+                seat,
+                hull_core::RunId::new(),
+                hull_core::MessageId::new(),
+                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+            ),
             decision,
             window,
             cx,

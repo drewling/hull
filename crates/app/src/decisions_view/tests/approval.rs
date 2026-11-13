@@ -59,8 +59,9 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
         view.update(cx, |view, cx| {
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.scope =
-                hull_core::Scope::new(project, None, None).expect("project scope");
+            snapshot.request.scope = hull_core::DecisionScope::Project(
+                hull_core::Scope::new(project, None, None).expect("project scope"),
+            );
             let (mut other, _) = crate::decisions::test_support::fixture();
             other.request.scope = snapshot.request.scope;
             other.request.question = "Another pending question".into();
@@ -389,8 +390,9 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             second.id = hull_core::DecisionOptionId::new();
             second.label = "Other".to_owned();
             snapshot.request.response_options.push(second);
-            snapshot.request.scope =
-                hull_core::Scope::new(project, None, None).expect("project scope");
+            snapshot.request.scope = hull_core::DecisionScope::Project(
+                hull_core::Scope::new(project, None, None).expect("project scope"),
+            );
             let decision = snapshot.request.id;
             let option = snapshot.request.response_options[0].id;
             view.state.rows = vec![snapshot];

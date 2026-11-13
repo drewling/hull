@@ -40,12 +40,16 @@ impl DecisionsView {
         let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
         let data = self.data.clone();
         let scope = self.project_scope;
+        let query = crate::runtime_data::InboxQuery {
+            projects,
+            include_host: scope.is_none(),
+        };
         self.state.handling_loading = true;
         self.handling_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .load_inbox(
                     CommandId::new(),
-                    projects,
+                    query,
                     hull_runtime::DecisionInboxFilter::InProgressElsewhere,
                     Some(cursor),
                 )
@@ -56,7 +60,7 @@ impl DecisionsView {
                 result
                     .iter()
                     .flat_map(|page| &page.decisions)
-                    .map(|row| row.request.scope.project()),
+                    .filter_map(|row| row.request.scope.project()),
             )
             .await;
             this.update(cx, |this, cx| {
@@ -129,14 +133,13 @@ impl DecisionsView {
                 }
             };
             let query_ids = inbox_query_project_ids(&ids, project_scope);
-            let result = data
-                .load_inbox(request, query_ids.clone(), filter, cursor)
-                .await;
+            let query = || crate::runtime_data::InboxQuery {
+                projects: query_ids.clone(),
+                include_host: project_scope.is_none(),
+            };
+            let result = data.load_inbox(request, query(), filter, cursor).await;
             let handling = if !append && filter == hull_runtime::DecisionInboxFilter::WaitingOnYou {
-                Some(
-                    data.load_handling_inbox(query_ids.clone(), previously_loaded)
-                        .await,
-                )
+                Some(data.load_handling_inbox(query(), previously_loaded).await)
             } else {
                 None
             };
@@ -152,13 +155,13 @@ impl DecisionsView {
                             .filter_map(|result| result.as_ref().ok())
                             .flat_map(|(_, page)| &page.decisions),
                     )
-                    .map(|decision| decision.request.scope.project()),
+                    .filter_map(|decision| decision.request.scope.project()),
             )
             .await;
             let count = if append {
                 None
             } else {
-                Some(data.load_inbox_count(query_ids).await)
+                Some(data.load_inbox_count(query()).await)
             };
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let applied = cx.update_window(window_handle, |_, window, app| {
@@ -312,10 +315,15 @@ impl DecisionsView {
         self.direct_decision_loading = Some(decision);
         self.notices.error = None;
         let data = self.data.clone();
+        let inline = self.inline;
         cx.spawn(async move |this, cx| {
             let result = match load_workspace_projects(&data).await {
                 Ok((projects, names)) => {
-                    let candidates = project.map_or_else(|| projects.clone(), |id| vec![id]);
+                    let candidates = if inline || project.is_some() {
+                        vec![project]
+                    } else {
+                        std::iter::once(None).chain(projects.iter().copied().map(Some)).collect()
+                    };
                     let mut snapshot = None;
                     let mut error = None;
                     for candidate in candidates {
@@ -343,7 +351,7 @@ impl DecisionsView {
             };
             let seat_names = match &result {
                 Ok((_, _, Some(snapshot))) => {
-                    load_project_seat_names(&data, [snapshot.request.scope.project()]).await
+                    load_project_seat_names(&data, snapshot.request.scope.project()).await
                 }
                 _ => HashMap::new(),
             };
@@ -357,9 +365,12 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(snapshot))) => {
-                        if this.inline_source.is_some_and(|(seat, run)| {
-                            snapshot.request.origin.requester != seat
-                                || snapshot.source_run != Some(run)
+                        if this.inline_source.is_some_and(|(seat, run, message, call)| {
+                            snapshot.request.scope.project() != project
+                                || snapshot.request.origin.requester != seat
+                                || !matches!(snapshot.source, Some(hull_core::DecisionSource::ToolCall {
+                                    run: source_run, assistant_message, call: source_call, ..
+                                }) if source_run == run && assistant_message == message && source_call == call)
                         }) {
                             this.state.finish_direct_detail(decision, None);
                             this.notices.error =

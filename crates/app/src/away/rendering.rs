@@ -107,7 +107,9 @@ impl AwayView {
     fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity();
         for item in &self.items {
-            let project = project_named(item.project, &self.projects);
+            let project = item
+                .project
+                .and_then(|id| project_named(id, &self.projects));
             content = content.child(briefing_item(item, &view, project, cx));
         }
         if self.briefing_failed {
@@ -189,7 +191,13 @@ fn briefing_item(
         BriefingKind::Interrupted => "Interrupted by a restart",
     };
     let project_reference = project.map_or_else(
-        || "Project activity".to_owned(),
+        || {
+            if item.project.is_none() {
+                "Hull activity".to_owned()
+            } else {
+                "Project activity".to_owned()
+            }
+        },
         |project| format!("Project: {}", project.name),
     );
     let marker_color = match item.kind {

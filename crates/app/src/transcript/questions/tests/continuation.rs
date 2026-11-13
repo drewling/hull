@@ -196,7 +196,7 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     window
         .condition(&view, |_, _| {
             store
-                .get_decision(Actor::User, &[project], project, decision)
+                .get_decision(Actor::User, &[project], false, Some(project), decision)
                 .is_ok_and(|record| record.snapshot.request.state == DecisionState::Answered)
         })
         .await;
@@ -233,7 +233,7 @@ async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     assert_eq!(retry_wakes[0].id, wakes[0].id);
     let outcome = executor
         .block_on(runtime.dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wakes[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(route),
