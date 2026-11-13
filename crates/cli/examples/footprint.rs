@@ -3,8 +3,8 @@
 //! Idle RSS is sampled after the app has remained up for ten seconds.
 //!
 //! Build the release app with `cargo build --locked --release -p hull-app`, then run:
-//! `cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
-//! Five samples each at 1 and 10 durable seats; no provider work is started.
+//! `HULL_SCRATCH_DIR=/tmp/hull-footprint cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
+//! Five samples each at 1, 5 and 20 durable seats; idle CPU is sampled over ten seconds.
 
 #[cfg(not(target_os = "macos"))]
 compile_error!("the desktop footprint runner currently requires macOS");
@@ -22,59 +22,215 @@ use std::{
 };
 
 const SAMPLES: usize = 5;
+const SEAT_COUNTS: [usize; 3] = [1, 5, 20];
 const IDLE_SECONDS: u64 = 10;
+const ADDED_SEAT_RSS_GROWTH_FACTOR: f64 = 1.2;
 const START_TIMEOUT: Duration = Duration::from_secs(90);
+
+struct FootprintThresholds {
+    app_binary_bytes: u64,
+    idle_rss_per_seat_kib: u64,
+}
+
+struct CohortMeasurement {
+    seats: usize,
+    startup_ms: f64,
+    idle_rss_kib: u64,
+    idle_cpu_percent: f64,
+}
+
+struct CohortSamples {
+    seats: usize,
+    startup_ms: Vec<f64>,
+    idle_rss_kib: Vec<u64>,
+    idle_cpu_percent: Vec<f64>,
+}
+
+fn footprint_threshold(contents: &str, key: &str) -> Result<u64, Box<dyn Error>> {
+    let mut entries = contents.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        (fields.next() == Some(key)).then(|| (fields.next(), fields.next().is_none()))
+    });
+    let (value, valid) = entries.next().ok_or_else(|| format!("missing {key}"))?;
+    if !valid || entries.next().is_some() {
+        return Err(format!("invalid {key}").into());
+    }
+    let value = value
+        .ok_or_else(|| format!("missing value for {key}"))?
+        .parse::<u64>()?;
+    if value == 0 {
+        return Err(format!("zero {key} threshold").into());
+    }
+    Ok(value)
+}
+
+fn load_footprint_thresholds() -> Result<FootprintThresholds, Box<dyn Error>> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let contents = fs::read_to_string(root.join("scripts/check.baseline"))?;
+    Ok(FootprintThresholds {
+        app_binary_bytes: footprint_threshold(&contents, "footprint_app_binary_bytes")?,
+        idle_rss_per_seat_kib: footprint_threshold(&contents, "footprint_idle_rss_per_seat_kib")?,
+    })
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("--app-bin") {
-        return Err("usage: footprint --app-bin <release-hull-app>".into());
+    let app = app_binary_argument()?;
+    let app_binary_bytes = fs::metadata(&app)?.len();
+    let thresholds = load_footprint_thresholds()?;
+    if app_binary_bytes > thresholds.app_binary_bytes {
+        return Err(format!(
+            "footprint regression: app binary {app_binary_bytes} bytes exceeds limit {}",
+            thresholds.app_binary_bytes
+        )
+        .into());
     }
-    let app = PathBuf::from(args.next().ok_or("--app-bin needs a path")?).canonicalize()?;
     let output = default_output_dir()?;
     fs::create_dir(&output)?;
     let output = output.canonicalize()?;
     let mut raw = File::create(output.join("observations.csv"))?;
     writeln!(
         raw,
-        "seats,sample,startup_to_sqlite_open_ms,idle_seconds,idle_rss_kib"
+        "app_binary_bytes,seats,sample,startup_ms,idle_seconds,idle_rss_kib,idle_cpu_percent"
     )?;
-    let mut medians = [(0, 0.0, 0); 2];
+    let measurements = measure_cohorts(&app, app_binary_bytes, &output, &mut raw).await?;
+    print_report(app_binary_bytes, &measurements, &output, &thresholds);
+    check_measurements(&measurements, &thresholds)?;
+    println!("footprint baselines: PASS (binary size and 20% added-seat RSS allowance)");
+    Ok(())
+}
 
-    for (cohort, seats) in [1, 10].into_iter().enumerate() {
-        let mut startup = Vec::with_capacity(SAMPLES);
-        let mut rss = Vec::with_capacity(SAMPLES);
-        for sample in 1..=SAMPLES {
+fn app_binary_argument() -> Result<PathBuf, Box<dyn Error>> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("--app-bin") {
+        return Err("usage: footprint --app-bin <release-hull-app>".into());
+    }
+    let app = PathBuf::from(args.next().ok_or("--app-bin needs a path")?).canonicalize()?;
+    if args.next().is_some() {
+        return Err("unexpected arguments".into());
+    }
+    Ok(app)
+}
+
+async fn measure_cohorts(
+    app: &Path,
+    app_binary_bytes: u64,
+    output: &Path,
+    raw: &mut File,
+) -> Result<Vec<CohortMeasurement>, Box<dyn Error>> {
+    let mut cohorts = SEAT_COUNTS
+        .iter()
+        .map(|seats| CohortSamples {
+            seats: *seats,
+            startup_ms: Vec::with_capacity(SAMPLES),
+            idle_rss_kib: Vec::with_capacity(SAMPLES),
+            idle_cpu_percent: Vec::with_capacity(SAMPLES),
+        })
+        .collect::<Vec<_>>();
+    // Interleave cohorts so system-load drift cannot bias a whole seat count.
+    for sample in 1..=SAMPLES {
+        for cohort in &mut cohorts {
+            let seats = cohort.seats;
             let data = output.join(format!("seats-{seats}-sample-{sample}"));
             seed(&data, seats).await?;
-            let (startup_ms, rss_kib) = measure(&app, &data, seats, sample, &output)?;
+            let (startup_ms, rss_kib, cpu_percent) = measure(app, &data, seats, sample, output)?;
             writeln!(
                 raw,
-                "{seats},{sample},{startup_ms:.3},{IDLE_SECONDS},{rss_kib}"
+                "{app_binary_bytes},{seats},{sample},{startup_ms:.3},{IDLE_SECONDS},{rss_kib},{cpu_percent:.3}"
             )?;
             raw.flush()?;
-            startup.push(startup_ms);
-            rss.push(rss_kib);
+            cohort.startup_ms.push(startup_ms);
+            cohort.idle_rss_kib.push(rss_kib);
+            cohort.idle_cpu_percent.push(cpu_percent);
         }
-        medians[cohort] = (seats, median_f64(startup), median_u64(rss));
     }
+    let mut measurements = Vec::with_capacity(cohorts.len());
+    for cohort in cohorts {
+        measurements.push(CohortMeasurement {
+            seats: cohort.seats,
+            startup_ms: median_f64(cohort.startup_ms)?,
+            idle_rss_kib: median_u64(cohort.idle_rss_kib)?,
+            idle_cpu_percent: median_f64(cohort.idle_cpu_percent)?,
+        });
+    }
+    Ok(measurements)
+}
 
-    println!("seats | samples | startup median ms | idle RSS median KiB");
-    for (seats, startup, rss) in medians {
-        println!("{seats:>5} | {SAMPLES:>7} | {startup:>17.3} | {rss:>20}");
-    }
-    let delta = i128::from(medians[1].2) - i128::from(medians[0].2);
-    let per_seat_tenths = (delta * 10 + delta.signum() * 4) / 9;
-    let sign = if per_seat_tenths < 0 { "-" } else { "" };
-    let magnitude = per_seat_tenths.unsigned_abs();
+fn print_report(
+    app_binary_bytes: u64,
+    measurements: &[CohortMeasurement],
+    output: &Path,
+    thresholds: &FootprintThresholds,
+) {
     println!(
-        "idle RSS delta per added seat: {sign}{}.{:01} KiB",
-        magnitude / 10,
-        magnitude % 10
+        "app binary: {app_binary_bytes} bytes (limit {})",
+        thresholds.app_binary_bytes
     );
+    println!("seats | samples | startup median ms | idle RSS median KiB | idle CPU median %");
+    for measurement in measurements {
+        println!(
+            "{:>5} | {:>7} | {:>17.3} | {:>19} | {:>17.3}",
+            measurement.seats,
+            SAMPLES,
+            measurement.startup_ms,
+            measurement.idle_rss_kib,
+            measurement.idle_cpu_percent
+        );
+    }
+    if let Some(single) = measurements
+        .iter()
+        .find(|measurement| measurement.seats == 1)
+    {
+        for measurement in measurements
+            .iter()
+            .filter(|measurement| measurement.seats > 1)
+        {
+            let delta = i128::from(measurement.idle_rss_kib) - i128::from(single.idle_rss_kib);
+            let per_seat = delta as f64 / (measurement.seats - 1) as f64;
+            println!(
+                "added-seat RSS at {} seats: {per_seat:.1} KiB (baseline {} KiB, limit {:.1})",
+                measurement.seats,
+                thresholds.idle_rss_per_seat_kib,
+                thresholds.idle_rss_per_seat_kib as f64 * ADDED_SEAT_RSS_GROWTH_FACTOR
+            );
+        }
+    }
     println!("raw_csv={}", output.join("observations.csv").display());
+}
+
+fn check_measurements(
+    measurements: &[CohortMeasurement],
+    thresholds: &FootprintThresholds,
+) -> Result<(), Box<dyn Error>> {
+    let single = measurements
+        .iter()
+        .find(|measurement| measurement.seats == 1)
+        .ok_or("missing one-seat footprint measurement")?;
+    for measurement in measurements
+        .iter()
+        .filter(|measurement| measurement.seats > 1)
+    {
+        let delta = i128::from(measurement.idle_rss_kib) - i128::from(single.idle_rss_kib);
+        let per_seat = delta as f64 / (measurement.seats - 1) as f64;
+        require_growth_limit(
+            per_seat,
+            thresholds.idle_rss_per_seat_kib,
+            &format!("added-seat RSS at {} seats", measurement.seats),
+        )?;
+    }
     Ok(())
+}
+
+fn within_growth_limit(measured: f64, baseline: u64) -> bool {
+    measured <= baseline as f64 * ADDED_SEAT_RSS_GROWTH_FACTOR
+}
+
+fn require_growth_limit(measured: f64, baseline: u64, metric: &str) -> Result<(), Box<dyn Error>> {
+    if within_growth_limit(measured, baseline) {
+        Ok(())
+    } else {
+        Err(format!("footprint regression: {metric} {measured:.3} exceeds baseline {baseline} by more than 20%").into())
+    }
 }
 
 async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
@@ -134,7 +290,7 @@ fn measure(
     seats: usize,
     sample: usize,
     output: &Path,
-) -> Result<(f64, u64), Box<dyn Error>> {
+) -> Result<(f64, u64, f64), Box<dyn Error>> {
     let label = format!(
         "dev.hull.footprint.{}.{}.{}",
         std::process::id(),
@@ -171,10 +327,15 @@ fn measure(
     let database = data.join("hull.sqlite");
     wait_for_database(pid, &database, START_TIMEOUT)?;
     let startup_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let cpu_start = process_cpu_seconds(pid)?;
     thread::sleep(Duration::from_secs(IDLE_SECONDS));
+    let idle_cpu_percent = (process_cpu_seconds(pid)? - cpu_start) * 100.0 / IDLE_SECONDS as f64;
+    if idle_cpu_percent < 0.0 {
+        return Err("process CPU time moved backwards during idle sample".into());
+    }
     let rss = process_rss(pid)?;
     drop(job);
-    Ok((startup_ms, rss))
+    Ok((startup_ms, rss, idle_cpu_percent))
 }
 
 struct Job {
@@ -251,6 +412,27 @@ fn process_rss(pid: i32) -> Result<u64, Box<dyn Error>> {
     Ok(String::from_utf8(output.stdout)?.trim().parse()?)
 }
 
+fn process_cpu_seconds(pid: i32) -> Result<f64, Box<dyn Error>> {
+    let output = Command::new("ps")
+        .args(["-o", "time=", "-p", &pid.to_string()])
+        .output()?;
+    if !output.status.success() {
+        return Err(format!("could not read CPU time for process {pid}").into());
+    }
+    let text = String::from_utf8(output.stdout)?;
+    let fields = text.trim().split(':').collect::<Vec<_>>();
+    let (hours, minutes, seconds) = match fields.as_slice() {
+        [minutes, seconds] => (0.0, minutes.parse::<f64>()?, seconds.parse::<f64>()?),
+        [hours, minutes, seconds] => (
+            hours.parse::<f64>()?,
+            minutes.parse::<f64>()?,
+            seconds.parse::<f64>()?,
+        ),
+        _ => return Err("unexpected process CPU time format".into()),
+    };
+    Ok(hours * 3_600.0 + minutes * 60.0 + seconds)
+}
+
 fn process_exists(pid: i32) -> bool {
     Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "pid="])
@@ -259,20 +441,38 @@ fn process_exists(pid: i32) -> bool {
 }
 
 fn default_output_dir() -> Result<PathBuf, Box<dyn Error>> {
-    let root = std::env::var_os("JCODE_SCRATCH_DIR")
+    let root = std::env::var_os("HULL_SCRATCH_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".jcode/scratch")))
-        .ok_or("set JCODE_SCRATCH_DIR or HOME for the footprint output")?;
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".hull/scratch")))
+        .ok_or("set HULL_SCRATCH_DIR or HOME for the footprint output")?;
     fs::create_dir_all(&root)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     Ok(root.join(format!("hull-footprint-{stamp}")))
 }
 
-fn median_f64(mut values: Vec<f64>) -> f64 {
+fn median_f64(mut values: Vec<f64>) -> Result<f64, Box<dyn Error>> {
     values.sort_by(f64::total_cmp);
-    values[values.len() / 2]
+    values
+        .get(values.len() / 2)
+        .copied()
+        .ok_or_else(|| "cannot compute median from no samples".into())
 }
-fn median_u64(mut values: Vec<u64>) -> u64 {
+
+fn median_u64(mut values: Vec<u64>) -> Result<u64, Box<dyn Error>> {
     values.sort_unstable();
-    values[values.len() / 2]
+    values
+        .get(values.len() / 2)
+        .copied()
+        .ok_or_else(|| "cannot compute median from no samples".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::within_growth_limit;
+
+    #[test]
+    fn footprint_growth_limit_allows_twenty_percent_but_rejects_more() {
+        assert!(within_growth_limit(320.4, 267));
+        assert!(!within_growth_limit(320.5, 267));
+    }
 }
