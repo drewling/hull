@@ -19,7 +19,7 @@ pub(crate) fn atomic_replace_project_file<R: Read>(
     expected: Option<&ContentHash>,
     after: Option<R>,
 ) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    let root = std::fs::canonicalize(root).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    hull_store::validate_project_root(root).map_err(|_| ProjectFileWriteError::InvalidPath)?;
     let mut parent = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -198,7 +198,7 @@ mod tests {
         let path = ProjectRelativePath::new("file").unwrap();
         assert_eq!(
             atomic_replace_project_file(
-                root.path(),
+                &fs::canonicalize(root.path()).unwrap(),
                 &path,
                 Some(&ContentHash::sha256(b"before")),
                 Some(FailedRead)
@@ -218,7 +218,7 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o751)).unwrap();
         let path = ProjectRelativePath::new("script").unwrap();
         atomic_replace_project_file(
-            root.path(),
+            &fs::canonicalize(root.path()).unwrap(),
             &path,
             Some(&ContentHash::sha256(b"before")),
             Some(&b"after"[..]),
@@ -232,7 +232,12 @@ mod tests {
         symlink(outside.path(), root.path().join("escape")).unwrap();
         let escape = ProjectRelativePath::new("escape/private").unwrap();
         assert_eq!(
-            atomic_replace_project_file(root.path(), &escape, None, Some(&b"changed"[..])),
+            atomic_replace_project_file(
+                &fs::canonicalize(root.path()).unwrap(),
+                &escape,
+                None,
+                Some(&b"changed"[..])
+            ),
             Err(ProjectFileWriteError::InvalidPath)
         );
         assert_eq!(fs::read(outside.path().join("private")).unwrap(), b"secret");

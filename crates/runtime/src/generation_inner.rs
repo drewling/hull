@@ -37,9 +37,16 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let prepared = *super::generation_admission::prepare(self, input).await?;
         let mut activation = *generation_activation::activate_prepared(self, prepared).await?;
-        let prompt_messages =
-            prompt_context::prepare_generation_instructions(self, &mut activation).await?;
-        let (prompt_veto, mut pre_dispatch_error) = setup::prepare(self, &mut activation).await?;
+        let (prompt_messages, prompt_error) =
+            match prompt_context::prepare_generation_instructions(self, &mut activation).await {
+                Ok(messages) => (messages, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+        let (prompt_veto, mut pre_dispatch_error) = if prompt_error.is_some() {
+            (None, prompt_error)
+        } else {
+            setup::prepare(self, &mut activation).await?
+        };
         let generation_activation::GenerationActivation {
             _tool_activity,
             run,

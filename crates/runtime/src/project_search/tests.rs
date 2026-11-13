@@ -1,4 +1,39 @@
-use super::{compile_relative_glob, glob_sync, grep_sync};
+use super::compile_relative_glob;
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The fixture forwards the search options unchanged."
+)]
+fn grep_sync(
+    root: &std::path::Path,
+    path: Option<&str>,
+    pattern: &str,
+    glob: Option<&str>,
+    case_insensitive: bool,
+    context: usize,
+    mode: &str,
+    limit: usize,
+) -> Result<String, ()> {
+    super::grep_sync(
+        &std::fs::canonicalize(root).unwrap(),
+        path,
+        pattern,
+        glob,
+        case_insensitive,
+        context,
+        mode,
+        limit,
+    )
+}
+
+fn glob_sync(
+    root: &std::path::Path,
+    path: Option<&str>,
+    pattern: &str,
+    limit: usize,
+) -> Result<String, ()> {
+    super::glob_sync(&std::fs::canonicalize(root).unwrap(), path, pattern, limit)
+}
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
