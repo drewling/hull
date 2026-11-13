@@ -149,7 +149,7 @@ fn empty_host_exposes_shared_hull_seat_without_creating_a_project() {
     let data = host.data();
     let target = crate::seat_view::SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: data.hull_seat_id(),
     };
     assert!(host.selected_project_data().is_none());
     assert!(
@@ -203,7 +203,7 @@ fn broken_project_mcp_leaves_host_chat_available() {
 
     let target = crate::seat_view::SeatViewTarget {
         project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
+        seat: host.data().hull_seat_id(),
     };
     assert!(block_on_without_tokio(host.data().load_seat_transcript_runs(target)).is_ok());
     drop(selected);
