@@ -113,23 +113,36 @@ impl Runtime {
         let operation = crate::runtime_lifecycle::RuntimeOperationGuard {
             inner: self.inner.clone(),
         };
+        let run = input.run;
+        let done = tokio_util::sync::CancellationToken::new();
+        let active = std::sync::Arc::new(crate::ActiveRun {
+            cancellation: tokio_util::sync::CancellationToken::new(),
+            owner: input.owner,
+            project: input.project(),
+            done: done.clone(),
+        });
+        {
+            let mut runs = self
+                .inner
+                .active
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            if runs.contains_key(&run) {
+                return Err(RuntimeError::RunNotActive);
+            }
+            runs.insert(run, active.clone());
+        }
+        self.inner.changed.notify_waiters();
+        let active_guard = crate::ActiveRunGuard {
+            inner: self.inner.clone(),
+            run,
+            active: active.clone(),
+        };
         let runtime = self.clone();
         tokio::spawn(async move {
             let _operation = operation;
-            let run = input.run;
-            let done = tokio_util::sync::CancellationToken::new();
-            let _done = done.clone().drop_guard();
-            let active = std::sync::Arc::new(crate::ActiveRun {
-                cancellation: tokio_util::sync::CancellationToken::new(),
-                owner: input.owner,
-                project: input.project(),
-                done,
-            });
-            let active_guard = crate::ActiveRunGuard {
-                inner: runtime.inner.clone(),
-                run,
-                active: active.clone(),
-            };
+            let _done = done.drop_guard();
+            let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
             let mut notification = FinalizationNotification {
                 sender: runtime.inner.changes.clone(),
                 change: crate::RunChange {
@@ -141,7 +154,7 @@ impl Runtime {
                 finalized: false,
             };
             let result =
-                Box::pin(runtime.generate_inner(input, &mut notification.change.state, active))
+                Box::pin(runtime.generate_inner(input, &mut notification.change.state, &active))
                     .await;
             runtime.inner.shell_tasks.finish_run(run).await;
             drop(active_guard);

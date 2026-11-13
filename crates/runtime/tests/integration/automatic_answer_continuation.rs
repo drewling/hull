@@ -799,7 +799,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     runtime
         .send_to_seat(hull_runtime::DeliverSeatMessageInput {
             command_id: CommandId::new(),
-            seat: SeatId::HULL_LEAD,
+            seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),
                 Role::User,

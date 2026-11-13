@@ -1,6 +1,6 @@
 use crate::{
     ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
-    RuntimeError, ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
+    ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
     generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
@@ -8,11 +8,9 @@ use hull_core::{
 };
 use hull_providers::ProviderEffort;
 use hull_store::GenerateAdmission;
-use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct GenerationActivation {
-    pub(super) _tool_activity: crate::tool_activity::ToolActivityRunGuard,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Option<Scope>,
@@ -37,11 +35,11 @@ pub(super) struct GenerationActivation {
     clippy::too_many_lines,
     reason = "Admission, event publication, and active-run handoff must stay ordered."
 )]
-pub(super) async fn activate_prepared(
+pub(super) fn activate_prepared(
     runtime: &Runtime,
     prepared: PreparedGenerationAdmission,
-    active_run: Arc<ActiveRun>,
-) -> Result<Box<GenerationActivation>, RuntimeError> {
+    active_run: &ActiveRun,
+) -> Box<GenerationActivation> {
     let PreparedGenerationAdmission {
         input,
         routes: prepared_routes,
@@ -77,8 +75,6 @@ pub(super) async fn activate_prepared(
     });
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
-    let tool_activity = runtime.inner.tool_activity.finish_guard(run);
-    register_active_run(runtime, run, active_run.clone())?;
     // A recipient can cancel immediately after this notification.
     drop(runtime.inner.admitted.send(RunAdmitted {
         project: scope.as_ref().map(Scope::project),
@@ -88,8 +84,7 @@ pub(super) async fn activate_prepared(
         owner,
     }));
 
-    Ok(Box::new(GenerationActivation {
-        _tool_activity: tool_activity,
+    Box::new(GenerationActivation {
         run,
         attempt,
         scope,
@@ -108,7 +103,7 @@ pub(super) async fn activate_prepared(
         prior_transcript_sequence,
         default_system_message,
         cancellation: active_run.cancellation.clone(),
-    }))
+    })
 }
 
 fn default_system_message(prompt: &str) -> Message {
@@ -140,26 +135,6 @@ pub(super) fn transcript_without_builtin_prompt(transcript_history: &[Message]) 
         .filter(|message| !crate::prompt_context::is_instruction_warning(message))
         .cloned()
         .collect()
-}
-
-fn register_active_run(
-    runtime: &Runtime,
-    run: RunId,
-    active_run: Arc<ActiveRun>,
-) -> Result<(), RuntimeError> {
-    {
-        let mut active = runtime
-            .inner
-            .active
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if active.contains_key(&run) {
-            return Err(RuntimeError::RunNotActive);
-        }
-        active.insert(run, active_run);
-    }
-    runtime.inner.changed.notify_waiters();
-    Ok(())
 }
 
 #[cfg(test)]
