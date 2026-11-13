@@ -1741,11 +1741,10 @@ async fn assert_coalesced_reads(
     let project_a = race.projects.0;
     for index in 0..4 {
         race.executor
-            .block_on(race.runtime.rename_project(
-                CommandId::new(),
-                project_a,
-                format!("Project A {index}"),
-            ))
+            .block_on(
+                race.runtime
+                    .rename_project(project_a, format!("Project A {index}")),
+            )
             .unwrap();
         window.update(|_, cx| shell.update(cx, |shell, cx| shell.refresh_completed_work(cx)));
         if index == 0 {
@@ -1785,11 +1784,10 @@ async fn assert_project_switch_cancels_read(
     let project_b = race.projects.1;
     let (mut old_started, old_release) = hold_request(project_a, RequestKind::Page);
     race.executor
-        .block_on(race.runtime.rename_project(
-            CommandId::new(),
-            project_a,
-            "Project A again".into(),
-        ))
+        .block_on(
+            race.runtime
+                .rename_project(project_a, "Project A again".into()),
+        )
         .unwrap();
     window.update(|_, cx| shell.update(cx, |shell, cx| shell.refresh_completed_work(cx)));
     receive_with_window(&mut old_started, window).await;

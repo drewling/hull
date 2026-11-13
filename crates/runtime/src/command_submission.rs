@@ -80,7 +80,6 @@ impl Runtime {
     /// Returns an error if the actor, input, or work revision is invalid.
     pub async fn set_work_execution_input(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         actor: Actor,
@@ -98,14 +97,7 @@ impl Runtime {
         })
         .await?;
         self.store_change(Some(project), None, move |store| {
-            store.set_work_execution_input(
-                command_id,
-                project,
-                task,
-                actor,
-                expected_revision,
-                &input,
-            )
+            store.set_work_execution_input(project, task, actor, expected_revision, &input)
         })
         .await?;
         Ok(())
@@ -168,13 +160,12 @@ impl Runtime {
     /// Returns an error if the project cannot be updated.
     pub async fn rename_project(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         name: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
-            store.rename_project(command_id, project, &name)
+            store.rename_project(project, &name)
         })
         .await?;
         Ok(())
@@ -186,13 +177,12 @@ impl Runtime {
     /// Returns an error if the project cannot be updated.
     pub async fn archive_project(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         archived: bool,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
-            store.set_project_archived(command_id, project, archived)
+            store.set_project_archived(project, archived)
         })
         .await?;
         Ok(())
