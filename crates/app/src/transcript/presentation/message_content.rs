@@ -237,7 +237,8 @@ fn render_code_block(
         .flex_col()
         .gap(px(crate::theme::spacing::XS))
         .rounded(px(crate::theme::CONTROL_RADIUS))
-        .bg(context.cx.hull_theme().raised)
+        // `surface`, not `raised`: raised equals the page in light mode and hid the card.
+        .bg(context.cx.hull_theme().surface)
         .px(px(crate::theme::spacing::MD))
         .py(px(crate::theme::spacing::SM))
         .child(
@@ -285,6 +286,8 @@ fn render_code_viewport(
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .whitespace_nowrap()
+        .px(px(crate::theme::spacing::SM))
+        .py(px(crate::theme::spacing::XXS))
         .text_size(px(crate::theme::BODY_SIZE))
         .font_family("monospace")
         .text_color(context.cx.hull_theme().text);

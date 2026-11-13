@@ -37,6 +37,101 @@ async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppConte
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "The real transcript, blocked reads and rapid switches form one cancellation journey."
+)]
+async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Hull's conversation".into(),
+                }],
+            ),
+        )
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    let project = data.project();
+    let seat_id = SeatId::new();
+    let seat = executor.block_on(async {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                seat_id,
+                "Builder".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .next()
+            .unwrap()
+    });
+    let host = data.host_data();
+    let hull = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let builder = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    let initial = host.clone();
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(initial, hull, "Hull".into(), None, window, cx)
+    });
+    let blocked_reads = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(host.clone(), builder, "Builder".into(), Some(&seat), cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(host, hull, "Hull".into(), None, cx);
+        });
+    });
+    drop(blocked_reads);
+    window
+        .condition(&view, |view, _| view.rows.iter().any(|row| row.run == run))
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.target, hull);
+        assert!(view.rows.iter().all(|row| row.run == run));
+        assert_eq!(message_text(view.rows[0].message()), "Hull's conversation");
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "the loopback failure must be saved and reopened"
 )]
 async fn failed_host_turn_is_visible_after_scratch_host_reopens(
