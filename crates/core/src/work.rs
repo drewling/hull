@@ -39,6 +39,11 @@ pub enum WakeTarget {
         task: TaskId,
         seat: SeatId,
     },
+    ProjectChat {
+        project: ProjectId,
+        source_run: RunId,
+        seat: SeatId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

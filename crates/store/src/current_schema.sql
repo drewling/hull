@@ -283,7 +283,7 @@ CREATE TABLE wake_intents(
     revision INTEGER NOT NULL DEFAULT 0 CHECK(revision >= 0),
     stop_reason TEXT CHECK(stop_reason IS NULL OR stop_reason IN ('attempts_exhausted')),
     continuation_context TEXT,
-    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (project_id IS NULL AND task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
+    CHECK((project_id IS NOT NULL AND task_id IS NOT NULL) OR (task_id IS NULL AND decision_id IS NOT NULL AND source_run_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX wake_by_decision ON wake_intents(decision_id) WHERE decision_id IS NOT NULL;
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);

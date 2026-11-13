@@ -291,9 +291,7 @@ impl Store {
                 .validate_for(&snapshot.request, current_holder)
                 .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
-            // Project chat without source work only acknowledges the answer; host calls resume.
-            let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }))
-                && (snapshot.request.scope == DecisionScope::Host || snapshot.request.origin.task.is_some());
+            let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
             let needs_continuation_wake = resolves_block || resumes_source_run;
             if needs_continuation_wake != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
@@ -374,11 +372,11 @@ impl Store {
                     }
                     DecisionScope::Project(scope) => {
                         let (task, owner) = if let Some(pin) = snapshot.blocker_pin {
-                            (pin.task, pin.owner)
+                            (Some(pin.task), pin.owner)
                         } else {
-                            (snapshot.request.origin.task.ok_or(StoreError::InvalidDecision)?, snapshot.request.origin.requester)
+                            (snapshot.request.origin.task, snapshot.request.origin.requester)
                         };
-                        (Some(scope.project().to_string()), Some(task.to_string()), owner, snapshot.source.map(|source| source.run().to_string()))
+                        (Some(scope.project().to_string()), task.map(|id| id.to_string()), owner, snapshot.source.map(|source| source.run().to_string()))
                     }
                 };
                 transaction.execute(

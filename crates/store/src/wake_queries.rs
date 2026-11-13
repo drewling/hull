@@ -27,6 +27,11 @@ fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
             task: parse_id(&task)?,
             seat,
         },
+        (Some(project), None, Some(run)) => WakeTarget::ProjectChat {
+            project: parse_id(&project)?,
+            source_run: parse_id::<RunId>(&run)?,
+            seat,
+        },
         (None, None, Some(run)) => WakeTarget::Host {
             source_run: parse_id::<RunId>(&run)?,
             seat,
