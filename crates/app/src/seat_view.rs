@@ -69,8 +69,8 @@ pub(crate) struct SeatViewTarget {
 }
 
 impl SeatViewTarget {
-    pub(crate) fn is_valid(self) -> bool {
-        self.project.is_none() == (self.seat == hull_core::SeatId::HULL_LEAD)
+    pub(crate) fn is_valid(self, hull_seat: hull_core::SeatId) -> bool {
+        self.project.is_none() == (self.seat == hull_seat)
     }
 }
 
@@ -233,7 +233,7 @@ impl SeatView {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Result<Entity<Self>, &'static str> {
-        Self::validate_target(target, project_seat.as_ref())?;
+        Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
         let preferences_path = crate::voice_preferences::preferences_path(data.data_dir());
         Ok(cx.new(|cx| {
             Self::new_with_draft_preferences_path(
@@ -421,8 +421,9 @@ impl SeatView {
     fn validate_target(
         target: SeatViewTarget,
         project_seat: Option<&(RuntimeProjectData, RuntimeSeatView)>,
+        hull_seat: hull_core::SeatId,
     ) -> Result<(), &'static str> {
-        if !target.is_valid()
+        if !target.is_valid(hull_seat)
             || match project_seat {
                 Some((project, seat)) => {
                     target.project != Some(project.project())
@@ -449,7 +450,7 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        Self::validate_target(target, project_seat.as_ref())?;
+        Self::validate_target(target, project_seat.as_ref(), data.hull_seat_id())?;
         let name = project_seat
             .as_ref()
             .map_or("Hull", |(_, seat)| seat.display_name.as_str())

@@ -119,7 +119,7 @@ impl AppShell {
         let previous_focus = window.focused(cx);
         let target = super::SeatViewTarget {
             project: None,
-            seat: hull_core::SeatId::HULL_LEAD,
+            seat: host.hull_seat_id(),
         };
         let view = match super::SeatViewEntity::new(host, target, None, window, cx) {
             Ok(view) => view,
