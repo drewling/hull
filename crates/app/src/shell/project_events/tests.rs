@@ -355,37 +355,37 @@ fn inbox_decision_request(project: ProjectId) -> DecisionRequest {
     let scope = Scope::new(project, None, None).expect("project scope is valid");
     let now = Timestamp::now();
     DecisionRequest {
-                    id: DecisionId::new(),
-                    revision: DecisionRevision::FIRST,
-                    scope,
-                    created_at: now,
-                    origin: DecisionOrigin {
-                        task: None,
-                        requester: SeatId::new(),
-                    },
-                    route: vec![DecisionRouteHop {
-                        holder: Actor::User,
-                        entered_at: now,
-                        state: hull_core::DecisionHopState::Current,
-                    }],
-                    current_hop: Some(0),
-                    state: DecisionState::Open,
-                    urgency: DecisionUrgency::Normal,
-                    blocked: BlockedWorkContext {
-                        items: Vec::new(),
-                        summary: String::new(),
-                    },
-                    question_kind: DecisionQuestionKind::Choose,
-                    question: "Choose a route".into(),
-                    response_options: vec![DecisionOption {
-                        id: DecisionOptionId::new(),
-                        response: DecisionResponseKind::Choose,
-                        label: "Continue".into(),
-                        constraints: Vec::new(),
-                    }],
-                    evidence: Vec::new(),
-                    proposal: None,
-                    review_links: Vec::new(),
+        id: DecisionId::new(),
+        revision: DecisionRevision::FIRST,
+        scope,
+        created_at: now,
+        origin: DecisionOrigin {
+            task: None,
+            requester: SeatId::new(),
+        },
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: hull_core::DecisionHopState::Current,
+        }],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: Vec::new(),
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::Choose,
+        question: "Choose a route".into(),
+        response_options: vec![DecisionOption {
+            id: DecisionOptionId::new(),
+            response: DecisionResponseKind::Choose,
+            label: "Continue".into(),
+            constraints: Vec::new(),
+        }],
+        evidence: Vec::new(),
+        proposal: None,
+        review_links: Vec::new(),
     }
 }
 

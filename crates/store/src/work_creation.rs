@@ -82,14 +82,15 @@ impl Store {
                 )?;
             }
             validate_project_exists(&transaction, input.project)?;
+            let CreateMissionInput { name, goal, done_condition, .. } = input;
             transaction.execute(
                 "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)",
                 params![
                     input.mission.to_string(),
                     input.project.to_string(),
-                    input.name,
-                    input.goal,
-                    input.done_condition
+                    name,
+                    goal,
+                    done_condition
                 ],
             )?;
             transaction.commit()?;

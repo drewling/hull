@@ -10,21 +10,6 @@ CREATE TABLE decisions(
     override_reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(override_reasons_json) AND json_type(override_reasons_json)='array'),
     snapshot_json TEXT NOT NULL
 );
-CREATE TABLE events(
-    cursor INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id TEXT NOT NULL UNIQUE,
-    project_id TEXT REFERENCES projects(id),
-    decision_id TEXT,
-    payload TEXT NOT NULL,
-    CHECK(COALESCE(
-        (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"owner_global"}')
-        OR
-        (project_id IS NULL AND json_type(payload,'$.scope')='object' AND json(json_extract(payload,'$.scope'))='{"kind":"host"}' AND json_extract(payload,'$.actor.kind')='seat' AND json_extract(payload,'$.actor.id')='00000000-0000-4000-8000-000000000001')
-        OR
-        (project_id IS NOT NULL AND json_type(payload,'$.scope')='object' AND json_extract(payload,'$.scope.kind')='project' AND json_type(payload,'$.scope.id')='object' AND json_type(payload,'$.scope.id.project')='text' AND json_extract(payload,'$.scope.id.project')=project_id),
-        0
-    ))
-);
 CREATE TABLE missions(
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id),
@@ -288,9 +273,6 @@ CREATE TABLE wake_intents(
 );
 CREATE INDEX decisions_by_inbox ON decisions(project_id,state,urgency,created_at,decision_id);
 CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at,decision_id);
-CREATE INDEX events_by_project_cursor ON events(project_id,cursor);
-CREATE INDEX decision_events_by_project ON events(project_id,decision_id,cursor)
-    WHERE decision_id IS NOT NULL;
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);

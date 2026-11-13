@@ -48,10 +48,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
     let selection = ProjectSelection::new(project, hull_core::CommandId::new());
     let task = hull_core::TaskId::new();
     let known_running_seat = SeatId::new();
-    let mut newest_work = home_outcome(
-        selection,
-        snapshot(project, Vec::new()),
-    );
+    let mut newest_work = home_outcome(selection, snapshot(project, Vec::new()));
     newest_work.active_work = Ok(active_work_with_seats(
         project,
         Ok(hull_runtime::ActiveWorkSeatFreshness {
@@ -77,10 +74,7 @@ fn newer_work_keeps_running_facts_from_newer_or_unavailable_seat_reads() {
         (Err(ViewError::Unavailable), "Earlier work title"),
         (Err(ViewError::Unknown), "Newest work title"),
     ] {
-        let mut outcome = home_outcome(
-            selection,
-            snapshot(project, Vec::new()),
-        );
+        let mut outcome = home_outcome(selection, snapshot(project, Vec::new()));
         outcome.active_work = Ok(active_work_with_seats(
             project,
             freshness,
@@ -217,9 +211,7 @@ fn active_work_with_seats(
 fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     let project = ProjectId::new();
     let selection = ProjectSelection::new(project, hull_core::CommandId::new());
-    let seat = snapshot(project, Default::default(), vec![usage(0, 0, 0)])
-        .seats
-        .remove(0);
+    let seat = snapshot(project, vec![usage(0, 0, 0)]).seats.remove(0);
     let mut seat = ProjectHomeSeat {
         view: seat,
         role: None,
@@ -227,7 +219,6 @@ fn queued_work_is_waiting_not_idle_and_unknown_pages_do_not_claim_idle() {
     };
     let mut work = active_work_with_seats(
         project,
-        Default::default(),
         Ok(hull_runtime::ActiveWorkSeatFreshness {
             observed_at: hull_core::Timestamp::now(),
         }),
@@ -267,9 +258,7 @@ fn project_lead_header_role_follows_the_designation_not_the_role_string() {
     let seats = [(former_lead, "operator"), (new_lead, "reviewer")]
         .into_iter()
         .map(|(seat, role)| {
-            let mut view = snapshot(project, vec![usage(0, 0, 0)])
-                .seats
-                .remove(0);
+            let mut view = snapshot(project, vec![usage(0, 0, 0)]).seats.remove(0);
             view.seat = seat;
             ProjectHomeSeat {
                 view,
