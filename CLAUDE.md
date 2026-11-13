@@ -50,6 +50,6 @@
 - After changing helper signatures or adding shell-local types, search nested-module call sites and export paths before compiling.
 - Use Copy IDs directly; check their trait derives before adding clone calls.
 - After changing Store project-root semantics, check App test fixtures for multiple projects sharing a root.
-- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately.
+- When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons.
 - For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
 - Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
