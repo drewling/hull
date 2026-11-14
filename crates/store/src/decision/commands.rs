@@ -278,10 +278,13 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut snapshot = latest_decision(&transaction, answer.decision)?;
-            if snapshot.request.scope == DecisionScope::Host
-                && matches!(answer.origin, AnswerOrigin::Automatic { .. })
-            {
-                validate_host_automatic_answer(&transaction, &snapshot, answer.command, host_run)?;
+            let host_automatic = snapshot.request.scope == DecisionScope::Host
+                && matches!(answer.origin, AnswerOrigin::Automatic { .. });
+            if host_run.is_some() && !host_automatic {
+                return Err(StoreError::DecisionNotAuthorized);
+            }
+            if host_automatic {
+                validate_host_automatic_answer(&transaction, &snapshot, answer, host_run)?;
             }
             if snapshot.request.state != DecisionState::Open
                 || snapshot.request.revision != answer.expected_revision
@@ -420,7 +423,7 @@ impl Store {
 fn validate_host_automatic_answer(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
-    command: hull_core::CommandId,
+    answer: &hull_core::DecisionAnswer,
     host_run: Option<(hull_core::RunId, hull_core::AttemptId, hull_core::SeatId)>,
 ) -> Result<(), StoreError> {
     let (run, attempt, owner) = host_run.ok_or(StoreError::DecisionNotAuthorized)?;
@@ -442,12 +445,53 @@ fn validate_host_automatic_answer(
     for message in messages {
         let message: hull_core::Message = serde_json::from_str(&message?)?;
         if message.role() == hull_core::Role::Assistant && message.content().iter().any(|block| {
-            matches!(block, hull_core::ContentBlock::ToolCall(call) if call.id().as_uuid() == command.as_uuid() && call.name() == "answer_decision")
+            matches!(block, hull_core::ContentBlock::ToolCall(call) if call.id().as_uuid() == answer.command.as_uuid() && call.name() == "answer_decision" && host_answer_matches_call(call.arguments(), answer, snapshot))
         }) {
             return Ok(());
         }
     }
     Err(StoreError::DecisionNotAuthorized)
+}
+
+fn host_answer_matches_call(
+    arguments: &serde_json::Value,
+    answer: &hull_core::DecisionAnswer,
+    snapshot: &DecisionSnapshot,
+) -> bool {
+    if arguments.as_object().is_none_or(|object| object.len() != 5)
+        || arguments.get("project_id") != Some(&serde_json::Value::Null)
+        || arguments
+            .get("decision_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(answer.decision.to_string().as_str())
+        || arguments
+            .get("option_id")
+            .and_then(serde_json::Value::as_str)
+            != Some(answer.selected_option.to_string().as_str())
+        || arguments.get("basis").and_then(serde_json::Value::as_str) != answer.note.as_deref()
+    {
+        return false;
+    }
+    let value = arguments.get("answer").and_then(serde_json::Value::as_str);
+    match &answer.payload {
+        hull_core::DecisionResponsePayload::Choose {
+            value: hull_core::DecisionValue::Text(text),
+        }
+        | hull_core::DecisionResponsePayload::ResolveBlock { answer: text } => {
+            value == Some(text.as_str())
+        }
+        hull_core::DecisionResponsePayload::Reject { reason: Some(text) } => {
+            value == Some(text.as_str())
+        }
+        hull_core::DecisionResponsePayload::Approve
+        | hull_core::DecisionResponsePayload::Defer { until: None } => snapshot
+            .request
+            .response_options
+            .iter()
+            .find(|option| option.id == answer.selected_option)
+            .is_some_and(|option| value == Some(option.label.as_str())),
+        _ => false,
+    }
 }
 
 fn acknowledge_answer_retry(
