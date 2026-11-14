@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 use crate::{PortableDefinitionEntity, PortableSourceReference, Store, StoreError, project_paths};
 
 mod snapshots;
+mod target;
+
+use target::{
+    DecodedMutationTarget, decode_mutation_target, encode_mutation_target, hash_file,
+    identity_for_path, read_before_image,
+};
+pub use target::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 
 const MAX_ROUNDS_PER_SEAT: i64 = 50;
 const MAX_BEFORE_IMAGE_BYTES_PER_SEAT: i64 = 256 * 1024 * 1024;
@@ -119,6 +126,7 @@ pub enum ProjectMutationSnapshotState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectMutationCapture {
     pub observed_hash: Option<ContentHash>,
+    pub snapshot_key: Option<String>,
     pub newly_captured: bool,
     pub snapshot_available: bool,
     /// An atomic replacement must make this round unavailable if it installs.
@@ -142,7 +150,11 @@ pub struct ProjectMutationSnapshot {
     pub run: RunId,
     pub tool_round: u64,
     pub root_identity: String,
-    pub path: ProjectRelativePath,
+    pub snapshot_key: String,
+    pub path: String,
+    pub absolute_path: PathBuf,
+    pub identity: Option<ProjectMutationEntryIdentity>,
+    pub recorded_relative_path: Option<ProjectRelativePath>,
     pub before_exists: bool,
     pub before_bytes: Option<Vec<u8>>,
     pub before_hash: Option<ContentHash>,
@@ -152,7 +164,7 @@ pub struct ProjectMutationSnapshot {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectMutationAfterImage {
-    pub path: ProjectRelativePath,
+    pub snapshot_key: String,
     /// `None` records that the installed operation deleted the file.
     pub after_hash: Option<ContentHash>,
 }
@@ -364,27 +376,6 @@ impl Store {
     }
 }
 
-fn hash_file(path: &std::path::Path) -> Result<ContentHash, StoreError> {
-    const HEX: &[u8] = b"0123456789abcdef";
-
-    let mut file = fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = vec![0_u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        digest.update(&buffer[..read]);
-    }
-    let mut hex = String::with_capacity(64);
-    for byte in digest.finalize() {
-        hex.push(char::from(HEX[usize::from(byte >> 4)]));
-        hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    ContentHash::new(hex).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
-}
-
 fn validate_portable_source(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
@@ -408,17 +399,6 @@ fn validate_portable_source(
         }
         _ => Err(StoreError::SourceRevisionChanged),
     }
-}
-
-fn read_before_image(path: &std::path::Path) -> Result<Vec<u8>, StoreError> {
-    let file = fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 {
-        return Err(StoreError::ProjectMutationFileTooLarge);
-    }
-    Ok(bytes)
 }
 
 fn prune_old_mutation_snapshots(
@@ -510,8 +490,7 @@ fn read_project_mutation_snapshots(
     for row in rows {
         let (root_identity, raw_path, before_exists, before_bytes, before_hash, after_hash, state) =
             row?;
-        let path = ProjectRelativePath::new(raw_path)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let target = decode_mutation_target(&raw_path, &root_identity)?;
         let before_hash = before_hash
             .map(ContentHash::new)
             .transpose()
@@ -534,7 +513,11 @@ fn read_project_mutation_snapshots(
             run,
             tool_round,
             root_identity,
-            path,
+            snapshot_key: raw_path,
+            path: target.path,
+            absolute_path: target.absolute_path,
+            identity: target.identity,
+            recorded_relative_path: target.recorded_relative_path,
             before_exists,
             before_bytes,
             before_hash,

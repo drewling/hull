@@ -281,7 +281,7 @@ impl Runtime {
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
-                project_write_locks: Mutex::new(HashMap::new()),
+                project_mutation_lock: Arc::new(Mutex::new(())),
                 project_roots: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,

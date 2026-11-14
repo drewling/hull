@@ -1,16 +1,16 @@
 use crate::project_mutation::ProjectMutationWriteError;
 use crate::{ProjectMutationContext, Runtime, RuntimeError};
 use hull_core::{
-    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, RunId, SeatId, ToolCall,
-    ToolOutcome,
+    ContentBlock, ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolOutcome,
 };
+use hull_store::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -27,6 +27,7 @@ pub(super) struct ReadLedger {
 pub(super) struct ReadReceipt {
     pub(super) hash: ContentHash,
     pub(super) page_range: Option<Range<u64>>,
+    pub(super) identity: ProjectMutationEntryIdentity,
 }
 
 impl ReadLedger {
@@ -81,10 +82,10 @@ pub(super) fn record_read(
     seat: SeatId,
     run: RunId,
     tool_round: u64,
-    path: &ProjectRelativePath,
+    path: &str,
     receipt: ReadReceipt,
 ) {
-    let key = (project, seat, run, tool_round, path.as_str().to_owned());
+    let key = (project, seat, run, tool_round, path.to_owned());
     runtime
         .inner
         .project_file_reads
@@ -161,14 +162,17 @@ pub(super) async fn edit(
             reason: "project edit is outside the authorized project".into(),
         };
     }
-    let Ok(path) = ProjectRelativePath::new(
-        call.arguments()["path"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-    ) else {
-        return error("invalid_path", "project-relative path is invalid");
+    let Some(raw_path) = call
+        .arguments()
+        .get("path")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return error("invalid_path", "file path must be text");
     };
+    if raw_path.is_empty() || raw_path.as_bytes().contains(&0) {
+        return error("invalid_path", "file path is invalid");
+    }
+    let raw_path = raw_path.to_owned();
     let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();
     let new_string = call.arguments()["new_string"].as_str().unwrap_or_default();
     let replace_all = call.arguments()["replace_all"].as_bool().unwrap_or(false);
@@ -182,10 +186,38 @@ pub(super) async fn edit(
         run.owner,
         run.run,
         mutation.tool_round,
-        path.as_str(),
+        &raw_path,
     ) else {
         return error("read_required", "read the project file before editing it");
     };
+    let resolve_root = root.clone();
+    let resolve_path = raw_path.clone();
+    let target = match tokio::task::spawn_blocking(move || {
+        crate::project_file_write::resolve_project_mutation_target(
+            &resolve_root,
+            &resolve_path,
+            false,
+        )
+    })
+    .await
+    {
+        Ok(Ok(target)) => target,
+        _ => {
+            invalidate_read(runtime, project, run.owner, run.run, &raw_path);
+            return error(
+                "edit_read_failed",
+                "project file could not be resolved for editing",
+            );
+        }
+    };
+    if target.identity != read_receipt.identity {
+        invalidate_read(runtime, project, run.owner, run.run, &raw_path);
+        return error(
+            "file_changed",
+            "the path now resolves to a different file; read it again",
+        );
+    }
+
     let (updated, count, current_hash) = if let Some(page_range) = read_receipt.page_range {
         let offset = call
             .arguments()
@@ -221,15 +253,13 @@ pub(super) async fn edit(
         }
         let expected_hash = read_receipt.hash;
         let expected_hash_for_edit = expected_hash.clone();
-        let root_for_edit = root.clone();
-        let path_for_edit = path.clone();
+        let target_for_edit = target.clone();
         let old_for_edit = old_string.to_owned();
         let new_for_edit = new_string.to_owned();
         let page_cancellation = cancellation.clone();
         let prepared = tokio::task::spawn_blocking(move || {
             replace_page_to_file(
-                &root_for_edit,
-                &path_for_edit,
+                &target_for_edit,
                 offset,
                 &old_for_edit,
                 &new_for_edit,
@@ -244,7 +274,7 @@ pub(super) async fn edit(
                 return error("edit_match_failed", "old_string does not match at offset");
             }
             Ok(Err(PageEditError::Changed)) => {
-                invalidate_read(runtime, project, run.owner, run.run, path.as_str());
+                invalidate_read(runtime, project, run.owner, run.run, &raw_path);
                 return error(
                     "file_changed",
                     "project file changed since the page was read",
@@ -268,10 +298,9 @@ pub(super) async fn edit(
                 "offset and version require a preceding paged read",
             );
         }
-        let root_for_read = root.clone();
-        let path_for_read = path.clone();
+        let path_for_read = target.absolute_path.clone();
         let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
-            crate::project_file_read::read_project_text(&root_for_read, &path_for_read)
+            crate::project_file_read::read_project_text_path(&path_for_read)
         })
         .await
         else {
@@ -282,7 +311,7 @@ pub(super) async fn edit(
         };
         let current_hash = ContentHash::sha256(current.as_bytes());
         if current_hash != read_receipt.hash {
-            invalidate_read(runtime, project, run.owner, run.run, path.as_str());
+            invalidate_read(runtime, project, run.owner, run.run, &raw_path);
             return error(
                 "file_changed",
                 "project file changed since it was read; read it again",
@@ -304,14 +333,13 @@ pub(super) async fn edit(
         (updated, count, current_hash)
     };
 
-    // Once installation can start, a dropped waiter must not leave reusable read receipts.
-    invalidate_read(runtime, project, run.owner, run.run, path.as_str());
+    invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     match runtime
         .write_project_file_from_reader_for_turn(
             project,
             root,
             mutation,
-            path.clone(),
+            target,
             Some(current_hash),
             updated,
             cancellation,
@@ -322,12 +350,12 @@ pub(super) async fn edit(
             content: vec![ContentBlock::Text {
                 text: if result.undo_unavailable {
                     format!(
-                        "edited {path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
+                        "edited {raw_path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
                         if count == 1 { "" } else { "es" }
                     )
                 } else {
                     format!(
-                        "edited {path} ({count} match{})",
+                        "edited {raw_path} ({count} match{})",
                         if count == 1 { "" } else { "es" }
                     )
                 },
@@ -378,8 +406,7 @@ struct LineEndingCounts {
 }
 
 fn replace_page_to_file(
-    root: &Path,
-    path: &ProjectRelativePath,
+    target: &ProjectMutationTarget,
     offset: u64,
     old: &str,
     new: &str,
@@ -389,11 +416,15 @@ fn replace_page_to_file(
     if old.is_empty() {
         return Ok(None);
     }
-    let mut source =
-        crate::project_file_read::open_project_file(root, path).map_err(|_| PageEditError::Io)?;
+    crate::project_file_write::verify_target_identity(target)
+        .map_err(|_| PageEditError::Changed)?;
+    let mut source = crate::project_file_read::open_project_path(&target.absolute_path)
+        .map_err(|_| PageEditError::Io)?;
     let before = source.metadata().map_err(|_| PageEditError::Io)?;
     let (observed_hash, source_endings, source_len) = scan_file(&mut source, cancellation)?;
     let after_scan = source.metadata().map_err(|_| PageEditError::Io)?;
+    crate::project_file_write::verify_target_identity(target)
+        .map_err(|_| PageEditError::Changed)?;
     if observed_hash != *expected_hash
         || source_len != before.len()
         || before.len() != after_scan.len()
@@ -711,9 +742,18 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::{ReadLedger, ReadReceipt, replace_page_to_file, replace_text_to_file};
-    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+    use hull_core::{ContentHash, ProjectId, RunId, SeatId};
+    use hull_store::ProjectMutationEntryIdentity;
     use std::io::Read;
     use tokio_util::sync::CancellationToken;
+
+    fn identity() -> ProjectMutationEntryIdentity {
+        ProjectMutationEntryIdentity {
+            parent_device: 1,
+            parent_inode: 2,
+            leaf_name_hex: "66696c65".to_owned(),
+        }
+    }
 
     fn replace_text(
         source: &str,
@@ -740,6 +780,7 @@ mod tests {
             ReadReceipt {
                 hash: hash.clone(),
                 page_range: None,
+                identity: identity(),
             },
         );
 
@@ -753,6 +794,7 @@ mod tests {
             Some(ReadReceipt {
                 hash,
                 page_range: None,
+                identity: identity(),
             })
         );
         assert!(
@@ -763,7 +805,7 @@ mod tests {
     }
 
     #[test]
-    fn no_runtime_read_receipt_means_external_reads_cannot_authorize_edit() {
+    fn edit_requires_a_runtime_read_receipt_for_external_paths() {
         let mut ledger = ReadLedger::default();
         assert!(
             ledger
@@ -841,10 +883,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let source = b"x\nrest";
         std::fs::write(directory.path().join("notes.txt"), source).unwrap();
-        let path = ProjectRelativePath::new("notes.txt").unwrap();
+        let target = crate::project_file_write::resolve_project_mutation_target(
+            directory.path(),
+            "notes.txt",
+            false,
+        )
+        .unwrap();
         let (mut edited, count) = replace_page_to_file(
-            &std::fs::canonicalize(directory.path()).unwrap(),
-            &path,
+            &target,
             0,
             "x",
             "y\n",

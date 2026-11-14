@@ -1,92 +1,195 @@
-//! Project writes remain inside the opened directory even if a path component is replaced.
-use hull_core::{ContentHash, ProjectRelativePath, SeatId};
-use hull_store::ProjectFileWriteError;
+//! Path-based atomic writes for user-selected project-file targets.
+use hull_core::ContentHash;
+use hull_store::{ProjectFileWriteError, ProjectMutationEntryIdentity, ProjectMutationTarget};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::CString,
-    fs::{File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Read, Write},
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-pub(crate) fn atomic_replace_project_file<R: Read>(
+pub(crate) fn resolve_project_mutation_target(
     root: &Path,
-    path: &ProjectRelativePath,
+    raw_path: &str,
+    create_parent: bool,
+) -> Result<ProjectMutationTarget, ProjectFileWriteError> {
+    if raw_path.is_empty() || raw_path.as_bytes().contains(&0) {
+        return Err(ProjectFileWriteError::InvalidPath);
+    }
+    let requested = Path::new(raw_path);
+    let candidate = if requested.is_absolute() {
+        requested.to_path_buf()
+    } else {
+        let root = fs::canonicalize(root).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+        if !root.is_dir() {
+            return Err(ProjectFileWriteError::InvalidPath);
+        }
+        root.join(requested)
+    };
+    let absolute_path = resolve_target_path(&candidate, create_parent, 0)?;
+    let parent = absolute_path
+        .parent()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let leaf = absolute_path
+        .file_name()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let metadata = fs::metadata(parent).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    if !metadata.is_dir() {
+        return Err(ProjectFileWriteError::InvalidPath);
+    }
+    let identity = ProjectMutationEntryIdentity {
+        parent_device: metadata.dev(),
+        parent_inode: metadata.ino(),
+        leaf_name_hex: hex(leaf.as_bytes()),
+    };
+    Ok(ProjectMutationTarget {
+        absolute_path,
+        display_path: raw_path.to_owned(),
+        identity,
+    })
+}
+
+fn resolve_target_path(
+    candidate: &Path,
+    create_parent: bool,
+    depth: usize,
+) -> Result<PathBuf, ProjectFileWriteError> {
+    if depth >= 40 {
+        return Err(ProjectFileWriteError::InvalidPath);
+    }
+    match fs::symlink_metadata(candidate) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            let link = fs::read_link(candidate).map_err(|_| ProjectFileWriteError::Io)?;
+            let target = if link.is_absolute() {
+                link
+            } else {
+                candidate
+                    .parent()
+                    .ok_or(ProjectFileWriteError::InvalidPath)?
+                    .join(link)
+            };
+            resolve_target_path(&target, create_parent, depth + 1)
+        }
+        Ok(metadata) if metadata.is_file() => {
+            fs::canonicalize(candidate).map_err(|_| ProjectFileWriteError::Io)
+        }
+        Ok(_) => Err(ProjectFileWriteError::InvalidPath),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let parent = candidate
+                .parent()
+                .ok_or(ProjectFileWriteError::InvalidPath)?;
+            if create_parent {
+                fs::create_dir_all(parent).map_err(|_| ProjectFileWriteError::Io)?;
+            }
+            let parent =
+                fs::canonicalize(parent).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+            let leaf = candidate
+                .file_name()
+                .ok_or(ProjectFileWriteError::InvalidPath)?;
+            let target = parent.join(leaf);
+            match fs::symlink_metadata(&target) {
+                Ok(_) => resolve_target_path(&target, create_parent, depth + 1),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(target),
+                Err(_) => Err(ProjectFileWriteError::Io),
+            }
+        }
+        Err(_) => Err(ProjectFileWriteError::Io),
+    }
+}
+
+pub(crate) fn atomic_replace_project_file<R: Read>(
+    target: &ProjectMutationTarget,
     expected: Option<&ContentHash>,
     after: Option<R>,
 ) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    hull_store::validate_project_root(root).map_err(|_| ProjectFileWriteError::InvalidPath)?;
-    let mut parent = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(root)
-        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
-    let mut components = path.as_str().split('/').peekable();
-    while let Some(component) = components.next() {
-        let name = CString::new(component).map_err(|_| ProjectFileWriteError::InvalidPath)?;
-        if components.peek().is_none() {
-            return replace_in_directory(&parent, &name, expected, after);
-        }
-        parent = open_directory(&parent, &name, after.is_some())?;
+    verify_target_identity(target)?;
+    let path = &target.absolute_path;
+    let current = current_hash(path)?;
+    if current.as_ref().map(|(hash, _)| hash) != expected {
+        return Err(ProjectFileWriteError::Conflict);
     }
-    Err(ProjectFileWriteError::InvalidPath)
+    let Some(mut after) = after else {
+        if expected.is_none() {
+            return Ok(None);
+        }
+        verify_target_identity(target)?;
+        fs::remove_file(path).map_err(|_| ProjectFileWriteError::Io)?;
+        return Ok(None);
+    };
+
+    let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
+    let mut builder = tempfile::Builder::new();
+    builder.permissions(fs::Permissions::from_mode(0o666));
+    let mut temporary = builder
+        .tempfile_in(parent)
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    if let Some((_, permissions)) = current {
+        temporary
+            .as_file()
+            .set_permissions(permissions)
+            .map_err(|_| ProjectFileWriteError::Io)?;
+    }
+    io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
+    temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
+    let after_hash = current_hash(temporary.path())?
+        .map(|(hash, _)| hash)
+        .ok_or(ProjectFileWriteError::Io)?;
+    verify_target_identity(target)?;
+    if current_hash(path)?.as_ref().map(|(hash, _)| hash) != expected {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    temporary
+        .persist(path)
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    Ok(Some(after_hash))
 }
 
-fn open_directory(
-    parent: &File,
-    name: &CString,
-    create: bool,
-) -> Result<File, ProjectFileWriteError> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: parent is an open directory and name is NUL-terminated.
-    let mut fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
-    if fd < 0 && create && io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
-        // SAFETY: parent is an open directory and name is NUL-terminated.
-        let result = unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o777) };
-        if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::AlreadyExists {
-            return Err(ProjectFileWriteError::Io);
-        }
-        // SAFETY: parent is an open directory and name is NUL-terminated.
-        fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+pub(crate) fn verify_target_identity(
+    target: &ProjectMutationTarget,
+) -> Result<(), ProjectFileWriteError> {
+    let parent = target
+        .absolute_path
+        .parent()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let leaf = target
+        .absolute_path
+        .file_name()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let metadata = fs::metadata(parent).map_err(|_| ProjectFileWriteError::Conflict)?;
+    if metadata.dev() != target.identity.parent_device
+        || metadata.ino() != target.identity.parent_inode
+        || hex(leaf.as_bytes()) != target.identity.leaf_name_hex
+    {
+        return Err(ProjectFileWriteError::Conflict);
     }
-    if fd < 0 {
-        return Err(ProjectFileWriteError::InvalidPath);
-    }
-    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
-    Ok(unsafe { File::from_raw_fd(fd) })
+    Ok(())
 }
 
 fn current_hash(
-    parent: &File,
-    name: &CString,
-) -> Result<Option<(ContentHash, u32)>, ProjectFileWriteError> {
-    // SAFETY: parent is an open directory and name is NUL-terminated.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
+    path: &Path,
+) -> Result<Option<(ContentHash, fs::Permissions)>, ProjectFileWriteError> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(ProjectFileWriteError::Conflict);
+        }
+        Err(_) => return Err(ProjectFileWriteError::Io),
     };
-    if fd < 0 {
-        return if io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
-            Ok(None)
-        } else {
-            Err(ProjectFileWriteError::InvalidPath)
-        };
-    }
-    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
-    let mut file = unsafe { File::from_raw_fd(fd) };
     let metadata = file.metadata().map_err(|_| ProjectFileWriteError::Io)?;
     if !metadata.is_file() {
         return Err(ProjectFileWriteError::InvalidPath);
     }
     let mut digest = Sha256::new();
-    let mut buffer = [0; 16384];
+    let mut buffer = [0; 16 * 1024];
     loop {
         let count = file
             .read(&mut buffer)
@@ -102,79 +205,12 @@ fn current_hash(
         .map(|byte| format!("{byte:02x}"))
         .collect();
     ContentHash::new(value)
-        .map(|hash| Some((hash, metadata.permissions().mode())))
+        .map(|hash| Some((hash, metadata.permissions())))
         .map_err(|_| ProjectFileWriteError::Io)
 }
 
-fn replace_in_directory<R: Read>(
-    parent: &File,
-    name: &CString,
-    expected: Option<&ContentHash>,
-    after: Option<R>,
-) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    let current = current_hash(parent, name)?;
-    if current.as_ref().map(|(hash, _)| hash) != expected {
-        return Err(ProjectFileWriteError::Conflict);
-    }
-    let mode = current.map(|(_, mode)| mode);
-    let Some(mut after) = after else {
-        if expected.is_none() {
-            return Ok(None);
-        }
-        // SAFETY: parent is an open directory and name is NUL-terminated.
-        if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), 0) } != 0 {
-            return Err(ProjectFileWriteError::Io);
-        }
-        return Ok(None);
-    };
-    let temporary = CString::new(format!(".hull-{}.tmp", SeatId::new()))
-        .map_err(|_| ProjectFileWriteError::Io)?;
-    // SAFETY: parent is an open directory and temporary is NUL-terminated. O_EXCL prevents following an existing entry.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            temporary.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
-            0o666,
-        )
-    };
-    if fd < 0 {
-        return Err(ProjectFileWriteError::Io);
-    }
-    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
-    let mut file = unsafe { File::from_raw_fd(fd) };
-    let result = (|| {
-        if let Some(mode) = mode {
-            file.set_permissions(std::fs::Permissions::from_mode(mode))
-                .map_err(|_| ProjectFileWriteError::Io)?;
-        }
-        io::copy(&mut after, &mut file).map_err(|_| ProjectFileWriteError::Io)?;
-        file.flush().map_err(|_| ProjectFileWriteError::Io)?;
-        let (hash, _) = current_hash(parent, &temporary)?.ok_or(ProjectFileWriteError::Io)?;
-        if current_hash(parent, name)?.as_ref().map(|(hash, _)| hash) != expected {
-            return Err(ProjectFileWriteError::Conflict);
-        }
-        // SAFETY: both paths are NUL-terminated names relative to the same live directory.
-        if unsafe {
-            libc::renameat(
-                parent.as_raw_fd(),
-                temporary.as_ptr(),
-                parent.as_raw_fd(),
-                name.as_ptr(),
-            )
-        } != 0
-        {
-            return Err(ProjectFileWriteError::Io);
-        }
-        Ok(Some(hash))
-    })();
-    if result.is_err() {
-        // SAFETY: temporary names our own file in the live directory. Cleanup is best-effort.
-        if unsafe { libc::unlinkat(parent.as_raw_fd(), temporary.as_ptr(), 0) } != 0 {
-            tracing::warn!("could not remove temporary project write");
-        }
-    }
-    result
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -194,74 +230,66 @@ mod tests {
             }
         }
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("file"), "before").unwrap();
-        let path = ProjectRelativePath::new("file").unwrap();
+        let target = root.path().join("file");
+        fs::write(&target, "before").unwrap();
+        let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
         assert_eq!(
             atomic_replace_project_file(
-                &fs::canonicalize(root.path()).unwrap(),
-                &path,
+                &target,
                 Some(&ContentHash::sha256(b"before")),
                 Some(FailedRead)
             ),
             Err(ProjectFileWriteError::Io)
         );
-        assert_eq!(fs::read(root.path().join("file")).unwrap(), b"before");
+        assert_eq!(fs::read(&target.absolute_path).unwrap(), b"before");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
     #[test]
-    fn replacement_preserves_file_permissions_and_rejects_symlinks() {
+    fn replacement_preserves_mode_and_follows_symlink_targets() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let file = root.path().join("script");
-        fs::write(&file, "before").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o751)).unwrap();
-        let path = ProjectRelativePath::new("script").unwrap();
+        let target = outside.path().join("script");
+        fs::write(&target, "before").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o751)).unwrap();
+        symlink(&target, root.path().join("linked")).unwrap();
+        let resolved = resolve_project_mutation_target(root.path(), "linked", false).unwrap();
         atomic_replace_project_file(
-            &fs::canonicalize(root.path()).unwrap(),
-            &path,
+            &resolved,
             Some(&ContentHash::sha256(b"before")),
             Some(&b"after"[..]),
         )
         .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"after");
+        assert!(root.path().join("linked").is_symlink());
         assert_eq!(
-            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o751
         );
-        fs::write(outside.path().join("private"), "secret").unwrap();
-        symlink(outside.path(), root.path().join("escape")).unwrap();
-        let escape = ProjectRelativePath::new("escape/private").unwrap();
-        assert_eq!(
-            atomic_replace_project_file(
-                &fs::canonicalize(root.path()).unwrap(),
-                &escape,
-                None,
-                Some(&b"changed"[..])
-            ),
-            Err(ProjectFileWriteError::InvalidPath)
-        );
-        assert_eq!(fs::read(outside.path().join("private")).unwrap(), b"secret");
     }
 
     #[test]
-    fn opened_parent_prevents_symlink_swap_from_redirecting_write() {
+    fn target_identity_resolves_aliases_but_distinguishes_hard_links() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("parent")).unwrap();
-        fs::write(root.path().join("parent/file"), "before").unwrap();
-        fs::write(outside.path().join("file"), "outside").unwrap();
-        let parent = File::open(root.path().join("parent")).unwrap();
-        fs::rename(root.path().join("parent"), root.path().join("moved")).unwrap();
-        symlink(outside.path(), root.path().join("parent")).unwrap();
-        let name = CString::new("file").unwrap();
-        replace_in_directory(
-            &parent,
-            &name,
-            Some(&ContentHash::sha256(b"before")),
-            Some(&b"after"[..]),
+        let file = outside.path().join("file");
+        fs::write(&file, "content").unwrap();
+        fs::create_dir(root.path().join("nested")).unwrap();
+        symlink(&outside, root.path().join("linked-dir")).unwrap();
+        fs::hard_link(&file, outside.path().join("hard-link")).unwrap();
+
+        let direct =
+            resolve_project_mutation_target(root.path(), file.to_str().unwrap(), false).unwrap();
+        let symlinked =
+            resolve_project_mutation_target(root.path(), "linked-dir/file", false).unwrap();
+        let hard_link = resolve_project_mutation_target(
+            root.path(),
+            outside.path().join("hard-link").to_str().unwrap(),
+            false,
         )
         .unwrap();
-        assert_eq!(fs::read(root.path().join("moved/file")).unwrap(), b"after");
-        assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"outside");
+
+        assert_eq!(direct.identity, symlinked.identity);
+        assert_ne!(direct.identity, hard_link.identity);
     }
 }

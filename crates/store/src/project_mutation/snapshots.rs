@@ -1,9 +1,13 @@
+use std::path::Path;
+
 use super::{
-    ContentHash, MAX_BEFORE_IMAGE_BYTES_PER_SEAT, MAX_ROUNDS_PER_SEAT, OptionalExtension,
-    ProjectId, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
-    ProjectMutationSnapshot, ProjectRelativePath, RunId, SeatId, Store, StoreError,
-    TransactionBehavior, checked_round, fs, hash_file, params, project_paths,
-    prune_old_mutation_snapshots, read_before_image, read_project_mutation_snapshots,
+    ContentHash, DecodedMutationTarget, MAX_BEFORE_IMAGE_BYTES_PER_SEAT, MAX_ROUNDS_PER_SEAT,
+    OptionalExtension, ProjectId, ProjectMutationAfterImage, ProjectMutationCapture,
+    ProjectMutationEntryIdentity, ProjectMutationRound, ProjectMutationSnapshot,
+    ProjectMutationTarget, ProjectRelativePath, RunId, SeatId, Store, StoreError,
+    TransactionBehavior, checked_round, decode_mutation_target, encode_mutation_target, fs,
+    hash_file, identity_for_path, params, project_paths, prune_old_mutation_snapshots,
+    read_before_image, read_project_mutation_snapshots,
 };
 
 impl Store {
@@ -147,25 +151,17 @@ impl Store {
         })
     }
 
-    /// Saves the first before-image for this path in a one-based tool round.
-    ///
-    /// The file is read only after canonical root and symlink-safe relative-path validation. The
-    /// returned observed hash can be used as the replacement's expected hash. If retention cannot
-    /// keep the current round, the round is marked unavailable and the mutation may still proceed.
+    /// Saves the first before-image for one recorded project-relative path in a tool round.
     ///
     /// # Errors
     /// Returns an error if the owner/run is invalid, the root or path is unsafe, or persistence fails.
     #[expect(
-        clippy::too_many_lines,
-        reason = "Filesystem observation and the atomic round-retention transaction together decide whether this exact before-image is safely undoable."
-    )]
-    #[expect(
         clippy::too_many_arguments,
-        reason = "Capture binds one project file to its root, run, seat, and tool round before mutation."
+        reason = "The capture binds a project-relative target to its project, run, seat, and tool round."
     )]
     pub fn capture_project_mutation_before(
         &self,
-        project_root: impl AsRef<std::path::Path>,
+        project_root: impl AsRef<Path>,
         project: ProjectId,
         run: RunId,
         seat: SeatId,
@@ -173,23 +169,86 @@ impl Store {
         path: &ProjectRelativePath,
     ) -> Result<ProjectMutationCapture, StoreError> {
         let root = project_paths::canonical_project_root(project_root.as_ref())?;
-        let root_identity = root.to_string_lossy().into_owned();
         let target = project_paths::checked_target_path(&root, path, false)?;
+        let root_identity = root.to_string_lossy();
+        self.capture_project_mutation_before_at(
+            root_identity.as_ref(),
+            &target,
+            path.as_str().to_owned(),
+            None,
+            project,
+            run,
+            seat,
+            tool_round,
+        )
+    }
+
+    /// Saves the first before-image for an unrestricted, resolved directory entry.
+    ///
+    /// # Errors
+    /// Returns an error if the owner/run, project root, target, or persistence operation is invalid.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The capture binds a resolved target to its project, run, seat, and tool round."
+    )]
+    pub fn capture_project_mutation_before_target(
+        &self,
+        project_root: impl AsRef<Path>,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+        target: &ProjectMutationTarget,
+    ) -> Result<ProjectMutationCapture, StoreError> {
+        let root = project_paths::canonical_project_root(project_root.as_ref())?;
+        let snapshot_key = encode_mutation_target(target)?;
+        let root_identity = root.to_string_lossy();
+        self.capture_project_mutation_before_at(
+            root_identity.as_ref(),
+            &target.absolute_path,
+            snapshot_key,
+            Some(&target.identity),
+            project,
+            run,
+            seat,
+            tool_round,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Capture binds one resolved file target to its root, run, seat, and tool round."
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Filesystem observation and the atomic round-retention transaction together decide whether this exact before-image is safely undoable."
+    )]
+    fn capture_project_mutation_before_at(
+        &self,
+        root_identity: &str,
+        target: &Path,
+        snapshot_key: String,
+        identity: Option<&ProjectMutationEntryIdentity>,
+        project: ProjectId,
+        run: RunId,
+        seat: SeatId,
+        tool_round: u64,
+    ) -> Result<ProjectMutationCapture, StoreError> {
         let (before_exists, before_bytes, observed_hash, before_image_too_large) =
-            match fs::symlink_metadata(&target) {
-                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            match fs::metadata(target) {
+                Ok(metadata) if !metadata.is_file() => {
                     return Err(StoreError::InvalidProjectFilePath);
                 }
                 Ok(metadata) if metadata.len() > MAX_BEFORE_IMAGE_BYTES_PER_SEAT as u64 => {
-                    (true, None, Some(hash_file(&target)?), true)
+                    (true, None, Some(hash_file(target)?), true)
                 }
-                Ok(_) => match read_before_image(&target) {
+                Ok(_) => match read_before_image(target) {
                     Ok(bytes) => {
                         let hash = ContentHash::sha256(&bytes);
                         (true, Some(bytes), Some(hash), false)
                     }
                     Err(StoreError::ProjectMutationFileTooLarge) => {
-                        (true, None, Some(hash_file(&target)?), true)
+                        (true, None, Some(hash_file(target)?), true)
                     }
                     Err(error) => return Err(error),
                 },
@@ -199,7 +258,8 @@ impl Store {
                 Err(error) => return Err(error.into()),
             };
         let round = checked_round(tool_round)?;
-        let (newly_captured, snapshot_available, undo_unavailable_on_install) = self
+        let identity = identity.cloned();
+        let (newly_captured, snapshot_available, undo_unavailable_on_install, retained_key) = self
             .with_connection(|connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -219,7 +279,7 @@ impl Store {
                             return Err(StoreError::InvalidProjectMutation);
                         }
                         transaction.commit()?;
-                        return Ok((false, false, false));
+                        return Ok((false, false, false, None));
                     }
                     Some((id, existing_root, _state)) => {
                         if existing_root != root_identity {
@@ -243,63 +303,50 @@ impl Store {
                         transaction.last_insert_rowid()
                     }
                 };
-
-                let (newly_captured, snapshot_available, undo_unavailable_on_install) =
-                    if before_image_too_large {
-                        let existing_path: bool = transaction.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
-                                    WHERE round_id=?1 AND path=?2)",
-                            params![round_id, path.as_str()],
-                            |row| row.get(0),
-                        )?;
-                        if existing_path {
-                            (false, true, false)
-                        } else {
-                            // Capturing is only an observation. Do not discard earlier undo state until
-                            // the corresponding atomic replacement has actually installed.
-                            (false, false, true)
-                        }
-                    } else {
-                        let existing_path: bool = transaction.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots
-                                    WHERE round_id=?1 AND path=?2)",
-                            params![round_id, path.as_str()],
-                            |row| row.get(0),
-                        )?;
-                        if existing_path {
-                            transaction.commit()?;
-                            return Ok((false, true, false));
-                        }
-                        transaction.execute(
-                            "INSERT INTO project_mutation_snapshots
-                         (round_id,path,before_exists,before_bytes,before_hash)
+                let existing_key = find_existing_snapshot_key(
+                    &transaction,
+                    round_id,
+                    root_identity,
+                    identity.as_ref(),
+                    &snapshot_key,
+                )?;
+                if before_image_too_large {
+                    if let Some(existing_key) = existing_key {
+                        transaction.commit()?;
+                        return Ok((false, true, false, Some(existing_key)));
+                    }
+                    transaction.commit()?;
+                    return Ok((false, false, true, None));
+                }
+                if let Some(existing_key) = existing_key {
+                    transaction.commit()?;
+                    return Ok((false, true, false, Some(existing_key)));
+                }
+                transaction.execute(
+                    "INSERT INTO project_mutation_snapshots
+                     (round_id,path,before_exists,before_bytes,before_hash)
                      VALUES(?1,?2,?3,?4,?5)",
-                            params![
-                                round_id,
-                                path.as_str(),
-                                before_exists,
-                                before_bytes,
-                                observed_hash.as_ref().map(ContentHash::as_str),
-                            ],
-                        )?;
-
-                        prune_old_mutation_snapshots(&transaction, seat, round_id)?;
-                        let state: String = transaction.query_row(
-                            "SELECT state FROM project_mutation_rounds WHERE id=?1",
-                            [round_id],
-                            |row| row.get(0),
-                        )?;
-                        (true, state == "available", false)
-                    };
+                    params![
+                        round_id,
+                        snapshot_key,
+                        before_exists,
+                        before_bytes,
+                        observed_hash.as_ref().map(ContentHash::as_str),
+                    ],
+                )?;
+                prune_old_mutation_snapshots(&transaction, seat, round_id)?;
+                let state: String = transaction.query_row(
+                    "SELECT state FROM project_mutation_rounds WHERE id=?1",
+                    [round_id],
+                    |row| row.get(0),
+                )?;
                 transaction.commit()?;
-                Ok((
-                    newly_captured,
-                    snapshot_available,
-                    undo_unavailable_on_install,
-                ))
+                let available = state == "available";
+                Ok((true, available, false, available.then_some(snapshot_key)))
             })?;
         Ok(ProjectMutationCapture {
             observed_hash,
+            snapshot_key: retained_key,
             newly_captured,
             snapshot_available,
             undo_unavailable_on_install,
@@ -344,7 +391,7 @@ impl Store {
                         seat.to_string(),
                         run.to_string(),
                         round,
-                        image.path.as_str(),
+                        image.snapshot_key,
                     ],
                 )?;
                 if changed != 1 {
@@ -406,7 +453,7 @@ impl Store {
         run: RunId,
         seat: SeatId,
         tool_round: u64,
-        path: &ProjectRelativePath,
+        snapshot_key: &str,
     ) -> Result<(), StoreError> {
         let round = checked_round(tool_round)?;
         self.with_connection(|connection| {
@@ -431,7 +478,7 @@ impl Store {
                 transaction.execute(
                     "DELETE FROM project_mutation_snapshots
                       WHERE round_id=?1 AND path=?2 AND state='pending'",
-                    params![round_id, path.as_str()],
+                    params![round_id, snapshot_key],
                 )?;
                 let has_paths: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM project_mutation_snapshots WHERE round_id=?1)",
@@ -449,4 +496,57 @@ impl Store {
             Ok(())
         })
     }
+}
+
+fn find_existing_snapshot_key(
+    transaction: &rusqlite::Transaction<'_>,
+    round_id: i64,
+    root_identity: &str,
+    identity: Option<&ProjectMutationEntryIdentity>,
+    candidate: &str,
+) -> Result<Option<String>, StoreError> {
+    let Some(identity) = identity else {
+        return transaction
+            .query_row(
+                "SELECT path FROM project_mutation_snapshots WHERE round_id=?1 AND path=?2",
+                params![round_id, candidate],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(StoreError::from);
+    };
+    let keys = {
+        let mut statement = transaction
+            .prepare("SELECT path FROM project_mutation_snapshots WHERE round_id=?1 ORDER BY id")?;
+        let rows = statement.query_map([round_id], |row| row.get::<_, String>(0))?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row?);
+        }
+        keys
+    };
+    for existing in keys {
+        let decoded: DecodedMutationTarget = decode_mutation_target(&existing, root_identity)?;
+        let existing_identity = if let Some(saved) = decoded.identity.as_ref() {
+            Some(saved.clone())
+        } else if let Some(relative) = decoded.recorded_relative_path.as_ref() {
+            project_paths::checked_target_path(Path::new(root_identity), relative, false)
+                .ok()
+                .and_then(|path| identity_for_path(&path).ok())
+        } else {
+            None
+        };
+        if existing_identity.as_ref() != Some(identity) {
+            continue;
+        }
+        if decoded.recorded_relative_path.is_some() || existing == candidate {
+            return Ok(Some(existing));
+        }
+        transaction.execute(
+            "UPDATE project_mutation_snapshots SET path=?1 WHERE round_id=?2 AND path=?3",
+            params![candidate, round_id, existing],
+        )?;
+        return Ok(Some(candidate.to_owned()));
+    }
+    Ok(None)
 }

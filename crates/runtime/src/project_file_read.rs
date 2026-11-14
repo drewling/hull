@@ -12,7 +12,10 @@ use tokio_util::sync::CancellationToken;
 mod open;
 mod paging;
 pub use open::open as open_project_file;
-pub(crate) use open::{ReviewFileOpenFailure, open_for_review as open_project_file_for_review};
+pub(crate) use open::{
+    ReviewFileOpenFailure, open_for_review as open_project_file_for_review,
+    open_path as open_project_path,
+};
 
 // JSON can expand a control byte to six bytes. Keep inline text reads small enough for that
 // expansion plus the transcript Message/ToolResult wrapper to fit Store's 1 MiB page budget.
@@ -37,22 +40,29 @@ impl Runtime {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let relative = ProjectRelativePath::new(path.clone()).ok();
-        let resolved_path = root.path().join(&path);
+        let resolve_root = root.path().to_path_buf();
+        let resolve_path = path.clone();
+        let target = tokio::task::spawn_blocking(move || {
+            crate::project_file_write::resolve_project_mutation_target(
+                &resolve_root,
+                &resolve_path,
+                false,
+            )
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)?
+        .ok();
+        let resolved_path = target
+            .as_ref()
+            .map(|target| target.absolute_path.clone())
+            .unwrap_or_else(|| root.path().join(&path));
+        let identity = target.map(|target| target.identity);
         if ["offset", "max_bytes", "version"]
             .iter()
             .any(|field| call.arguments().get(field).is_some())
         {
             // A continuation replaces the prior receipt with authority for only this page.
-            if let Some(relative) = relative.as_ref() {
-                crate::project_edit::invalidate_read(
-                    self,
-                    project,
-                    context.owner,
-                    context.run,
-                    relative.as_str(),
-                );
-            }
+            crate::project_edit::invalidate_read(self, project, context.owner, context.run, &path);
             let request = match paging::Request::parse(call.arguments()) {
                 Ok(request) => request,
                 Err(error) => return Ok(error.outcome()),
@@ -67,17 +77,18 @@ impl Runtime {
                 Ok(page) => page,
                 Err(error) => return Ok(error.outcome()),
             };
-            if let Some(relative) = relative.as_ref() {
+            if let Some(identity) = identity.as_ref() {
                 crate::project_edit::record_read(
                     self,
                     project,
                     context.owner,
                     context.run,
                     tool_round,
-                    relative,
+                    &path,
                     crate::project_edit::ReadReceipt {
                         hash: page.version,
                         page_range: Some(page.offset..page.end_offset),
+                        identity: identity.clone(),
                     },
                 );
             }
@@ -93,17 +104,18 @@ impl Runtime {
         let text = match result {
             DefaultProjectRead::Full(text) => text,
             DefaultProjectRead::Page(page) => {
-                if let Some(relative) = relative.as_ref() {
+                if let Some(identity) = identity.as_ref() {
                     crate::project_edit::record_read(
                         self,
                         project,
                         context.owner,
                         context.run,
                         tool_round,
-                        relative,
+                        &path,
                         crate::project_edit::ReadReceipt {
                             hash: page.version,
                             page_range: Some(page.offset..page.end_offset),
+                            identity: identity.clone(),
                         },
                     );
                 }
@@ -111,17 +123,18 @@ impl Runtime {
             }
             DefaultProjectRead::Failed(outcome) => return Ok(outcome),
         };
-        if let Some(relative) = relative.as_ref() {
+        if let Some(identity) = identity.as_ref() {
             crate::project_edit::record_read(
                 self,
                 project,
                 context.owner,
                 context.run,
                 tool_round,
-                relative,
+                &path,
                 crate::project_edit::ReadReceipt {
                     hash: ContentHash::sha256(text.as_bytes()),
                     page_range: None,
+                    identity: identity.clone(),
                 },
             );
         }
@@ -173,6 +186,10 @@ pub(super) fn read_project_text(
     relative: &ProjectRelativePath,
 ) -> Result<String, RuntimeError> {
     read_text(open_project_file(root, relative)?)
+}
+
+pub(crate) fn read_project_text_path(path: &Path) -> Result<String, RuntimeError> {
+    read_text(open::open_path(path)?)
 }
 
 fn read_text(mut file: std::fs::File) -> Result<String, RuntimeError> {

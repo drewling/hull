@@ -1,11 +1,11 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{ProjectId, ProjectRelativePath, RunId, SeatId};
+use hull_core::{ProjectId, RunId, SeatId};
 use serde::{Deserialize, Serialize};
 
 /// A project path that was not restored because it no longer matches the saved after-image.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectUndoConflict {
-    pub path: ProjectRelativePath,
+    pub path: String,
     pub reason: String,
 }
 
@@ -16,8 +16,8 @@ pub struct ProjectUndoResult {
     pub seat: SeatId,
     pub run: Option<RunId>,
     pub tool_round: Option<u64>,
-    pub restored_paths: Vec<ProjectRelativePath>,
-    pub already_restored_paths: Vec<ProjectRelativePath>,
+    pub restored_paths: Vec<String>,
+    pub already_restored_paths: Vec<String>,
     pub conflicts: Vec<ProjectUndoConflict>,
     pub message: String,
 }
@@ -39,7 +39,7 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<ProjectUndoResult, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let mut admission = self.project_write_lock(project).await;
+        let mutation_lock = self.inner.project_mutation_lock.clone();
         let roster = self.project_roster(project, 1).await?;
         let root = roster.project.root;
         let rounds = self
@@ -52,46 +52,26 @@ impl Runtime {
                 .store_call(move |store| store.project_mutation_snapshots_for_undo(&lookup))
                 .await?;
             let restore_root = root.clone();
-            // Keep the gate with the tracked worker if the caller drops while restoration runs.
-            let (report, held_admission) = self
+            let mutation_lock = mutation_lock.clone();
+            let report = self
                 .blocking_call(move || {
+                    let _mutation = mutation_lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     crate::project_apply_patch::restore_project_mutation_snapshots(
                         &restore_root,
                         snapshots,
                     )
-                    .map(|report| (report, admission))
                     .map_err(RuntimeError::ProjectUndoFailed)
                 })
                 .await?;
-            admission = held_admission;
             if report.restored_paths.is_empty()
                 && report.conflicts.is_empty()
                 && !report.already_restored_paths.is_empty()
             {
                 continue;
             }
-            let message = if report.conflicts.is_empty() {
-                format!(
-                    "Restored {} project file(s). Shell side effects are not undoable.",
-                    report.restored_paths.len()
-                )
-            } else {
-                format!(
-                    "Restored {} unchanged project file(s); {} path(s) conflicted and were left untouched. Shell side effects are not undoable.",
-                    report.restored_paths.len(),
-                    report.conflicts.len()
-                )
-            };
-            return Ok(ProjectUndoResult {
-                project,
-                seat,
-                run: Some(round.run),
-                tool_round: Some(round.tool_round),
-                restored_paths: report.restored_paths,
-                already_restored_paths: report.already_restored_paths,
-                conflicts: report.conflicts,
-                message,
-            });
+            return Ok(undo_result_for_round(project, seat, &round, report));
         }
 
         Ok(ProjectUndoResult {
@@ -104,5 +84,35 @@ impl Runtime {
             conflicts: Vec::new(),
             message: "No retained project file changes are available to undo. Shell side effects are not undoable.".to_owned(),
         })
+    }
+}
+
+fn undo_result_for_round(
+    project: ProjectId,
+    seat: SeatId,
+    round: &hull_store::ProjectMutationRound,
+    report: crate::project_apply_patch::SnapshotRestoreReport,
+) -> ProjectUndoResult {
+    let message = if report.conflicts.is_empty() {
+        format!(
+            "Restored {} project file(s). Shell side effects are not undoable.",
+            report.restored_paths.len()
+        )
+    } else {
+        format!(
+            "Restored {} unchanged project file(s); {} path(s) conflicted and were left untouched. Shell side effects are not undoable.",
+            report.restored_paths.len(),
+            report.conflicts.len()
+        )
+    };
+    ProjectUndoResult {
+        project,
+        seat,
+        run: Some(round.run),
+        tool_round: Some(round.tool_round),
+        restored_paths: report.restored_paths,
+        already_restored_paths: report.already_restored_paths,
+        conflicts: report.conflicts,
+        message,
     }
 }

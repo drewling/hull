@@ -3,8 +3,13 @@ use hull_core::{
     SeatId, TaskId,
 };
 use hull_store::{
-    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationSnapshotState, Store,
+    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationEntryIdentity,
+    ProjectMutationSnapshotState, ProjectMutationTarget, Store, StoreError,
     atomic_replace_project_file,
+};
+use std::{
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::Path,
 };
 use tempfile::TempDir;
 
@@ -36,10 +41,31 @@ impl CompleteOneSnapshot for Store {
             seat,
             tool_round,
             &[ProjectMutationAfterImage {
-                path: path.clone(),
+                snapshot_key: path.as_str().to_owned(),
                 after_hash: Some(after_hash.clone()),
             }],
         )
+    }
+}
+
+fn mutation_target(path: &Path, display_path: &str) -> ProjectMutationTarget {
+    let absolute_path = std::fs::canonicalize(path).unwrap();
+    let parent = absolute_path.parent().unwrap();
+    let leaf = absolute_path.file_name().unwrap();
+    let metadata = std::fs::metadata(parent).unwrap();
+    let mut leaf_name_hex = String::new();
+    for byte in leaf.as_bytes() {
+        use std::fmt::Write as _;
+        write!(&mut leaf_name_hex, "{byte:02x}").unwrap();
+    }
+    ProjectMutationTarget {
+        absolute_path,
+        display_path: display_path.to_owned(),
+        identity: ProjectMutationEntryIdentity {
+            parent_device: metadata.dev(),
+            parent_inode: metadata.ino(),
+            leaf_name_hex,
+        },
     }
 }
 
@@ -458,10 +484,12 @@ fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
         .unwrap();
     assert_eq!(snapshots.len(), 2);
     assert!(snapshots.iter().any(|snapshot| {
-        snapshot.path == large_path && snapshot.state == ProjectMutationSnapshotState::Pending
+        snapshot.path == large_path.as_str()
+            && snapshot.state == ProjectMutationSnapshotState::Pending
     }));
     assert!(snapshots.iter().any(|snapshot| {
-        snapshot.path == small_path && snapshot.state == ProjectMutationSnapshotState::Installed
+        snapshot.path == small_path.as_str()
+            && snapshot.state == ProjectMutationSnapshotState::Installed
     }));
     std::fs::write(project_root.join("large.txt"), b"human edit").unwrap();
     assert_eq!(
@@ -474,13 +502,13 @@ fn rejected_conflicting_write_preserves_prior_installed_undo_snapshot() {
         Err(ProjectFileWriteError::Conflict)
     );
     store
-        .discard_project_mutation_capture(project, run.run, owner, 1, &large_path)
+        .discard_project_mutation_capture(project, run.run, owner, 1, large_path.as_str())
         .unwrap();
     let snapshots = store
         .project_mutation_snapshots(project, run.run, owner, 1)
         .unwrap();
     assert_eq!(snapshots.len(), 1);
-    assert_eq!(snapshots[0].path, small_path);
+    assert_eq!(snapshots[0].path, small_path.as_str());
     assert_eq!(snapshots[0].state, ProjectMutationSnapshotState::Installed);
     finish_run_without_attempt(&store, run.run, owner);
 }
@@ -512,7 +540,7 @@ fn rejected_conflicting_write_allows_empty_round_cleanup() {
     );
 
     store
-        .discard_project_mutation_capture(project, run.run, owner, 1, &path)
+        .discard_project_mutation_capture(project, run.run, owner, 1, path.as_str())
         .unwrap();
     assert_eq!(
         store
@@ -547,7 +575,7 @@ fn completed_delete_snapshot_records_a_missing_after_image() {
             owner,
             1,
             &[ProjectMutationAfterImage {
-                path,
+                snapshot_key: path.as_str().to_owned(),
                 after_hash: None,
             }],
         )
@@ -647,4 +675,107 @@ fn failed_write_leaves_the_original_file_untouched() {
         b"original"
     );
     assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn external_snapshot_target_round_trips_and_unknown_versions_fail_closed() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    let external_root = directory.path().join("outside");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&external_root).unwrap();
+    let target_path = external_root.join("notes.txt");
+    std::fs::write(&target_path, b"before").unwrap();
+    let target = mutation_target(&target_path, &target_path.to_string_lossy());
+    let store_path = directory.path().join("hull.sqlite3");
+    let store = Store::open(&store_path).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let run = create_project_and_run(&store, owner, project);
+
+    let capture = store
+        .capture_project_mutation_before_target(&project_root, project, run.run, owner, 1, &target)
+        .unwrap();
+    let snapshot_key = capture.snapshot_key.clone().unwrap();
+    std::fs::write(&target_path, b"after").unwrap();
+    store
+        .complete_project_mutation_snapshots(
+            project,
+            run.run,
+            owner,
+            1,
+            &[ProjectMutationAfterImage {
+                snapshot_key: snapshot_key.clone(),
+                after_hash: Some(ContentHash::sha256(b"after")),
+            }],
+        )
+        .unwrap();
+    let rounds = store
+        .project_mutation_rounds_for_undo(project, owner)
+        .unwrap();
+    let round = rounds.first().unwrap();
+    let snapshots = store.project_mutation_snapshots_for_undo(round).unwrap();
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].path, target.display_path);
+    assert_eq!(snapshots[0].snapshot_key, snapshot_key);
+    assert!(snapshots[0].snapshot_key.starts_with("v1:"));
+    assert_eq!(snapshots[0].absolute_path, target.absolute_path);
+    assert_eq!(snapshots[0].identity, Some(target.identity));
+    assert!(snapshots[0].recorded_relative_path.is_none());
+
+    let connection = rusqlite::Connection::open(store_path).unwrap();
+    connection
+        .execute("UPDATE project_mutation_snapshots SET path='v2:{}'", [])
+        .unwrap();
+    assert!(matches!(
+        store.project_mutation_snapshots_for_undo(round),
+        Err(StoreError::MalformedRecord)
+    ));
+}
+
+#[test]
+fn recorded_project_relative_paths_remain_bound_to_their_root() {
+    let directory = TempDir::new().unwrap();
+    let project_root = directory.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let target_path = project_root.join("notes.txt");
+    std::fs::write(&target_path, b"before").unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let run = create_project_and_run(&store, owner, project);
+    let path = ProjectRelativePath::new("notes.txt").unwrap();
+
+    let capture = store
+        .capture_project_mutation_before(&project_root, project, run.run, owner, 1, &path)
+        .unwrap();
+    std::fs::write(&target_path, b"after").unwrap();
+    store
+        .complete_project_mutation_snapshots(
+            project,
+            run.run,
+            owner,
+            1,
+            &[ProjectMutationAfterImage {
+                snapshot_key: capture.snapshot_key.unwrap(),
+                after_hash: Some(ContentHash::sha256(b"after")),
+            }],
+        )
+        .unwrap();
+    let rounds = store
+        .project_mutation_rounds_for_undo(project, owner)
+        .unwrap();
+    let snapshots = store
+        .project_mutation_snapshots_for_undo(rounds.first().unwrap())
+        .unwrap();
+
+    assert_eq!(snapshots[0].path, "notes.txt");
+    assert_eq!(
+        snapshots[0].absolute_path,
+        std::fs::canonicalize(&project_root)
+            .unwrap()
+            .join("notes.txt")
+    );
+    assert_eq!(snapshots[0].recorded_relative_path, Some(path));
+    assert!(snapshots[0].identity.is_none());
 }
