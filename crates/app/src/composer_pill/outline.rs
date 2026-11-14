@@ -11,15 +11,17 @@ use crate::theme::{
     COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS,
 };
 
-/// The glow is drawn as drop shadows. The design's progressive layer blur (100px at 30% opacity) was fitted
-/// by least squares to the FigCraft export (strips beside the card, light theme) and one Gaussian shadow,
-/// shifted down and shrunk, matched it to about 3/765 RGB deficit (RMS) beside the card in both themes.
-/// These are that fit as fractions of the design blur radius: gpui's blur radius is the Gaussian sigma,
-/// then offset down, spread, and peak opacity per unit of glow opacity.
-const GLOW_BLUR_PER_RADIUS: f32 = 0.3645;
-const GLOW_OFFSET_PER_RADIUS: f32 = 0.322;
-const GLOW_SPREAD_PER_RADIUS: f32 = -0.141;
-const GLOW_PEAK_PER_OPACITY: f32 = 1.533;
+/// The glow is drawn as drop shadows and reproduces the design's progressive layer blur (sharp at the card
+/// top, the full radius at the bottom): the card is cut into horizontal slices, each slice casts a shadow
+/// whose Gaussian sigma grows with its height, and the shadows add up like a variable blur. Slice count,
+/// sigma, offset and gain were fitted by least squares to the FigCraft export beside the card (light
+/// theme); four slices fit as well as eight. Fractions of the design blur radius (100): sigma of a slice at
+/// relative height `t` is `GLOW_SIGMA_PER_RADIUS * t` (gpui's blur radius is the Gaussian sigma), the
+/// shift down, and the shadow opacity per unit of glow opacity.
+const GLOW_ROWS: u32 = 4;
+const GLOW_SIGMA_PER_RADIUS: f32 = 0.4707;
+const GLOW_OFFSET_PER_RADIUS: f32 = 0.1057;
+const GLOW_GAIN: f32 = 1.224;
 /// A shadow has one colour, so the glow is a row of equal shadows, each in the gradient colour at its
 /// centre; the blur blends neighbours into a smooth horizontal gradient.
 const GLOW_COLUMNS: u32 = 5;
@@ -87,28 +89,28 @@ pub(super) fn outline_layers(glow: ComposerGlow, border: Rgba, fill: Rgba) -> Ve
         ComposerGlow::Hull => COMPOSER_GLOW,
         ComposerGlow::Plain => (0.0, 0.0),
     };
-    let mut layers: Vec<Div> = (0..GLOW_COLUMNS)
+    let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
+    let mut layers: Vec<Div> = slices
         .filter(|_| glow != ComposerGlow::Plain)
-        .map(|column| {
+        .map(|(row, column)| {
+            let height = (row as f32 + 0.5) / GLOW_ROWS as f32;
             let color = Rgba {
-                a: alpha * GLOW_PEAK_PER_OPACITY,
+                a: alpha * GLOW_GAIN,
                 ..column_color(column)
             };
             div()
                 .absolute()
-                .top_0()
-                .bottom_0()
+                .top(relative(row as f32 / GLOW_ROWS as f32))
+                .h(relative(1.0 / GLOW_ROWS as f32))
                 .left(relative(column as f32 / GLOW_COLUMNS as f32))
                 .w(relative(1.0 / GLOW_COLUMNS as f32))
-                .rounded(px(COMPOSER_RADIUS))
                 .shadow(vec![
                     gpui::BoxShadow::new(
                         gpui::Pixels::ZERO,
                         px(blur * GLOW_OFFSET_PER_RADIUS),
                         color.into(),
                     )
-                    .blur_radius(px(blur * GLOW_BLUR_PER_RADIUS))
-                    .spread_radius(px(blur * GLOW_SPREAD_PER_RADIUS)),
+                    .blur_radius(px(blur * GLOW_SIGMA_PER_RADIUS * height)),
                 ])
         })
         .collect();
