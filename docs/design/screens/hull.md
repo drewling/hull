@@ -1,7 +1,7 @@
 # Hull (app-wide conversation)
 
 Job: "Get things done across my projects by talking to Hull." The Hull lead chat: a PM across every project that reads projects, seats, status and the Inbox, hands work to project leads and seats, and reports results here. It is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome.
-Primary action: Send in the shared composer ("Message Hull"), Enter.
+Primary action: Send in the shared composer ("Message Hull"), Enter. Only this composer carries the gradient outline and glow (strongest while the chat is empty); seat and project-lead composers keep a plain grey outline.
 
 ## Layout
 

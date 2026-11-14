@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::COMPOSER_RADIUS;
 use gpui::AnyElement;
 use gpui_component::input::Textarea;
 use gpui_kit::TestSupportExt;
@@ -50,12 +51,12 @@ impl Composer {
         &self,
         editor_height: gpui::Pixels,
         voice_busy: bool,
-        border: gpui::Rgba,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         div()
             .id(format!("{}.surface", self.config.id_prefix))
+            .relative()
             .w_full()
             .max_w(px(self.config.max_width))
             .flex()
@@ -67,12 +68,16 @@ impl Composer {
             }))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
-            .rounded(px(crate::theme::COMPOSER_RADIUS))
+            .rounded(px(COMPOSER_RADIUS))
             .border_1()
-            .border_color(border)
-            .bg(theme.raised)
+            .border_color(gpui::transparent_black())
             .shadow_md()
             .text_color(theme.text)
+            .children(super::outline::outline_layers(
+                self.status.glow,
+                theme.border,
+                theme.raised,
+            ))
             .child(
                 Textarea::new(&self.editor)
                     .appearance(false)
