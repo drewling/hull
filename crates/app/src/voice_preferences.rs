@@ -9,7 +9,6 @@ use std::{
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub limit_file_tools_to_project: bool,
-    pub file_tool_limit_needs_recovery: bool,
     path: PathBuf,
 }
 
@@ -23,7 +22,6 @@ impl VoicePreferences {
         Self {
             hold_to_talk,
             limit_file_tools_to_project: file_tool_preference.is_enabled(),
-            file_tool_limit_needs_recovery: file_tool_preference.needs_recovery(),
             path,
         }
     }
@@ -45,7 +43,6 @@ impl VoicePreferences {
             self.limit_file_tools_to_project = previous;
             return Err(error);
         }
-        self.file_tool_limit_needs_recovery = false;
         Ok(())
     }
 }
@@ -281,7 +278,10 @@ mod tests {
 
         let preferences = VoicePreferences::load(Some(root.path()));
         assert!(preferences.limit_file_tools_to_project);
-        assert!(preferences.file_tool_limit_needs_recovery);
+        assert!(
+            hull_runtime::load_file_tool_limit_preference(&root.path().join("preferences.json"))
+                .needs_recovery()
+        );
     }
 
     #[test]
@@ -292,10 +292,9 @@ mod tests {
         let mut preferences = VoicePreferences::load(Some(root.path()));
 
         assert!(preferences.limit_file_tools_to_project);
-        assert!(preferences.file_tool_limit_needs_recovery);
         preferences.set_limit_file_tools_to_project(false).unwrap();
         assert!(!preferences.limit_file_tools_to_project);
-        assert!(!preferences.file_tool_limit_needs_recovery);
+        assert!(!hull_runtime::load_file_tool_limit_preference(&path).needs_recovery());
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(saved["limit_file_tools_to_project"], false);
     }
@@ -311,7 +310,6 @@ mod tests {
 
         let preferences = VoicePreferences::load(Some(root.path()));
         assert!(!preferences.limit_file_tools_to_project);
-        assert!(!preferences.file_tool_limit_needs_recovery);
     }
 
     #[test]
@@ -324,7 +322,7 @@ mod tests {
 
         assert!(preferences.set_limit_file_tools_to_project(false).is_err());
         assert!(preferences.limit_file_tools_to_project);
-        assert!(preferences.file_tool_limit_needs_recovery);
+        assert!(hull_runtime::load_file_tool_limit_preference(&path).needs_recovery());
         assert_eq!(fs::read(path).unwrap(), invalid);
     }
 
@@ -363,6 +361,11 @@ mod tests {
         assert!(
             child.status.success(),
             "the concurrent App writer must report a save conflict"
+        );
+        let child_stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child_stdout.contains("preference_writer_child_expects_conflict ... ok"),
+            "expected the child test to run, got stdout: {child_stdout}"
         );
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["limit_file_tools_to_project"], true);

@@ -56,30 +56,10 @@ pub(super) fn render(file_access: &FileAccess, cx: &mut Context<SettingsView>) -
         .map(RuntimeHostData::file_tools_limited_to_project)
         .or_else(|| preferences.map(|preferences| preferences.limit_file_tools_to_project))
         .unwrap_or(false);
-    let needs_recovery =
-        preferences.is_some_and(|preferences| preferences.file_tool_limit_needs_recovery);
-    let error_message = match (file_access.error, needs_recovery) {
-        (true, true) => {
-            Some("Could not save this setting. File tools remain limited; repair preferences.json.")
-        }
-        (true, false) => Some("Could not save this setting. The previous value remains."),
-        (false, true) => Some(
-            "Saved file access preference could not be read. Repair preferences.json; file tools remain limited.",
-        ),
-        (false, false) => None,
-    };
-    let recovery_message = error_message.map(|error_message| {
-        div()
-            .id("file-access-recovery-warning")
-            .role(gpui::Role::Alert)
-            .aria_label(error_message)
-            .test_support()
-            .w_full()
-            .text_size(px(META_SIZE))
-            .text_color(theme.status_error)
-            .child(error_message.to_owned())
-            .into_any_element()
-    });
+    let needs_recovery = file_access
+        .data
+        .as_ref()
+        .is_some_and(RuntimeHostData::file_tool_limit_needs_recovery);
     let ready = file_access.data.is_some() && !file_access.runtime_starting;
     let description = if ready {
         "When on, file tools stay inside the selected project's folder. Hull chat must name a project. Shell, MCP, hooks, @file, commands and skills are unaffected."
@@ -88,10 +68,63 @@ pub(super) fn render(file_access: &FileAccess, cx: &mut Context<SettingsView>) -
     } else {
         "Start Hull to change this setting."
     };
+    let row = render_limit_row(file_access, enabled, description, theme, cx);
+    let content = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(row)
+        .when_some(
+            recovery_message(file_access.error, needs_recovery, theme),
+            |section, message| section.child(message),
+        );
+    settings_section(
+        "File access",
+        "Choose where file tools may read and write.",
+        None,
+        content,
+        cx,
+    )
+}
+
+fn recovery_message(error: bool, needs_recovery: bool, theme: Theme) -> Option<gpui::AnyElement> {
+    let message = match (error, needs_recovery) {
+        (true, true) => {
+            "Could not save this setting. File tools remain limited; repair preferences.json."
+        }
+        (true, false) => "Could not save this setting. The previous value remains.",
+        (false, true) => {
+            "Saved file access preference could not be read. Repair preferences.json; file tools remain limited."
+        }
+        (false, false) => return None,
+    };
+    Some(
+        div()
+            .id("file-access-recovery-warning")
+            .role(gpui::Role::Alert)
+            .aria_label(message)
+            .test_support()
+            .w_full()
+            .text_size(px(META_SIZE))
+            .text_color(theme.status_error)
+            .child(message.to_owned())
+            .into_any_element(),
+    )
+}
+
+fn render_limit_row(
+    file_access: &FileAccess,
+    enabled: bool,
+    description: &str,
+    theme: Theme,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
+    let ready = file_access.data.is_some() && !file_access.runtime_starting;
     let weak = cx.entity().downgrade();
-    let details = render_details(description, theme);
     let switch_weak = weak.clone();
-    let mut row = div()
+    let details = render_details(description, theme);
+    let row = div()
         .id("limit-file-tools-setting")
         .px(px(spacing::SM))
         .py(px(spacing::XS))
@@ -120,27 +153,13 @@ pub(super) fn render(file_access: &FileAccess, cx: &mut Context<SettingsView>) -
                 ),
         );
     if ready {
-        row = theme.list_row(row, false).on_click(move |_, _, cx| {
+        theme.list_row(row, false).on_click(move |_, _, cx| {
             weak.update(cx, |view, cx| view.file_access.set_enabled(!enabled, cx))
                 .ok();
-        });
+        })
     } else {
-        row = row.w_full().rounded_none();
+        row.w_full().rounded_none()
     }
-    let content = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::SM))
-        .child(row)
-        .when_some(recovery_message, |section, message| section.child(message));
-    settings_section(
-        "File access",
-        "Choose where file tools may read and write.",
-        None,
-        content,
-        cx,
-    )
 }
 
 fn render_details(description: &str, theme: Theme) -> impl IntoElement {
@@ -233,19 +252,35 @@ mod tests {
         drop(settings);
     }
 
+    fn start_host_with_preferences(
+        root: &std::path::Path,
+        preferences: &[u8],
+    ) -> crate::runtime_data::RuntimeHost {
+        std::fs::write(root.join("preferences.json"), preferences).unwrap();
+        crate::runtime_data::test_support::start_test_host(root.to_path_buf()).unwrap()
+    }
+
     #[gpui::test]
-    async fn invalid_preference_renders_a_checked_file_limit_and_recovery_warning(
+    async fn recovery_warning_uses_runtime_status_when_app_snapshot_is_off(
         test_cx: &mut gpui::TestAppContext,
     ) {
         const WARNING: &str = "Saved file access preference could not be read. Repair preferences.json; file tools remain limited.";
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("preferences.json"), b"not json").unwrap();
+        let path = root.path().join("preferences.json");
+        std::fs::write(&path, br#"{"limit_file_tools_to_project":false}"#).unwrap();
+        let app_preferences = VoicePreferences::load(Some(root.path()));
+        let mut host = start_host_with_preferences(root.path(), b"not json");
+        let host_data = host.data();
         test_cx.update(|cx| {
             crate::theme::init_test_app(cx);
             cx.set_global(KeymapState::default());
-            cx.set_global(VoicePreferences::load(Some(root.path())));
+            cx.set_global(app_preferences);
         });
-        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.file_access.set_runtime_state(Some(host_data), false);
+            view
+        });
         window.update(|_, cx| {
             settings.update(cx, |view, _| view.scroll.scroll_to_bottom());
         });
@@ -253,7 +288,6 @@ mod tests {
             items.iter().any(|item| {
                 item.label() == Some("Limit file tools to project folders")
                     && item.checked() == Some(true)
-                    && item.disabled() == Some(true)
                     && item.visible()
             }) && items
                 .iter()
@@ -270,6 +304,52 @@ mod tests {
                 .iter()
                 .any(|item| item.label() == Some(WARNING) && item.visible())
         );
+        assert!(!test_cx.update(|cx| cx.global::<VoicePreferences>().limit_file_tools_to_project));
+        drop(settings);
+        crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    }
+
+    #[gpui::test]
+    async fn recovery_warning_stays_hidden_when_runtime_status_is_valid(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        const WARNING: &str = "Saved file access preference could not be read. Repair preferences.json; file tools remain limited.";
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        std::fs::write(&path, b"not json").unwrap();
+        let app_preferences = VoicePreferences::load(Some(root.path()));
+        let mut host =
+            start_host_with_preferences(root.path(), br#"{"limit_file_tools_to_project":false}"#);
+        let host_data = host.data();
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(KeymapState::default());
+            cx.set_global(app_preferences);
+        });
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.file_access.set_runtime_state(Some(host_data), false);
+            view
+        });
+        window.update(|_, cx| {
+            settings.update(cx, |view, _| view.scroll.scroll_to_bottom());
+        });
+        let items = wait_for_rendered_view(window, Duration::from_secs(5), |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Limit file tools to project folders")
+                    && item.checked() == Some(false)
+                    && item.visible()
+            })
+        })
+        .await;
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some(WARNING) && item.visible())
+        );
+        assert!(test_cx.update(|cx| cx.global::<VoicePreferences>().limit_file_tools_to_project));
+        drop(settings);
+        crate::runtime_data::test_support::shutdown_test_host(&mut host);
     }
 
     #[gpui::test]

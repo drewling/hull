@@ -145,6 +145,10 @@ impl RuntimeHostData {
         self.runtime.file_tools_limited_to_project()
     }
 
+    pub(crate) fn file_tool_limit_needs_recovery(&self) -> bool {
+        self.runtime.file_tool_limit_needs_recovery()
+    }
+
     pub(crate) fn set_file_tools_limited_to_project(&self, enabled: bool) {
         self.runtime.set_file_tools_limited_to_project(enabled);
     }

@@ -337,6 +337,7 @@ struct RuntimeInner {
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
     file_tools_limited_to_project: AtomicBool,
+    file_tool_limit_needs_recovery: AtomicBool,
     shell_environment: Option<ShellEnvironment>,
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
@@ -435,6 +436,14 @@ impl Runtime {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// Whether Runtime initialization found an invalid saved file-tool preference.
+    #[must_use]
+    pub fn file_tool_limit_needs_recovery(&self) -> bool {
+        self.inner
+            .file_tool_limit_needs_recovery
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Applies a persisted file-tool preference to this running Runtime.
     ///
     /// Persistence is owned by the application preferences store.
@@ -442,6 +451,9 @@ impl Runtime {
         self.inner
             .file_tools_limited_to_project
             .store(enabled, std::sync::atomic::Ordering::Release);
+        self.inner
+            .file_tool_limit_needs_recovery
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Receives bounded provisional text and response-scoped context usage. Context-only events

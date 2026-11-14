@@ -105,7 +105,7 @@ mod tests {
         );
     }
 
-    fn runtime_file_limit_for_preferences(preferences: Option<&[u8]>) -> bool {
+    fn runtime_file_limit_state_for_preferences(preferences: Option<&[u8]>) -> (bool, bool) {
         let root = tempfile::tempdir().unwrap();
         if let Some(preferences) = preferences {
             fs::write(root.path().join("preferences.json"), preferences).unwrap();
@@ -117,21 +117,56 @@ mod tests {
             Vec::new(),
         )
         .unwrap();
-        runtime.file_tools_limited_to_project()
+        (
+            runtime.file_tools_limited_to_project(),
+            runtime.file_tool_limit_needs_recovery(),
+        )
     }
 
     #[test]
     fn public_runtime_defaults_off_only_for_missing_or_valid_unset_preference() {
-        assert!(!runtime_file_limit_for_preferences(None));
-        assert!(!runtime_file_limit_for_preferences(Some(
-            br#"{"hold_to_talk":true}"#
-        )));
-        assert!(!runtime_file_limit_for_preferences(Some(
-            br#"{"limit_file_tools_to_project":false}"#
-        )));
-        assert!(runtime_file_limit_for_preferences(Some(b"not json")));
-        assert!(runtime_file_limit_for_preferences(Some(
-            br#"{"limit_file_tools_to_project":"yes"}"#
-        )));
+        assert_eq!(
+            runtime_file_limit_state_for_preferences(None),
+            (false, false)
+        );
+        assert_eq!(
+            runtime_file_limit_state_for_preferences(Some(br#"{"hold_to_talk":true}"#)),
+            (false, false)
+        );
+        assert_eq!(
+            runtime_file_limit_state_for_preferences(Some(
+                br#"{"limit_file_tools_to_project":false}"#
+            )),
+            (false, false)
+        );
+        assert_eq!(
+            runtime_file_limit_state_for_preferences(Some(b"not json")),
+            (true, true)
+        );
+        assert_eq!(
+            runtime_file_limit_state_for_preferences(Some(
+                br#"{"limit_file_tools_to_project":"yes"}"#
+            )),
+            (true, true)
+        );
+    }
+
+    #[test]
+    fn applying_a_saved_value_clears_startup_recovery_state() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("preferences.json"), b"not json").unwrap();
+        let runtime = Runtime::new(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        assert!(runtime.file_tools_limited_to_project());
+        assert!(runtime.file_tool_limit_needs_recovery());
+        runtime.set_file_tools_limited_to_project(false);
+        assert!(!runtime.file_tools_limited_to_project());
+        assert!(!runtime.file_tool_limit_needs_recovery());
     }
 }

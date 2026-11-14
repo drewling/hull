@@ -276,6 +276,9 @@ impl Runtime {
                 store,
                 artifact_root: artifact_root.clone(),
                 file_tools_limited_to_project: AtomicBool::new(file_tools_limited_to_project),
+                file_tool_limit_needs_recovery: AtomicBool::new(
+                    file_tool_preference.needs_recovery(),
+                ),
                 shell_environment,
                 hook_config_paths,
                 host_project: Mutex::new(None),
