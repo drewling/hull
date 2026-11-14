@@ -250,8 +250,11 @@ async fn record_work_outcome(
         return kind.rejected();
     };
     let command_id = CommandId::from_uuid(call.id().as_uuid());
+    // The admitted turn already owns this read; public admission may be closed during Drain.
     let snapshot = match runtime
-        .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
+        .store_call(move |store| {
+            store.work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
+        })
         .await
     {
         Ok(snapshot) if snapshot.task == task && snapshot.scope.project() == project => snapshot,
