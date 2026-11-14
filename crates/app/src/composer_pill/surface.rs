@@ -1,16 +1,8 @@
 use super::*;
-use crate::theme::{
-    COMPOSER_GLOW, COMPOSER_GLOW_WELCOME, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
-    COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS, composer_focus_ring,
-};
+use crate::theme::COMPOSER_RADIUS;
 use gpui::AnyElement;
 use gpui_component::input::Textarea;
 use gpui_kit::TestSupportExt;
-
-/// Rectangles in the glow stack; more steps make a smoother falloff at a small paint cost.
-const GLOW_STEPS: u32 = 16;
-/// Measured against the FigCraft export: the stack ran 1.7x to 3.7x too strong beside the card at gain 1.
-const GLOW_GAIN: f32 = 0.45;
 
 impl Composer {
     pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -59,66 +51,9 @@ impl Composer {
         &self,
         editor_height: gpui::Pixels,
         voice_busy: bool,
-        focused: bool,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        let [blue, pink, amber] = COMPOSER_GRADIENT.map(gpui::rgb);
-        let amber_clear = gpui::Rgba { a: 0.0, ..amber };
-        // gpui gradients have two stops, so the three-stop outline is a pink-clamped blue to pink
-        // layer under an amber layer that fades in from the pink stop.
-        let outline = |background: gpui::Background| {
-            div()
-                .absolute()
-                .top(px(-1.))
-                .left(px(-1.))
-                .right(px(-1.))
-                .bottom(px(-1.))
-                .rounded(px(COMPOSER_RADIUS))
-                .bg(background)
-        };
-        let stop = COMPOSER_GRADIENT_PINK_STOP;
-        let (glow_blur, glow_alpha) = if self.status.welcome {
-            COMPOSER_GLOW_WELCOME
-        } else {
-            COMPOSER_GLOW
-        };
-        // gpui has no layer blur, so the progressive glow is a stack of the same gradient outline
-        // rectangles. Each grows a little further (most below, least above, as the design's blur
-        // grows from sharp at the top to full radius at the bottom) and fades with distance.
-        let glow_layers = (1..=GLOW_STEPS).flat_map(|step| {
-            let reach = glow_blur * step as f32 / GLOW_STEPS as f32;
-            // Outer rectangles are fainter, so the falloff is smooth instead of banded.
-            let steps = GLOW_STEPS as f32;
-            let layer_alpha = glow_alpha * GLOW_GAIN * 2.0 * (steps - step as f32 + 1.0)
-                / (steps * (steps + 1.0));
-            let fade = |color: gpui::Rgba| gpui::Rgba {
-                a: color.a * layer_alpha,
-                ..color
-            };
-            let frame = move |background: gpui::Background| {
-                div()
-                    .absolute()
-                    .top(px(-reach * 0.15))
-                    .left(px(-reach * 0.6))
-                    .right(px(-reach * 0.6))
-                    .bottom(px(-reach))
-                    .rounded(px(COMPOSER_RADIUS + reach))
-                    .bg(background)
-            };
-            [
-                frame(gpui::linear_gradient(
-                    COMPOSER_GRADIENT_ANGLE,
-                    gpui::linear_color_stop(fade(blue), 0.0),
-                    gpui::linear_color_stop(fade(pink), stop),
-                )),
-                frame(gpui::linear_gradient(
-                    COMPOSER_GRADIENT_ANGLE,
-                    gpui::linear_color_stop(fade(amber_clear), stop),
-                    gpui::linear_color_stop(fade(amber), 1.0),
-                )),
-            ]
-        });
         div()
             .id(format!("{}.surface", self.config.id_prefix))
             .relative()
@@ -136,32 +71,12 @@ impl Composer {
             .rounded(px(COMPOSER_RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
-            .when(focused, |card| {
-                card.shadow(composer_focus_ring(theme.focus, theme.bg))
-            })
-            .when(!focused, gpui::Styled::shadow_md)
+            .shadow_md()
             .text_color(theme.text)
-            .children(glow_layers)
-            .child(outline(gpui::linear_gradient(
-                COMPOSER_GRADIENT_ANGLE,
-                gpui::linear_color_stop(blue, 0.0),
-                gpui::linear_color_stop(pink, stop),
-            )))
-            .child(outline(gpui::linear_gradient(
-                COMPOSER_GRADIENT_ANGLE,
-                gpui::linear_color_stop(amber_clear, stop),
-                gpui::linear_color_stop(amber, 1.0),
-            )))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .rounded(px(COMPOSER_RADIUS - 1.0))
-                    .bg(theme.raised),
-            )
+            .children(super::outline::outline_layers(
+                self.status.welcome,
+                theme.raised,
+            ))
             .child(
                 Textarea::new(&self.editor)
                     .appearance(false)

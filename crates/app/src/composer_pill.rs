@@ -19,6 +19,7 @@ mod chips;
 mod focus;
 mod model_chip;
 mod model_menu;
+mod outline;
 mod status;
 mod surface;
 
@@ -365,8 +366,12 @@ impl Render for Composer {
         let focus_order = self.focus_order(&presentation, cx);
         let status_messages = self.status_messages(window, cx);
         let recovery_notice = self.recovery_notice_element(cx);
+        let theme = cx.hull_theme();
         let pill = self
-            .surface(editor_height, voice_busy, editor_focused, cx)
+            .surface(editor_height, voice_busy, cx)
+            .when(editor_focused, |pill| {
+                pill.shadow(crate::theme::composer_focus_ring(theme.focus, theme.bg))
+            })
             .child(toolbar)
             .children(status_messages);
         let open_folder = self.open_folder_element(cx);
