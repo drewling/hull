@@ -337,7 +337,8 @@ impl Composer {
                     .text_size(px(META_SIZE))
                     .text_color(theme.on_accent)
                     .flex_shrink_0()
-                    .focus_visible(|style| style.border_2().border_color(theme.focus))
+                    // The focus colour equals the accent in light mode and on-accent equals the page, so the ring uses the text colour to stay visible on both the fill and the page.
+                    .focus_visible(|style| style.border_2().border_color(theme.text))
                     .active(|style| style.opacity(0.8))
                     .hover(|style| style.opacity(0.9))
                     .child(notice.action_label.clone())
