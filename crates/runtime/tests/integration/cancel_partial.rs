@@ -9,9 +9,16 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
+    runtime_with_gate(root, started, Arc::new(Notify::new()))
+}
+
+fn runtime_with_gate(
+    root: &std::path::Path,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+) -> (Runtime, Arc<ScriptedProvider>) {
     let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("partial answer")])
-            .with_gate(started, Arc::new(Notify::new())),
+        ScriptedProvider::new(vec![text_turn("partial answer")]).with_gate(started, release),
     );
     let route = Route::new(
         RouteId::from("primary"),
@@ -155,6 +162,40 @@ async fn dropping_send_waiter_does_not_drop_the_active_turn() {
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_drains_turn_after_caller_drops() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let waiter = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    waiter.abort();
+    assert!(matches!(waiter.await, Err(error) if error.is_cancelled()));
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 1);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        reopened.run_record(None, run).unwrap().unwrap().state,
+        RunState::Completed
+    );
 }
 
 #[tokio::test]
