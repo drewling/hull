@@ -80,8 +80,10 @@ impl Runtime {
         let work = self
             .store_call(move |store| store.project_active_work(project))
             .await?;
+        // The outer operation owns both reads; re-entering public admission would reject the
+        // second read if shutdown began after the first one was admitted.
         let seat_snapshot = match self
-            .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
+            .store_call(move |store| store.seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT))
             .await
         {
             Ok(snapshot) => Ok(snapshot),
