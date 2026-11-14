@@ -32,6 +32,11 @@ impl DecisionsView {
         }
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
+            if self.inline_source_interrupted {
+                content = content.child(div().id("question-source-interrupted").text_color(cx.hull_theme().text_muted).child(
+                    "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
+                ));
+            }
             if !self.state.can_answer() && self.state.pending_answer.is_none() {
                 content = content.child(div().text_color(cx.hull_theme().text_muted).child(
                     match snapshot.request.state {

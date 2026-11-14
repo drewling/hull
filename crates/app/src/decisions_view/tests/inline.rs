@@ -43,6 +43,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .block_on(data.load_decision_snapshot(vec![project], project, decision))
         .unwrap()
         .unwrap()
+        .snapshot
         .request
         .origin
         .requester;
@@ -212,6 +213,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         .block_on(data.load_decision_snapshot(vec![project], project, decision))
         .unwrap()
         .unwrap()
+        .snapshot
         .request
         .origin
         .requester;

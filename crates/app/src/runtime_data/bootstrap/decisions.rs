@@ -195,7 +195,7 @@ impl RuntimeHostData {
         projects: Vec<ProjectId>,
         project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
-    ) -> Result<Option<DecisionSnapshot>, ProjectLoadError> {
+    ) -> Result<Option<hull_core::DecisionRecord>, ProjectLoadError> {
         let project = project.into();
         let guard = self
             .tracker
@@ -210,10 +210,7 @@ impl RuntimeHostData {
             } else {
                 DecisionReadContext::for_local_user(projects)?
             };
-            runtime
-                .get_decision(&context, project, decision)
-                .await
-                .map(|record| record.map(|record| record.snapshot))
+            runtime.get_decision(&context, project, decision).await
         });
         tokio_util::task::AbortOnDropHandle::new(task)
             .await

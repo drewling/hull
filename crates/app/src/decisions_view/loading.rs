@@ -281,6 +281,7 @@ impl DecisionsView {
             let result = data
                 .load_decision_snapshot(projects, project, decision)
                 .await
+                .map(|record| record.map(|record| record.snapshot))
                 .map_err(|error| read_error(&error).to_owned());
             // The view or window may already be closed.
             cx.update_window(window_handle, |_, window, app| {
@@ -350,8 +351,8 @@ impl DecisionsView {
                 Err(error) => Err(error),
             };
             let seat_names = match &result {
-                Ok((_, _, Some(snapshot))) => {
-                    load_project_seat_names(&data, snapshot.request.scope.project()).await
+                Ok((_, _, Some(record))) => {
+                    load_project_seat_names(&data, record.snapshot.request.scope.project()).await
                 }
                 _ => HashMap::new(),
             };
@@ -364,7 +365,9 @@ impl DecisionsView {
                 }
                 this.direct_decision_loading = None;
                 match result {
-                    Ok((projects, names, Some(snapshot))) => {
+                    Ok((projects, names, Some(record))) => {
+                        this.inline_source_interrupted = matches!(record.continuation_stop, Some(hull_core::WakeStopReason::SourceInterrupted));
+                        let snapshot = record.snapshot;
                         if this.inline_source.is_some_and(|(seat, run, message, call)| {
                             snapshot.request.scope.project() != project
                                 || snapshot.request.origin.requester != seat
@@ -388,6 +391,7 @@ impl DecisionsView {
                         }
                     }
                     Ok((projects, _, None)) => {
+                        this.inline_source_interrupted = false;
                         this.direct_decision_projects = projects;
                         this.state.finish_direct_detail(decision, None);
                         this.notices.error =

@@ -21,21 +21,30 @@ use std::sync::Arc;
 async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    project_seat_question_continues(test_cx, false).await;
+    project_seat_question_continues(test_cx, false, false).await;
 }
 
 #[gpui::test]
 async fn answering_project_chat_after_completed_work_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    project_seat_question_continues(test_cx, true).await;
+    project_seat_question_continues(test_cx, true, false).await;
+}
+
+#[gpui::test]
+async fn interrupted_question_shows_durable_inline_notice(test_cx: &mut gpui::TestAppContext) {
+    project_seat_question_continues(test_cx, true, true).await;
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "The mounted question and continuation are one journey."
 )]
-async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, completed: bool) {
+async fn project_seat_question_continues(
+    test_cx: &mut gpui::TestAppContext,
+    completed: bool,
+    interrupted: bool,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
@@ -282,6 +291,35 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, com
         .unwrap();
     assert_eq!(retry_wakes.len(), 1);
     assert_eq!(retry_wakes[0].id, wakes[0].id);
+    if interrupted {
+        store
+            .stop_wake(
+                Some(project),
+                wakes[0].id,
+                seat,
+                wakes[0].revision,
+                hull_core::WakeStopReason::SourceInterrupted,
+            )
+            .unwrap();
+        window.update(|_, cx| answer.update(cx, |answer, cx| answer.refresh_inline_answer(cx)));
+        let mut updates = window.notifications(&answer);
+        let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(3)));
+        loop {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            if window.debug_bounds("question-source-interrupted").is_some() {
+                break;
+            }
+            match select(updates.next(), timeout).await {
+                Either::Left((Some(()), remaining)) => timeout = remaining,
+                Either::Left((None, _)) => panic!("inline question was dropped"),
+                Either::Right(_) => panic!("interruption notice did not render"),
+            }
+        }
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+        return;
+    }
     if completed {
         let consumer_data = crate::runtime_data::RuntimeHostData::for_test(
             runtime.clone(),

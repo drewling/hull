@@ -193,6 +193,9 @@ async fn scan_due_wakes(
                     tracing::debug!(?project, %wake, "host dispatched due wake");
                     report.dispatched += 1;
                 }
+                Ok(WakeDispatchOutcome::Stopped { wake, reason }) => {
+                    tracing::debug!(?project, %wake, ?reason, "wake stopped without dispatch");
+                }
                 Ok(WakeDispatchOutcome::Unavailable { wake, reason }) => {
                     tracing::debug!(?project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
                 }
