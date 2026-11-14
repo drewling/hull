@@ -541,13 +541,12 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        while !exit_marker.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("project MCP server should exit after Runtime shutdown");
+    crate::eventually(
+        Duration::from_secs(60),
+        "project MCP server should exit after Runtime shutdown",
+        || exit_marker.exists(),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -657,13 +656,12 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
             .await;
     let result = generate_command(&runtime, run_project, task, owner).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(60), async {
-        while !root.path().join("exit").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Runtime shutdown should close the denied-path stdio session");
+    crate::eventually(
+        Duration::from_secs(60),
+        "Runtime shutdown should close the denied-path stdio session",
+        || root.path().join("exit").exists(),
+    )
+    .await;
     assert!(
         result.is_ok(),
         "scope mismatch should be durably returned as a denied ToolResult, got {:?}",
@@ -785,12 +783,11 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
 
     drop(runtime);
     for marker in [&exit_a, &exit_b] {
-        tokio::time::timeout(Duration::from_secs(60), async {
-            while !marker.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("Runtime drop should close each owned stdio session");
+        crate::eventually(
+            Duration::from_secs(60),
+            "Runtime drop should close each owned stdio session",
+            || marker.exists(),
+        )
+        .await;
     }
 }
