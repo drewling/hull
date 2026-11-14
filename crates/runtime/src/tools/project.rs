@@ -35,8 +35,9 @@ impl ToolRegistration {
             "project.write_file",
             serde_json::json!({
                 "type": "object",
+                "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
                 "properties": {
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
                     "content": {"type": "string"},
                     "expected_hash": {"type": ["string", "null"]}
                 },
@@ -60,9 +61,9 @@ impl ToolRegistration {
             "project.edit",
             serde_json::json!({
                 "type": "object",
-                "description": "Edit a file read in the immediately preceding tool round. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+                "description": "Edit a file read in the immediately preceding tool round. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
                 "properties": {
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
                     "old_string": {"type": "string"},
                     "new_string": {"type": "string"},
                     "replace_all": {"type": "boolean"},
@@ -145,6 +146,7 @@ impl ToolRegistration {
             "project.apply_patch",
             serde_json::json!({
                 "type": "object",
+                "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
                 "properties": {"patch": {"type": "string"}},
                 "required": ["patch"],
                 "additionalProperties": false

@@ -14,7 +14,7 @@ use crate::{
     project_search, skill_tool, tool_schema,
     tools::ToolBackend,
 };
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome};
+use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_core::{McpCall, Timestamp};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
@@ -645,14 +645,17 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return ToolOutcome::Cancelled;
         }
-        let Ok(path) =
-            ProjectRelativePath::new(call.arguments()["path"].as_str().unwrap_or_default())
+        let Some(raw_path) = call
+            .arguments()
+            .get("path")
+            .and_then(serde_json::Value::as_str)
         else {
             return ToolOutcome::Error {
                 code: "invalid_path".into(),
-                message: "project-relative path is invalid".into(),
+                message: "file path must be text".into(),
             };
         };
+        let raw_path = raw_path.to_owned();
         let file_contents = call.arguments()["content"]
             .as_str()
             .unwrap_or_default()
@@ -667,13 +670,40 @@ impl Runtime {
                 message: "expected content hash is invalid".into(),
             };
         };
+        let resolve_root = root.clone();
+        let resolve_path = raw_path.clone();
+        let path = match tokio::task::spawn_blocking(move || {
+            crate::project_file_write::resolve_project_mutation_target(
+                &resolve_root,
+                &resolve_path,
+                true,
+            )
+        })
+        .await
+        {
+            Ok(Ok(path)) => path,
+            Ok(Err(_)) => {
+                return ToolOutcome::Error {
+                    code: "invalid_path".into(),
+                    message: "file path could not be resolved".into(),
+                };
+            }
+            Err(_) => {
+                return ToolOutcome::Error {
+                    code: "outcome_unknown".into(),
+                    message:
+                        "file path resolution did not complete; inspect the target before retrying"
+                            .into(),
+                };
+            }
+        };
         let bytes = file_contents.into_bytes();
         crate::project_edit::invalidate_read(
             self,
             project,
             context.run.owner,
             context.run.run,
-            path.as_str(),
+            &raw_path,
         );
         match self
             .write_project_file_for_turn(

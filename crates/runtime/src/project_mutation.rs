@@ -1,29 +1,12 @@
 use crate::project_file_write::atomic_replace_project_file;
 use crate::{Runtime, RuntimeError};
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunContext};
-use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage};
+use hull_core::{ContentHash, ProjectId, RunContext};
+use hull_store::{ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationTarget};
 use std::{
     io::{Cursor, Read, Seek},
     path::PathBuf,
 };
 use tokio_util::sync::CancellationToken;
-
-impl Runtime {
-    pub(crate) async fn project_write_lock(
-        &self,
-        project: ProjectId,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
-        let gate = {
-            let mut gates = self
-                .inner
-                .project_write_locks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            gates.entry(project).or_default().clone()
-        };
-        gate.lock_owned().await
-    }
-}
 
 /// Dispatch-authored identity for one tool round that may mutate project files.
 ///
@@ -35,7 +18,7 @@ pub(crate) struct ProjectMutationContext {
 }
 
 pub(crate) struct ProjectMutationWriteResult {
-    pub(crate) path: ProjectRelativePath,
+    pub(crate) path: String,
     pub(crate) new_hash: ContentHash,
     pub(crate) undo_unavailable: bool,
 }
@@ -79,7 +62,7 @@ impl Runtime {
         project: ProjectId,
         root: PathBuf,
         context: &ProjectMutationContext,
-        path: ProjectRelativePath,
+        path: ProjectMutationTarget,
         expected_hash: Option<ContentHash>,
         bytes: Vec<u8>,
         cancellation: CancellationToken,
@@ -110,7 +93,7 @@ impl Runtime {
         project: ProjectId,
         root: PathBuf,
         context: &ProjectMutationContext,
-        path: ProjectRelativePath,
+        path: ProjectMutationTarget,
         expected_hash: Option<ContentHash>,
         after: R,
         cancellation: CancellationToken,
@@ -118,7 +101,7 @@ impl Runtime {
     where
         R: Read + Seek + Send + 'static,
     {
-        let admission = self.project_write_lock(project).await;
+        let mutation_lock = self.inner.project_mutation_lock.clone();
         if cancellation.is_cancelled() {
             return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
                 hull_providers::ProviderError::Cancelled,
@@ -128,7 +111,9 @@ impl Runtime {
         let seat = context.run.owner;
         let tool_round = context.tool_round;
         crate::store_workers::call(&self.inner.store_workers, self.inner.store.clone(), move |store| {
-                let _admission = admission;
+                let _mutation = mutation_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let result = (|| -> Result<_, ProjectMutationWriteError> {
                     if cancellation.is_cancelled() {
                         return Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
@@ -136,15 +121,19 @@ impl Runtime {
                         )));
                     }
                     let capture = store
-                        .capture_project_mutation_before(
+                        .capture_project_mutation_before_target(
                             root.clone(), project, run, seat, tool_round, &path,
                         )
                         .map_err(RuntimeError::Store)?;
                     let discard = || {
                         if capture.newly_captured
-                            && store
-                                .discard_project_mutation_capture(project, run, seat, tool_round, &path)
-                                .is_err()
+                            && capture.snapshot_key.as_deref().is_some_and(|key| {
+                                store
+                                    .discard_project_mutation_capture(
+                                        project, run, seat, tool_round, key,
+                                    )
+                                    .is_err()
+                            })
                         {
                             tracing::warn!(%project, %run, "could not discard project mutation capture");
                         }
@@ -163,7 +152,9 @@ impl Runtime {
                         )));
                     }
                     let installed = atomic_replace_project_file(
-                        &root, &path, capture.observed_hash.as_ref(), Some(after),
+                        &path,
+                        capture.observed_hash.as_ref(),
+                        Some(after),
                     );
                     let Some(new_hash) = (match installed {
                         Ok(hash) => hash,
@@ -182,8 +173,11 @@ impl Runtime {
                         return Err(ProjectMutationWriteError::OutcomeUnknown);
                     };
                     if capture.snapshot_available {
+                        let Some(snapshot_key) = capture.snapshot_key.clone() else {
+                            return Err(ProjectMutationWriteError::OutcomeUnknown);
+                        };
                         let image = ProjectMutationAfterImage {
-                            path: path.clone(),
+                            snapshot_key,
                             after_hash: Some(new_hash.clone()),
                         };
                         store
@@ -201,7 +195,7 @@ impl Runtime {
                             ))?;
                     }
                     Ok(Some(ProjectMutationWriteResult {
-                        path,
+                        path: path.display_path,
                         new_hash,
                         undo_unavailable: !capture.snapshot_available || capture.undo_unavailable_on_install,
                     }))

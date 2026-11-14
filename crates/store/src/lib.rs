@@ -74,8 +74,9 @@ pub use project_definition::{
 };
 pub use project_lead::ProjectLeadProvision;
 pub use project_mutation::{
-    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
-    ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
+    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture,
+    ProjectMutationEntryIdentity, ProjectMutationRound, ProjectMutationSnapshot,
+    ProjectMutationSnapshotState, ProjectMutationTarget, ReplaceLeadSeatInstruction,
     atomic_replace_project_file,
 };
 pub use project_paths::validate_project_root;

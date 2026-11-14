@@ -25,13 +25,15 @@ pub(super) async fn update(
             Ok(validated) => validated,
             Err(outcome) => return outcome,
         };
-    let admission = runtime.project_write_lock(project).await;
+    let mutation_lock = runtime.inner.project_mutation_lock.clone();
     let source_path = validated.expected_source.source.path.clone();
     let run_id = run.run;
     let tool_round = mutation.tool_round;
     project_edit::invalidate_read(runtime, project, seat, run_id, source_path.as_str());
     let result = crate::store_workers::call(&runtime.inner.store_workers, runtime.inner.store.clone(), move |store| {
-            let _admission = admission;
+            let _mutation = mutation_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if cancellation.is_cancelled() {
                 return Ok(ToolOutcome::Error {
                     code: "outcome_unknown".into(),
@@ -49,7 +51,7 @@ pub(super) async fn update(
             let discard = || {
                 if capture.newly_captured
                     && store.discard_project_mutation_capture(
-                        project, run_id, seat, tool_round, &source_path,
+                        project, run_id, seat, tool_round, source_path.as_str(),
                     ).is_err()
                 {
                     tracing::warn!(%project, run = %run_id, "could not discard project mutation capture");
