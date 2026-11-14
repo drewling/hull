@@ -304,6 +304,8 @@ pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
+/// The "Settings" heading above the Settings page list.
+pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;

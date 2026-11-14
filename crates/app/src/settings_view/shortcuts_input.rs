@@ -1,0 +1,308 @@
+use gpui::{Context, Focusable, Keystroke, Window};
+
+use crate::keymap::{self, ActionId, KeymapState};
+
+use super::SettingsView;
+
+impl SettingsView {
+    pub(super) fn start_recording(
+        &mut self,
+        id: ActionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recording = Some(id);
+        self.selected = Some(id);
+        self.notice = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter
+            .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+    }
+
+    pub(crate) fn is_recording(&self) -> bool {
+        self.recording.is_some()
+    }
+
+    pub(crate) fn cancel_recording_for_pointer_down(&mut self, cx: &mut Context<Self>) {
+        if self.is_recording() {
+            self.recording = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn intercept_recording_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_recording() {
+            self.key_down(event, window, cx);
+        }
+    }
+
+    pub(crate) fn filter_has_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.filter.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub(super) fn focused_chip(&self, window: &Window) -> Option<ActionId> {
+        self.chip_focus
+            .iter()
+            .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
+    }
+
+    pub(super) fn key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(recording) = self.recording {
+            self.record_shortcut_key(recording, event, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.handle_nav_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let learned_focused = self
+            .learned
+            .as_ref()
+            .is_some_and(|view| view.read(cx).contains_focus(window, cx));
+        if learned_focused {
+            if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                let handled = self.learned.as_ref().is_some_and(|view| {
+                    view.update(cx, |view, cx| {
+                        view.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
+                    })
+                });
+                if !handled {
+                    if event.keystroke.modifiers.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if event.keystroke.key.eq_ignore_ascii_case("tab") {
+            if event.keystroke.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        self.navigate_shortcuts_key(event, window, cx);
+    }
+
+    pub(super) fn record_shortcut_key(
+        &mut self,
+        recording: ActionId,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = &event.keystroke.modifiers;
+        if key.eq_ignore_ascii_case("tab")
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            self.recording = None;
+            self.notice = None;
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("escape") {
+            self.recording = None;
+            self.notice = None;
+            cx.notify();
+            return;
+        }
+        if matches!(key.to_ascii_lowercase().as_str(), "backspace" | "delete") {
+            self.set_shortcut(recording, None, cx);
+            return;
+        }
+        if matches!(
+            key.to_ascii_lowercase().as_str(),
+            "shift" | "control" | "alt" | "cmd" | "meta"
+        ) {
+            return;
+        }
+        let mut parts = Vec::new();
+        if modifiers.platform {
+            parts.push("secondary".to_owned());
+        }
+        if modifiers.control {
+            parts.push("ctrl".to_owned());
+        }
+        if modifiers.alt {
+            parts.push("alt".to_owned());
+        }
+        if modifiers.shift {
+            parts.push("shift".to_owned());
+        }
+        parts.push(key.to_ascii_lowercase());
+        self.set_shortcut(recording, Some(parts.join("-")), cx);
+    }
+
+    /// Save a new chord (or clear it). A chord another action already uses is
+    /// refused and the row says which action has it.
+    pub(super) fn set_shortcut(
+        &mut self,
+        id: ActionId,
+        chord: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = chord
+            .as_deref()
+            .and_then(|chord| Keystroke::parse(chord).ok())
+            .and_then(|parsed| cx.global::<KeymapState>().conflicting_action(id, &parsed));
+        let result = match taken {
+            Some(other) => Err(format!(
+                "Already used by {}",
+                keymap::binding(other).map_or("another action", |item| item.label)
+            )),
+            None => cx.global_mut::<KeymapState>().set(id, chord),
+        };
+        self.notice = result.err().map(|error| (id, error));
+        self.recording = None;
+        cx.notify();
+    }
+
+    pub(super) fn navigate_shortcuts_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "escape" {
+            let filter_is_empty = self.filter.read(cx).value().is_empty();
+            if filter_is_empty {
+                window.focus(&self.list_focus, cx);
+            } else {
+                self.filter
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        let filter_focused = self.filter_has_focus(window, cx);
+        let list_navigation = matches!(key.as_str(), "up" | "down" | "home" | "end");
+        if filter_focused && list_navigation {
+            window.focus(&self.list_focus, cx);
+        } else if filter_focused {
+            return;
+        }
+        let visible = self.visible_actions(cx);
+        let focus_target = super::navigation::keyboard_action_target(
+            self.selected,
+            &visible,
+            self.list_focus.is_focused(window),
+        );
+        if let Some(selected) =
+            super::navigation::select_visible_action(self.selected, &visible, &key)
+        {
+            self.selected = Some(selected);
+            cx.notify();
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if matches!(key.as_str(), "enter" | "space")
+            && let Some(id) = self.focused_chip(window).or(focus_target)
+        {
+            self.start_recording(id, window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if matches!(key.as_str(), "backspace" | "delete")
+            && let Some(id) = self.focused_chip(window).or(focus_target)
+        {
+            self.set_shortcut(id, None, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if event.keystroke.modifiers.platform && event.keystroke.key.eq_ignore_ascii_case("f") {
+            self.focus_filter(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    pub(super) fn reset(&mut self, id: ActionId, cx: &mut Context<Self>) {
+        let result = cx.global_mut::<KeymapState>().reset(id);
+        self.set_save_error(id, result);
+        cx.notify();
+    }
+
+    pub(super) fn reveal_keymap_file(&mut self, cx: &mut Context<Self>) {
+        let path = cx.global::<KeymapState>().file_path.clone();
+        self.notice = crate::platform::reveal_file_in_file_manager(&path)
+            .err()
+            .map(|error| {
+                (
+                    ActionId::OpenCommandPalette,
+                    format!("Could not open keymap file: {error}"),
+                )
+            });
+        cx.notify();
+    }
+
+    pub(super) fn set_save_error(&mut self, action: ActionId, result: Result<(), String>) {
+        self.notice = result
+            .err()
+            .map(|error| (action, format!("Could not save keymap: {error}")));
+    }
+
+    pub(super) fn visible_actions(&self, cx: &Context<Self>) -> Vec<ActionId> {
+        let query = normalize_query(&self.filter.read(cx).value());
+        let keymap = cx.try_global::<KeymapState>().cloned().unwrap_or_default();
+        keymap::ACTION_BINDINGS
+            .iter()
+            .filter(|binding| {
+                let display = keymap::display_state_chord(binding.id, &keymap).unwrap_or_default();
+                let raw = keymap
+                    .chord(binding.id)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let searchable = format!(
+                    "{} {} {}",
+                    binding.label.to_lowercase(),
+                    display.to_lowercase(),
+                    raw.replace("secondary", "cmd")
+                );
+                query.is_empty() || normalize_query(&searchable).contains(&query)
+            })
+            .map(|binding| binding.id)
+            .collect()
+    }
+}
+
+pub(super) fn normalize_query(value: &str) -> String {
+    value
+        .to_ascii_lowercase()
+        .replace("command", "cmd")
+        .replace([' ', '+', '-'], "")
+}
