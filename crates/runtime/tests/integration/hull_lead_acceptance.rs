@@ -11,6 +11,7 @@ use hull_runtime::{
 use hull_store::Store;
 use std::sync::Arc;
 
+pub(crate) mod host_away;
 mod project_chat;
 
 fn route(id: &str) -> (Route, ProviderId) {
