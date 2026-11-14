@@ -311,6 +311,14 @@ pub const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
 /// CSS angle that reproduces the FigCraft handle line (top right to bottom left of the 720x122 card)
 /// in gpui's aspect-corrected gradient convention.
 pub const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
+/// Keyboard focus ring for the composer: a 2px ring of the focus colour set off from the gradient
+/// outline by a 2px gap in the page colour, so the gradient stays visible and the ring meets 3:1.
+pub(crate) fn composer_focus_ring(focus: Rgba, page: Rgba) -> Vec<gpui::BoxShadow> {
+    vec![
+        gpui::BoxShadow::new(px(0.), px(0.), page.into()).spread_radius(px(2.)),
+        gpui::BoxShadow::new(px(0.), px(0.), focus.into()).spread_radius(px(4.)),
+    ]
+}
 /// Glow blur radius and opacity: the empty Hull chat, then every other composer.
 pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);

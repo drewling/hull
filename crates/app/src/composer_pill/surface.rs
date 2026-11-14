@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
     COMPOSER_GLOW, COMPOSER_GLOW_WELCOME, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
-    COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS,
+    COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS, composer_focus_ring,
 };
 use gpui::AnyElement;
 use gpui_component::input::Textarea;
@@ -9,6 +9,8 @@ use gpui_kit::TestSupportExt;
 
 /// Rectangles in the glow stack; more steps make a smoother falloff at a small paint cost.
 const GLOW_STEPS: u32 = 16;
+/// Measured against the FigCraft export: the stack ran 1.7x to 3.7x too strong beside the card at gain 1.
+const GLOW_GAIN: f32 = 0.45;
 
 impl Composer {
     pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -65,16 +67,14 @@ impl Composer {
         let amber_clear = gpui::Rgba { a: 0.0, ..amber };
         // gpui gradients have two stops, so the three-stop outline is a pink-clamped blue to pink
         // layer under an amber layer that fades in from the pink stop.
-        // Focus thickens the outline from 1px to 2px, so focus never relies on colour alone.
-        let edge = if focused { 2.0 } else { 1.0 };
         let outline = |background: gpui::Background| {
             div()
                 .absolute()
-                .top(px(-edge))
-                .left(px(-edge))
-                .right(px(-edge))
-                .bottom(px(-edge))
-                .rounded(px(COMPOSER_RADIUS - 1.0 + edge))
+                .top(px(-1.))
+                .left(px(-1.))
+                .right(px(-1.))
+                .bottom(px(-1.))
+                .rounded(px(COMPOSER_RADIUS))
                 .bg(background)
         };
         let stop = COMPOSER_GRADIENT_PINK_STOP;
@@ -90,8 +90,8 @@ impl Composer {
             let reach = glow_blur * step as f32 / GLOW_STEPS as f32;
             // Outer rectangles are fainter, so the falloff is smooth instead of banded.
             let steps = GLOW_STEPS as f32;
-            let layer_alpha =
-                glow_alpha * 2.0 * (steps - step as f32 + 1.0) / (steps * (steps + 1.0));
+            let layer_alpha = glow_alpha * GLOW_GAIN * 2.0 * (steps - step as f32 + 1.0)
+                / (steps * (steps + 1.0));
             let fade = |color: gpui::Rgba| gpui::Rgba {
                 a: color.a * layer_alpha,
                 ..color
@@ -100,8 +100,8 @@ impl Composer {
                 div()
                     .absolute()
                     .top(px(-reach * 0.15))
-                    .left(px(-reach * 0.7))
-                    .right(px(-reach * 0.7))
+                    .left(px(-reach * 0.6))
+                    .right(px(-reach * 0.6))
                     .bottom(px(-reach))
                     .rounded(px(COMPOSER_RADIUS + reach))
                     .bg(background)
@@ -136,7 +136,10 @@ impl Composer {
             .rounded(px(COMPOSER_RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
-            .shadow_md()
+            .when(focused, |card| {
+                card.shadow(composer_focus_ring(theme.focus, theme.bg))
+            })
+            .when(!focused, gpui::Styled::shadow_md)
             .text_color(theme.text)
             .children(glow_layers)
             .child(outline(gpui::linear_gradient(
