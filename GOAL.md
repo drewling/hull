@@ -54,7 +54,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
      uncertainty. Confidence is reported honestly, not used as a second permission switch.
 10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
     the project and on the machine, including shell and MCP tools, needs no approval prompts. There is no
-    ask-first list and no per-action approval gate. File tools default to any path available to Hull's OS user; the optional project-folder limit confines them to the selected canonical root,
+    ask-first list and no per-action approval gate. File tools default to any path available to Hull's OS user; add an optional project-folder limit, default off, that when enabled confines them to the selected canonical root,
     rejects traversal/symlink escapes, and does not govern `@file`, shell, MCP, skills or commands. Everything is recorded in the transcript.
     - On return, a briefing lists what happened, which decisions were made on the user's behalf and why, and what still waits.
     - The briefing opens once after return, only when something was recorded or still waits; the user can reopen it, and an empty read looks different from a failed one.

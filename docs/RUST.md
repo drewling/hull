@@ -134,8 +134,8 @@ fails if it breaks (paths under `crates/`):
 4. Secrets never enter transcripts, logs, Debug output or web_fetch headers.
    Tests: `route_debug_redacts_configured_secrets` (providers/src/lib.rs),
    `fetch_returns_readable_content_without_exposing_query_secrets` (runtime/src/web_fetch/tests.rs).
-5. File-tool paths are unrestricted by default; when the project-folder limit is enabled, paths outside the selected canonical root, including symlink escapes, are rejected. Other path contexts stay independent.
-   Test: `project_file_tools_accept_parent_absolute_and_symlink_paths` (runtime/tests/integration/file_tool_acceptance.rs).
+5. File-tool paths default to OS-user access. The planned optional project-folder limit, once implemented, must reject paths outside the selected canonical root, including symlink escapes; other path contexts stay independent.
+   Test: `project_file_tools_accept_parent_absolute_and_symlink_paths` covers current default behavior; P2-51 tracks restricted-mode acceptance.
 6. web_fetch pins DNS and blocks local redirects.
    Tests: `fetch_pins_connections_to_the_validated_dns_addresses`,
    `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs).
