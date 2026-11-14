@@ -17,30 +17,35 @@ use std::sync::Arc;
 async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    project_seat_question_continues(test_cx, false, false).await;
+    project_seat_question_continues(test_cx, QuestionCase::ActiveWork).await;
 }
 
 #[gpui::test]
 async fn answering_project_chat_after_completed_work_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    project_seat_question_continues(test_cx, true, false).await;
+    project_seat_question_continues(test_cx, QuestionCase::CompletedWork).await;
 }
 
 #[gpui::test]
 async fn interrupted_question_shows_durable_inline_notice(test_cx: &mut gpui::TestAppContext) {
-    project_seat_question_continues(test_cx, true, true).await;
+    project_seat_question_continues(test_cx, QuestionCase::Interrupted).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuestionCase {
+    ActiveWork,
+    CompletedWork,
+    Interrupted,
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "The mounted question and continuation are one journey."
 )]
-async fn project_seat_question_continues(
-    test_cx: &mut gpui::TestAppContext,
-    completed: bool,
-    interrupted: bool,
-) {
+async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, case: QuestionCase) {
+    let completed = case != QuestionCase::ActiveWork;
+    let interrupted = case == QuestionCase::Interrupted;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));

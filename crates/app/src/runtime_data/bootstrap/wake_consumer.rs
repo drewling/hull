@@ -162,17 +162,14 @@ async fn scan_due_wakes(
         if shutdown_requested(stop) {
             return Ok((ScanOutcome::Stopping, report));
         }
-        let page = match project {
-            Some(project) => {
-                runtime
-                    .pending_wakes_due_page(project, scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
-                    .await?
-            }
-            None => {
-                runtime
-                    .pending_host_wakes_due_page(scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
-                    .await?
-            }
+        let page = if let Some(project) = project {
+            runtime
+                .pending_wakes_due_page(project, scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+                .await?
+        } else {
+            runtime
+                .pending_host_wakes_due_page(scan_now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
+                .await?
         };
         for wake in page.wakes {
             if shutdown_requested(stop) {
@@ -193,9 +190,7 @@ async fn scan_due_wakes(
                     tracing::debug!(?project, %wake, "host dispatched due wake");
                     report.dispatched += 1;
                 }
-                Ok(WakeDispatchOutcome::Stopped { wake, reason }) => {
-                    tracing::debug!(?project, %wake, ?reason, "wake stopped without dispatch");
-                }
+                Ok(WakeDispatchOutcome::Stopped { .. }) => {}
                 Ok(WakeDispatchOutcome::Unavailable { wake, reason }) => {
                     tracing::debug!(?project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
                 }
