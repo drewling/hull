@@ -18,7 +18,9 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
     store
         .forget_profile_evidence(profile.revision, profile.evidence[0].id)
         .unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -47,12 +49,57 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
 }
 
 #[gpui::test]
+async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.profile
+                .as_ref()
+                .is_some_and(|profile| profile.evidence.len() == 2)
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let profile = view.profile.as_ref().unwrap();
+            view.change(
+                ProfileChange::Forget {
+                    revision: profile.revision,
+                    evidence: profile.evidence[0].id,
+                },
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&view, |view, _| !view.busy && view.notice.is_some())
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).notice.as_deref(), Some("Evidence forgotten. Connect a provider or check provider settings, then update the profile."));
+    });
+    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+}
+
+#[gpui::test]
 async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (_root, _store, _runtime, _executor, data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -77,7 +124,9 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
     store.answer_decision(answer).unwrap();
     let revision = store.user_profile().unwrap().revision;
     store.set_profile_learning(revision, false).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -103,7 +152,9 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         crate::runtime_data::test_support::decision_runtime_fixture();
     let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
     store.answer_decision(answer).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -144,7 +195,9 @@ async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::Test
     let evidence = store.user_profile().unwrap().evidence;
     let first = evidence.first().unwrap().id;
     let second = evidence.get(1).unwrap().id;
-    let (view, window) = test_cx.add_window_view(|window, cx| UserModelView::new(data, window, cx));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
     window
         .condition(&view, |view, _| {
             view.profile.as_ref().is_some_and(|p| p.evidence.len() == 2)
@@ -218,7 +271,65 @@ async fn keyboard_forget_confirms_the_selected_evidence(test_cx: &mut gpui::Test
             !view.busy && view.profile.as_ref().is_some_and(|p| p.evidence.len() == 1)
         })
         .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .evidence_focus
+                .get(&second)
+                .unwrap()
+                .is_focused(window)
+        );
+    });
     let remaining = store.user_profile().unwrap();
     assert_eq!(remaining.evidence.len(), 1);
     assert_eq!(remaining.evidence.first().unwrap().id, second);
+}
+
+#[gpui::test]
+async fn forgetting_last_evidence_focuses_learning_switch(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let evidence = store.user_profile().unwrap().evidence[0].id;
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).evidence_focus.get(&evidence).unwrap().clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, _| {
+            !view.busy && view.profile.as_ref().is_some_and(|p| p.evidence.is_empty())
+        })
+        .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(
+                    |item| item.label() == Some("Learn from answers and overrides")
+                        && item.focused() == Some(true)
+                )
+        );
+    });
+    assert!(store.user_profile().unwrap().evidence.is_empty());
 }
