@@ -128,7 +128,17 @@ pub enum WakeDispatchOutcome {
         wake: WakeId,
         reason: WakeUnavailableReason,
     },
+    Stopped {
+        wake: WakeId,
+        reason: hull_core::WakeStopReason,
+    },
 }
+
+type ProjectWakeRoute = (
+    super::RouteRegistry,
+    RouteId,
+    hull_store::SeatModelAdmission,
+);
 
 impl Runtime {
     /// Reads one bounded page of due wakes in stable wake-ID order.
@@ -207,6 +217,9 @@ impl Runtime {
                 task,
                 seat,
             } => (project, task, seat),
+            hull_core::WakeTarget::ProjectChat { .. } => {
+                return self.dispatch_project_chat_wake(input).await;
+            }
         };
         if self
             .inner
@@ -236,59 +249,18 @@ impl Runtime {
             });
         }
 
-        let mut route_registry = self.route_registry_snapshot()?;
-        if route_registry.host_settings.is_none()
-            && let Some(route) = input.route.as_ref()
-        {
-            route_registry.host_settings = Some(HostProviderRouteSettings {
-                default_route: Some(route.clone()),
-                configured_routes: vec![route.clone()],
-                ..HostProviderRouteSettings::default()
-            });
-        }
-        if route_registry
-            .host_settings
-            .as_ref()
-            .is_some_and(|settings| settings.provider_config_unavailable)
-        {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::ProviderSettingsUnavailable,
-            });
-        }
-        let selection_project = project;
-        let selection_seat = seat;
-        let selection = self
-            .store_call(move |store| store.seat_model_selection(selection_project, selection_seat))
-            .await?;
-        let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-        let target = target.clone();
-        let selected_route = match crate::seat_model::resolve_target_route(&route_registry, &target)
+        let (route_registry, selected_route_id, seat_model_admission) = match self
+            .project_wake_route(project, seat, input.route.clone())
+            .await?
         {
             Ok(route) => route,
-            Err(RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
-                self.fail_unavailable_pending_selection(project, seat, selection.revision, &target)
-                    .await?;
+            Err(reason) => {
                 return Ok(WakeDispatchOutcome::Unavailable {
                     wake: wake_id,
-                    reason: WakeUnavailableReason::RouteUnavailable,
+                    reason,
                 });
             }
-            Err(RuntimeError::SeatModelRouteUnavailable) => {
-                return Ok(WakeDispatchOutcome::Unavailable {
-                    wake: wake_id,
-                    reason: WakeUnavailableReason::RouteUnavailable,
-                });
-            }
-            Err(error) => return Err(error),
         };
-        let selected_route_id = RouteId::from(selected_route.route_id.as_str());
-        if !Self::wake_route_ready(&route_registry, &selected_route_id) {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::RouteUnavailable,
-            });
-        }
 
         let work_snapshot = self
             .store_call(move |store| {
@@ -388,17 +360,182 @@ impl Runtime {
             tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
-            seat_model_admission: Some(hull_store::SeatModelAdmission {
-                expected_revision: selection.revision,
-                route: selected_route,
-                target,
-                apply_pending,
-            }),
+            seat_model_admission: Some(seat_model_admission),
             persist_user_turn: false,
             pending_message: None,
         })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
+    }
+
+    async fn project_wake_route(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+        fallback: Option<RouteId>,
+    ) -> Result<Result<ProjectWakeRoute, WakeUnavailableReason>, RuntimeError> {
+        let mut registry = self.route_registry_snapshot()?;
+        if registry.host_settings.is_none()
+            && let Some(route) = fallback
+        {
+            registry.host_settings = Some(HostProviderRouteSettings {
+                default_route: Some(route.clone()),
+                configured_routes: vec![route],
+                ..HostProviderRouteSettings::default()
+            });
+        }
+        if registry
+            .host_settings
+            .as_ref()
+            .is_some_and(|settings| settings.provider_config_unavailable)
+        {
+            return Ok(Err(WakeUnavailableReason::ProviderSettingsUnavailable));
+        }
+        let selection = self
+            .store_call(move |store| store.seat_model_selection(project, seat))
+            .await?;
+        let (target, apply_pending) = crate::seat_model::admission_target(&selection);
+        let target = target.clone();
+        let route = match crate::seat_model::resolve_target_route(&registry, &target) {
+            Ok(route) => route,
+            Err(RuntimeError::SeatModelRouteUnavailable) => {
+                if apply_pending {
+                    self.fail_unavailable_pending_selection(
+                        project,
+                        seat,
+                        selection.revision,
+                        &target,
+                    )
+                    .await?;
+                }
+                return Ok(Err(WakeUnavailableReason::RouteUnavailable));
+            }
+            Err(error) => return Err(error),
+        };
+        let route_id = RouteId::from(route.route_id.as_str());
+        if !Self::wake_route_ready(&registry, &route_id) {
+            return Ok(Err(WakeUnavailableReason::RouteUnavailable));
+        }
+        Ok(Ok((
+            registry,
+            route_id,
+            hull_store::SeatModelAdmission {
+                expected_revision: selection.revision,
+                route,
+                target,
+                apply_pending,
+            },
+        )))
+    }
+
+    async fn dispatch_project_chat_wake(
+        &self,
+        input: WakeDispatchInput,
+    ) -> Result<WakeDispatchOutcome, RuntimeError> {
+        let hull_core::WakeTarget::ProjectChat {
+            project,
+            source_run,
+            seat,
+        } = input.wake.target
+        else {
+            return Err(RuntimeError::Store(StoreError::WakeNotEligible));
+        };
+        let wake = input.wake.id;
+        let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };
+        if input.project != Some(project) || input.wake.state != WakeState::Pending {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        }
+        if input
+            .wake
+            .next_attempt_at
+            .is_some_and(|at| at > Timestamp::now())
+        {
+            return Ok(unavailable(WakeUnavailableReason::Backoff));
+        }
+        if self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .values()
+            .any(|active| active.project == Some(project) && active.owner == seat)
+        {
+            return Err(RuntimeError::Store(StoreError::OwnerBusy));
+        }
+        let Some(context) = input.wake.continuation_context.as_deref() else {
+            return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
+        };
+        let source = self
+            .store_call(move |store| store.run_record(Some(project), source_run))
+            .await?;
+        let Some(source) = source else {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        };
+        let hull_core::RunTarget::Project {
+            project: source_project,
+            task,
+        } = source.context.target
+        else {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        };
+        if source_project != project
+            || source.context.owner != seat
+            || source.source_task_id.is_some()
+        {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        }
+        if source.state == hull_core::RunState::Running {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        }
+        if source.state != hull_core::RunState::Completed {
+            let revision = input.wake.revision;
+            self.store_change(Some(project), input.wake.decision, move |store| {
+                store.stop_wake(
+                    Some(project),
+                    wake,
+                    seat,
+                    revision,
+                    WakeStopReason::SourceInterrupted,
+                )
+            })
+            .await?;
+            return Ok(WakeDispatchOutcome::Stopped {
+                wake,
+                reason: hull_core::WakeStopReason::SourceInterrupted,
+            });
+        }
+        let (registry, route, selection) =
+            match self.project_wake_route(project, seat, input.route).await? {
+                Ok(route) => route,
+                Err(reason) => return Ok(unavailable(reason)),
+            };
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
+        self.generate_operation(crate::generation_payload::GenerateInnerInput {
+            command_id: input.generate_command_id,
+            run: RunId::new(),
+            work: Some((hull_core::Scope::of_project(project), task)),
+            owner: seat,
+            route_id: route,
+            messages,
+            max_output_tokens: input.max_output_tokens,
+            effort: input.effort,
+            wake_admission: Some(hull_store::WakeGenerateAdmission {
+                wake,
+                target: hull_store::WakeAdmissionTarget::ProjectChat {
+                    source_run,
+                    context: context.to_owned(),
+                },
+            }),
+            tool_dispatch: ToolDispatchMode::Enabled,
+            route_registry: Some(registry),
+            use_seat_model_selection: true,
+            seat_model_admission: Some(selection),
+            persist_user_turn: true,
+            pending_message: None,
+        })
+        .await?;
+        Ok(WakeDispatchOutcome::Dispatched { wake })
     }
 
     async fn dispatch_host_wake(
@@ -534,7 +671,8 @@ impl Runtime {
             wake_backoff::decide_wake_retry(now, wake.attempts.saturating_add(1), retryable);
         let _operation = self.begin_public_operation()?;
         let (project, seat) = match wake.target {
-            hull_core::WakeTarget::Project { project, seat, .. } => (Some(project), seat),
+            hull_core::WakeTarget::Project { project, seat, .. }
+            | hull_core::WakeTarget::ProjectChat { project, seat, .. } => (Some(project), seat),
             hull_core::WakeTarget::Host { seat, .. } => (None, seat),
         };
         let persistence = match decision {
