@@ -14,10 +14,6 @@ use hull_runtime::{
 use std::sync::Arc;
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real question, mounted answer and continuation form one end-to-end journey."
-)]
 async fn answering_a_project_seat_question_in_its_transcript_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -292,27 +288,77 @@ async fn project_seat_question_continues(
     assert_eq!(retry_wakes.len(), 1);
     assert_eq!(retry_wakes[0].id, wakes[0].id);
     if interrupted {
-        store
-            .stop_wake(
-                Some(project),
-                wakes[0].id,
-                seat,
-                wakes[0].revision,
-                hull_core::WakeStopReason::SourceInterrupted,
-            )
+        let status = std::process::Command::new("sqlite3")
+            .arg(root.path().join("store.sqlite"))
+            .arg(format!(
+                "UPDATE runs SET state='interrupted' WHERE id='{run}'"
+            ))
+            .status()
             .unwrap();
-        window.update(|_, cx| answer.update(cx, |answer, cx| answer.refresh_inline_answer(cx)));
-        let mut updates = window.notifications(&answer);
-        let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(3)));
+        assert!(status.success());
+        let stopped = executor
+            .block_on(runtime.dispatch_wake(WakeDispatchInput {
+                project: Some(project),
+                wake: wakes[0].clone(),
+                generate_command_id: CommandId::new(),
+                route: Some(route.clone()),
+                effort: None,
+                max_output_tokens: None,
+            }))
+            .unwrap();
+        assert!(matches!(
+            stopped,
+            WakeDispatchOutcome::Stopped {
+                reason: hull_core::WakeStopReason::SourceInterrupted,
+                ..
+            }
+        ));
+        let source = inbox.decisions[0].source.unwrap();
+        let hull_core::DecisionSource::ToolCall {
+            run,
+            assistant_message,
+            call,
+            ..
+        } = source
+        else {
+            panic!("question must have a tool source")
+        };
+        let reopened_data = data.host_data();
+        let (reopened, reopened_window) = test_cx.add_window_view(|window, cx| {
+            crate::decisions_view::DecisionsView::new_inline(
+                reopened_data,
+                (Some(project), seat, run, assistant_message, call),
+                decision,
+                window,
+                cx,
+            )
+        });
+        let mut updates = reopened_window.notifications(&reopened);
+        let mut timeout = Box::pin(
+            reopened_window
+                .executor()
+                .timer(std::time::Duration::from_secs(3)),
+        );
         loop {
-            window.update(|window, cx| window.draw(cx).clear(cx));
-            if window.debug_bounds("question-source-interrupted").is_some() {
+            reopened_window.update(|window, cx| window.draw(cx).clear(cx));
+            if reopened_window
+                .debug_bounds("question-source-interrupted")
+                .is_some()
+            {
                 break;
             }
             match select(updates.next(), timeout).await {
                 Either::Left((Some(()), remaining)) => timeout = remaining,
                 Either::Left((None, _)) => panic!("inline question was dropped"),
-                Either::Right(_) => panic!("interruption notice did not render"),
+                Either::Right(_) => {
+                    let labels = reopened_window.update(|window, _| {
+                        gpui_kit::base::test_support::snapshots(window)
+                            .iter()
+                            .filter_map(|item| item.label().map(str::to_owned))
+                            .collect::<Vec<_>>()
+                    });
+                    panic!("interruption notice did not render; labels={labels:?}");
+                }
             }
         }
         executor
@@ -338,7 +384,7 @@ async fn project_seat_question_continues(
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 let next = loop {
                     let event = admitted.recv().await.unwrap();
-                    if event.project == Some(project) && event.seat == seat {
+                    if event.project == Some(project) && event.owner == seat {
                         break event.run;
                     }
                 };
