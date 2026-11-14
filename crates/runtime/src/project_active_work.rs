@@ -77,6 +77,13 @@ impl Runtime {
         project: ProjectId,
     ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        self.project_active_work_snapshot_admitted(project).await
+    }
+
+    pub(crate) async fn project_active_work_snapshot_admitted(
+        &self,
+        project: ProjectId,
+    ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
         let work = self
             .store_call(move |store| store.project_active_work(project))
             .await?;
