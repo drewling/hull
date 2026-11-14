@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
         unix::{
@@ -206,20 +206,18 @@ fn write_replacement<R: Read>(
 ) -> Result<Option<ContentHash>, ProjectFileWriteError> {
     let (temporary_name, mut temporary) = create_temporary_file(parent)?;
     let result = (|| {
+        io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
+        temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
         if let Some(permissions) = permissions {
             temporary
                 .set_permissions(permissions)
                 .map_err(|_| ProjectFileWriteError::Io)?;
         }
-        io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
-        temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
-        let after_hash = current_hash(parent, &temporary_name)?
-            .map(|(hash, _)| hash)
-            .ok_or(ProjectFileWriteError::Io)?;
+        let (after_hash, _) = hash_open_file(&mut temporary)?;
         if current_hash(parent, leaf)?.as_ref().map(|(hash, _)| hash) != expected {
             return Err(ProjectFileWriteError::Conflict);
         }
-        install_temporary_file(parent, &temporary_name, leaf, expected)?;
+        install_temporary_file(parent, &temporary_name, &temporary, leaf, expected)?;
         Ok(Some(after_hash))
     })();
     if result.is_err() {
@@ -236,7 +234,7 @@ fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWr
         libc::openat(
             parent.as_raw_fd(),
             name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            libc::O_RDWR | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
             0o666,
         )
     };
@@ -251,9 +249,12 @@ fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWr
 fn install_temporary_file(
     parent: &File,
     temporary: &CString,
+    temporary_file: &File,
     leaf: &CString,
     expected: Option<&ContentHash>,
 ) -> Result<(), ProjectFileWriteError> {
+    // macOS renames by name, so this detects prior swaps but cannot fence a same-user race.
+    verify_named_file_matches(parent, temporary, temporary_file)?;
     let result = if expected.is_some() {
         // SAFETY: both names are NUL-terminated and relative to the same open directory.
         unsafe {
@@ -318,10 +319,7 @@ pub(crate) fn verify_target_identity(
     Ok(())
 }
 
-fn current_hash(
-    parent: &File,
-    name: &CString,
-) -> Result<Option<(ContentHash, fs::Permissions)>, ProjectFileWriteError> {
+fn open_named_file(parent: &File, name: &CString) -> Result<Option<File>, ProjectFileWriteError> {
     // SAFETY: parent is an open directory and name is NUL-terminated.
     let descriptor = unsafe {
         libc::openat(
@@ -341,11 +339,36 @@ fn current_hash(
         };
     }
     // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
-    let mut file = unsafe { File::from_raw_fd(descriptor) };
+    Ok(Some(unsafe { File::from_raw_fd(descriptor) }))
+}
+
+fn verify_named_file_matches(
+    parent: &File,
+    name: &CString,
+    expected_file: &File,
+) -> Result<(), ProjectFileWriteError> {
+    let named = open_named_file(parent, name)?.ok_or(ProjectFileWriteError::Conflict)?;
+    let named_metadata = named.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    let expected_metadata = expected_file
+        .metadata()
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    if named_metadata.dev() != expected_metadata.dev()
+        || named_metadata.ino() != expected_metadata.ino()
+    {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    Ok(())
+}
+
+fn hash_open_file(
+    file: &mut File,
+) -> Result<(ContentHash, fs::Permissions), ProjectFileWriteError> {
     let metadata = file.metadata().map_err(|_| ProjectFileWriteError::Io)?;
     if !metadata.is_file() {
         return Err(ProjectFileWriteError::InvalidPath);
     }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| ProjectFileWriteError::Io)?;
     let mut digest = Sha256::new();
     let mut buffer = [0; 16 * 1024];
     loop {
@@ -362,9 +385,18 @@ fn current_hash(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    ContentHash::new(value)
-        .map(|hash| Some((hash, metadata.permissions())))
-        .map_err(|_| ProjectFileWriteError::Io)
+    let hash = ContentHash::new(value).map_err(|_| ProjectFileWriteError::Io)?;
+    Ok((hash, metadata.permissions()))
+}
+
+fn current_hash(
+    parent: &File,
+    name: &CString,
+) -> Result<Option<(ContentHash, fs::Permissions)>, ProjectFileWriteError> {
+    let Some(mut file) = open_named_file(parent, name)? else {
+        return Ok(None);
+    };
+    hash_open_file(&mut file).map(Some)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -385,6 +417,49 @@ mod tests {
         outside: PathBuf,
         content: &'static [u8],
         swapped: bool,
+    }
+
+    struct TemporaryEntrySwapReader {
+        parent: PathBuf,
+        substitute: PathBuf,
+        content: &'static [u8],
+        swapped: bool,
+    }
+
+    impl Read for TemporaryEntrySwapReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if !self.swapped {
+                let temporary = fs::read_dir(&self.parent)?
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .find(|path| {
+                        path.file_name().is_some_and(|name| {
+                            let name = name.to_string_lossy();
+                            name.starts_with(".hull-") && name.ends_with(".tmp")
+                        })
+                    })
+                    .ok_or_else(|| io::Error::other("temporary project file missing"))?;
+                fs::rename(&self.substitute, temporary)?;
+                self.swapped = true;
+            }
+            let count = self.content.len().min(buffer.len());
+            if count == 0 {
+                return Ok(0);
+            }
+            let source = self
+                .content
+                .get(..count)
+                .ok_or_else(|| io::Error::other("invalid source range"))?;
+            let destination = buffer
+                .get_mut(..count)
+                .ok_or_else(|| io::Error::other("invalid destination range"))?;
+            destination.copy_from_slice(source);
+            self.content = self
+                .content
+                .get(count..)
+                .ok_or_else(|| io::Error::other("invalid remaining range"))?;
+            Ok(count)
+        }
     }
 
     impl Read for ParentSwapReader {
@@ -458,7 +533,7 @@ mod tests {
 
         let path = outside.path().join("script");
         fs::write(&path, "before").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o4751)).unwrap();
         symlink(&path, root.path().join("linked")).unwrap();
         let target = resolve_project_mutation_target(root.path(), "linked", false).unwrap();
         atomic_replace_project_file(
@@ -470,8 +545,8 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"after");
         assert!(root.path().join("linked").is_symlink());
         assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o751
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            0o4751
         );
     }
 
@@ -512,6 +587,31 @@ mod tests {
             Err(ProjectFileWriteError::Conflict)
         );
         assert_eq!(fs::read(&path).unwrap(), b"changed");
+    }
+
+    #[test]
+    fn replacement_rejects_a_replaced_temporary_directory_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("file");
+        let substitute = root.path().join("substitute");
+        fs::write(&path, b"before").unwrap();
+        fs::write(&substitute, b"substituted").unwrap();
+        let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
+        let reader = TemporaryEntrySwapReader {
+            parent: root.path().to_path_buf(),
+            substitute,
+            content: b"intended",
+            swapped: false,
+        };
+
+        let result = atomic_replace_project_file(
+            &target,
+            Some(&ContentHash::sha256(b"before")),
+            Some(reader),
+        );
+
+        assert_eq!(result, Err(ProjectFileWriteError::Conflict));
+        assert_eq!(fs::read(path).unwrap(), b"before");
     }
 
     #[test]

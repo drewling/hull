@@ -21,6 +21,49 @@ struct ParentSwapReader {
     swapped: bool,
 }
 
+struct TemporaryEntrySwapReader {
+    parent: PathBuf,
+    substitute: PathBuf,
+    content: &'static [u8],
+    swapped: bool,
+}
+
+impl std::io::Read for TemporaryEntrySwapReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if !self.swapped {
+            let temporary = std::fs::read_dir(&self.parent)?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| {
+                    path.file_name().is_some_and(|name| {
+                        let name = name.to_string_lossy();
+                        name.starts_with(".hull-") && name.ends_with(".tmp")
+                    })
+                })
+                .ok_or_else(|| std::io::Error::other("temporary project file missing"))?;
+            std::fs::rename(&self.substitute, temporary)?;
+            self.swapped = true;
+        }
+        let count = self.content.len().min(buffer.len());
+        if count == 0 {
+            return Ok(0);
+        }
+        let source = self
+            .content
+            .get(..count)
+            .ok_or_else(|| std::io::Error::other("invalid source range"))?;
+        let destination = buffer
+            .get_mut(..count)
+            .ok_or_else(|| std::io::Error::other("invalid destination range"))?;
+        destination.copy_from_slice(source);
+        self.content = self
+            .content
+            .get(count..)
+            .ok_or_else(|| std::io::Error::other("invalid remaining range"))?;
+        Ok(count)
+    }
+}
+
 impl std::io::Read for ParentSwapReader {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         if !self.swapped {
@@ -206,7 +249,7 @@ fn portable_instruction_replacement_preserves_target_mode() {
     let root = tempfile::tempdir().expect("project root");
     let file = root.path().join("lead.md");
     std::fs::write(&file, BEFORE).expect("write target file");
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o751))
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o4751))
         .expect("set target mode");
     let path = ProjectRelativePath::new("lead.md").expect("valid source path");
     let target = open_project_file_target(root.path(), &path, false).unwrap();
@@ -219,9 +262,32 @@ fn portable_instruction_replacement_preserves_target_mode() {
 
     assert_eq!(result, Ok(Some(ContentHash::sha256(AFTER))));
     assert_eq!(
-        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-        0o751
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o7777,
+        0o4751
     );
+}
+
+#[test]
+fn portable_instruction_rejects_a_replaced_temporary_directory_entry() {
+    let root = tempfile::tempdir().expect("project root");
+    let file = root.path().join("file");
+    let substitute = root.path().join("substitute");
+    std::fs::write(&file, BEFORE).expect("write target file");
+    std::fs::write(&substitute, b"substituted").expect("write replacement file");
+    let path = ProjectRelativePath::new("file").expect("valid source path");
+    let target = open_project_file_target(root.path(), &path, false).unwrap();
+    let reader = TemporaryEntrySwapReader {
+        parent: root.path().to_path_buf(),
+        substitute,
+        content: AFTER,
+        swapped: false,
+    };
+
+    let result =
+        atomic_replace_opened_file(&target, Some(&ContentHash::sha256(BEFORE)), Some(reader));
+
+    assert_eq!(result, Err(ProjectFileWriteError::Conflict));
+    assert_eq!(std::fs::read(file).unwrap(), BEFORE);
 }
 
 #[test]
