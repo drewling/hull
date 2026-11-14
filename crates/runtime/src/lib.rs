@@ -181,10 +181,7 @@ use std::fs;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize},
-    },
+    sync::{Arc, Mutex, RwLock},
 };
 #[cfg(test)]
 use tokio::sync::Notify;
@@ -356,12 +353,10 @@ struct RuntimeInner {
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
-    shutting_down: AtomicBool,
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    active_public_operations: AtomicUsize,
-    admission_gate: Mutex<()>,
+    operations: Mutex<runtime_lifecycle::Operations>,
     shell_tasks: Arc<shell::ShellTasks>,
 }
 

@@ -3,7 +3,28 @@
 use super::{
     RunId, RunState, Runtime, RuntimeError, RuntimeInner, ShutdownMode, close_mcp_sessions,
 };
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::{Arc, MutexGuard, PoisonError};
+
+/// Admission and the in-flight count share one lock, so "stop accepting" and "how many are
+/// running" can never disagree. Its critical sections are plain arithmetic and cannot leave
+/// the state inconsistent, so a poisoned lock is still safe to read.
+#[derive(Default)]
+pub(super) struct Operations {
+    shutting_down: bool,
+    active: usize,
+}
+
+impl RuntimeInner {
+    fn operations(&self) -> MutexGuard<'_, Operations> {
+        self.operations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn is_shutting_down(&self) -> bool {
+        self.operations().shutting_down
+    }
+}
 
 pub(super) struct RuntimeOperationGuard {
     pub(super) inner: Arc<RuntimeInner>,
@@ -11,9 +32,10 @@ pub(super) struct RuntimeOperationGuard {
 
 impl Drop for RuntimeOperationGuard {
     fn drop(&mut self) {
-        self.inner
-            .active_public_operations
-            .fetch_sub(1, Ordering::AcqRel);
+        {
+            let mut operations = self.inner.operations();
+            operations.active = operations.active.saturating_sub(1);
+        }
         self.inner.changed.notify_waiters();
     }
 }
@@ -25,14 +47,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error if shutdown bookkeeping or MCP closure fails.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
-        {
-            let _admission = self
-                .inner
-                .admission_gate
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            self.inner.shutting_down.store(true, Ordering::Release);
-        }
+        self.inner.operations().shutting_down = true;
         self.stop_routine_scheduler().await?;
         loop {
             let changed = self.inner.changed.notified();
@@ -40,8 +55,7 @@ impl Runtime {
             changed.as_mut().enable();
             // Check operation ownership first: a caller can register a run and release its
             // operation between these snapshots. New public operations are already stopped.
-            let operations_finished =
-                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
+            let operations_finished = self.inner.operations().active == 0;
             let active = self
                 .inner
                 .active
@@ -128,17 +142,12 @@ impl Runtime {
     }
 
     pub(super) fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
-        let _admission = self
-            .inner
-            .admission_gate
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if self.inner.shutting_down.load(Ordering::Acquire) {
+        let mut operations = self.inner.operations();
+        if operations.shutting_down {
             return Err(RuntimeError::ShuttingDown);
         }
-        self.inner
-            .active_public_operations
-            .fetch_add(1, Ordering::AcqRel);
+        operations.active += 1;
+        drop(operations);
         Ok(RuntimeOperationGuard {
             inner: self.inner.clone(),
         })
