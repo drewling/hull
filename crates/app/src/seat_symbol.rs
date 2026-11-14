@@ -166,17 +166,62 @@ pub(crate) fn seat_tone(theme: &Theme, tone: usize) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uuid::Uuid;
+
+    /// A seat whose random low 64 bits are `low`; the high bits (a UUIDv7 timestamp) are arbitrary.
+    fn seat_with_low_bits(high: u64, low: u64) -> SeatId {
+        SeatId::from_uuid(Uuid::from_u128((u128::from(high) << 64) | u128::from(low)))
+    }
 
     #[test]
-    fn a_seat_keeps_one_symbol_and_new_seats_spread_across_the_set() {
-        let seat = SeatId::new();
-        assert_eq!(seat_symbol(seat), seat_symbol(seat));
-        let symbols: std::collections::HashSet<_> =
-            (0..64).map(|_| seat_symbol(SeatId::new()).0).collect();
+    fn symbol_and_tone_come_from_the_low_bits_by_a_fixed_rule() {
+        // index = low % 64, tone = (low / 64) % 5; the timestamp half never matters.
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(7, 0)),
+            ("seat/code-xml.svg".to_owned(), 0)
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(7, 1)),
+            ("seat/terminal.svg".to_owned(), 0)
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(7, 64 + 2)),
+            ("seat/braces.svg".to_owned(), 1)
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(7, 4 * 64 + 63)),
+            ("seat/zap.svg".to_owned(), 4)
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(99, 1)),
+            seat_symbol(seat_with_low_bits(7, 1))
+        );
+    }
+
+    #[test]
+    fn two_seats_can_collide_and_a_seat_never_changes() {
+        // 5 * 64 wraps the tone back to 0, so this seat shares both with low bits 0.
+        let first = seat_with_low_bits(1, 0);
+        let colliding = seat_with_low_bits(2, 5 * 64);
+        assert_eq!(seat_symbol(first), seat_symbol(colliding));
+        assert_eq!(seat_symbol(first), seat_symbol(first));
+    }
+
+    #[test]
+    fn every_symbol_is_an_svg_and_a_tone_index_picks_its_theme_hue() {
         assert!(
-            symbols.len() > 30,
-            "only {} distinct symbols for 64 seats",
-            symbols.len()
+            SEAT_SYMBOLS
+                .iter()
+                .all(|(_, svg)| svg.starts_with(b"<!--") || svg.starts_with(b"<svg"))
+        );
+        let theme = Theme::for_appearance(gpui::WindowAppearance::Light, false);
+        for (tone, hue) in theme.seat_tones.iter().enumerate() {
+            assert_eq!(seat_tone(&theme, tone), *hue);
+        }
+        assert_eq!(
+            seat_tone(&theme, 5),
+            theme.text,
+            "an out-of-range tone falls back to text"
         );
     }
 }
