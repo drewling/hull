@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, CommandId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId, TodoItem, TodoPlan,
+    Actor, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId, TodoItem, TodoPlan,
     TodoPlanContent, TodoPlanError,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -9,7 +9,6 @@ use crate::{Store, StoreError};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ReplaceSeatTodoPlanInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub run: RunId,

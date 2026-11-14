@@ -309,6 +309,8 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NewRun;
+    use hull_core::{CommandId, ProjectId, RunId, RunState, RunTarget, TaskId};
 
     #[test]
     fn reopening_after_reset_keeps_the_preserved_data_notice() {
@@ -326,6 +328,116 @@ mod tests {
         let reopened = Store::open(&path).unwrap();
         assert_eq!(reopened.moved_aside_as(), Some(backup_name.as_str()));
         assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
+    }
+
+    #[test]
+    fn reopening_current_schema_preserves_inert_mutation_snapshot_bytes() {
+        fn mutation_schema(connection: &Connection) -> Vec<(String, Option<String>)> {
+            connection
+                .prepare(
+                    "SELECT name,sql FROM sqlite_master
+                      WHERE name IN ('project_mutation_rounds','project_mutation_snapshots',
+                                     'project_mutation_rounds_by_seat',
+                                     'project_mutation_snapshots_by_round')
+                      ORDER BY name",
+                )
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        let project_root = directory.path().join("project");
+        std::fs::create_dir(&project_root).unwrap();
+        let store = Store::open(&path).unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let run = RunId::new();
+        let command_id = CommandId::from_uuid(Default::default());
+        store
+            .create_project(command_id, project, "History", &project_root)
+            .unwrap();
+        store
+            .create_seat(command_id, project, seat, "Worker", "worker")
+            .unwrap();
+        store
+            .create_task(command_id, project, task, "Saved task", seat)
+            .unwrap();
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project { project, task },
+                seat,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        store
+            .finish_run(run, RunState::Completed, seat, None)
+            .unwrap();
+        drop(store);
+
+        let connection = Connection::open(&path).unwrap();
+        let fresh_schema = mutation_schema(&connection);
+        assert_eq!(fresh_schema.len(), 4);
+        connection
+            .execute(
+                "INSERT INTO project_mutation_rounds
+                 (id,project_id,seat_id,run_id,tool_round,root_identity,state)
+                 VALUES(41,?1,?2,?3,1,'old-root','available')",
+                rusqlite::params![project.to_string(), seat.to_string(), run.to_string()],
+            )
+            .unwrap();
+        let before_bytes = b"\0historical snapshot\xff";
+        connection
+            .execute(
+                "INSERT INTO project_mutation_snapshots
+                 (id,round_id,path,before_exists,before_bytes,before_hash,after_hash,state)
+                 VALUES(57,41,'stored-record',1,?1,'before-hash','after-hash','pending')",
+                [before_bytes],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let (stored_bytes, state): (Vec<u8>, String) = connection
+            .query_row(
+                "SELECT before_bytes,state FROM project_mutation_snapshots WHERE id=57",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored_bytes, before_bytes);
+        assert_eq!(state, "pending");
+        assert_eq!(mutation_schema(&connection), fresh_schema);
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            CURRENT_SCHEMA_VERSION
+        );
+        drop(connection);
+        drop(store);
+
+        let reopened = Store::open(&path).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let (stored_bytes, state): (Vec<u8>, String) = connection
+            .query_row(
+                "SELECT before_bytes,state FROM project_mutation_snapshots WHERE id=57",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored_bytes, before_bytes);
+        assert_eq!(state, "pending");
+        assert_eq!(mutation_schema(&connection), fresh_schema);
+        drop(connection);
+        drop(reopened);
     }
 
     #[test]

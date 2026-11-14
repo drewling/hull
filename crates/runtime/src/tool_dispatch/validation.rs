@@ -1,6 +1,5 @@
 use super::{
-    ContentHash, Path, ProjectRelativePath, RuntimeError, ToolBackend, ToolCall,
-    validate_project_shell_arguments,
+    ContentHash, Path, RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments,
 };
 use hull_core::RunContext;
 
@@ -135,13 +134,11 @@ pub(super) fn validate_tool_backend(
         ToolBackend::ProjectFileWrite { project, .. }
         | ToolBackend::ProjectEdit { project, .. } => {
             if context.project() != Some(*project)
-                || ProjectRelativePath::new(
-                    call.arguments()["path"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned(),
-                )
-                .is_err()
+                || call
+                    .arguments()
+                    .get("path")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none()
             {
                 return Err(RuntimeError::InvalidToolArguments);
             }

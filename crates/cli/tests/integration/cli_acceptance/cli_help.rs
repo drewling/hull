@@ -195,13 +195,7 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
             "unavailable"
         );
     }
-    assert_eq!(
-        entries
-            .iter()
-            .find(|entry| entry["name"] == "undo")
-            .unwrap()["availability"],
-        "operation"
-    );
+    assert!(!entries.iter().any(|entry| entry["name"] == "undo"));
     let review = entries
         .iter()
         .find(|entry| entry["name"] == "review")
@@ -308,22 +302,6 @@ async fn slash_help_seat_requires_project_ownership_without_model_configuration(
     let preview: Value = serde_json::from_str(succeeded(&preview)).unwrap();
     assert_eq!(preview["operation"], "init_preview");
     assert_eq!(preview["instruction_written"], false);
-    let undo = command(root.path())
-        .args(["seat", &seat, "send", "/undo", "--json"])
-        .output()
-        .unwrap();
-    let undo: Value = serde_json::from_str(succeeded(&undo)).unwrap();
-    assert_eq!(undo["seat"], seat);
-    assert_eq!(
-        undo["message"],
-        "No retained project file changes are available to undo. Shell side effects are not undoable."
-    );
-    let invalid_undo = command(root.path())
-        .args(["seat", &seat, "send", "/undo extra"])
-        .output()
-        .unwrap();
-    assert!(!invalid_undo.status.success());
-    assert_eq!(invalid_undo.stdout, b"");
     for seat in [
         foreign_seat.to_string(),
         SeatId::new().to_string(),

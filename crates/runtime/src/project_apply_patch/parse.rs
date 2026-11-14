@@ -1,19 +1,9 @@
 use super::{ADD, ApplyPatchError, BEGIN, DELETE, END, END_OF_FILE, UPDATE};
-use hull_core::ProjectRelativePath;
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Operation {
-    Add {
-        path: ProjectRelativePath,
-        lines: Vec<String>,
-    },
-    Update {
-        path: ProjectRelativePath,
-        hunks: Vec<Hunk>,
-    },
-    Delete {
-        path: ProjectRelativePath,
-    },
+    Add { path: String, lines: Vec<String> },
+    Update { path: String, hunks: Vec<Hunk> },
+    Delete { path: String },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,8 +109,12 @@ pub(super) fn parse_patch(patch_text: &str) -> Result<Vec<Operation>, ApplyPatch
     Ok(operations)
 }
 
-pub(super) fn parse_path(raw: &str) -> Result<ProjectRelativePath, ApplyPatchError> {
-    ProjectRelativePath::new(raw.to_owned()).map_err(|_| ApplyPatchError::InvalidPath)
+pub(super) fn parse_path(raw: &str) -> Result<String, ApplyPatchError> {
+    if raw.is_empty() || raw.as_bytes().contains(&0) {
+        Err(ApplyPatchError::InvalidPath)
+    } else {
+        Ok(raw.to_owned())
+    }
 }
 
 pub(super) fn is_operation_header(line: &str) -> bool {

@@ -53,8 +53,8 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
    - With the autonomy switch on, any seat, the lead by default, answers ordinary questions and logs its reasoning and
      uncertainty. Confidence is reported honestly, not used as a second permission switch.
 10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
-    the project and on the machine, including shell and MCP tools, needs no approval prompts. There is no
-    ask-first list and no per-action approval gate. Project-root checks stay and everything is recorded in the transcript.
+    Ordinary work inside the project and on the machine, including shell and MCP, needs no approval; there is no ask-first list or per-action gate. Everything is recorded in the transcript.
+    File tools default to paths available to Hull's OS user. An optional default-off project-folder limit, when on, confines them to the selected canonical root and rejects traversal/symlink escapes; `@file`, shell, MCP, skills and commands remain outside its scope.
     - On return, a briefing lists what happened, which decisions were made on the user's behalf and why, and what still waits.
     - The briefing opens once after return, only when something was recorded or still waits; the user can reopen it, and an empty read looks different from a failed one.
     - Skills, commands and hooks cannot grant more authority or bypass root checks, cancellation or human control.
@@ -69,7 +69,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     server per config rather than a copy per seat, and keep idle seats cheap.
     - Memory, processes and connections do not multiply with every agent. The footprint at 1, 5 and 20 seats is measured by one command, with a regression check so it can't quietly balloon.
 14. **A capable, cheap, safe agent harness shared by every conversation.** Seats, the lead, the user's chats and
-    the headless CLI differ only in system prompt and working scope (project, root); every seat has the same tool set.
+    the headless CLI differ only in system prompt and working scope (project, root); every seat shares the tool set and file-path limit.
     Layered system prompt on the shared `AGENTS.md`
     format; `edit` and `apply_patch` (read before edit); ripgrep-based `grep` and `glob` plus `list_dir`; compaction
     as a plain summarize; prompt caching with hit rate and savings shown per seat; durable structured todos with
@@ -113,8 +113,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
 19. **Agent-run team.** Any seat creates, assigns and briefs seats through the common team tools on the same Runtime
     commands, covering pods, seats, missions, slices, delegation and messaging. The default lead prompt makes the
     lead do this proactively; a seat closes its own task and messages the next seat. The sidebar and briefing change
-    live. There is no seat-count or spend cap. The only manual team control is a seat's provider/model. File undo
-    stays; team undo does not.
+    live. There is no seat-count or spend cap. The only manual team control is a seat's provider/model.
     - Asking the lead for a new seat shows it in the sidebar with its first task.
 20. **No hidden work ceilings.** Nothing silently cuts off work: no hidden size, count or time ceilings on files,
     patches, history, listings or shell. Remaining protocol and resource bounds are disclosed, and truncation and
