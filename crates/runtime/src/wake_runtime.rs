@@ -513,6 +513,33 @@ impl Runtime {
         Ok(None)
     }
 
+    async fn stop_unresumable_chat_wake(
+        &self,
+        input: &WakeDispatchInput,
+        project: Option<ProjectId>,
+        state: hull_core::RunState,
+    ) -> Result<Option<WakeDispatchOutcome>, RuntimeError> {
+        let wake = input.wake.id;
+        if state == hull_core::RunState::Running {
+            return Ok(Some(WakeDispatchOutcome::Unavailable {
+                wake,
+                reason: WakeUnavailableReason::ExecutorUnavailable,
+            }));
+        }
+        if state == hull_core::RunState::Completed {
+            return Ok(None);
+        }
+        let expected = input.wake.clone();
+        self.store_change(project, input.wake.decision, move |store| {
+            store.stop_interrupted_chat_wake(&expected)
+        })
+        .await?;
+        Ok(Some(WakeDispatchOutcome::Stopped {
+            wake,
+            reason: hull_core::WakeStopReason::SourceInterrupted,
+        }))
+    }
+
     async fn dispatch_project_chat_wake(
         &self,
         input: WakeDispatchInput,
@@ -545,20 +572,14 @@ impl Runtime {
         if source.context.project() != Some(project)
             || source.context.owner != seat
             || source.source_task_id.is_some()
-            || source.state == hull_core::RunState::Running
         {
             return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
         }
-        if source.state != hull_core::RunState::Completed {
-            let expected = input.wake.clone();
-            self.store_change(Some(project), input.wake.decision, move |store| {
-                store.stop_interrupted_project_chat_wake(&expected)
-            })
-            .await?;
-            return Ok(WakeDispatchOutcome::Stopped {
-                wake,
-                reason: hull_core::WakeStopReason::SourceInterrupted,
-            });
+        if let Some(outcome) = self
+            .stop_unresumable_chat_wake(&input, Some(project), source.state)
+            .await?
+        {
+            return Ok(outcome);
         }
         let (registry, route, selection) = match self
             .project_wake_route(project, seat, input.route.clone())
@@ -590,6 +611,18 @@ impl Runtime {
         }
         if input.wake.continuation_context.is_none() {
             return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
+        }
+        let source = self
+            .store_call(move |store| store.run_record(None, source_run))
+            .await?;
+        let Some(source) = source.filter(|source| source.context.owner == seat) else {
+            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        };
+        if let Some(outcome) = self
+            .stop_unresumable_chat_wake(&input, None, source.state)
+            .await?
+        {
+            return Ok(outcome);
         }
         let registry = self.route_registry_snapshot()?;
         let route = match Self::host_wake_route(&registry, input.route.clone()) {

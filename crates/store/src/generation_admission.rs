@@ -226,6 +226,7 @@ fn admit_chat_wake(
     if source.context.target != run.target
         || source.context.owner != run.seat
         || source.source_task_id.is_some()
+        || source.state != hull_core::RunState::Completed
     {
         return Err(StoreError::WakeNotEligible);
     }

@@ -172,6 +172,54 @@ fn question_turn() -> hull_runtime::testing::Turn {
 }
 
 #[tokio::test]
+async fn interrupted_host_chat_wake_is_stopped_and_reported_without_replay() {
+    for state in ["interrupted", "failed", "cancelled"] {
+        let fixture = host_question_fixture().await;
+        let connection =
+            rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+        connection
+            .execute(
+                "UPDATE runs SET state=?1 WHERE id=?2",
+                rusqlite::params![state, fixture.source_run.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+        let (wake, input) = answer_host_question(&fixture).await;
+        let mut changes = fixture.runtime.subscribe_changes();
+        assert!(
+            matches!(fixture.runtime.dispatch_wake(input.clone()).await.unwrap(),
+            WakeDispatchOutcome::Stopped { wake: id, reason: hull_core::WakeStopReason::SourceInterrupted } if id == wake)
+        );
+        assert!(
+            matches!(changes.recv().await.unwrap(), RuntimeChange::Data { project: None, decision: Some(id) } if id == fixture.snapshot.request.id)
+        );
+        assert!(fixture.runtime.dispatch_wake(input).await.is_err());
+        assert!(
+            fixture
+                .runtime
+                .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+                .await
+                .unwrap()
+                .wakes
+                .is_empty()
+        );
+        let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+        let record = fixture
+            .runtime
+            .get_decision(&context, None, fixture.snapshot.request.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.continuation_stop,
+            Some(hull_core::WakeStopReason::SourceInterrupted)
+        );
+        assert_eq!(fixture.provider.request_count(), 1);
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() {
     for state in ["interrupted", "failed", "cancelled"] {
         let root = tempfile::tempdir().unwrap();

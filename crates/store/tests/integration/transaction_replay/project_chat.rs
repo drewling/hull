@@ -728,12 +728,7 @@ fn forged_project_chat_wake(
 
 fn assert_forged_stop_snapshots_rejected(fixture: &ProjectChatFixture) {
     for wake in forged_stop_snapshots(fixture) {
-        assert!(
-            fixture
-                .store
-                .stop_interrupted_project_chat_wake(&wake)
-                .is_err()
-        );
+        assert!(fixture.store.stop_interrupted_chat_wake(&wake).is_err());
     }
     assert_eq!(
         fixture.store.pending_wakes(fixture.project).unwrap(),
@@ -747,7 +742,7 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
     assert!(
         running
             .store
-            .stop_interrupted_project_chat_wake(&running.wake)
+            .stop_interrupted_chat_wake(&running.wake)
             .is_err()
     );
     assert!(matches!(
@@ -764,7 +759,7 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
     assert!(
         running
             .store
-            .stop_interrupted_project_chat_wake(&running.wake)
+            .stop_interrupted_chat_wake(&running.wake)
             .is_err()
     );
     assert_eq!(
@@ -793,18 +788,10 @@ fn source_interrupted_project_chat_stop_is_revision_fenced_terminal_and_survives
             hull_store::WakeFailure::Transient,
         )
         .unwrap();
-    assert!(
-        fixture
-            .store
-            .stop_interrupted_project_chat_wake(&stale)
-            .is_err()
-    );
+    assert!(fixture.store.stop_interrupted_chat_wake(&stale).is_err());
     let current = fixture.store.pending_wakes(fixture.project).unwrap()[0].clone();
     assert_eq!(current.revision, stale.revision + 1);
-    fixture
-        .store
-        .stop_interrupted_project_chat_wake(&current)
-        .unwrap();
+    fixture.store.stop_interrupted_chat_wake(&current).unwrap();
     assert!(
         fixture
             .store
@@ -831,7 +818,7 @@ fn source_interrupted_project_chat_stop_accepts_failed_and_cancelled_sources() {
         finish_source(&fixture, state);
         fixture
             .store
-            .stop_interrupted_project_chat_wake(&fixture.wake)
+            .stop_interrupted_chat_wake(&fixture.wake)
             .unwrap();
         let stopped = fixture.store.wake_history(fixture.project, 10).unwrap();
         assert_eq!(stopped[0].state, hull_store::WakeState::Stopped);
