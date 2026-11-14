@@ -268,7 +268,10 @@ async fn active_turn_keeps_catalog_change_pending() {
         )
         .await
         .unwrap();
-    assert_eq!(saved.current, SeatModelTarget::HostDefault);
+    assert_eq!(
+        saved.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
     assert!(saved.pending.is_some());
     release.notify_one();
     run.await.unwrap().unwrap();
@@ -740,7 +743,10 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
         .await
         .unwrap();
-    assert_eq!(pending.current, SeatModelTarget::HostDefault);
+    assert_eq!(
+        pending.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
     assert_eq!(pending.pending, Some(target.clone()));
     assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     assert_eq!(
@@ -764,7 +770,10 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         )]])),
     );
     let saved = restarted.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(saved.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(
+        saved.selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
     assert_eq!(saved.selection.pending, Some(target.clone()));
     assert_eq!(
         saved.selection.outcome,
