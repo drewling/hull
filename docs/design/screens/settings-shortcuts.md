@@ -4,16 +4,11 @@ Primary action: click a shortcut (or focus the row and press Enter), then press 
 
 ## Layout
 ```text
-Settings  (page; sections: Providers, What Hull has learned, Shortcuts, Voice)
-Shortcuts                         [Open keymap file]
-Select a shortcut, then press the new keys.
-[ Filter by action or key ]
-General / Work / Seat / Inbox / Navigation  (muted labels)
-  Action name (+ muted scope line)   [Reset] [key chip]
-  ...
-[Restore defaults]  (only when customized)
+Settings sidebar (replaces the app sidebar at 960px and wider): Back to Hull, "Settings", then Providers, Learned, Shortcuts, Voice
+Shortcuts page: Shortcuts [Open keymap file] / Select a shortcut, then press the new keys. / [ Filter by action or key ]
+  General / Work / Inbox / Navigation (muted labels); rows "Action name (+ muted scope)  [Reset] [key chip]"; [Restore defaults] only when customized
 ```
-Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). Column max 720 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs).
+Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "Open shortcuts"). The sidebar shows one page at a time (Up/Down moves between entries, Back to Hull returns to where Settings was opened); below 960px or with the sidebar collapsed the app sidebar or rail stays and the same entries show as a row above the page. Column max 720 centred. Groups and order come from the shared action table, and so do all key displays (macOS glyphs).
 
 ## States
 | State | What shows |

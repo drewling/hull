@@ -1,0 +1,199 @@
+//! Settings pages and the navigation that picks one. Wide windows show it as the Settings sidebar in
+//! place of the app sidebar; narrow or collapsed layouts keep the app sidebar or rail and show the same
+//! entries as a row above the page.
+
+use gpui::{
+    AnyElement, Context, FocusHandle, InteractiveElement as _, ParentElement as _, Styled as _,
+    Window, div, prelude::*, px,
+};
+use gpui_component::{Icon, IconName};
+
+use super::{SettingsEvent, SettingsView};
+use crate::hull_row::HullRow;
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT,
+    SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP, spacing,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SettingsPage {
+    Providers,
+    Learned,
+    Shortcuts,
+    Voice,
+}
+
+impl SettingsPage {
+    pub(super) const ALL: [Self; 4] =
+        [Self::Providers, Self::Learned, Self::Shortcuts, Self::Voice];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Providers => "Providers",
+            Self::Learned => "Learned",
+            Self::Shortcuts => "Shortcuts",
+            Self::Voice => "Voice",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Providers => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Learned => Icon::new(gpui_kit::assets::IconName::Brain),
+            Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
+            Self::Voice => Icon::new(IconName::Mic),
+        }
+    }
+}
+
+impl SettingsView {
+    pub(crate) fn select_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
+        if self.page != page {
+            self.page = page;
+            self.scroll.set_offset(gpui::Point::default());
+            cx.notify();
+        }
+    }
+
+    /// The shell calls this every frame; only a change repaints.
+    pub(crate) fn set_inline_nav(&mut self, inline: bool, cx: &mut Context<Self>) {
+        if self.inline_nav != inline {
+            self.inline_nav = inline;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.hull_theme();
+        let back = HullRow::new("settings-back")
+            .track_focus(&self.back_focus)
+            .focusable()
+            .items_center()
+            .gap(px(SIDEBAR_STATUS_GAP))
+            .h(px(SIDEBAR_NAV_ROW_HEIGHT))
+            .px(px(SIDEBAR_ROW_PAD_X))
+            .text_size(px(BODY_SIZE))
+            .text_color(theme.text_muted)
+            .accessibility_label("Back to Hull")
+            .child(Icon::new(IconName::ArrowLeft).size(px(SIDEBAR_NAV_ICON_SIZE)))
+            .child("Back to Hull")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)));
+        let items = SettingsPage::ALL
+            .into_iter()
+            .zip(self.nav_focus.clone())
+            .map(|(page, focus)| self.nav_row(page, &focus, cx));
+        div()
+            .debug_selector(|| "settings-sidebar".to_owned())
+            .w(px(width))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .pt(px(spacing::MD))
+            .bg(theme.surface)
+            .border_r_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .debug_selector(|| "settings-back".to_owned())
+                    .w_full()
+                    .child(back),
+            )
+            .child(
+                div()
+                    .px(px(SIDEBAR_ROW_PAD_X))
+                    .pt(px(spacing::MD))
+                    .pb(px(spacing::XS))
+                    .text_size(px(crate::theme::SETTINGS_NAV_TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child("Settings"),
+            )
+            .child(div().w_full().flex().flex_col().children(items))
+            .into_any_element()
+    }
+
+    pub(super) fn inline_nav_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let items = SettingsPage::ALL
+            .into_iter()
+            .zip(self.nav_focus.clone())
+            .map(|(page, focus)| self.nav_row(page, &focus, cx));
+        div()
+            .debug_selector(|| "settings-inline-nav".to_owned())
+            .flex()
+            .flex_wrap()
+            .gap(px(spacing::XXS))
+            .children(items)
+            .into_any_element()
+    }
+
+    fn nav_row(
+        &self,
+        page: SettingsPage,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.hull_theme();
+        let row = HullRow::new(format!("settings-nav-{}", page.label()))
+            .selected(self.page == page)
+            .track_focus(focus)
+            .focusable()
+            .items_center()
+            .gap(px(SIDEBAR_STATUS_GAP))
+            .h(px(SIDEBAR_NAV_ROW_HEIGHT))
+            .px(px(SIDEBAR_ROW_PAD_X))
+            .text_size(px(BODY_SIZE))
+            .accessibility_label(page.label())
+            .child(
+                page.icon()
+                    .size(px(SIDEBAR_NAV_ICON_SIZE))
+                    .text_color(theme.text_muted),
+            )
+            .child(page.label())
+            .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)));
+        div()
+            .debug_selector(|| format!("settings-nav-{}", page.label()))
+            .w_full()
+            .child(row)
+            .into_any_element()
+    }
+
+    /// Up/Down (and Left/Right in the row layout) move between the page entries while one has focus.
+    pub(super) fn handle_nav_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let forward = match event.keystroke.key.as_str() {
+            "down" | "right" => true,
+            "up" | "left" => false,
+            _ => return false,
+        };
+        if !self
+            .nav_focus
+            .iter()
+            .any(|handle| handle.is_focused(window))
+        {
+            return false;
+        }
+        self.focus_nav_neighbour(forward, window, cx);
+        true
+    }
+
+    fn focus_nav_neighbour(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let handles: Vec<&FocusHandle> = self.nav_focus.iter().collect();
+        let Some(current) = handles.iter().position(|handle| handle.is_focused(window)) else {
+            return;
+        };
+        let next = if forward {
+            (current + 1).min(handles.len() - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        if let Some(handle) = handles.get(next) {
+            window.focus(handle, cx);
+        }
+    }
+}
