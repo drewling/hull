@@ -191,10 +191,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
 - Depends on: none.
 
-**P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
+**P2-18 Remove file undo and mutation snapshot machinery**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.
-- How: keep file undo and the CLI; move file writes into the runtime tools and retain atomic temp-plus-rename, after-image conflict checks and no-data-loss behavior. Replace pending snapshots, pruning and gates with single-phase undo records; remove `tempfile` from hull-store. This separate change may require a later schema reset with backup and notice.
+- How: delete file undo, its CLI command, mutation snapshots, pending gates and retention machinery. Move file writes into the runtime tools while retaining atomic temp-plus-rename, conflict checks and no-data-loss behavior. Remove `tempfile` from hull-store. A later schema reset must preserve and report the old database.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
