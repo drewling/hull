@@ -357,7 +357,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         .create_project(CommandId::new(), project, "Task acceptance", root.path())
         .unwrap();
     let lead = store
-        .ensure_project_lead(CommandId::new(), project, SeatId::new())
+        .ensure_project_lead(CommandId::new(), project, SeatId::new(), None)
         .unwrap()
         .designation
         .seat

@@ -52,6 +52,7 @@ impl Store {
                     input.project,
                     input.candidate,
                     input.command_id,
+                    input.initial_model,
                 )?
             };
             transaction.commit()?;
@@ -165,6 +166,7 @@ mod tests {
             project,
             candidate,
             explicitly_selected: None,
+            initial_model: None,
         };
         let start_store = store.clone();
         let start = thread::spawn(move || start_store.ensure_native_seat_for_start(input));

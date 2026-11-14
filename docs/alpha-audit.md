@@ -327,6 +327,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement.
 - Depends on: sidebar collapse (#3178).
 
+**P3-19 Remove Auto model selection**, high, fix, M
+- Evidence: `SeatModelTarget::HostDefault` follows the configured default on each admission, and the model picker exposes Auto rather than a specific model. FigCraft picker states already remove Auto.
+- How: pin an explicit route for each seat, including agent-created seats, without resetting existing data. Resolve old unselected or HostDefault values once when a route becomes available. Keep missing-provider recovery, model discovery and next-turn pending behavior. Remove the Auto picker option and label; show the selected provider and model.
+- Accept: first run with and without a provider, agent-created seats, persisted selections and later default changes, picker interaction, routines, Away and CLI all use the intended explicit route across restart. Verify the updated FigCraft picker state natively. Retire the compatibility variant at the next independently required schema bump.
+
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.

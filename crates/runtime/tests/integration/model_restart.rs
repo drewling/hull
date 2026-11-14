@@ -55,6 +55,58 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
     runtime
 }
 
+#[tokio::test]
+async fn new_seat_keeps_its_model_when_the_host_default_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"route-b","routes":[{"id":"route-a","provider_id":"ollama-a","provider":"chat_completions","preset":"ollama","model":"route-a"},{"id":"route-b","provider_id":"ollama-b","provider":"chat_completions","preset":"ollama","model":"route-b"}]}"#).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        selection.selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn existing_unselected_seat_is_pinned_once_when_a_route_is_available() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Existing", root.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .unwrap();
+    drop(store);
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
+    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"route-b","routes":[{"id":"route-a","provider_id":"ollama-a","provider":"chat_completions","preset":"ollama","model":"route-a"},{"id":"route-b","provider_id":"ollama-b","provider":"chat_completions","preset":"ollama","model":"route-b"}]}"#).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, SeatId) {
     let project = ProjectId::new();
     let seat = SeatId::new();

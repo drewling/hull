@@ -214,7 +214,7 @@ impl Runtime {
         let selection_project = input.project;
         let selection_seat = input.wake.target;
         let selection = self
-            .store_call(move |store| store.seat_model_selection(selection_project, selection_seat))
+            .load_pinned_seat_model(selection_project, selection_seat, &route_registry)
             .await?;
         let (target, apply_pending) = crate::seat_model::admission_target(&selection);
         let target = target.clone();

@@ -163,13 +163,22 @@ pub(super) fn scripted_model_fixture(
     let runtime = Runtime::new(
         Store::open(root.join("hull.sqlite")).unwrap(),
         root.join("artifacts"),
-        vec![Route::new(
-            route_id.clone(),
-            provider_id.clone(),
-            "https://example.invalid/v1",
-            "fixture-model",
-            Some(hull_runtime::CredentialRef::from("test-credential")),
-        )],
+        vec![
+            Route::new(
+                route_id.clone(),
+                provider_id.clone(),
+                "https://example.invalid/v1",
+                "fixture-model",
+                Some(hull_runtime::CredentialRef::from("test-credential")),
+            ),
+            Route::new(
+                RouteId::from("alternate-route"),
+                provider_id.clone(),
+                "https://example.invalid/v1",
+                "alternate-model",
+                Some(hull_runtime::CredentialRef::from("test-credential")),
+            ),
+        ],
         vec![ProviderRegistration {
             id: provider_id.clone(),
             name: "Scripted fixture".into(),
@@ -180,16 +189,27 @@ pub(super) fn scripted_model_fixture(
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
-            configured_routes: vec![route_id.clone()],
-            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
-                id: route_id.clone(),
-                provider_id: provider_id.as_str().to_owned(),
-                credential_route: None,
-                model: "fixture-model".to_owned(),
-                provider_name: "OpenAI-compatible",
-                oauth_provider: None,
-                has_credential_metadata: true,
-            }],
+            configured_routes: vec![route_id.clone(), RouteId::from("alternate-route")],
+            route_summaries: vec![
+                hull_runtime::ConfiguredRouteSummary {
+                    id: route_id.clone(),
+                    provider_id: provider_id.as_str().to_owned(),
+                    credential_route: None,
+                    model: "fixture-model".to_owned(),
+                    provider_name: "OpenAI-compatible",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                },
+                hull_runtime::ConfiguredRouteSummary {
+                    id: RouteId::from("alternate-route"),
+                    provider_id: provider_id.as_str().to_owned(),
+                    credential_route: None,
+                    model: "alternate-model".to_owned(),
+                    provider_name: "OpenAI-compatible",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                },
+            ],
             ..Default::default()
         })
         .unwrap();
@@ -245,7 +265,7 @@ async fn click_catalog_candidate(
             })
             .expect("provider-discovered model row");
     });
-    window.simulate_keystrokes("down down enter");
+    window.simulate_keystrokes("down enter");
 }
 
 fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity<SeatView>) {
@@ -694,7 +714,7 @@ async fn wait_for_saved_model_choice(
 ) {
     window
         .condition(picker, |picker, _| {
-            picker.label() == model
+            picker.label().ends_with(&format!(" · {model}"))
                 && picker.status.as_deref()
                     == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
         })
@@ -728,6 +748,7 @@ async fn generate_seat_model_test_turn(
 }
 
 struct PendingModelFailureFixture {
+    root: std::path::PathBuf,
     runtime: Runtime,
     target: SeatViewTarget,
     task: hull_core::TaskId,
@@ -776,6 +797,7 @@ fn pending_model_failure_fixture(
     let seat = saved_catalog_seat(&runtime, &executor, target);
     (
         PendingModelFailureFixture {
+            root: root.to_owned(),
             runtime,
             target,
             task,
@@ -814,7 +836,7 @@ async fn assert_failed_model_change_notice(
     });
 }
 
-async fn save_host_default_during_active_turn(
+async fn save_alternate_model_during_active_turn(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     fixture: &PendingModelFailureFixture,
@@ -839,7 +861,9 @@ async fn save_host_default_during_active_turn(
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelTarget::HostDefault,
+                    hull_core::SeatModelTarget::Explicit(
+                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+                    ),
                 ),
                 cx,
             );
@@ -868,21 +892,16 @@ async fn save_host_default_during_active_turn(
     active_turn
 }
 
-async fn fail_pending_default_and_refresh_notice(
+async fn fail_pending_model_and_refresh_notice(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     fixture: &PendingModelFailureFixture,
     active_turn: tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
 ) {
-    let mut settings = fixture
-        .runtime
-        .active_host_provider_route_settings()
-        .unwrap()
-        .unwrap();
-    settings.default_route = None;
+    std::fs::write(fixture.root.join("provider-routes.json"), r#"{"default_route":"scripted-route","routes":[{"id":"scripted-route","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"fixture-model"}]}"#).unwrap();
     fixture
         .runtime
-        .set_initial_host_provider_route_settings(settings)
+        .refresh_host_provider_routes(&fixture.root)
         .unwrap();
     fixture.release.notify_one();
     fixture.executor.block_on(active_turn).unwrap().unwrap();
@@ -996,8 +1015,8 @@ async fn failed_pending_refresh_replaces_the_saved_model_notice(
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    let active_turn = save_host_default_during_active_turn(window, &picker, &fixture).await;
-    fail_pending_default_and_refresh_notice(window, &picker, &fixture, active_turn).await;
+    let active_turn = save_alternate_model_during_active_turn(window, &picker, &fixture).await;
+    fail_pending_model_and_refresh_notice(window, &picker, &fixture, active_turn).await;
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

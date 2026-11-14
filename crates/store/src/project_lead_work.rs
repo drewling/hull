@@ -95,7 +95,7 @@ mod tests {
             )
             .unwrap();
         store
-            .ensure_project_lead(CommandId::new(), project, lead)
+            .ensure_project_lead(CommandId::new(), project, lead, None)
             .unwrap();
         store
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
