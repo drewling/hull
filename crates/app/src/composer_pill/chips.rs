@@ -1,8 +1,8 @@
 use super::*;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{
-    COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, META_SIZE,
-    spacing,
+    COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
+    HULL_SPINNER_INLINE_SIZE, META_SIZE, spacing,
 };
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
@@ -39,8 +39,10 @@ impl Composer {
             .label(label)
             .small()
             .ghost()
-            .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT))
+            // The segments sit inside the group's 1px outline and 1px padding, so they are
+            // two pixels shorter than the group and never poke through its border.
+            .rounded(px(CONTROL_RADIUS - spacing::XXXS))
+            .h(px(CONTROL_HEIGHT_SM))
             .toggled(selected)
             .selected(selected)
             .border_1()
@@ -100,6 +102,8 @@ impl Composer {
             let mut routine_controls = div()
                 .flex()
                 .items_center()
+                .h(px(CONTROL_HEIGHT))
+                .p_px()
                 .rounded(px(CONTROL_RADIUS))
                 .border_1()
                 .border_color(theme.border)
@@ -210,7 +214,7 @@ impl Composer {
             .max_w(px(720.))
             .mx_auto()
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(spacing::ICON_GAP))
             .child(selectors)
             .child(actions)
