@@ -1,11 +1,10 @@
-use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError, project_root::BoundProjectRoot};
+use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
 };
 use std::{
     io::{Read, Seek},
-    path::Path,
-    sync::Arc,
+    path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -25,7 +24,7 @@ impl Runtime {
     pub(super) async fn project_file_read(
         &self,
         project: ProjectId,
-        root: Arc<BoundProjectRoot>,
+        root: PathBuf,
         context: &RunContext,
         tool_round: u64,
         call: &ToolCall,
@@ -40,7 +39,7 @@ impl Runtime {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let resolve_root = root.path().to_path_buf();
+        let resolve_root = root.clone();
         let resolve_path = path.clone();
         let target = tokio::task::spawn_blocking(move || {
             crate::project_file_write::resolve_project_mutation_target(
@@ -55,7 +54,7 @@ impl Runtime {
         let resolved_path = target
             .as_ref()
             .map(|target| target.absolute_path.clone())
-            .unwrap_or_else(|| root.path().join(&path));
+            .unwrap_or_else(|| root.join(&path));
         let identity = target.map(|target| target.identity);
         if ["offset", "max_bytes", "version"]
             .iter()

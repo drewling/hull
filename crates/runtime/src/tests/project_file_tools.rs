@@ -183,7 +183,7 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
 }
 
 #[tokio::test]
-async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
+async fn project_patch_accepts_paged_read_of_large_file() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -254,27 +254,6 @@ async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
     );
     assert_eq!(provider.request_count(), 3);
     assert!(provider.requests(|requests| has_tool_result(&requests[2])));
-    let (first, second) = tokio::join!(
-        runtime.undo_latest_project_turn(project, seat),
-        runtime.undo_latest_project_turn(project, seat),
-    );
-    let first = first.unwrap();
-    let second = second.unwrap();
-    assert_eq!(first.restored_paths.len() + second.restored_paths.len(), 2);
-    assert!(first.conflicts.is_empty() && second.conflicts.is_empty());
-    let undo = if first.restored_paths.is_empty() {
-        second
-    } else {
-        first
-    };
-    assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");
-    assert!(undo.restored_paths.contains(&"created.txt".to_owned()));
-    assert!(undo.restored_paths.contains(&"updated.txt".to_owned()));
-    assert!(!project_root.join("created.txt").exists());
-    assert_file_contents(
-        &project_root.join("updated.txt"),
-        &format!("before\n{suffix}"),
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -521,7 +500,7 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
 }
 
 #[tokio::test]
-async fn project_write_accepts_absolute_external_path_and_undo_restores_it() {
+async fn project_write_accepts_external_path_after_project_root_moves() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -531,14 +510,19 @@ async fn project_write_accepts_absolute_external_path_and_undo_restores_it() {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "write",
-            "project.write_file",
-            serde_json::json!({"path":target_text.clone(),"content":"created","expected_hash":null}),
-        ),
-        text_turn("done"),
-    ]));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "write",
+                "project.write_file",
+                serde_json::json!({"path":target_text.clone(),"content":"created","expected_hash":null}),
+            ),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
     let runtime = test_runtime_with_tools(
         root.path(),
         provider,
@@ -549,7 +533,7 @@ async fn project_write_accepts_absolute_external_path_and_undo_restores_it() {
     );
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
-    generate_command(
+    let generation = generate_command(
         &runtime,
         CommandId::new(),
         run,
@@ -559,22 +543,28 @@ async fn project_write_accepts_absolute_external_path_and_undo_restores_it() {
         MessageId::new(),
         "write the external file",
         Some(64),
-    )
+    );
+    let move_project_root = async {
+        started.notified().await;
+        fs::rename(&project_root, root.path().join("moved-project")).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (result, ()) = tokio::join!(generation, move_project_root);
+        result
+    })
     .await
+    .unwrap()
     .unwrap();
 
     assert_eq!(fs::read_to_string(&target).unwrap(), "created");
-    let undo = runtime
-        .undo_latest_project_turn(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(undo.restored_paths, vec![target_text]);
-    assert!(!target.exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn project_edit_accepts_absolute_external_path_and_undo_restores_it() {
+async fn project_edit_accepts_absolute_external_path() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -620,17 +610,11 @@ async fn project_edit_accepts_absolute_external_path_and_undo_restores_it() {
 
     assert!(saw_read_result.load(Ordering::SeqCst));
     assert_eq!(fs::read_to_string(&target).unwrap(), "after");
-    let undo = runtime
-        .undo_latest_project_turn(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(undo.restored_paths, vec![target_text]);
-    assert_eq!(fs::read_to_string(&target).unwrap(), "before");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn project_patch_accepts_absolute_external_path_and_undo_restores_it() {
+async fn project_patch_accepts_absolute_external_path() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -682,11 +666,5 @@ async fn project_patch_accepts_absolute_external_path_and_undo_restores_it() {
     .unwrap();
 
     assert_eq!(fs::read_to_string(&target).unwrap(), "after\n");
-    let undo = runtime
-        .undo_latest_project_turn(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(undo.restored_paths, vec![target_text]);
-    assert_eq!(fs::read_to_string(&target).unwrap(), "before\n");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -1,6 +1,5 @@
 //! Path-based atomic writes for user-selected project-file targets.
 use hull_core::ContentHash;
-use hull_store::{ProjectFileWriteError, ProjectMutationEntryIdentity, ProjectMutationTarget};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
@@ -11,6 +10,27 @@ use std::{
     },
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectFileWriteError {
+    InvalidPath,
+    Conflict,
+    Io,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectMutationEntryIdentity {
+    pub(crate) parent_device: u64,
+    pub(crate) parent_inode: u64,
+    pub(crate) leaf_name_hex: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectMutationTarget {
+    pub(crate) absolute_path: PathBuf,
+    pub(crate) display_path: String,
+    pub(crate) identity: ProjectMutationEntryIdentity,
+}
 
 pub(crate) fn resolve_project_mutation_target(
     root: &Path,
@@ -113,7 +133,7 @@ pub(crate) fn atomic_replace_project_file<R: Read>(
         return Err(ProjectFileWriteError::Conflict);
     }
     let Some(mut after) = after else {
-        if expected.is_none() {
+        if current.is_none() {
             return Ok(None);
         }
         verify_target_identity(target)?;
@@ -127,24 +147,35 @@ pub(crate) fn atomic_replace_project_file<R: Read>(
     let mut temporary = builder
         .tempfile_in(parent)
         .map_err(|_| ProjectFileWriteError::Io)?;
-    if let Some((_, permissions)) = current {
-        temporary
-            .as_file()
-            .set_permissions(permissions)
-            .map_err(|_| ProjectFileWriteError::Io)?;
-    }
     io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
     temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
+    if let Some((_, permissions)) = &current {
+        temporary
+            .as_file()
+            .set_permissions(permissions.clone())
+            .map_err(|_| ProjectFileWriteError::Io)?;
+    }
     let after_hash = current_hash(temporary.path())?
         .map(|(hash, _)| hash)
         .ok_or(ProjectFileWriteError::Io)?;
     verify_target_identity(target)?;
-    if current_hash(path)?.as_ref().map(|(hash, _)| hash) != expected {
+    let current = current_hash(path)?;
+    if current.as_ref().map(|(hash, _)| hash) != expected {
         return Err(ProjectFileWriteError::Conflict);
     }
-    temporary
-        .persist(path)
-        .map_err(|_| ProjectFileWriteError::Io)?;
+    if expected.is_some() {
+        temporary
+            .persist(path)
+            .map_err(|_| ProjectFileWriteError::Io)?;
+    } else {
+        temporary.persist_noclobber(path).map_err(|error| {
+            if error.error.kind() == io::ErrorKind::AlreadyExists {
+                ProjectFileWriteError::Conflict
+            } else {
+                ProjectFileWriteError::Io
+            }
+        })?;
+    }
     Ok(Some(after_hash))
 }
 
@@ -230,8 +261,8 @@ mod tests {
             }
         }
         let root = tempfile::tempdir().unwrap();
-        let target = root.path().join("file");
-        fs::write(&target, "before").unwrap();
+        let path = root.path().join("file");
+        fs::write(&path, "before").unwrap();
         let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
         assert_eq!(
             atomic_replace_project_file(
@@ -241,7 +272,7 @@ mod tests {
             ),
             Err(ProjectFileWriteError::Io)
         );
-        assert_eq!(fs::read(&target.absolute_path).unwrap(), b"before");
+        assert_eq!(fs::read(&path).unwrap(), b"before");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
@@ -249,21 +280,35 @@ mod tests {
     fn replacement_preserves_mode_and_follows_symlink_targets() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let target = outside.path().join("script");
-        fs::write(&target, "before").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o751)).unwrap();
-        symlink(&target, root.path().join("linked")).unwrap();
-        let resolved = resolve_project_mutation_target(root.path(), "linked", false).unwrap();
+        let ordinary = root.path().join("ordinary");
+        fs::write(&ordinary, "ordinary").unwrap();
+        let ordinary_mode = fs::metadata(&ordinary).unwrap().permissions().mode() & 0o777;
+        let new_target = resolve_project_mutation_target(root.path(), "new", false).unwrap();
+        atomic_replace_project_file(&new_target, None, Some(&b"new"[..])).unwrap();
+        assert_eq!(
+            fs::metadata(root.path().join("new"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            ordinary_mode
+        );
+
+        let path = outside.path().join("script");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o751)).unwrap();
+        symlink(&path, root.path().join("linked")).unwrap();
+        let target = resolve_project_mutation_target(root.path(), "linked", false).unwrap();
         atomic_replace_project_file(
-            &resolved,
+            &target,
             Some(&ContentHash::sha256(b"before")),
             Some(&b"after"[..]),
         )
         .unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"after");
+        assert_eq!(fs::read(&path).unwrap(), b"after");
         assert!(root.path().join("linked").is_symlink());
         assert_eq!(
-            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o751
         );
     }
@@ -274,10 +319,8 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         let file = outside.path().join("file");
         fs::write(&file, "content").unwrap();
-        fs::create_dir(root.path().join("nested")).unwrap();
         symlink(&outside, root.path().join("linked-dir")).unwrap();
         fs::hard_link(&file, outside.path().join("hard-link")).unwrap();
-
         let direct =
             resolve_project_mutation_target(root.path(), file.to_str().unwrap(), false).unwrap();
         let symlinked =
@@ -288,8 +331,24 @@ mod tests {
             false,
         )
         .unwrap();
-
         assert_eq!(direct.identity, symlinked.identity);
         assert_ne!(direct.identity, hard_link.identity);
+    }
+
+    #[test]
+    fn delete_requires_the_observed_hash() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("file");
+        fs::write(&path, "changed").unwrap();
+        let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
+        assert_eq!(
+            atomic_replace_project_file(
+                &target,
+                Some(&ContentHash::sha256(b"before")),
+                None::<&[u8]>,
+            ),
+            Err(ProjectFileWriteError::Conflict)
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"changed");
     }
 }

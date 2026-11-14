@@ -2,7 +2,7 @@ use super::project_file_tools::create_file_project_and_task;
 use super::*;
 
 #[tokio::test]
-async fn parent_relative_project_write_is_undoable_outside_project_root() {
+async fn parent_relative_project_write_works_outside_project_root() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -45,12 +45,6 @@ async fn parent_relative_project_write_is_undoable_outside_project_root() {
     assert_eq!(fs::read_to_string(&outside).unwrap(), "written outside");
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
-    let undo = runtime
-        .undo_latest_project_turn(project, seat)
-        .await
-        .unwrap();
-    assert_eq!(undo.restored_paths, vec!["../outside.txt"]);
-    assert!(!outside.exists());
 }
 
 #[tokio::test]

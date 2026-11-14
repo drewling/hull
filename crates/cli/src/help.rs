@@ -82,10 +82,6 @@ fn availability(kind: CommandKind, name: &str, has_seat: bool) -> (&'static str,
             "operation",
             "Requires an existing conversation and configured model",
         ),
-        (CommandKind::BuiltIn, "undo", _) => (
-            "operation",
-            "Restores the latest retained project-file changes for the selected seat; conflicts are left untouched and shell effects are not undoable",
-        ),
         (CommandKind::BuiltIn, "clear", true) => (
             "operation",
             "Marks this seat's transcript context as cleared without deleting saved history. No provider request is made",

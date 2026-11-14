@@ -1,9 +1,9 @@
+use crate::Runtime;
+use crate::project_file_write::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 use crate::project_mutation::ProjectMutationWriteError;
-use crate::{ProjectMutationContext, Runtime, RuntimeError};
 use hull_core::{
     ContentBlock, ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolOutcome,
 };
-use hull_store::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
@@ -147,7 +147,7 @@ pub(super) async fn edit(
     project: ProjectId,
     root: PathBuf,
     run: &RunContext,
-    mutation: &ProjectMutationContext,
+    tool_round: u64,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -180,14 +180,9 @@ pub(super) async fn edit(
         return error("invalid_edit", "old_string must be non-empty");
     }
 
-    let Some(read_receipt) = take_read_receipt(
-        runtime,
-        project,
-        run.owner,
-        run.run,
-        mutation.tool_round,
-        &raw_path,
-    ) else {
+    let Some(read_receipt) =
+        take_read_receipt(runtime, project, run.owner, run.run, tool_round, &raw_path)
+    else {
         return error("read_required", "read the project file before editing it");
     };
     let resolve_root = root.clone();
@@ -335,39 +330,22 @@ pub(super) async fn edit(
 
     invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     match runtime
-        .write_project_file_from_reader_for_turn(
-            project,
-            root,
-            mutation,
-            target,
-            Some(current_hash),
-            updated,
-            cancellation,
-        )
+        .write_project_file(target, Some(current_hash), Some(updated), cancellation)
         .await
     {
-        Ok(Some(result)) => ToolOutcome::Success {
+        Ok(Some(_)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: if result.undo_unavailable {
-                    format!(
-                        "edited {raw_path} ({count} match{}); undo is unavailable for this tool round because a complete before-image was not retained",
-                        if count == 1 { "" } else { "es" }
-                    )
-                } else {
-                    format!(
-                        "edited {raw_path} ({count} match{})",
-                        if count == 1 { "" } else { "es" }
-                    )
-                },
+                text: format!(
+                    "edited {raw_path} ({count} match{})",
+                    if count == 1 { "" } else { "es" }
+                ),
             }],
         },
         Ok(None) => error(
             "edit_conflict",
             "project file changed before the edit could be installed",
         ),
-        Err(ProjectMutationWriteError::Runtime(RuntimeError::Provider(
-            hull_providers::ProviderError::Cancelled,
-        ))) => ToolOutcome::Cancelled,
+        Err(ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }
@@ -375,16 +353,6 @@ pub(super) async fn edit(
             "outcome_unknown",
             "the edit may have been installed; inspect the file before retrying",
         ),
-        Err(ProjectMutationWriteError::InstalledButUnrecorded(cause)) => {
-            tracing::warn!(error = %cause, "project edit was installed but undo bookkeeping failed");
-            error(
-                "outcome_unknown",
-                "the edit was installed but its undo record could not be completed; inspect the file before retrying",
-            )
-        }
-        Err(ProjectMutationWriteError::Runtime(_)) => {
-            error("edit_failed", "project edit could not be installed")
-        }
     }
 }
 
@@ -742,8 +710,8 @@ fn adapt_line_endings(replacement: &str, matched: &str, source: &str) -> String 
 #[cfg(test)]
 mod tests {
     use super::{ReadLedger, ReadReceipt, replace_page_to_file, replace_text_to_file};
+    use crate::project_file_write::ProjectMutationEntryIdentity;
     use hull_core::{ContentHash, ProjectId, RunId, SeatId};
-    use hull_store::ProjectMutationEntryIdentity;
     use std::io::Read;
     use tokio_util::sync::CancellationToken;
 

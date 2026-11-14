@@ -9,10 +9,7 @@ use super::{
 };
 use crate::team_composition;
 use crate::{
-    project_edit,
-    project_mutation::{self, ProjectMutationContext},
-    project_search, skill_tool, tool_schema,
-    tools::ToolBackend,
+    project_edit, project_mutation, project_search, skill_tool, tool_schema, tools::ToolBackend,
 };
 use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_core::{McpCall, Timestamp};
@@ -64,26 +61,33 @@ impl Runtime {
                 crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
             return not_dispatched(&call, outcome);
         };
-        let pending_mutation_snapshots = self
-            .store_call(move |store| store.project_has_pending_mutation_snapshots(project))
-            .await?;
-        if pending_mutation_snapshots {
-            return not_dispatched(&call, ToolOutcome::Error {
-                        code: "recovery_required".into(),
-                        message: "A previous project patch could not be rolled back safely. No further tools will run until project recovery is resolved.".into(),
-                    });
-        }
-        let bound_project_root = match self.bound_project_root(project).await {
-            Ok(root) => root,
-            Err(RuntimeError::ProjectRootChanged) => {
-                return not_dispatched(&call, ToolOutcome::Error {
-                    code: "invalid_project_root".into(),
-                    message: "The registered project root has changed or is unavailable; no tool was run.".into(),
-                });
-            }
-            Err(error) => return Err(error),
+        let root_independent_file_tool = match call.name() {
+            "project.read_file" | "project.write_file" | "project.edit" => call
+                .arguments()
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|path| Path::new(path).is_absolute()),
+            "project.apply_patch" => call
+                .arguments()
+                .get("patch")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(crate::project_apply_patch::patch_targets_are_absolute),
+            _ => false,
         };
-        let project_root = bound_project_root.path().to_path_buf();
+        let bound_project_root = if root_independent_file_tool {
+            None
+        } else {
+            Some(match self.bound_project_root(project).await {
+                Ok(root) => root,
+                Err(RuntimeError::ProjectRootChanged) => {
+                    return not_dispatched(&call, ToolOutcome::Error {
+                        code: "invalid_project_root".into(),
+                        message: "The registered project root has changed or is unavailable; no tool was run.".into(),
+                    });
+                }
+                Err(error) => return Err(error),
+            })
+        };
         if matches!(
             call.name(),
             "list_projects" | "answer_decision" | "project.list_dir"
@@ -143,21 +147,33 @@ impl Runtime {
             }
             return Err(RuntimeError::UnknownTool);
         };
-        match &mut registration.backend {
-            ToolBackend::ProjectFileRead { root, .. }
-            | ToolBackend::ProjectFileWrite { root, .. }
-            | ToolBackend::ProjectEdit { root, .. }
-            | ToolBackend::ProjectGrep { root, .. }
-            | ToolBackend::ProjectGlob { root, .. }
-            | ToolBackend::ProjectApplyPatch { root, .. }
-            | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. }
-            | ToolBackend::ProjectSetWorkingDirectory { root, .. } => {
-                root.clone_from(&project_root)
+        let project_root = match bound_project_root.as_ref() {
+            Some(root) => root.path().to_path_buf(),
+            None => match &registration.backend {
+                ToolBackend::ProjectFileRead { root, .. }
+                | ToolBackend::ProjectFileWrite { root, .. }
+                | ToolBackend::ProjectEdit { root, .. }
+                | ToolBackend::ProjectApplyPatch { root, .. } => root.clone(),
+                _ => return Err(RuntimeError::ProjectRootChanged),
+            },
+        };
+        if bound_project_root.is_some() {
+            match &mut registration.backend {
+                ToolBackend::ProjectFileRead { root, .. }
+                | ToolBackend::ProjectFileWrite { root, .. }
+                | ToolBackend::ProjectEdit { root, .. }
+                | ToolBackend::ProjectGrep { root, .. }
+                | ToolBackend::ProjectGlob { root, .. }
+                | ToolBackend::ProjectApplyPatch { root, .. }
+                | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. }
+                | ToolBackend::ProjectSetWorkingDirectory { root, .. } => {
+                    root.clone_from(&project_root)
+                }
+                ToolBackend::Skill {
+                    project_root: root, ..
+                } => *root = Some((project, project_root.clone())),
+                _ => {}
             }
-            ToolBackend::Skill {
-                project_root: root, ..
-            } => *root = Some((project, project_root.clone())),
-            _ => {}
         }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
@@ -263,11 +279,11 @@ impl Runtime {
         let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::ProjectFileRead { project, .. } = &registration.backend {
+        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
             match self
                 .project_file_read(
                     *project,
-                    bound_project_root,
+                    root.clone(),
                     context,
                     tool_round,
                     &call,
@@ -282,23 +298,15 @@ impl Runtime {
                 },
             }
         } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
-            self.project_file_write(
-                *project,
-                root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
-                &call,
-                cancellation,
-            )
-            .await
+            self.project_file_write(*project, root.clone(), context, &call, cancellation)
+                .await
         } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
             project_edit::edit(
                 self,
                 *project,
                 root.clone(),
                 context,
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                tool_round,
                 &call,
                 cancellation,
             )
@@ -307,8 +315,8 @@ impl Runtime {
             self.apply_project_patch(
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                context,
+                tool_round,
                 &call,
                 cancellation,
             )
@@ -392,8 +400,8 @@ impl Runtime {
                 self,
                 *project,
                 root.clone(),
-                &ProjectMutationContext::new(context.clone(), tool_round)
-                    .ok_or(RuntimeError::InvalidToolArguments)?,
+                context,
+                tool_round,
                 &call,
                 cancellation,
             )
@@ -638,7 +646,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         root: PathBuf,
-        context: &ProjectMutationContext,
+        run: &hull_core::RunContext,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> ToolOutcome {
@@ -698,44 +706,26 @@ impl Runtime {
             }
         };
         let bytes = file_contents.into_bytes();
-        crate::project_edit::invalidate_read(
-            self,
-            project,
-            context.run.owner,
-            context.run.run,
-            &raw_path,
-        );
+        crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
         match self
-            .write_project_file_for_turn(
-                project,
-                root,
-                context,
+            .write_project_file(
                 path,
                 expected_hash,
-                bytes,
+                Some(std::io::Cursor::new(bytes)),
                 cancellation,
             )
             .await
         {
             Ok(Some(result)) => ToolOutcome::Success {
                 content: vec![hull_core::ContentBlock::Text {
-                    text: if result.undo_unavailable {
-                        format!(
-                            "installed {} {}; undo is unavailable for this tool round because a complete before-image was not retained",
-                            result.path, result.new_hash
-                        )
-                    } else {
-                        format!("installed {} {}", result.path, result.new_hash)
-                    },
+                    text: format!("installed {} {}", result.path, result.new_hash),
                 }],
             },
             Ok(None) => ToolOutcome::Error {
                 code: "write_conflict".into(),
                 message: "project file changed before the write could be installed".into(),
             },
-            Err(project_mutation::ProjectMutationWriteError::Runtime(RuntimeError::Provider(
-                ProviderError::Cancelled,
-            ))) => ToolOutcome::Cancelled,
+            Err(project_mutation::ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
             Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
                 code: "invalid_path".into(),
                 message: "project-relative path or root is invalid".into(),
@@ -747,17 +737,6 @@ impl Runtime {
                         .into(),
                 }
             }
-            Err(project_mutation::ProjectMutationWriteError::InstalledButUnrecorded(error)) => {
-                tracing::warn!(%error, "project write was installed but undo bookkeeping failed");
-                ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: "the write was installed but its undo record could not be completed; inspect the file before retrying".into(),
-                }
-            }
-            Err(project_mutation::ProjectMutationWriteError::Runtime(_)) => ToolOutcome::Error {
-                code: "write_failed".into(),
-                message: "project file could not be written".into(),
-            },
         }
     }
 }
