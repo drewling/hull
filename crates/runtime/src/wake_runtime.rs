@@ -488,15 +488,9 @@ impl Runtime {
             return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
         }
         if source.state != hull_core::RunState::Completed {
-            let revision = input.wake.revision;
+            let expected = input.wake.clone();
             self.store_change(Some(project), input.wake.decision, move |store| {
-                store.stop_wake(
-                    Some(project),
-                    wake,
-                    seat,
-                    revision,
-                    WakeStopReason::SourceInterrupted,
-                )
+                store.stop_interrupted_project_chat_wake(&expected)
             })
             .await?;
             return Ok(WakeDispatchOutcome::Stopped {

@@ -132,6 +132,93 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
 }
 
 #[tokio::test]
+async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() {
+    for state in ["interrupted", "failed", "cancelled"] {
+        let root = tempfile::tempdir().unwrap();
+        let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question":"Which direction?", "options":["North", "South"]}),
+        )]));
+        let garden = garden_with_providers(
+            root.path(),
+            Arc::new(ScriptedProvider::new(vec![])),
+            provider.clone(),
+        )
+        .await;
+        let task = completed_unpinned_task(&garden).await;
+        let question = ask_from_project_chat(&garden, task).await;
+        let source_run = question.source.unwrap().run();
+        let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+        connection
+            .execute(
+                "UPDATE runs SET state=?1 WHERE id=?2",
+                rusqlite::params![state, source_run.to_string()],
+            )
+            .unwrap();
+        drop(connection);
+        let wake = answer_project_chat(&garden, &question).await;
+        let wakes = garden
+            .runtime
+            .pending_wakes_due(garden.project, Timestamp::now(), 10)
+            .await
+            .unwrap();
+        let input = WakeDispatchInput {
+            project: Some(garden.project),
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(RouteId::from("lead-route")),
+            effort: None,
+            max_output_tokens: None,
+        };
+        let mut changes = garden.runtime.subscribe_changes();
+        assert!(
+            matches!(garden.runtime.dispatch_wake(input.clone()).await.unwrap(),
+            WakeDispatchOutcome::Stopped { wake: id, reason: hull_core::WakeStopReason::SourceInterrupted } if id == wake)
+        );
+        let change = changes.recv().await.unwrap();
+        assert!(
+            matches!(change, hull_runtime::RuntimeChange::Data { project: Some(project), decision: Some(id) } if project == garden.project && id == question.request.id)
+        );
+        assert!(garden.runtime.dispatch_wake(input).await.is_err());
+        assert!(
+            garden
+                .runtime
+                .pending_wakes_due(garden.project, Timestamp::now(), 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let project = garden.project;
+        let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+        let record = garden
+            .runtime
+            .get_decision(&context, project, question.request.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record.continuation_stop,
+            Some(hull_core::WakeStopReason::SourceInterrupted)
+        );
+        assert_eq!(provider.request_count(), 1);
+        garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(garden);
+        let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+        let record = reopened
+            .get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                question.request.id,
+            )
+            .unwrap();
+        assert_eq!(
+            record.continuation_stop,
+            Some(hull_core::WakeStopReason::SourceInterrupted)
+        );
+    }
+}
+
+#[tokio::test]
 async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![

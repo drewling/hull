@@ -106,6 +106,9 @@ impl Store {
         expected_revision: u64,
         reason: WakeStopReason,
     ) -> Result<(), StoreError> {
+        if reason == WakeStopReason::SourceInterrupted {
+            return Err(StoreError::WakeNotEligible);
+        }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let wake_project: Option<Option<String>> = transaction
@@ -157,6 +160,44 @@ impl Store {
             )?;
             if changed != 1 {
                 return Err(StoreError::RevisionConflict);
+            }
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Stops an interrupted project-chat continuation only if its durable source still matches.
+    ///
+    /// # Errors
+    /// Returns an error if the wake is stale, its source is not terminal, or persistence fails.
+    pub fn stop_interrupted_project_chat_wake(
+        &self,
+        wake: &crate::WakeIntent,
+    ) -> Result<(), StoreError> {
+        let hull_core::WakeTarget::ProjectChat {
+            project,
+            source_run,
+            seat,
+        } = wake.target
+        else {
+            return Err(StoreError::WakeNotEligible);
+        };
+        let decision = wake.decision.ok_or(StoreError::WakeNotEligible)?;
+        let revision = i64::try_from(wake.revision)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let changed = transaction.execute(
+                "UPDATE wake_intents SET stop_reason='source_interrupted', revision=revision+1
+                 WHERE id=?1 AND project_id=?2 AND target_seat=?3 AND source_run_id=?4
+                   AND decision_id=?5 AND revision=?6 AND state='pending' AND stop_reason IS NULL
+                   AND task_id IS NULL AND EXISTS(SELECT 1 FROM runs r
+                       WHERE r.id=wake_intents.source_run_id AND r.project_id=wake_intents.project_id AND r.seat_id=wake_intents.target_seat
+                         AND r.source_task_id IS NULL AND r.state IN ('interrupted','failed','cancelled'))",
+                params![wake.id.to_string(), project.to_string(), seat.to_string(), source_run.to_string(), decision.to_string(), revision],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::WakeNotEligible);
             }
             transaction.commit()?;
             Ok(())
