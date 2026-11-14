@@ -138,14 +138,6 @@ use runtime_setup::load_or_create_project_id;
 pub use runtime_setup::{default_data_dir, open_runtime, open_runtime_for_work_create};
 #[cfg(test)]
 use std::{env, fs};
-/// Recognizes the reserved seat-scoped `/undo` operation, including malformed argument forms.
-#[must_use]
-pub fn is_undo_request(text: &str) -> bool {
-    text.trim_start()
-        .strip_prefix("/undo")
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
 mod headless_keychain;
 mod pipe;
 mod seat_send;
@@ -287,16 +279,6 @@ async fn status(runtime: &Runtime, project: ProjectId) -> Result<Value, CliError
         "running_seats": seats.seats.iter().filter(|seat| seat.execution == hull_core::ExecutionState::Running).count(),
         "due_wakes": wakes.len(),
     }))
-}
-
-async fn undo(runtime: &Runtime, project: ProjectId, seat: &str) -> Result<Value, CliError> {
-    let seat = parse_id::<SeatId>(seat, "seat")?;
-    runtime
-        .project_seat(project, seat)
-        .await
-        .map_err(project_seat_cli_error)?;
-    let result = runtime.undo_latest_project_turn(project, seat).await?;
-    serde_json::to_value(result).map_err(|error| json_error(&error))
 }
 
 async fn set_seat_turn_limit(

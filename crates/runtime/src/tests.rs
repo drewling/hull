@@ -225,6 +225,7 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
 // Bespoke: builds each edit from the previous tool result and changes the file between turns.
 struct ProjectReadThenEditProvider {
     calls: Arc<AtomicUsize>,
+    path: Option<String>,
     saw_read_result: Arc<AtomicBool>,
     change_file_before_edit: Option<std::path::PathBuf>,
     saw_changed_file_error: Arc<AtomicBool>,
@@ -305,6 +306,7 @@ impl Provider for ProjectReadThenEditProvider {
         let change_file_before_edit = self.change_file_before_edit.clone();
         let saw_changed_file_error = self.saw_changed_file_error.clone();
         let large_page_edit = self.large_page_edit;
+        let tool_path = self.path.clone().unwrap_or_else(|| "notes.txt".to_owned());
         Box::pin(async move {
             let page_version = if invocation == 1 && large_page_edit {
                 project_read_page_version(&request).ok_or(ProviderError::Transient)?
@@ -331,12 +333,15 @@ impl Provider for ProjectReadThenEditProvider {
                 ])) as ProviderStream);
             }
             let (name, arguments) = if invocation == 0 {
-                ("project.read_file", serde_json::json!({"path":"notes.txt"}))
+                (
+                    "project.read_file",
+                    serde_json::json!({"path":tool_path.clone()}),
+                )
             } else if large_page_edit {
                 (
                     "project.edit",
                     serde_json::json!({
-                        "path":"notes.txt",
+                        "path":tool_path.clone(),
                         "old_string":"needle",
                         "new_string":"changed",
                         "offset":0,
@@ -346,7 +351,7 @@ impl Provider for ProjectReadThenEditProvider {
             } else {
                 (
                     "project.edit",
-                    serde_json::json!({"path":"notes.txt","old_string":"before","new_string":"after"}),
+                    serde_json::json!({"path":tool_path,"old_string":"before","new_string":"after"}),
                 )
             };
             let provider_call_id = ProviderCallId::new(format!("project-file-call-{invocation}"))
