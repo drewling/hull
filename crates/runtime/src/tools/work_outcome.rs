@@ -19,7 +19,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -55,7 +55,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -270,12 +270,17 @@ async fn record_work_outcome(
     let run = context.run.run;
     let attempt = context.attempt;
     let evidence = declaration.evidence().to_vec();
-    if runtime
+    if let Err(error) = runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
-        .is_err()
     {
-        return kind.rejected();
+        return match error {
+            RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_) => ToolOutcome::Error {
+                code: "invalid_work_evidence".into(),
+                message: "Evidence could not be verified as an internal Hull artifact; project files are not artifact references. Use only an explicitly supplied internal artifact reference, or omit evidence when none was supplied. No outcome was recorded.".into(),
+            },
+            error => work_command_failure(error, kind),
+        };
     }
     let result = match declaration {
         WorkOutcomeDeclaration::Completion { result, evidence } => {
