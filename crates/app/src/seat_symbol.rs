@@ -208,6 +208,40 @@ mod tests {
     }
 
     #[test]
+    fn a_symbol_depends_only_on_the_seat_id_so_it_survives_removal_reopen_and_other_seats() {
+        let id = seat_with_low_bits(5, 123);
+        let alone = seat_symbol(id);
+        // Nothing else is an input: not the other seats, their order, how many are loaded or archived.
+        assert_eq!(seat_symbol(id), alone);
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(5, 123)),
+            alone,
+            "reopened ids map the same way"
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(u64::MAX, 123)),
+            alone,
+            "the timestamp half never matters"
+        );
+    }
+
+    #[test]
+    fn more_than_sixty_four_seats_reuse_symbols_and_colliding_seats_still_differ_by_name() {
+        let symbols: std::collections::HashSet<_> = (0..65)
+            .map(|low| seat_symbol(seat_with_low_bits(1, low)).0)
+            .collect();
+        assert_eq!(
+            symbols.len(),
+            64,
+            "65 seats cannot all differ: one symbol repeats"
+        );
+        assert_eq!(
+            seat_symbol(seat_with_low_bits(1, 0)),
+            seat_symbol(seat_with_low_bits(2, 5 * 64))
+        );
+    }
+
+    #[test]
     fn every_symbol_is_an_svg_and_a_tone_index_picks_its_theme_hue() {
         assert!(
             SEAT_SYMBOLS
