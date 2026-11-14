@@ -318,7 +318,7 @@ fn valid_attempt(fixture: &ProjectChatFixture) -> AdmissionAttempt {
     )
 }
 
-fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: AdmissionAttempt) {
+fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionAttempt) {
     let pending_before = fixture.store.pending_wakes(fixture.project).unwrap();
     assert_eq!(pending_before, vec![fixture.wake.clone()]);
     assert!(matches!(
@@ -417,7 +417,7 @@ fn project_chat_admission_rejects_a_forged_source_atomically() {
     let wrong_source = same_scope_source_run(&fixture);
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target: RunTarget::Project {
@@ -451,7 +451,7 @@ fn project_chat_admission_rejects_a_forged_seat_atomically() {
         .unwrap();
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target: RunTarget::Project {
@@ -492,7 +492,7 @@ fn project_chat_admission_rejects_a_forged_project_atomically() {
     );
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target: RunTarget::Project {
@@ -516,7 +516,7 @@ fn project_chat_admission_rejects_forged_context_atomically() {
     let forged_context = format!("{} forged", fixture.context);
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target: RunTarget::Project {
@@ -548,7 +548,7 @@ fn project_chat_admission_rejects_forged_or_reused_user_messages_atomically() {
     };
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target,
@@ -560,7 +560,7 @@ fn project_chat_admission_rejects_forged_or_reused_user_messages_atomically() {
     );
     assert_rejected_atomically(
         &fixture,
-        attempt(
+        &attempt(
             &fixture,
             AttemptSpec {
                 target,
@@ -613,7 +613,7 @@ fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
     assert!(store.pending_wakes(reopen.project).unwrap().is_empty());
 }
 
-fn assert_stopped_after_reopen(reopen: ReopenProjectChat) {
+fn assert_stopped_after_reopen(reopen: &ReopenProjectChat) {
     let store = Store::open(reopen.directory.path().join("hull.sqlite3")).unwrap();
     let history = store.wake_history(reopen.project, 10).unwrap();
     assert_eq!(history.len(), 1);
@@ -821,7 +821,7 @@ fn source_interrupted_project_chat_stop_is_revision_fenced_terminal_and_survives
     assert_eq!(stopped.revision, current.revision + 1);
     assert_stopped_wake_cannot_retry_or_replay(&fixture, &stopped);
     assert_continuation_stopped(&fixture.store, fixture.project, fixture.decision);
-    assert_stopped_after_reopen(fixture.close());
+    assert_stopped_after_reopen(&fixture.close());
 }
 
 #[test]
