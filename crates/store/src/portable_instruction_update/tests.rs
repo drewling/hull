@@ -1,0 +1,232 @@
+use super::*;
+use crate::{
+    ImportProjectDefinition, ImportProjectDefinitionSeat, NewRun, ProjectDefinitionImportOutcome,
+};
+use hull_core::{CommandId, ProjectRelativePath, RunTarget, SourceRevision, TaskId};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tempfile::TempDir;
+
+const BEFORE: &[u8] = b"before instructions";
+const AFTER: &[u8] = b"after instructions";
+
+struct Fixture {
+    _directory: TempDir,
+    store: Store,
+    project_root: PathBuf,
+    file_path: PathBuf,
+    project: ProjectId,
+    owner: SeatId,
+    run: RunId,
+    source: PortableSourceReference,
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("temporary Store directory");
+    let project_root = directory.path().join("project");
+    std::fs::create_dir(&project_root).expect("create project root");
+    let file_path = project_root.join("lead.md");
+    std::fs::write(&file_path, BEFORE).expect("write initial instructions");
+    let project_root = std::fs::canonicalize(project_root).expect("canonicalize project root");
+    let store = Store::open(directory.path().join("store.sqlite")).expect("open Store");
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let command_id = CommandId::from_uuid(Default::default());
+    let source = SourceRevision::new(
+        ProjectRelativePath::new("lead.md").expect("valid source path"),
+        ContentHash::sha256(BEFORE),
+    );
+    let imported = store
+        .import_project_definition(ImportProjectDefinition {
+            command_id,
+            project,
+            name: "Portable project".into(),
+            root: project_root.clone(),
+            project_lead_seat_id: owner,
+            seats: vec![ImportProjectDefinitionSeat {
+                id: owner,
+                name: "Lead".into(),
+                role: "lead".into(),
+                instructions: source,
+            }],
+            pods: Vec::new(),
+            missions: Vec::new(),
+        })
+        .expect("import project definition");
+    assert_eq!(imported, ProjectDefinitionImportOutcome::Created);
+    let task = TaskId::new();
+    store
+        .create_task(command_id, project, task, "Update instructions", owner)
+        .expect("create task");
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test-route".into(),
+            model: "test-model".into(),
+        })
+        .expect("start run");
+    let source = store
+        .portable_project_definition_sources(project)
+        .expect("read source pin")
+        .into_iter()
+        .find(|reference| reference.entity == PortableDefinitionEntity::Seat(owner))
+        .expect("lead source pin");
+    Fixture {
+        _directory: directory,
+        store,
+        project_root,
+        file_path,
+        project,
+        owner,
+        run,
+        source,
+    }
+}
+
+fn request(fixture: &Fixture, owner: SeatId) -> ReplaceLeadSeatInstruction {
+    ReplaceLeadSeatInstruction {
+        project_root: fixture.project_root.clone(),
+        project: fixture.project,
+        run: fixture.run,
+        expected_source: fixture.source.clone(),
+        before_bytes: BEFORE.to_vec(),
+        bytes: AFTER.to_vec(),
+        owner,
+    }
+}
+
+fn assert_source_unchanged(fixture: &Fixture) {
+    assert_eq!(
+        fixture
+            .store
+            .portable_project_definition_sources(fixture.project)
+            .expect("read source pin"),
+        vec![fixture.source.clone()]
+    );
+}
+
+#[test]
+fn wrong_owner_cannot_replace_pinned_instructions() {
+    let fixture = fixture();
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, SeatId::new()));
+
+    assert!(matches!(result, Err(StoreError::WrongOwner)));
+    assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
+    assert_source_unchanged(&fixture);
+}
+
+#[test]
+fn stale_store_source_cannot_replace_pinned_instructions() {
+    let fixture = fixture();
+    let stale_hash = ContentHash::sha256(b"newer source");
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.execute(
+                "UPDATE portable_definition_sources SET content_hash=?1
+                  WHERE project_id=?2 AND entity_kind='seat' AND entity_id=?3",
+                rusqlite::params![
+                    stale_hash.as_str(),
+                    fixture.project.to_string(),
+                    fixture.owner.to_string()
+                ],
+            )?;
+            Ok(())
+        })
+        .expect("change source pin");
+
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
+
+    assert!(matches!(result, Err(StoreError::SourceRevisionChanged)));
+    assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
+}
+
+#[test]
+fn external_file_edit_survives_source_conflict() {
+    let fixture = fixture();
+    let external = b"newer external instructions";
+    std::fs::write(&fixture.file_path, external).expect("write external edit");
+
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
+
+    assert!(matches!(result, Err(StoreError::SourceRevisionChanged)));
+    assert_eq!(std::fs::read(&fixture.file_path).unwrap(), external);
+    assert_source_unchanged(&fixture);
+}
+
+#[test]
+fn failed_source_metadata_update_restores_installed_instructions() {
+    let fixture = fixture();
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.execute_batch(
+                "CREATE TRIGGER reject_instruction_source_update
+                 BEFORE UPDATE ON portable_definition_sources
+                 BEGIN SELECT RAISE(ABORT,'injected metadata failure'); END;",
+            )?;
+            Ok(())
+        })
+        .expect("install metadata failure trigger");
+
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
+
+    assert!(matches!(result, Err(StoreError::Sqlite(_))));
+    assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
+    assert_source_unchanged(&fixture);
+}
+
+#[test]
+fn failed_metadata_commit_does_not_overwrite_a_newer_external_edit() {
+    let fixture = fixture();
+    let external = b"external edit during metadata commit";
+    let external_path = fixture.file_path.clone();
+    let wrote_external = Arc::new(AtomicBool::new(false));
+    let hook_wrote_external = wrote_external.clone();
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.commit_hook(Some(move || {
+                if std::fs::read(&external_path).is_ok_and(|bytes| bytes == AFTER) {
+                    hook_wrote_external.store(
+                        std::fs::write(&external_path, external).is_ok(),
+                        Ordering::SeqCst,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }))?;
+            Ok(())
+        })
+        .expect("install deterministic commit hook");
+
+    let result = fixture
+        .store
+        .replace_lead_seat_instruction(request(&fixture, fixture.owner));
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.commit_hook(None::<fn() -> bool>)?;
+            Ok(())
+        })
+        .expect("remove commit hook");
+
+    assert!(wrote_external.load(Ordering::SeqCst));
+    assert!(matches!(result, Err(StoreError::Io(_))));
+    assert_eq!(std::fs::read(&fixture.file_path).unwrap(), external);
+    assert_source_unchanged(&fixture);
+}

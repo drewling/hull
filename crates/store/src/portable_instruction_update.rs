@@ -230,3 +230,6 @@ fn validate_portable_source(
         _ => Err(StoreError::SourceRevisionChanged),
     }
 }
+
+#[cfg(test)]
+mod tests;
