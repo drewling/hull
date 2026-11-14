@@ -167,7 +167,16 @@ impl Render for SettingsView {
                 .into_any_element(),
             SettingsPage::Learned => self.render_learned(cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
-            SettingsPage::Voice => render_voice_section(cx).into_any_element(),
+            SettingsPage::Voice => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::MD))
+                .child(render_voice_section(cx))
+                .when_some(self.notice.clone(), |page, (id, text)| {
+                    page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
+                })
+                .into_any_element(),
         };
         div()
             .id("settings-shortcuts-page")
@@ -500,5 +509,56 @@ mod accessibility_tests {
                 "Providers, down, down, up lands on Learned"
             );
         });
+    }
+
+    #[gpui::test]
+    async fn find_from_another_page_opens_the_shortcuts_filter(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Voice, cx);
+                view.focus_filter(window, cx);
+            });
+        });
+        for _ in 0..3 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        window.update(|window, cx| {
+            let (page, focused) = settings.update(cx, |view, cx| {
+                (view.page, view.filter_has_focus(window, cx))
+            });
+            assert_eq!(page, SettingsPage::Shortcuts);
+            assert!(focused);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_failed_voice_preference_save_is_shown_on_the_voice_page(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Voice, cx);
+                view.notice = Some((
+                    ActionId::Dictate,
+                    "Could not save Hold to talk: disk full".to_owned(),
+                ));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(window.debug_bounds("settings-notice").is_some());
     }
 }
