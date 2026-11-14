@@ -2,19 +2,26 @@ use super::*;
 use crate::away::footer::AwayFooterStatus;
 use std::time::Duration;
 
-#[gpui::test]
-async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
+fn question_provider(
+    root: &std::path::Path,
+) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let route = serde_json::json!({"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":format!("http://{}/v1", listener.local_addr().unwrap()),"api_key_env":"PATH","model":"fixture"}]});
     std::fs::write(
-        hull_runtime::host_provider_routes_path(root.path()),
+        hull_runtime::host_provider_routes_path(root),
         serde_json::to_vec(&route).unwrap(),
     )
     .unwrap();
     let (release, wait) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || serve_question(&listener, &wait));
+    (release, server)
+}
+
+#[gpui::test]
+async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let (release, server) = question_provider(root.path());
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
     let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
