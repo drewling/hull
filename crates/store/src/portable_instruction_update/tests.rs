@@ -274,6 +274,8 @@ fn portable_instruction_rejects_a_replaced_temporary_entry() {
     let substitute = root.path().join("substitute");
     std::fs::write(&file, BEFORE).expect("write target file");
     std::fs::write(&substitute, b"substituted").expect("write replacement file");
+    std::fs::set_permissions(&substitute, std::fs::Permissions::from_mode(0o4751))
+        .expect("set replacement file mode");
     let path = ProjectRelativePath::new("file").expect("valid source path");
     let target = open_project_file_target(root.path(), &path, false).unwrap();
     let reader = TemporaryEntrySwapReader {
@@ -303,6 +305,14 @@ fn portable_instruction_rejects_a_replaced_temporary_entry() {
     assert_eq!(
         std::fs::read(&remaining_temporary_entries[0]).unwrap(),
         b"substituted"
+    );
+    assert_eq!(
+        std::fs::metadata(&remaining_temporary_entries[0])
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o4751
     );
 }
 

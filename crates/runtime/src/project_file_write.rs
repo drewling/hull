@@ -617,6 +617,7 @@ mod tests {
         let substitute = root.path().join("substitute");
         fs::write(&path, b"before").unwrap();
         fs::write(&substitute, b"substituted").unwrap();
+        fs::set_permissions(&substitute, fs::Permissions::from_mode(0o4751)).unwrap();
         let target = resolve_project_mutation_target(root.path(), "file", false).unwrap();
         let reader = TemporaryEntrySwapReader {
             parent: root.path().to_path_buf(),
@@ -648,6 +649,14 @@ mod tests {
         assert_eq!(
             fs::read(&remaining_temporary_entries[0]).unwrap(),
             b"substituted"
+        );
+        assert_eq!(
+            fs::metadata(&remaining_temporary_entries[0])
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o4751
         );
     }
 
