@@ -12,6 +12,16 @@ use gpui_component::{
 };
 use gpui_kit::TestSupportExt;
 
+/// Darkens a fill for hover and pressed without lowering the label contrast the way opacity does.
+fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
+    gpui::Rgba {
+        r: color.r * factor,
+        g: color.g * factor,
+        b: color.b * factor,
+        a: color.a,
+    }
+}
+
 fn recovery_popup(
     items: Vec<(String, Listener)>,
     trigger_focus: FocusHandle,
@@ -339,8 +349,8 @@ impl Composer {
                     .flex_shrink_0()
                     // The focus colour equals the accent in light mode and on-accent equals the page, so the ring uses the text colour to stay visible on both the fill and the page.
                     .focus_visible(|style| style.border_2().border_color(theme.text))
-                    .active(|style| style.opacity(0.8))
-                    .hover(|style| style.opacity(0.9))
+                    .active(|style| style.bg(shade(theme.accent, 0.85)))
+                    .hover(|style| style.bg(shade(theme.accent, 0.93)))
                     .child(notice.action_label.clone())
                     .into_any_element(),
             )
