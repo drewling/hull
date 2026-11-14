@@ -75,6 +75,11 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
             view.state.inbox_count = crate::decisions::InboxCountState::Ready(1);
             assert!(view.state.select(Some(decision)));
             view.detail_open = true;
+            for _ in 0..6 {
+                let answered = DecisionId::new();
+                view.submitted_decisions.insert(answered, Some(project));
+                view.refresh_answer_continuation(Some(project), answered, cx);
+            }
             view.row_focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);

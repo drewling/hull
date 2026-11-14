@@ -199,8 +199,7 @@ impl RuntimeHostData {
         let project = project.into();
         let guard = self
             .tracker
-            .begin_when_available()
-            .await
+            .begin_operation()
             .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {

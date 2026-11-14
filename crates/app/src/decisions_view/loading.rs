@@ -16,29 +16,52 @@ impl DecisionsView {
         decision: DecisionId,
         cx: &mut Context<Self>,
     ) {
-        let data = self.data.clone();
-        let projects = self.state.authorized_projects.clone();
-        cx.spawn(async move |this, cx| {
-            let result = data
-                .load_decision_snapshot(projects, project, decision)
-                .await;
-            this.update(cx, |this, cx| {
-                if (this.submitted_decisions.contains_key(&decision)
-                    || this.state.selected == Some(decision))
-                    && result.is_ok_and(|record| {
-                        record.is_some_and(|record| {
-                            record.continuation_stop
-                                == Some(hull_core::WakeStopReason::SourceInterrupted)
-                        })
+        self.pending_continuation_reads.insert(decision, project);
+        if self.continuation_read_task.is_some() {
+            return;
+        }
+        self.continuation_read_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let next = this
+                    .update(cx, |this, _| {
+                        let Some(decision) = this.pending_continuation_reads.keys().next().copied()
+                        else {
+                            this.continuation_read_task = None;
+                            return None;
+                        };
+                        let project = this.pending_continuation_reads.remove(&decision)?;
+                        Some((
+                            this.data.clone(),
+                            this.state.authorized_projects.clone(),
+                            project,
+                            decision,
+                        ))
                     })
-                {
-                    this.interrupted_decisions.insert(decision);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+                    .ok()
+                    .flatten();
+                let Some((data, projects, project, decision)) = next else {
+                    return;
+                };
+                let result = data
+                    .load_decision_snapshot(projects, project, decision)
+                    .await;
+                this.update(cx, |this, cx| {
+                    if (this.submitted_decisions.contains_key(&decision)
+                        || this.state.selected == Some(decision))
+                        && result.is_ok_and(|record| {
+                            record.is_some_and(|record| {
+                                record.continuation_stop
+                                    == Some(hull_core::WakeStopReason::SourceInterrupted)
+                            })
+                        })
+                    {
+                        this.interrupted_decisions.insert(decision);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        }));
     }
 
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {

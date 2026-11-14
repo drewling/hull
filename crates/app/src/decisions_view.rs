@@ -104,6 +104,8 @@ pub(crate) struct DecisionsView {
     inline_refresh_pending: bool,
     interrupted_decisions: HashSet<DecisionId>,
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
+    pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
+    continuation_read_task: Option<Task<()>>,
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -342,6 +344,8 @@ impl DecisionsView {
             inline_refresh_pending: false,
             interrupted_decisions: HashSet::new(),
             submitted_decisions: HashMap::new(),
+            pending_continuation_reads: HashMap::new(),
+            continuation_read_task: None,
             focus_handle: cx.focus_handle(),
             detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
@@ -630,7 +634,9 @@ impl DecisionsView {
             }
             self.confirmation = None;
             self.refresh_history(cx);
-            if let Some(snapshot) = self.state.selected() {
+            if let Some(snapshot) = self.state.selected()
+                && snapshot.request.state == hull_core::DecisionState::Answered
+            {
                 self.refresh_answer_continuation(snapshot.request.scope.project(), id, cx);
             }
             cx.notify();
@@ -674,7 +680,11 @@ impl DecisionsView {
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.confirmation = None;
             self.refresh_history(cx);
-            self.refresh_answer_continuation(project, id, cx);
+            if self.state.selected().is_some_and(|snapshot| {
+                snapshot.request.state == hull_core::DecisionState::Answered
+            }) {
+                self.refresh_answer_continuation(project, id, cx);
+            }
         } else if self.state.begin_direct_detail(id) {
             self.direct_decision_target = Some((project, id));
             self.direct_decision_projects.clear();
