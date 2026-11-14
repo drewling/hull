@@ -127,6 +127,17 @@ pub struct ToolExecutionContext {
     pub assistant_message: MessageId,
 }
 
+impl ToolExecutionContext {
+    pub(crate) fn decision_source(&self, call: hull_core::ToolCallId) -> hull_core::DecisionSource {
+        hull_core::DecisionSource::ToolCall {
+            run: self.run.run,
+            attempt: self.attempt,
+            assistant_message: self.assistant_message,
+            call,
+        }
+    }
+}
+
 /// Route-scoped, one-shot search capability. It exposes no provider credentials or general API.
 #[derive(Clone)]
 pub struct NativeSearchContext {
