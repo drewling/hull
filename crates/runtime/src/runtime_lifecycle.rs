@@ -20,10 +20,6 @@ impl RuntimeInner {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     }
-
-    pub(super) fn is_shutting_down(&self) -> bool {
-        self.operations().shutting_down
-    }
 }
 
 pub(super) struct RuntimeOperationGuard {
