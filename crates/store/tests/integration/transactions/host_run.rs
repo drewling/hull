@@ -423,6 +423,133 @@ fn host_wake_rejects_forged_context_and_reused_user_messages() {
     assert_host_wake_rejected(&store, &resumed, &admission, &forged_summary);
 }
 
+fn pending_host_wake(store: &Store) -> hull_store::WakeIntent {
+    let wakes = store
+        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    wakes[0].clone()
+}
+
+#[test]
+fn host_admission_rejects_noncompleted_sources_without_consuming_wake() {
+    for state in [
+        hull_core::RunState::Running,
+        hull_core::RunState::Interrupted,
+        hull_core::RunState::Failed,
+        hull_core::RunState::Cancelled,
+    ] {
+        let directory = TempDir::new().unwrap();
+        let store = open_store(&directory);
+        let (decision, wake) = create_answered_host_wake(&store);
+        if state != hull_core::RunState::Running {
+            store
+                .finish_run(decision.run, state, decision.owner, None)
+                .unwrap();
+        }
+        let before = pending_host_wake(&store);
+        let continuation = host_continuation(&store, &decision, wake);
+        assert_host_wake_rejected(
+            &store,
+            &continuation.resumed,
+            &continuation.admission,
+            &continuation.message,
+        );
+        assert_eq!(pending_host_wake(&store), before);
+        assert!(
+            store
+                .run_record(None, continuation.resumed.id)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+fn interrupted_host_fixture() -> (TempDir, Store, HostDecision, hull_store::WakeIntent) {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("host-stop.sqlite3")).unwrap();
+    let (decision, _) = create_answered_host_wake(&store);
+    store
+        .finish_run(
+            decision.run,
+            hull_core::RunState::Interrupted,
+            decision.owner,
+            None,
+        )
+        .unwrap();
+    let wake = pending_host_wake(&store);
+    (directory, store, decision, wake)
+}
+
+#[test]
+fn host_interrupted_stop_rejects_forged_fields() {
+    let (_directory, store, decision, wake) = interrupted_host_fixture();
+    let mut forged_source = wake.clone();
+    forged_source.target = hull_core::WakeTarget::Host {
+        source_run: RunId::new(),
+        seat: decision.owner,
+    };
+    let mut forged_seat = wake.clone();
+    forged_seat.target = hull_core::WakeTarget::Host {
+        source_run: decision.run,
+        seat: SeatId::new(),
+    };
+    let mut forged_project = wake.clone();
+    forged_project.target = hull_core::WakeTarget::ProjectChat {
+        project: hull_core::ProjectId::new(),
+        source_run: decision.run,
+        seat: decision.owner,
+    };
+    let mut forged_decision = wake.clone();
+    forged_decision.decision = Some(hull_core::DecisionId::new());
+    let mut forged_revision = wake.clone();
+    forged_revision.revision += 1;
+    for forged in [
+        forged_source,
+        forged_seat,
+        forged_project,
+        forged_decision,
+        forged_revision,
+    ] {
+        assert!(matches!(
+            store.stop_interrupted_chat_wake(&forged),
+            Err(StoreError::WakeNotEligible)
+        ));
+        assert_eq!(pending_host_wake(&store), wake);
+    }
+}
+
+#[test]
+fn host_interrupted_stop_is_terminal_and_survives_reopen() {
+    let (directory, store, decision, wake) = interrupted_host_fixture();
+    let database = directory.path().join("host-stop.sqlite3");
+    store.stop_interrupted_chat_wake(&wake).unwrap();
+    assert!(matches!(
+        store.stop_interrupted_chat_wake(&wake),
+        Err(StoreError::WakeNotEligible)
+    ));
+    assert!(
+        store
+            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    let record = reopened
+        .get_decision(
+            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            decision.id,
+        )
+        .unwrap();
+    assert_eq!(
+        record.continuation_stop,
+        Some(hull_core::WakeStopReason::SourceInterrupted)
+    );
+}
+
 #[test]
 fn host_wake_defer_checks_scope_and_revision() {
     let directory = TempDir::new().unwrap();
