@@ -11,6 +11,96 @@ use hull_store::Store;
 use std::sync::Arc;
 
 #[tokio::test]
+async fn admitted_work_completion_finishes_during_drain() {
+    assert_outcome_during_drain(
+        "project.complete_work",
+        serde_json::json!({"result":"Finished"}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn admitted_work_cancellation_finishes_during_drain() {
+    assert_outcome_during_drain(
+        "project.cancel_work",
+        serde_json::json!({"reason":"No longer needed"}),
+    )
+    .await;
+}
+
+async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![tool_turn("outcome", tool, args), text_turn("Done")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+    let turn = start_turn(runtime.clone(), project, seat, task);
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.work_snapshot(project, task, 100).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|content|
+        matches!(content, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))),
+        "{tool} should succeed during Drain"));
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let snapshot = store.work_snapshot(project, task, 100).unwrap();
+    if tool == "project.complete_work" {
+        assert!(snapshot.completion.is_some());
+    } else {
+        assert!(snapshot.cancellation.is_some());
+    }
+}
+
+fn start_turn(
+    runtime: Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
+    tokio::spawn(async move {
+        runtime
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from("primary"),
+                    max_output_tokens: Some(128),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Do work".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    })
+}
+
+#[tokio::test]
 async fn project_file_is_not_silently_accepted_as_completion_evidence() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("hello.txt"), b"Hi there!\n").unwrap();
@@ -92,7 +182,10 @@ async fn fixture(
             name: "scripted".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_complete_work(project)],
+        vec![
+            ToolRegistration::project_complete_work(project),
+            ToolRegistration::project_cancel_work(project),
+        ],
         None,
     )
     .unwrap();
