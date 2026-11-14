@@ -302,6 +302,8 @@ pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
+/// The composer card is the largest surface in a chat, so it rounds one step more than menus.
+pub const COMPOSER_RADIUS: f32 = 12.0;
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;

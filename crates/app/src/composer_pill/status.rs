@@ -6,11 +6,21 @@ use crate::theme::{
 use gpui::AnyElement;
 use gpui_component::{
     Sizable,
-    button::{Button, ButtonVariants},
+    button::Button,
     menu::{PopupMenu, PopupMenuItem},
     popover::Popover,
 };
 use gpui_kit::TestSupportExt;
+
+/// Darkens a fill for hover and pressed without lowering the label contrast the way opacity does.
+fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
+    gpui::Rgba {
+        r: color.r * factor,
+        g: color.g * factor,
+        b: color.b * factor,
+        a: color.a,
+    }
+}
 
 fn recovery_popup(
     items: Vec<(String, Listener)>,
@@ -162,9 +172,9 @@ impl Composer {
                             .debug_selector(|| "composer-retry".to_owned())
                             .label(label)
                             .small()
-                            .ghost()
+                            .outline()
                             .rounded(px(CONTROL_RADIUS))
-                            .text_color(theme.text_muted)
+                            .text_color(theme.text)
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
                 })
@@ -281,9 +291,9 @@ impl Composer {
                                 .debug_selector(|| "composer-retry".to_owned())
                                 .label(label)
                                 .small()
-                                .ghost()
+                                .outline()
                                 .rounded(px(CONTROL_RADIUS))
-                                .text_color(theme.text_muted)
+                                .text_color(theme.text)
                                 .on_click(move |event, window, cx| handler(event, window, cx)),
                         )
                     })
@@ -332,14 +342,15 @@ impl Composer {
                     .py(px(spacing::XS))
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
+                    .border_color(theme.accent)
+                    .bg(theme.accent)
                     .text_size(px(META_SIZE))
-                    .text_color(theme.text)
+                    .text_color(theme.on_accent)
                     .flex_shrink_0()
-                    .focus_visible(|style| style.border_2().border_color(theme.focus))
-                    .active(|style| style.bg(theme.selected))
-                    .hover(|style| style.bg(theme.hover))
+                    // The focus colour equals the accent in light mode and on-accent equals the page, so the ring uses the text colour to stay visible on both the fill and the page.
+                    .focus_visible(|style| style.border_2().border_color(theme.text))
+                    .active(|style| style.bg(shade(theme.accent, 0.85)))
+                    .hover(|style| style.bg(shade(theme.accent, 0.93)))
                     .child(notice.action_label.clone())
                     .into_any_element(),
             )
