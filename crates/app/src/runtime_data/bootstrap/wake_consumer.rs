@@ -110,13 +110,7 @@ async fn scan_project_wakes(
     // Wake dispatch resolves the target seat's saved model selection in Runtime. The host route
     // snapshot is only a compatibility fallback, not a prerequisite or a source of request limits
     // for scheduled work.
-    let scan_now = match context.runtime.scheduler_now() {
-        Ok(now) => now,
-        Err(error) => {
-            report_runtime_error(Severity::Warning, Some(project), "wake_scan_clock", &error);
-            return false;
-        }
-    };
+    let scan_now = Timestamp::now();
     match scan_due_wakes(
         &context.runtime,
         Some(project),
@@ -160,13 +154,7 @@ async fn scan_host_wakes(
             return false;
         }
     };
-    let now = match runtime.scheduler_now() {
-        Ok(now) => now,
-        Err(error) => {
-            report_runtime_error(Severity::Warning, None, "wake_scan_clock", &error);
-            return false;
-        }
-    };
+    let now = Timestamp::now();
     match scan_due_wakes(runtime, None, route, now, stop).await {
         Ok((ScanOutcome::Stopping, _)) => true,
         Ok((ScanOutcome::CursorStalled, _)) => {
@@ -257,7 +245,7 @@ async fn defer_host_dispatch_error(
         return;
     }
     report_runtime_error(Severity::Warning, None, "host_wake_dispatch", error);
-    let now = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
+    let now = Timestamp::now();
     let mut cursor = None;
     loop {
         let page = match runtime
@@ -324,7 +312,7 @@ async fn handle_dispatch_error(
         return;
     }
 
-    let failed_at = runtime.scheduler_now().unwrap_or_else(|_| Timestamp::now());
+    let failed_at = Timestamp::now();
     match runtime
         .defer_wake_failure(wake.clone(), WakeFailure::Transient, failed_at)
         .await
