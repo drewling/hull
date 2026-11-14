@@ -231,22 +231,10 @@ fn admit_chat_wake(
     }
     let project = source.context.project();
     let owner = run.seat;
-    let cancelled = serde_json::from_str::<serde_json::Value>(context)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .is_some_and(|kind| kind == "cancelled");
-    let expected = if cancelled {
-        format!("Ask-user cancellation metadata (no answer):\n{context}")
-    } else {
-        format!(
-            "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
-        )
-    };
+    // Chat wakes are created only for answered decisions, not cancellation handoffs.
+    let expected = format!(
+        "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
+    );
     if initial_user_turn.is_none_or(|message| {
         message.role() != hull_core::Role::User
             || message.display_text().is_some()
