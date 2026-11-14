@@ -597,6 +597,20 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.load_task = None;
+        let canceled_first_pages: Vec<_> = self
+            .loaded_runs
+            .iter()
+            .filter(|loaded| loaded.page_load_state == TranscriptPageLoadState::LoadingFirstPage)
+            .map(|loaded| loaded.metadata.run)
+            .collect();
+        for run in canceled_first_pages {
+            self.remove_run(run);
+        }
+        for loaded in &mut self.loaded_runs {
+            if loaded.page_load_state == TranscriptPageLoadState::LoadingNextPage {
+                loaded.page_load_state = TranscriptPageLoadState::Loaded;
+            }
+        }
         self.run = Some(started.run);
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.older_run_load_state = OlderRunLoadState::Idle;
@@ -605,15 +619,9 @@ impl TranscriptView {
         self.remove_run(started.run);
         let metadata =
             run_metadata_with_authored_message(started.run, started.task, authored_message);
-        let mut descriptors = Vec::with_capacity(self.run_descriptors.len() + 1);
-        descriptors.push(metadata.clone());
-        descriptors.extend(
-            self.run_descriptors
-                .iter()
-                .filter(|descriptor| descriptor.run != started.run)
-                .cloned(),
-        );
-        self.run_descriptors = descriptors;
+        self.run_descriptors
+            .retain(|descriptor| descriptor.run != started.run);
+        self.run_descriptors.insert(0, metadata.clone());
         self.loaded_runs.push(LoadedTranscriptRun {
             metadata,
             descriptor_index: 0,
