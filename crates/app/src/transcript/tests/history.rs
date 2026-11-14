@@ -1,7 +1,196 @@
+use super::super::{TranscriptHistoryLoadState, TranscriptPageLoadState};
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
 use hull_runtime::{NewRun, Runtime, Store};
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The real transcript load and interrupted view action form one regression."
+)]
+async fn starting_run_during_older_page_load_keeps_history_recoverable(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::StartedRun;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let older = RunId::new();
+    let newer = RunId::new();
+    for (run, text) in [(older, "older message"), (newer, "newer message")] {
+        store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat: SeatId::HULL_LEAD,
+                route_id: "route".into(),
+                model: "model".into(),
+            })
+            .unwrap();
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            )
+            .unwrap();
+        store
+            .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+            .unwrap();
+    }
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && view.rows.iter().any(|row| row.run == newer)
+        })
+        .await;
+    let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(4);
+    let (_completion_sender, completion) = tokio::sync::oneshot::channel();
+    let started = StartedRun {
+        project: None,
+        task: None,
+        owner: SeatId::HULL_LEAD,
+        run: RunId::new(),
+        attempt: AttemptId::FIRST,
+        tool_activity: None,
+        provisional,
+        completion,
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.request_older_run(cx);
+            assert!(view.loaded_runs.iter().any(|run| run.metadata.run == older
+                && run.page_load_state == TranscriptPageLoadState::LoadingFirstPage));
+            view.attach_started_run(started, None, cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && !view
+                    .loaded_runs
+                    .iter()
+                    .any(|run| run.page_load_state.is_loading())
+        })
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == older && message_text(row.message()) == "older message")
+        })
+        .await;
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The paged transcript and interrupted view action form one regression."
+)]
+async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::StartedRun;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let old = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: old,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    for index in 0..60 {
+        store
+            .append_transcript(
+                old,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: format!("page message {index}"),
+                    }],
+                ),
+            )
+            .unwrap();
+    }
+    store
+        .finish_run(old, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.loaded_runs.iter().any(|run| {
+                run.metadata.run == old
+                    && run.next_cursor.is_some()
+                    && run.page_load_state == TranscriptPageLoadState::Loaded
+            })
+        })
+        .await;
+    let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(4);
+    let (_completion_sender, completion) = tokio::sync::oneshot::channel();
+    let started = StartedRun {
+        project: None,
+        task: None,
+        owner: SeatId::HULL_LEAD,
+        run: RunId::new(),
+        attempt: AttemptId::FIRST,
+        tool_activity: None,
+        provisional,
+        completion,
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.load_next_page(cx);
+            assert!(view.loaded_runs.iter().any(|run| run.metadata.run == old
+                && run.page_load_state == TranscriptPageLoadState::LoadingNextPage));
+            view.attach_started_run(started, None, cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && !view
+                    .loaded_runs
+                    .iter()
+                    .any(|run| run.page_load_state.is_loading())
+        })
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.load_next_page(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == old && message_text(row.message()) == "page message 59")
+        })
+        .await;
+}
 
 #[gpui::test]
 async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppContext) {
