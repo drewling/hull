@@ -160,9 +160,7 @@ impl SeatView {
             }
             Ok(crate::runtime_data::SeatMessageResult::Compacted) => {
                 self.complete_pending_sent_draft(run, cx);
-                self.composer_notice = Some(
-                    "Context compacted. Future responses will use the saved summary.".to_owned(),
-                );
+                self.composer_notice = None;
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);

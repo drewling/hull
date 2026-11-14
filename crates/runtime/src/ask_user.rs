@@ -216,12 +216,7 @@ impl RuntimeTool for AskUserTool {
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
                 command_id: call_id,
-                source: hull_core::DecisionSource::ToolCall {
-                    run: context.run.run,
-                    attempt: context.attempt,
-                    assistant_message: context.assistant_message,
-                    call: call.id(),
-                },
+                source: context.decision_source(call.id()),
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,
@@ -470,9 +465,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
         .filter(|project| project.archived_at.is_none())
         .map(|project| project.id)
         .collect();
-    let Ok(read) = crate::DecisionReadContext::for_local_user(ids) else {
-        return;
-    };
+    let read = crate::DecisionReadContext::for_local_user_including_host(ids);
     let Ok(page) = runtime
         .decision_inbox_page(&read, crate::DecisionInboxFilter::WaitingOnYou, None, 100)
         .await
@@ -523,17 +516,19 @@ pub(super) async fn route_away_question(
     context: &hull_core::RunContext,
     call: &ToolCall,
 ) {
-    let Some(project) = context.project() else {
-        return;
-    };
+    let project = context.project();
     let Ok(policy) = runtime.away_policy().await else {
         return;
     };
     if policy.mode != hull_core::PresenceMode::Away {
         return;
     }
-    let Ok(read) = crate::DecisionReadContext::for_local_user(vec![project]) else {
-        return;
+    let read = match project {
+        Some(project) => match crate::DecisionReadContext::for_local_user(vec![project]) {
+            Ok(read) => read,
+            Err(_) => return,
+        },
+        None => crate::DecisionReadContext::for_local_user_including_host(Vec::new()),
     };
     let decision = DecisionId::from_uuid(call.id().as_uuid());
     let Ok(Some(record)) = runtime.get_decision(&read, project, decision).await else {
@@ -561,12 +556,12 @@ pub(super) async fn route_away_question(
     };
     if let Err(error) = runtime
         .send_seat_message(crate::tools::messaging::SendSeatMessageInput {
-            project: Some(project),
+            project,
             from_seat: context.owner,
             to: "hull",
             target: None,
             content: (text, Some(display)),
-            run: None,
+            run: Some(context.run),
         })
         .await
     {

@@ -11,32 +11,30 @@ use crate::{DecisionReadContext, Runtime};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
-    project_id: ProjectId,
+    project_id: Option<ProjectId>,
     decision_id: DecisionId,
     option_id: DecisionOptionId,
     answer: String,
     basis: String,
 }
 
-pub(super) async fn answer(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
+pub(super) async fn answer(
+    runtime: &Runtime,
+    context: &crate::ToolExecutionContext,
+    call: &ToolCall,
+) -> ToolOutcome {
     let Ok(input) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
         return tool_error(
             "invalid_answer",
             "Provide the project, decision, option, answer and basis.",
         );
     };
-    if input.answer.trim().is_empty()
-        || input.answer.len() > 4096
-        || input.basis.trim().is_empty()
-        || input.basis.len() > 2048
-    {
-        return tool_error(
-            "invalid_answer",
-            "Provide a short answer and a nonempty basis.",
-        );
-    }
-    let Ok(read) = DecisionReadContext::for_local_user(vec![input.project_id]) else {
-        return tool_error("invalid_answer", "The project is invalid.");
+    let read = match input.project_id {
+        Some(project) => match DecisionReadContext::for_local_user(vec![project]) {
+            Ok(read) => read,
+            Err(_) => return tool_error("invalid_answer", "The project is invalid."),
+        },
+        None => DecisionReadContext::for_local_user_including_host(Vec::new()),
     };
     let Ok(Some(record)) = runtime
         .get_decision(&read, input.project_id, input.decision_id)
@@ -44,19 +42,31 @@ pub(super) async fn answer(runtime: &Runtime, call: &ToolCall) -> ToolOutcome {
     else {
         return tool_error("unavailable", "The decision is no longer available.");
     };
-    let snapshot = record.snapshot;
-    if snapshot.request.state == hull_core::DecisionState::Answered {
+    if record.snapshot.request.state == hull_core::DecisionState::Answered {
         return ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "This decision is already answered; do not answer it again.".into(),
             }],
         };
     }
-    let answer = match build_answer(&snapshot, input, call) {
+    let host = input.project_id.is_none();
+    let answer = match build_answer(&record.snapshot, input, call) {
         Ok(answer) => answer,
         Err(outcome) => return outcome,
     };
-    match runtime.answer_decision(answer).await {
+    let result = if host {
+        let decision = answer.answer.decision;
+        let source = context.decision_source(call.id());
+        let owner = context.run.owner;
+        runtime
+            .store_change(None, Some(decision), move |store| {
+                store.answer_decision_from_host_run(answer, source, owner)
+            })
+            .await
+    } else {
+        runtime.answer_decision(answer).await
+    };
+    match result {
         Ok(()) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
                 text: "The decision was recorded; its continuation is queued when needed.".into(),
@@ -74,6 +84,12 @@ fn build_answer(
     input: Arguments,
     call: &ToolCall,
 ) -> Result<hull_store::AnswerDecisionInput, ToolOutcome> {
+    if [(&input.answer, 4096), (&input.basis, 2048)]
+        .into_iter()
+        .any(|(value, limit)| value.trim().is_empty() || value.len() > limit)
+    {
+        return Err(tool_error("invalid_answer", "Answer or basis is invalid."));
+    }
     let Some(option) = snapshot
         .request
         .response_options
@@ -92,39 +108,37 @@ fn build_answer(
         DecisionResponseKind::ResolveBlock => DecisionResponsePayload::ResolveBlock {
             answer: input.answer,
         },
-        _ => {
-            return Err(tool_error(
-                "invalid_answer",
-                "Leave this decision in the Inbox for the user.",
-            ));
-        }
+        DecisionResponseKind::Approve => DecisionResponsePayload::Approve,
+        DecisionResponseKind::Reject => DecisionResponsePayload::Reject {
+            reason: Some(input.answer),
+        },
+        DecisionResponseKind::Defer => DecisionResponsePayload::Defer { until: None },
     };
-    let needs_wake = snapshot.blocker_pin.is_some()
+    let wake = (snapshot.blocker_pin.is_some()
         || matches!(
             snapshot.source,
             Some(hull_core::DecisionSource::ToolCall { .. })
-        );
-    let wake = needs_wake.then(|| {
+        ))
+    .then(|| {
         WakeId::from_uuid(uuid::Uuid::new_v5(
             &call.id().as_uuid(),
             b"away-decision-wake",
         ))
     });
-    let answer = DecisionAnswer {
-        decision: input.decision_id,
-        expected_revision: snapshot.request.revision,
-        command: CommandId::from_uuid(call.id().as_uuid()),
-        actor: Actor::System,
-        origin: AnswerOrigin::Automatic {
-            delegating_authority: Actor::User,
-        },
-        selected_option: input.option_id,
-        payload,
-        proposal: snapshot.request.proposal.clone(),
-        note: Some(input.basis),
-    };
     Ok(hull_store::AnswerDecisionInput {
-        answer,
+        answer: DecisionAnswer {
+            decision: input.decision_id,
+            expected_revision: snapshot.request.revision,
+            command: CommandId::from_uuid(call.id().as_uuid()),
+            actor: Actor::System,
+            origin: AnswerOrigin::Automatic {
+                delegating_authority: Actor::User,
+            },
+            selected_option: input.option_id,
+            payload,
+            proposal: snapshot.request.proposal.clone(),
+            note: Some(input.basis),
+        },
         owner: None,
         continuation_wake: wake,
     })

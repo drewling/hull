@@ -44,7 +44,7 @@ Commands and skills from your project and user folders show up in ⌘K and as `/
 
 - Commands are Markdown files in `.agents/commands/` or `.claude/commands/` (project first, then user). The filename is the slash name. Optional frontmatter holds a `description`. Use `$ARGUMENTS` or `$1`, `$2` in the body.
 - Skills live in `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter.
-- Project definitions win over user ones. Built-ins (`/clear`, `/compact`, `/help`, `/init`, `/model`, `/undo`) win over commands, which win over skills.
+- Project definitions win over user ones. Built-ins (`/clear`, `/compact`, `/help`, `/init`, `/model`) win over commands, which win over skills.
 
 ## Add hooks
 
@@ -99,7 +99,7 @@ The CLI and app share data.
 - `hull run` starts the headless runtime (Ctrl-C stops it; `--idle-after-seconds N` stops it when idle).
 - `hull status`, `hull seats`, `hull projects` list state; add `--json`. In seat JSON, available projection fields use `{"Ok": value}`; unavailable fields use `{"Err": "unknown"}`, `{"Err": "unavailable"}` or `{"Err": "unsupported"}`.
 - `hull seat SEAT_ID transcript` reads one page; pass `next_cursor` to `--cursor` for the next.
-- `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]`. Sending `/undo` rolls back the seat's latest project-file changes.
+- `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]`.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` to accept a completed result. Work lists return a bounded page and a continuation when more tasks remain.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
 - `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.

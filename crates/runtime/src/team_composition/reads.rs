@@ -120,7 +120,7 @@ pub(crate) async fn list_project_active_work(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let snapshot = match runtime.project_active_work_snapshot(project).await {
+    let snapshot = match runtime.project_active_work_snapshot_admitted(project).await {
         Ok(snapshot) if snapshot.project == project => snapshot,
         Ok(_) | Err(_) => {
             return ToolOutcome::Error {

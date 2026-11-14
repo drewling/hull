@@ -26,3 +26,4 @@ mod seat_view_facade;
 mod user_profile;
 mod user_profile_limits;
 mod user_profile_races;
+mod work_evidence;
