@@ -603,8 +603,14 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         .into_iter()
         .find(|wake| Some(wake.id) == original.wake)
         .unwrap();
-    assert_eq!(wake.task, task);
-    assert_eq!(wake.target, definition.definition.target);
+    assert_eq!(
+        wake.target,
+        hull_core::WakeTarget::Project {
+            project: fixture.project,
+            task,
+            seat: definition.definition.target
+        }
+    );
     assert_eq!(
         persisted_count(
             &reopened,

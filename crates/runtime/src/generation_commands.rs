@@ -103,16 +103,8 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<(), RuntimeError> {
-        // The admitted turn must outlive a caller that stops waiting. The operation guard keeps
-        // shutdown from closing Store until this owned task has finished finalization.
-        // Every caller already owns an admitted operation, including the queued-seat worker.
-        // Its guard prevents shutdown passing the drain boundary before this transfer.
-        self.inner
-            .active_public_operations
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        let operation = crate::runtime_lifecycle::RuntimeOperationGuard {
-            inner: self.inner.clone(),
-        };
+        // Registration happens before the caller can stop waiting, and the active guard owns the
+        // detached turn until finalization. Shutdown observes it after checking public operations.
         let run = input.run;
         let done = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
@@ -140,7 +132,7 @@ impl Runtime {
         };
         let runtime = self.clone();
         tokio::spawn(async move {
-            let _operation = operation;
+            let _active_guard = active_guard;
             let _done = done.drop_guard();
             let _tool_activity = runtime.inner.tool_activity.finish_guard(run);
             let mut notification = FinalizationNotification {
@@ -157,7 +149,6 @@ impl Runtime {
                 Box::pin(runtime.generate_inner(input, &mut notification.change.state, &active))
                     .await;
             runtime.inner.shell_tasks.finish_run(run).await;
-            drop(active_guard);
             notification.finalized = true;
             result
         })

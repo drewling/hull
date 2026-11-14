@@ -1,6 +1,7 @@
 use super::*;
 use std::io::{Read, Write};
 
+mod away_return;
 mod live_messages;
 
 fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {

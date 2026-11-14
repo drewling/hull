@@ -175,7 +175,8 @@ pub struct AppShell {
     project_root_recovery_task: Option<Task<()>>,
     run_change_task: Option<Task<()>>,
     decision_notification_task: Option<Task<()>>,
-    actionable_decisions: Option<std::collections::HashSet<(ProjectId, hull_core::DecisionId)>>,
+    actionable_decisions:
+        Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
     capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,

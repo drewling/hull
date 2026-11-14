@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision,
-    DecisionSnapshot, DecisionState, RunState, Scope, Timestamp,
+    Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
+    DecisionSnapshot, DecisionSource, DecisionState, RunState, Scope, Timestamp,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -50,7 +50,7 @@ impl Store {
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
                 || request.origin.requester != input.owner
-                || request.scope.project() != project
+                || request.scope.project() != Some(project)
                 || !request.blocked.items.is_empty()
                 || request
                     .response_options
@@ -81,16 +81,19 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
 
-            if request.scope != Scope::of_project(project) {
+            if request.scope != DecisionScope::Project(Scope::of_project(project)) {
                 return Err(StoreError::InvalidDecisionState);
             }
-            crate::validate_scope_parents(&transaction, &request.scope)?;
+            crate::validate_scope_parents(&transaction, &Scope::of_project(project))?;
 
             crate::runs::end_run(&transaction, &context, RunState::Interrupted, None)?;
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: None,
-                source_run: Some(input.run),
+                source: Some(DecisionSource::Run {
+                    run: input.run,
+                    attempt: input.attempt,
+                }),
             };
             save_snapshot(&transaction, &snapshot)?;
             super::append_decision_activity(
@@ -165,11 +168,7 @@ impl Store {
             if input.actor == current_holder {
                 match (input.actor, input.owner) {
                     (Actor::Seat(seat), Some(owner)) if seat == owner => {
-                        crate::validate_seat_membership(
-                            &transaction,
-                            request.scope.project(),
-                            seat,
-                        )?;
+                        super::validate_decision_seat(&transaction, request.scope, seat)?;
                     }
                     (Actor::User, None) => {}
                     _ => return Err(StoreError::DecisionNotAuthorized),
@@ -277,21 +276,14 @@ impl Store {
                 .ok_or(StoreError::InvalidDecision)?;
             match (answer.actor, input.owner) {
                 (Actor::Seat(seat), Some(owner)) if current_holder == Actor::Seat(seat) && owner == seat => {
-                    crate::validate_seat_membership(
-                        &transaction,
-                        snapshot.request.scope.project(),
-                        seat,
-                    )?;
+                    super::validate_decision_seat(&transaction, snapshot.request.scope, seat)?;
                 }
+                (Actor::User, None) if snapshot.request.scope == DecisionScope::Host => {}
                 (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
                 (Actor::System, Some(owner))
                     if current_holder == Actor::Seat(owner) =>
                 {
-                    crate::validate_seat_membership(
-                        &transaction,
-                        snapshot.request.scope.project(),
-                        owner,
-                    )?;
+                    super::validate_decision_seat(&transaction, snapshot.request.scope, owner)?;
                 }
                 _ => return Err(StoreError::DecisionNotAuthorized),
             }
@@ -299,9 +291,7 @@ impl Store {
                 .validate_for(&snapshot.request, current_holder)
                 .map_err(|source| StoreError::caused(StoreError::InvalidDecision, source))?;
             let resolves_block = snapshot.blocker_pin.is_some();
-            // Stop decisions have a source run but no task. Answering one only acknowledges it.
-            let resumes_source_run =
-                snapshot.source_run.is_some() && snapshot.request.origin.task.is_some();
+            let resumes_source_run = matches!(snapshot.source, Some(DecisionSource::ToolCall { .. }));
             let needs_continuation_wake = resolves_block || resumes_source_run;
             if needs_continuation_wake != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
@@ -373,23 +363,25 @@ impl Store {
                 )?;
             }
             if let Some(wake) = input.continuation_wake {
-                let (task, owner) = if let Some(pin) = snapshot.blocker_pin {
-                    (pin.task, pin.owner)
-                } else {
-                    (
-                        snapshot.request.origin.task.ok_or(StoreError::InvalidDecision)?,
-                        snapshot.request.origin.requester,
-                    )
+                let (project, task, owner, source_run) = match scope {
+                    DecisionScope::Host => {
+                        let Some(DecisionSource::ToolCall { run, .. }) = snapshot.source else {
+                            return Err(StoreError::InvalidDecision);
+                        };
+                        (None, None, snapshot.request.origin.requester, Some(run.to_string()))
+                    }
+                    DecisionScope::Project(scope) => {
+                        let (task, owner) = if let Some(pin) = snapshot.blocker_pin {
+                            (Some(pin.task), pin.owner)
+                        } else {
+                            (snapshot.request.origin.task, snapshot.request.origin.requester)
+                        };
+                        (Some(scope.project().to_string()), task.map(|id| id.to_string()), owner, snapshot.source.map(|source| source.run().to_string()))
+                    }
                 };
                 transaction.execute(
-                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state,continuation_context) VALUES(?1,?2,?3,?4,'pending',?5)",
-                    params![
-                        wake.to_string(),
-                        scope.project().to_string(),
-                        task.to_string(),
-                        owner.to_string(),
-                        decision_answer_context(&snapshot, answer)?,
-                    ],
+                    "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,state,continuation_context) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7)",
+                    params![wake.to_string(), project, task, owner.to_string(), answer.decision.to_string(), source_run, decision_answer_context(&snapshot, answer)?],
                 )?;
             }
             transaction.commit()?;
@@ -405,9 +397,13 @@ fn acknowledge_answer_retry(
 ) -> Result<(), StoreError> {
     let stored: Option<String> = transaction
         .query_row(
-            "SELECT answer_command_json FROM decisions WHERE project_id=?1 AND decision_id=?2",
+            "SELECT answer_command_json FROM decisions WHERE project_id IS ?1 AND decision_id=?2",
             params![
-                snapshot.request.scope.project().to_string(),
+                snapshot
+                    .request
+                    .scope
+                    .project()
+                    .map(|project| project.to_string()),
                 input.answer.decision.to_string()
             ],
             |row| row.get(0),
