@@ -64,10 +64,7 @@ async fn scheduler_loop(runtime: Weak<crate::RuntimeInner>, changed: Arc<tokio::
         let Some(inner) = runtime.upgrade() else {
             return;
         };
-        if inner
-            .shutting_down
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
+        if inner.is_shutting_down() {
             return;
         }
         let host = crate::Runtime { inner };
@@ -79,11 +76,10 @@ async fn scheduler_loop(runtime: Weak<crate::RuntimeInner>, changed: Arc<tokio::
         };
         drop(host);
 
-        if runtime.upgrade().is_none_or(|inner| {
-            inner
-                .shutting_down
-                .load(std::sync::atomic::Ordering::Acquire)
-        }) {
+        if runtime
+            .upgrade()
+            .is_none_or(|inner| inner.is_shutting_down())
+        {
             return;
         }
         if let Some(deadline) = next_deadline {
