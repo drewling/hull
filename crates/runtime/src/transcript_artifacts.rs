@@ -110,17 +110,6 @@ impl Runtime {
             media_type: Some("application/json".to_owned()),
         })
     }
-
-    #[cfg(test)]
-    pub(super) async fn load_transcript_history(
-        &self,
-        run: RunId,
-    ) -> Result<Vec<Message>, RuntimeError> {
-        let records = self
-            .store_call(move |store| store.transcripts_for_run(run))
-            .await?;
-        Ok(records.into_iter().map(|record| record.message).collect())
-    }
 }
 
 pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
