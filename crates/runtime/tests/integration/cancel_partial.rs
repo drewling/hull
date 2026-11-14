@@ -198,10 +198,8 @@ async fn shutdown_drains_turn_after_caller_drops() {
     );
 }
 
-#[tokio::test]
-async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
+fn portable_project(root: &std::path::Path) -> (hull_core::ProjectId, SeatId, std::path::PathBuf) {
+    let project_root = root.join("project");
     std::fs::create_dir_all(project_root.join(".hull")).unwrap();
     std::fs::write(project_root.join("lead.md"), "Portable lead instructions").unwrap();
     let project = hull_core::ProjectId::new();
@@ -210,6 +208,13 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
         project_root.join(".hull/project.json"),
         format!(r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#),
     ).unwrap();
+    (project, lead, project_root)
+}
+
+#[tokio::test]
+async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, lead, project_root) = portable_project(root.path());
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (runtime, provider) = runtime_with_gate(root.path(), started, release.clone());
