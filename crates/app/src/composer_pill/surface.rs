@@ -65,12 +65,13 @@ impl Composer {
             } else {
                 spacing::XS
             }))
-            .p(px(spacing::SM))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .rounded(px(crate::theme::COMPOSER_RADIUS))
             .border_1()
             .border_color(border)
             .bg(theme.raised)
-            .shadow_lg()
+            .shadow_md()
             .text_color(theme.text)
             .child(
                 Textarea::new(&self.editor)
