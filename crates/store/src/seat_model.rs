@@ -32,6 +32,37 @@ impl Store {
         self.with_connection(|connection| load_selection(connection, project, seat))
     }
 
+    /// Pins an unselected seat to a configured route without overwriting an explicit choice.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid route, missing seat, or persistence failure.
+    pub fn pin_default_seat_model(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        route: &SeatModelRoute,
+    ) -> Result<SeatModelSelection, StoreError> {
+        validate_route(route)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut selection = load_selection(&transaction, project, seat)?;
+            let implicit_current = selection.current == SeatModelTarget::HostDefault;
+            let implicit_pending = selection.pending.as_ref() == Some(&SeatModelTarget::HostDefault);
+            if implicit_current || implicit_pending {
+                let target = SeatModelTarget::Explicit(route.clone());
+                if implicit_current { selection.current = target.clone(); }
+                if implicit_pending { selection.pending = Some(target); }
+                selection.revision = selection.revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+                transaction.execute(
+                    "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,model_route_revision=?5 WHERE project_id=?1 AND id=?2",
+                    params![project.to_string(), seat.to_string(), serde_json::to_string(&selection.current)?, selection.pending.as_ref().map(serde_json::to_string).transpose()?, i64::try_from(selection.revision).map_err(|_| StoreError::MalformedRecord)?],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(selection)
+        })
+    }
+
     /// Requests a route change with last-selection-wins semantics. A busy admitted turn stores
     /// the target as pending; an idle seat stores it as current for its next admission.
     ///

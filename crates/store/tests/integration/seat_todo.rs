@@ -154,7 +154,7 @@ fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
         )
         .unwrap();
     store
-        .ensure_project_lead(CommandId::new(), project, lead)
+        .ensure_project_lead(CommandId::new(), project, lead, None)
         .unwrap();
     let lead_run = active_run(&store, project, lead);
     let plan = store

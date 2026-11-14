@@ -172,7 +172,7 @@ async fn prepare_seat_model_selection(
         None => runtime.route_registry_snapshot()?,
     };
     let selection = runtime
-        .store_call(move |store| store.seat_model_selection(project, owner))
+        .load_pinned_seat_model(project, owner, &registry)
         .await?;
     let (target, apply_pending) = crate::seat_model::admission_target(&selection);
     let target = target.clone();

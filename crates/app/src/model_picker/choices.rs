@@ -35,32 +35,7 @@ pub(super) fn choices(
     } else {
         HashSet::new()
     };
-    let default = settings.default_route.as_ref().and_then(|route| {
-        settings
-            .route_summaries
-            .iter()
-            .find(|summary| &summary.id == route)
-    });
-    let mut choices = vec![ModelPickerChoice {
-        heading: None,
-        label: "Auto".to_owned(),
-        detail: default.map_or_else(
-            || "No default model configured".to_owned(),
-            |route| format!("Uses the default model: {}", route.model),
-        ),
-        target: Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault)),
-        selected: selected.is_some_and(|selected| *selected == SeatModelTarget::HostDefault),
-        disabled_reason: default
-            .is_none_or(|route| route.oauth_provider.is_some() && !route.has_credential_metadata)
-            .then(|| "Connect a provider first".to_owned()),
-    }];
-
-    choices.extend(provider_choices(
-        settings,
-        selected,
-        include_catalog,
-        &discovered_identities,
-    ));
+    let mut choices = provider_choices(settings, selected, include_catalog, &discovered_identities);
     if include_catalog {
         choices.extend(discovered_choices(
             settings,
@@ -103,7 +78,7 @@ fn annotate_choices(
                 if !settings.route_summaries.iter().any(|summary| summary.id.as_str() == route.route_id)
         )
     }) {
-        choices.insert(1, ModelPickerChoice {
+        choices.insert(0, ModelPickerChoice {
             heading: None,
             label: "Saved model was removed".to_owned(),
             detail: "Choose another configured model".to_owned(),
@@ -514,15 +489,26 @@ mod tests {
         let settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             route_source: Some(source.clone()),
-            route_summaries: vec![ConfiguredRouteSummary {
-                id: route_id.clone(),
-                provider_id: "openai".to_owned(),
-                credential_route: None,
-                model: "gpt-test".to_owned(),
-                provider_name: "OpenAI",
-                oauth_provider: None,
-                has_credential_metadata: false,
-            }],
+            route_summaries: vec![
+                ConfiguredRouteSummary {
+                    id: RouteId::from("openai:current"),
+                    provider_id: "openai".to_owned(),
+                    credential_route: None,
+                    model: "gpt-current".to_owned(),
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: false,
+                },
+                ConfiguredRouteSummary {
+                    id: route_id.clone(),
+                    provider_id: "openai".to_owned(),
+                    credential_route: None,
+                    model: "gpt-test".to_owned(),
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: false,
+                },
+            ],
             ..HostProviderRouteSettings::default()
         };
         let pending = SeatModelTarget::Explicit(SeatModelRoute {
@@ -533,7 +519,9 @@ mod tests {
                 project: ProjectId::new(),
                 seat: SeatId::new(),
                 revision: 4,
-                current: SeatModelTarget::HostDefault,
+                current: SeatModelTarget::Explicit(SeatModelRoute {
+                    route_id: "openai:current".to_owned(),
+                }),
                 pending: Some(pending.clone()),
                 outcome: Some(hull_core::SeatModelSelectionOutcome::Pending),
             },
@@ -558,7 +546,7 @@ mod tests {
     fn menu_status(choices: Vec<ModelPickerChoice>) -> crate::composer_pill::ComposerStatus {
         crate::composer_pill::ComposerStatus {
             input_label: "Work".into(),
-            model: "Auto".into(),
+            model: "OpenAI · gpt-current".into(),
             model_chip_state: crate::composer_pill::ModelChipState::Ready,
             model_choices: choices,
             model_menu_open: true,

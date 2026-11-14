@@ -201,8 +201,17 @@ impl Runtime {
         role: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let initial_model = self.initial_seat_model()?;
         self.store_change(Some(project), None, move |store| {
-            store.create_seat(command_id, project, seat, &name, &role)
+            store.create_seat_configured(hull_core::CreateSeatInput {
+                command_id,
+                project,
+                seat,
+                name,
+                role,
+                actor: hull_core::Actor::User,
+                initial_model,
+            })
         })
         .await?;
         Ok(())

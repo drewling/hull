@@ -107,15 +107,15 @@ impl Runtime {
         Fut: std::future::Future<Output = OAuthProfileCredentialObservation>,
     {
         let _operation = self.begin_public_operation()?;
+        let registry = self.route_registry_snapshot()?;
         let selection = self
-            .store_call(move |store| store.seat_model_selection(project, seat))
+            .load_pinned_seat_model(project, seat, &registry)
             .await?;
         let target = selection
             .pending
             .clone()
             .unwrap_or_else(|| selection.current.clone());
         let is_pending = selection.pending.is_some();
-        let registry = self.route_registry_snapshot()?;
         let route_source = registry
             .host_settings
             .as_ref()

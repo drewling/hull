@@ -442,15 +442,14 @@ fn selection_notice(
     ))
 }
 
-fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
-    match (target, route) {
-        (_, SeatModelRouteStatus::Unavailable { .. }) => "Model unavailable".to_owned(),
-        (SeatModelTarget::HostDefault, SeatModelRouteStatus::Configured { model, .. }) => {
-            format!("Auto · {model}")
-        }
-        (SeatModelTarget::Explicit(_), SeatModelRouteStatus::Configured { model, .. }) => {
-            model.clone()
-        }
+fn route_label(_target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
+    match route {
+        SeatModelRouteStatus::Unavailable { .. } => "Model unavailable".to_owned(),
+        SeatModelRouteStatus::Configured {
+            provider_name,
+            model,
+            ..
+        } => format!("{provider_name} · {model}"),
     }
 }
 
@@ -463,18 +462,14 @@ fn unavailable_saved_model_label(
         SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
         SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
-    let model = &settings
+    let route = settings
         .route_summaries
         .iter()
-        .find(|summary| summary.id.as_str() == route_id)?
-        .model;
-    if model.trim().is_empty() {
+        .find(|summary| summary.id.as_str() == route_id)?;
+    if route.model.trim().is_empty() {
         return None;
     }
-    Some(match target {
-        SeatModelTarget::HostDefault => format!("Auto · {model}"),
-        SeatModelTarget::Explicit(_) => model.clone(),
-    })
+    Some(format!("{} · {}", route.provider_name, route.model))
 }
 
 pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
@@ -536,12 +531,12 @@ mod tests {
 
         assert_eq!(
             unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
-            Some("gpt-test")
+            Some("OpenAI · gpt-test")
         );
         assert_eq!(
             unavailable_saved_model_label(&SeatModelTarget::HostDefault, Some(&settings))
                 .as_deref(),
-            Some("Auto · gpt-test")
+            Some("OpenAI · gpt-test")
         );
     }
 

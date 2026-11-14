@@ -59,6 +59,24 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
+    pub(crate) fn initial_seat_model(&self) -> Result<Option<SeatModelRoute>, RuntimeError> {
+        Ok(initial_model(&self.route_registry_snapshot()?))
+    }
+
+    pub(crate) async fn load_pinned_seat_model(
+        &self,
+        project: ProjectId,
+        seat: SeatId,
+        registry: &RouteRegistry,
+    ) -> Result<SeatModelSelection, RuntimeError> {
+        let route = initial_model(registry);
+        self.store_call(move |store| match route {
+            Some(route) => store.pin_default_seat_model(project, seat, &route),
+            None => store.seat_model_selection(project, seat),
+        })
+        .await
+    }
+
     /// Lists model identifiers offered by one configured provider route.
     ///
     /// # Errors
@@ -189,10 +207,10 @@ impl Runtime {
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let selection = self
-            .store_call(move |store| store.seat_model_selection(project, seat))
-            .await?;
         let registry = self.route_registry_snapshot()?;
+        let selection = self
+            .load_pinned_seat_model(project, seat, &registry)
+            .await?;
         let route_settings = registry.host_settings.clone();
         let current_route = resolve_target_status(&registry, &selection.current);
         let pending_route = selection
@@ -222,10 +240,11 @@ impl Runtime {
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
-        if matches!(target, SeatModelTarget::Explicit(_)) {
-            let registry = self.route_registry_snapshot()?;
-            resolve_target_route(&registry, &target)?;
+        if matches!(target, SeatModelTarget::HostDefault) {
+            return Err(RuntimeError::SeatModelRouteUnavailable);
         }
+        let registry = self.route_registry_snapshot()?;
+        resolve_target_route(&registry, &target)?;
         self.store_change(Some(project), None, {
             let target = target.clone();
             move |store| {
@@ -279,6 +298,15 @@ fn revalidate_catalog_source(
     new.route_source
         .clone()
         .ok_or(RuntimeError::SeatModelRouteUnavailable)
+}
+
+fn initial_model(registry: &RouteRegistry) -> Option<SeatModelRoute> {
+    registry
+        .host_settings
+        .as_ref()
+        .and_then(|settings| settings.default_route.as_ref())
+        .filter(|route| registry.routes.contains_key(*route))
+        .and_then(|route| SeatModelRoute::new(route.as_str()).ok())
 }
 
 pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {

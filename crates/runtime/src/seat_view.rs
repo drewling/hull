@@ -241,6 +241,7 @@ impl Runtime {
             project: input.project,
             candidate: input.candidate_seat,
             explicitly_selected: input.explicitly_selected_seat,
+            initial_model: self.initial_seat_model()?,
         };
         self.store_change(Some(input.project), None, move |store| {
             store.ensure_native_seat_for_start(store_input)
