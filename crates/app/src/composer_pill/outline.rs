@@ -3,6 +3,7 @@
 
 use gpui::{Background, Div, Rgba, Styled as _, div, linear_color_stop, linear_gradient, px, rgb};
 
+use super::ComposerGlow;
 use crate::theme::{
     COMPOSER_GLOW, COMPOSER_GLOW_WELCOME, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
     COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS,
@@ -32,15 +33,29 @@ fn three_stops(fade: impl Fn(Rgba) -> Rgba) -> [Background; 2] {
     ]
 }
 
-/// Layers in paint order: the glow (largest first), the 1px gradient outline, then the card fill.
-pub(super) fn outline_layers(welcome: bool, fill: Rgba) -> Vec<Div> {
-    let (blur, alpha) = if welcome {
-        COMPOSER_GLOW_WELCOME
-    } else {
-        COMPOSER_GLOW
+/// A 1px layer around the card: absolute, one pixel outside its padding box.
+fn edge(background: impl Into<gpui::Fill>) -> Div {
+    div()
+        .absolute()
+        .top(px(-1.))
+        .left(px(-1.))
+        .right(px(-1.))
+        .bottom(px(-1.))
+        .rounded(px(COMPOSER_RADIUS))
+        .bg(background)
+}
+
+/// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
+/// outline; every other composer gets a plain 1px `border` outline. Then the card fill.
+pub(super) fn outline_layers(glow: ComposerGlow, border: Rgba, fill: Rgba) -> Vec<Div> {
+    let (blur, alpha) = match glow {
+        ComposerGlow::HullWelcome => COMPOSER_GLOW_WELCOME,
+        ComposerGlow::Hull => COMPOSER_GLOW,
+        ComposerGlow::Plain => (0.0, 0.0),
     };
     let steps = GLOW_STEPS as f32;
     let mut layers: Vec<Div> = (1..=GLOW_STEPS)
+        .filter(|_| glow != ComposerGlow::Plain)
         .flat_map(|step| {
             // Each rectangle reaches further (most below, least above, like the design's blur that is
             // sharp at the top and full radius at the bottom) and is fainter, so the falloff is smooth.
@@ -63,16 +78,11 @@ pub(super) fn outline_layers(welcome: bool, fill: Rgba) -> Vec<Div> {
             })
         })
         .collect();
-    layers.extend(three_stops(|color| color).map(|background| {
-        div()
-            .absolute()
-            .top(px(-1.))
-            .left(px(-1.))
-            .right(px(-1.))
-            .bottom(px(-1.))
-            .rounded(px(COMPOSER_RADIUS))
-            .bg(background)
-    }));
+    if glow == ComposerGlow::Plain {
+        layers.push(edge(border));
+    } else {
+        layers.extend(three_stops(|color| color).map(edge));
+    }
     layers.push(
         div()
             .absolute()

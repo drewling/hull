@@ -74,7 +74,8 @@ impl Composer {
             .shadow_md()
             .text_color(theme.text)
             .children(super::outline::outline_layers(
-                self.status.welcome,
+                self.status.glow,
+                theme.border,
                 theme.raised,
             ))
             .child(

@@ -122,6 +122,15 @@ pub(crate) struct ComposerConfig {
     pub reserve_model_status_line: bool,
 }
 
+/// The composer card's treatment: the empty Hull chat glows most, the Hull chat in conversation less.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ComposerGlow {
+    #[default]
+    Plain,
+    Hull,
+    HullWelcome,
+}
+
 /// What only the parent knows, pushed in with `Composer::set_status`.
 #[expect(
     clippy::struct_excessive_bools,
@@ -131,8 +140,8 @@ pub(crate) struct ComposerConfig {
 pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub show_open_folder: bool,
-    /// The empty Hull chat shows the strongest glow; every other composer a quieter one.
-    pub welcome: bool,
+    /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
+    pub glow: ComposerGlow,
     pub open_folder_error: Option<String>,
     pub routine_selected: bool,
     pub model: String,
