@@ -353,12 +353,15 @@ struct RuntimeInner {
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
-    changed: tokio::sync::Notify,
+    /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
+    run_registered: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Cancelled once by shutdown; the scheduler and its profile rewrite stop on it.
     routine_scheduler_stop: CancellationToken,
-    operations: Mutex<runtime_lifecycle::Operations>,
+    /// Admission closes under this lock; the tracker holds every admitted operation and turn.
+    shutting_down: Mutex<bool>,
+    operations: tokio_util::task::TaskTracker,
     shell_tasks: Arc<shell::ShellTasks>,
 }
 
