@@ -4,7 +4,7 @@ Primary action: click a shortcut (or focus the row and press Enter), then press 
 
 ## Layout
 ```text
-Settings  (page; sections: Providers, Shortcuts, Voice)
+Settings  (page; sections: Providers, What Hull has learned, Shortcuts, Voice)
 Shortcuts                         [Open keymap file]
 Select a shortcut, then press the new keys.
 [ Filter by action or key ]

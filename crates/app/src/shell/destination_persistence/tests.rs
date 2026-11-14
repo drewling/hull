@@ -47,6 +47,36 @@ async fn clean_launch_opens_hull_chat_without_a_project(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
+async fn saved_learned_screen_restores_settings_without_a_project(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("last-destination.json"),
+        r#"{"destination":"UserModel","project":null,"seat":null}"#,
+    )
+    .unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Settings);
+        assert!(shell.runtime_data.is_none());
+        assert!(shell.settings_view.is_some());
+    });
+}
+
+#[gpui::test]
 async fn rapid_navigation_persists_the_last_screen(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

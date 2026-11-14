@@ -239,7 +239,7 @@ pub(super) async fn process_foreground_tick(
     host_routes: &hull_runtime::HostProviderRoutes,
     wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<bool, CliError> {
-    let now = runtime.scheduler_now()?;
+    let now = hull_core::Timestamp::now();
     let mut after = None;
     let mut had_foreground_activity = false;
     loop {
@@ -278,7 +278,7 @@ async fn dispatch_due_foreground_wakes(
         wake_retry_after.remove(&wake_id);
         if let Err(error) = runtime
             .dispatch_wake(hull_runtime::WakeDispatchInput {
-                project,
+                project: Some(project),
                 wake,
                 generate_command_id: CommandId::new(),
                 route: host_routes.default_route.clone(),

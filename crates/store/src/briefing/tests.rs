@@ -56,6 +56,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
 
@@ -219,6 +220,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         }),
         Err(StoreError::LimitExceeded)
     ));
@@ -236,6 +238,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         }),
         Err(StoreError::LimitExceeded)
     ));
@@ -290,6 +293,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     let completed = briefing
@@ -344,6 +348,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     let item = briefing
@@ -401,6 +406,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     assert_eq!(briefing.items.len(), 2);
@@ -443,6 +449,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     assert_eq!(reopened.items.len(), 1);

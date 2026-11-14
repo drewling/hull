@@ -100,12 +100,13 @@ pub(crate) fn insert_transcript(
         .map_or(Some(0), |sequence| sequence.checked_add(1))
         .ok_or(StoreError::LimitExceeded)?;
     transaction.execute(
-        "INSERT INTO transcripts(run_id,sequence,attempt,created_at,message_json)
-         VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO transcripts(run_id,sequence,attempt,message_id,created_at,message_json)
+         VALUES(?1,?2,?3,?4,?5,?6)",
         params![
             run.to_string(),
             sequence,
             attempt.get(),
+            message.id().to_string(),
             crate::seat_view::timestamp_text(Timestamp::now()),
             serde_json::to_string(message)?,
         ],

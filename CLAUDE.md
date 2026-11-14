@@ -1,14 +1,15 @@
 @AGENTS.md
 
 ## Lessons
-- When capture reports mix artifact hashes, confirm the before and after mapping before relaying either hash.
+- Do not reuse a target across divergent worktrees without checking for stale fingerprints; verify the expected tests are discovered before trusting a run.
+- Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
 - Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
-- Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests.
+- Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests; inventory every Runtime helper caller and trace its operation ownership before claiming exclusivity.
 - Check the actual TestSupport snapshot fields before asserting accessibility state; a missing disabled flag is not equivalent to false.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.

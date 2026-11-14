@@ -1,7 +1,8 @@
-use crate::{Runtime, ToolExecutionContext};
-use hull_core::{
-    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, ToolCall, ToolOutcome, ToolSchema,
+use crate::{
+    Runtime, ToolExecutionContext,
+    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
 };
+use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeMap,
@@ -17,12 +18,12 @@ const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".v
 pub(crate) fn schema() -> ToolSchema {
     let schema = serde_json::json!({
         "type": "object",
-        "description": "List a project directory. Pass project_id to select another project; otherwise use the current project.",
+        "description": "List a directory relative to the project root by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
         "properties": {
             "project_id": {"type": "string"},
-            "path": {"type": "string"},
+            "path": {"type": "string", "description": "Directory path relative to the project root unless absolute."},
             "depth": {"type": "integer"},
-            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries."}
+            "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
         },
         "additionalProperties": false
     });
@@ -107,11 +108,7 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         };
     }
     let args = call.arguments();
-    let valid_path = args.get("path").is_none_or(|path| {
-        path.as_str().is_some_and(|path| {
-            path.is_empty() || path == "." || ProjectRelativePath::new(path.to_owned()).is_ok()
-        })
-    });
+    let valid_path = args.get("path").is_none_or(|path| path.as_str().is_some());
     let valid_limits = [("depth", 5), ("max_entries", 500)]
         .into_iter()
         .all(|(name, max)| {
@@ -130,12 +127,16 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
         .map(str::to_owned);
     let depth = bounded_limit(args.get("depth"), 2).min(MAX_DEPTH);
     let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
-    match tokio::task::spawn_blocking(move || list_dir_sync(&root, path.as_deref(), depth, limit))
-        .await
+    let scan_cancellation = cancellation.clone();
+    match tokio::task::spawn_blocking(move || {
+        list_dir_sync(&root, path.as_deref(), depth, limit, scan_cancellation)
+    })
+    .await
     {
         Ok(Ok(text)) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
         },
+        Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         _ => ToolOutcome::Error {
             code: "list_dir_failed".into(),
             message: "project directory could not be listed".into(),
@@ -148,22 +149,37 @@ fn list_dir_sync(
     selected: Option<&str>,
     depth: usize,
     limit: usize,
+    cancellation: CancellationToken,
 ) -> Result<String, ()> {
-    let (canonical_root, base) = resolve_base(root, selected)?;
+    let base = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete) = scan_directory(&canonical_root, &base, depth)?;
+    let (entries, incomplete, budget_reached) = scan_directory(&base, depth, cancellation)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
     if truncated > 0 {
-        let guidance = if limit < DEFAULT_ENTRIES {
+        let guidance = if budget_reached {
+            "list a narrower path to see more"
+        } else if limit < DEFAULT_ENTRIES {
             "increase max_entries to see more"
         } else {
             "list a narrower path to see more"
         };
-        lines.push(format!("[{truncated} entries omitted; {guidance}]"));
+        if incomplete || budget_reached {
+            lines.push(format!(
+                "[At least {truncated} scanned entries omitted; {guidance}]"
+            ));
+        } else {
+            lines.push(format!("[{truncated} entries omitted; {guidance}]"));
+        }
+    }
+    if budget_reached {
+        lines.push(format!(
+            "[Directory listing incomplete: {}; entries may be missing. Narrow the path and retry.]",
+            scan_budget_description()
+        ));
     }
     if incomplete {
         lines.push(
@@ -179,34 +195,43 @@ fn list_dir_sync(
 }
 
 fn is_collapsed_name(entry: &DirEntry) -> bool {
-    entry.file_type().is_some_and(|kind| kind.is_dir())
-        && entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
+    entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
+        && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir())
 }
 
 fn scan_directory(
-    canonical_root: &Path,
     base: &Path,
     depth: usize,
-) -> Result<(Vec<String>, bool), ()> {
+    cancellation: CancellationToken,
+) -> Result<(Vec<String>, bool, bool), ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
     };
-    insert_collapsed_children(&mut tree, canonical_root, base, "");
+    insert_collapsed_children(&mut tree, base, "");
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
-        .follow_links(false)
+        .follow_links(true)
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
-        .sort_by_file_name(std::cmp::Ord::cmp)
         .filter_entry(|entry| !is_collapsed_name(entry));
     let mut incomplete = false;
+    let mut budget_reached = false;
+    let mut budget = ScanBudget::new(cancellation);
     for entry in builder.build() {
+        match budget.visit_entry() {
+            ScanStep::Continue => {}
+            ScanStep::LimitReached => {
+                budget_reached = true;
+                break;
+            }
+            ScanStep::Cancelled => return Err(()),
+        }
         let Ok(entry) = entry else {
             incomplete = true;
             continue;
@@ -214,33 +239,36 @@ fn scan_directory(
         if entry.depth() == 0 {
             continue;
         }
-        let Some(kind) = entry.file_type() else {
-            incomplete = true;
-            continue;
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                incomplete = true;
+                continue;
+            }
         };
-        if kind.is_symlink() || !is_confined(canonical_root, entry.path()) {
+        if !metadata.is_file() && !metadata.is_dir() {
             continue;
         }
         let rel = entry.path().strip_prefix(base).map_err(|_| ())?;
         let relative = rel.to_string_lossy().replace('\\', "/");
-        let is_directory = kind.is_dir();
+        let is_directory = metadata.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
-            insert_collapsed_children(&mut tree, canonical_root, entry.path(), &relative);
+            insert_collapsed_children(&mut tree, entry.path(), &relative);
         }
     }
     let mut entries = Vec::new();
     collect_children(&tree, 0, depth, &mut entries);
-    Ok((entries, incomplete))
+    Ok((entries, incomplete, budget_reached))
 }
 
-fn insert_collapsed_children(tree: &mut Node, root: &Path, parent: &Path, relative_parent: &str) {
+fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &str) {
     for name in COLLAPSED_DIRS {
         let path = parent.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else {
+        let Ok(metadata) = fs::metadata(&path) else {
             continue;
         };
-        if !metadata.is_dir() || metadata.file_type().is_symlink() || !is_confined(root, &path) {
+        if !metadata.is_dir() {
             continue;
         }
         let child = if relative_parent.is_empty() {
@@ -283,32 +311,20 @@ fn collect_children(node: &Node, indent: usize, max_depth: usize, lines: &mut Ve
     }
 }
 
-fn resolve_base(root: &Path, selected: Option<&str>) -> Result<(PathBuf, PathBuf), ()> {
+fn resolve_base(root: &Path, selected: Option<&str>) -> Result<PathBuf, ()> {
     hull_store::validate_project_root(root).map_err(|_| ())?;
-    let canonical_root = root.to_path_buf();
-    let mut candidate = canonical_root.clone();
-    if let Some(selected) = selected.filter(|selected| !selected.is_empty() && *selected != ".") {
-        let relative = ProjectRelativePath::new(selected.to_owned()).map_err(|_| ())?;
-        for component in relative.as_str().split('/') {
-            candidate.push(component);
-            if fs::symlink_metadata(&candidate)
-                .map_err(|_| ())?
-                .file_type()
-                .is_symlink()
-            {
-                return Err(());
-            }
-        }
-    }
+    let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
+    let candidate = selected
+        .filter(|selected| !selected.is_empty() && *selected != ".")
+        .map_or_else(
+            || canonical_root.clone(),
+            |selected| canonical_root.join(selected),
+        );
     let base = fs::canonicalize(candidate).map_err(|_| ())?;
-    if !base.starts_with(&canonical_root) || !base.is_dir() {
+    if !base.is_dir() {
         return Err(());
     }
-    Ok((canonical_root, base))
-}
-
-fn is_confined(root: &Path, path: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|resolved| resolved.starts_with(root))
+    Ok(base)
 }
 
 fn bounded_limit(value: Option<&serde_json::Value>, default: usize) -> usize {
@@ -328,10 +344,30 @@ mod tests {
             selected,
             depth,
             limit,
+            tokio_util::sync::CancellationToken::new(),
         )
     }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn directory_listing_stops_when_scan_cancellation_is_requested() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("entry.txt"), "").unwrap();
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        cancellation.cancel();
+
+        assert!(
+            super::list_dir_sync(
+                &fs::canonicalize(temp.path()).unwrap(),
+                None,
+                2,
+                500,
+                cancellation,
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn directory_tree_is_sorted_folders_first_and_collapses_large_ignored_folders() {
@@ -348,15 +384,21 @@ mod tests {
         assert!(output.contains("src/\n  a.rs"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn directory_listing_rejects_a_symlinked_subdirectory() {
-        let temp = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        fs::write(outside.path().join("secret"), "secret").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.path(), temp.path().join("escape")).unwrap();
-        let output = scan(temp.path(), None, 2, 500).unwrap();
-        assert!(!output.contains("secret"));
+    fn directory_listing_follows_symlinks_and_accepts_parent_and_absolute_paths() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("project");
+        let sibling = scratch.path().join("sibling");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&sibling).unwrap();
+        fs::write(sibling.join("secret.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+
+        for path in ["../sibling", sibling.to_str().unwrap(), "linked"] {
+            let output = scan(&root, Some(path), 2, 500).unwrap();
+            assert!(output.contains("secret.txt"), "{path}: {output}");
+        }
     }
 
     #[cfg(unix)]
@@ -418,16 +460,19 @@ mod tests {
     }
 
     #[test]
-    fn directory_listing_finishes_after_the_former_scan_ceiling() {
+    fn directory_listing_discloses_scan_budget_exhaustion() {
         let temp = tempfile::tempdir().unwrap();
-        let entries = 20_001;
+        let entries = crate::filesystem_scan::max_scan_entries() + 64;
         for index in 0..entries {
             fs::write(temp.path().join(format!("entry-{index:05}.txt")), "").unwrap();
         }
 
         let output = scan(temp.path(), None, 2, entries + 1).unwrap();
 
-        assert_eq!(output.lines().count(), entries + 1);
-        assert!(output.contains("entry-20000.txt"));
+        assert!(
+            output.contains("incomplete: scan budget reached"),
+            "got: {output}"
+        );
+        assert!(output.lines().count() < entries + 1);
     }
 }

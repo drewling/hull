@@ -37,7 +37,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Lead chat | Give work and request schedules | [seat view](screens/seat-view.md) | Cmd-N | Gemini home, Perplexity home |
 | Away briefing | What happened while I was gone | [away](screens/away.md) | review, undo, open | Plane Inbox, Plain overview |
 | Routines | Run this every morning | [routines](screens/routines.md) | Run now, Pause, Edit | ClickUp Inbox, Writer agents |
-| Learned | What does Hull think I want | [learned](screens/learned.md) | load more, retry | Braintrust overview |
+| Settings > Learned | What does Hull think I want | [learned](screens/learned.md) | update, forget | Braintrust overview |
 | Settings | Providers, shortcuts | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |

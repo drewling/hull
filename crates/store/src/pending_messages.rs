@@ -40,7 +40,12 @@ fn sender_label(
     recipient_project: Option<ProjectId>,
     from_seat: SeatId,
 ) -> Result<(String, String), StoreError> {
-    if from_seat == SeatId::HULL_LEAD {
+    let is_hull_lead: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id IS NULL AND role='lead')",
+        [from_seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if is_hull_lead {
         return Ok(("Hull, the Hull lead".to_owned(), "Hull".to_owned()));
     }
     let sender: Option<(String, Option<String>, Option<String>)> = connection.query_row(
@@ -128,11 +133,15 @@ impl Store {
                 if let Some(project) = record.context.project() {
                     crate::runs::validate_run_owner(&transaction, run, project, message.from_seat)?;
                     crate::work_validation::validate_seat_membership(&transaction, project, message.from_seat)?;
-                } else if record.context.owner != SeatId::HULL_LEAD
-                    || message.from_seat != SeatId::HULL_LEAD
-                    || record.state != RunState::Running
-                {
-                    return Err(StoreError::WrongOwner);
+                } else {
+                    if record.context.owner != message.from_seat || record.state != RunState::Running {
+                        return Err(StoreError::WrongOwner);
+                    }
+                    crate::seat_view::validate_seat_scope(&transaction, None, message.from_seat)
+                        .map_err(|error| match error {
+                            StoreError::SeatNotFound => StoreError::WrongOwner,
+                            other => other,
+                        })?;
                 }
                 if let Some((project, _)) = message.work {
                     crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
@@ -141,8 +150,8 @@ impl Store {
                         [project.to_string()], |row| row.get(0),
                     )?;
                     if !active { return Err(StoreError::ProjectNotFound); }
-                } else if message.seat != SeatId::HULL_LEAD {
-                    return Err(StoreError::SeatNotFound);
+                } else {
+                    crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
             if let Some(work) = work {

@@ -66,11 +66,13 @@ impl Runtime {
     ) -> Result<AwayBriefing, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
         self.store_call(move |store| {
             store.away_briefing(hull_core::AwayBriefingInput {
                 interval,
                 actor: Actor::User,
                 authorized_projects: projects,
+                include_host,
             })
         })
         .await

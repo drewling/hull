@@ -357,7 +357,7 @@ fn inbox_decision_request(project: ProjectId) -> DecisionRequest {
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope,
+        scope: hull_core::DecisionScope::Project(scope),
         created_at: now,
         origin: DecisionOrigin {
             task: None,

@@ -386,7 +386,7 @@ mod tests {
             .unwrap();
         for _ in 0..101 {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.scope = Scope::of_project(project);
+            snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
             snapshot.request.origin.requester = seat;
             let now = Timestamp::now();
             snapshot.request.route = vec![

@@ -216,8 +216,12 @@ impl RuntimeTool for AskUserTool {
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
                 command_id: call_id,
-                run: context.run.run,
-                attempt: context.attempt,
+                source: hull_core::DecisionSource::ToolCall {
+                    run: context.run.run,
+                    attempt: context.attempt,
+                    assistant_message: context.assistant_message,
+                    call: call.id(),
+                },
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,
@@ -225,28 +229,39 @@ impl RuntimeTool for AskUserTool {
             let run = context.run.run;
             let project = context.run.project();
             let attempt = context.attempt;
-            let result = tokio::select! {
-                () = cancellation.cancelled() => {
-                    return Ok(unknown_outcome());
-                },
-                result = crate::store_workers::call(
-                    &store_workers,
-                    store,
-                    move |store: Store| {
-                        let source_task = store
-                            .run_source_task(run, attempt, input.owner)
-                            .map_err(RuntimeError::Store)?;
-                        let mut input = input;
-                        input.request.origin.task = source_task;
-                        store.create_decision_for_run(input).map_err(RuntimeError::Store)?;
-                        drop(changes.send(crate::RuntimeChange::Data {
-                            project,
-                            decision: Some(decision_id),
-                        }));
-                        Ok(())
-                    },
-                ) => result,
-            };
+            if cancellation.is_cancelled() {
+                return Ok(unknown_outcome());
+            }
+            // Once dispatched, retain the worker until it exits; its commit may still be unknown.
+            let worker_cancellation = cancellation.clone();
+            let result = crate::store_workers::call(&store_workers, store, move |store: Store| {
+                if worker_cancellation.is_cancelled() {
+                    return Err(RuntimeError::Provider(
+                        hull_providers::ProviderError::Cancelled,
+                    ));
+                }
+                let source_task = if project.is_some() {
+                    store
+                        .run_source_task(run, attempt, input.owner)
+                        .map_err(RuntimeError::Store)?
+                } else {
+                    None
+                };
+                let mut input = input;
+                input.request.origin.task = source_task;
+                store
+                    .create_decision_for_run(input)
+                    .map_err(RuntimeError::Store)?;
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: Some(decision_id),
+                }));
+                Ok(())
+            })
+            .await;
+            if cancellation.is_cancelled() {
+                return Ok(unknown_outcome());
+            }
             match result {
                 Ok(_receipt) => {
                     let text = serde_json::to_string(&json!({
@@ -373,17 +388,21 @@ fn build_decision_request(
         });
     }
 
-    let hull_core::RunTarget::Project { project, task } = context.run.target else {
-        return Err(());
+    let (scope, task) = match context.run.target {
+        hull_core::RunTarget::Host => (hull_core::DecisionScope::Host, None),
+        hull_core::RunTarget::Project { project, task } => (
+            hull_core::DecisionScope::Project(hull_core::Scope::of_project(project)),
+            Some(task),
+        ),
     };
     let seat = context.run.owner;
     let request = DecisionRequest {
         id: decision,
         revision: hull_core::DecisionRevision::FIRST,
-        scope: hull_core::Scope::of_project(project),
+        scope,
         created_at,
         origin: DecisionOrigin {
-            task: Some(task),
+            task,
             requester: seat,
         },
         route: vec![DecisionRouteHop {

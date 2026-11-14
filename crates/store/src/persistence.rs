@@ -274,20 +274,12 @@ fn initialize_schema(connection: &mut Connection) -> Result<(), StoreError> {
 
 fn provision_hull_lead(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2) ON CONFLICT(id) DO NOTHING",
+        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Hull','lead',?2)",
         rusqlite::params![
             hull_core::SeatId::HULL_LEAD.to_string(),
             hull_core::Timestamp::now().to_string(),
         ],
     )?;
-    let existing: (Option<String>, String) = transaction.query_row(
-        "SELECT project_id,role FROM seats WHERE id=?1",
-        [hull_core::SeatId::HULL_LEAD.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    if existing.0.is_some() || existing.1 != "lead" {
-        return Err(StoreError::MalformedRecord);
-    }
     Ok(())
 }
 
@@ -385,10 +377,6 @@ mod tests {
         drop(Store::open(&path).unwrap());
         let replacement = SeatId::new();
         let connection = Connection::open(&path).unwrap();
-        // Schema 91 still requires the fixed UUID; simulate the schema-92 identity in scratch data.
-        connection
-            .execute_batch("PRAGMA ignore_check_constraints=ON")
-            .unwrap();
         connection
             .execute(
                 "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
@@ -401,40 +389,45 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_rejects_missing_or_duplicate_hull_leads_without_replacing_data() {
-        for duplicate in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("hull.sqlite3");
-            drop(Store::open(&path).unwrap());
-            let connection = Connection::open(&path).unwrap();
-            connection
-                .execute_batch("PRAGMA ignore_check_constraints=ON")
-                .unwrap();
-            if duplicate {
-                connection.execute("INSERT INTO seats(id, project_id, name, role, created_at) VALUES(?1, NULL, 'Duplicate', 'lead', ?2)", rusqlite::params![SeatId::new().to_string(), hull_core::Timestamp::now().to_string()]).unwrap();
-            } else {
-                connection
-                    .execute(
-                        "DELETE FROM seats WHERE project_id IS NULL AND role='lead'",
-                        [],
-                    )
-                    .unwrap();
-            }
-            drop(connection);
-            assert!(matches!(
-                Store::open(&path),
-                Err(StoreError::MalformedRecord)
-            ));
-            let connection = Connection::open(&path).unwrap();
-            let count: i64 = connection
-                .query_row(
-                    "SELECT COUNT(*) FROM seats WHERE project_id IS NULL AND role='lead'",
-                    [],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(count, if duplicate { 2 } else { 0 });
-        }
+    fn bootstrap_rejects_missing_hull_lead_without_replacing_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "DELETE FROM seats WHERE project_id IS NULL AND role='lead'",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+        assert!(matches!(
+            Store::open(&path),
+            Err(StoreError::MalformedRecord)
+        ));
+        let connection = Connection::open(&path).unwrap();
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM seats WHERE project_id IS NULL AND role='lead'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn project_free_hull_lead_is_unique() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hull.sqlite3");
+        drop(Store::open(&path).unwrap());
+        let connection = Connection::open(&path).unwrap();
+        assert!(connection.execute(
+            "INSERT INTO seats(id, project_id, name, role, created_at) VALUES(?1, NULL, 'Duplicate', 'lead', ?2)",
+            rusqlite::params![SeatId::new().to_string(), hull_core::Timestamp::now().to_string()],
+        ).is_err());
+        drop(connection);
+        assert!(Store::open(&path).is_ok());
     }
 
     #[test]

@@ -2,8 +2,6 @@ use hull_core::AdmitScheduledOccurrenceInput;
 use hull_core::{ProjectId, RoutineId, Timestamp};
 use std::{
     collections::HashMap,
-    future::Future,
-    pin::Pin,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -11,38 +9,6 @@ use std::{
 const PROJECT_PAGE_SIZE: usize = 100;
 const ROUTINE_PAGE_SIZE: usize = 200;
 const CLOCK_RESYNC_SECONDS: i64 = 60;
-
-/// Wall-clock source shared by routine scheduling and deterministic crate tests.
-pub(crate) trait SchedulerClock: Send + Sync + 'static {
-    /// Reads the current wall-clock instant used for due checks and occurrence timestamps.
-    fn now(&self) -> Timestamp;
-
-    /// Waits until the wall-clock deadline using a monotonic delay, then returns to recheck time.
-    fn sleep_until<'a>(
-        &'a self,
-        wall_deadline: Timestamp,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-}
-
-struct TokioSchedulerClock;
-
-impl SchedulerClock for TokioSchedulerClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::now()
-    }
-
-    fn sleep_until<'a>(
-        &'a self,
-        wall_deadline: Timestamp,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            let delay =
-                std::time::Duration::try_from(wall_deadline.as_utc() - Timestamp::now().as_utc())
-                    .unwrap_or(Duration::ZERO);
-            tokio::time::sleep(delay).await;
-        })
-    }
-}
 
 impl crate::Runtime {
     /// Starts the single Runtime-owned scheduler on the current Tokio driver.
@@ -53,17 +19,6 @@ impl crate::Runtime {
     /// # Errors
     /// Returns an error if the Runtime scheduler state lock is poisoned or Tokio is not running.
     pub fn start_routine_scheduler(&self) -> Result<(), crate::RuntimeError> {
-        self.start_routine_scheduler_with_clock(Arc::new(TokioSchedulerClock))
-    }
-
-    /// Starts the shared scheduler with a clock controlled by deterministic crate tests.
-    ///
-    /// # Errors
-    /// Returns an error if the Runtime scheduler state lock is poisoned or Tokio is not running.
-    pub(crate) fn start_routine_scheduler_with_clock(
-        &self,
-        clock: Arc<dyn SchedulerClock>,
-    ) -> Result<(), crate::RuntimeError> {
         let mut task = self
             .inner
             .routine_scheduler_task
@@ -74,15 +29,10 @@ impl crate::Runtime {
         }
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
-        *self
-            .inner
-            .routine_scheduler_clock
-            .lock()
-            .map_err(|_| crate::RuntimeError::StoreWorkerFailed)? = Some(Arc::clone(&clock));
         let weak = Arc::downgrade(&self.inner);
         let changed = Arc::clone(&self.inner.routine_scheduler_changed);
         *task = Some(handle.spawn(async move {
-            scheduler_loop(weak, changed, clock).await;
+            scheduler_loop(weak, changed).await;
         }));
         Ok(())
     }
@@ -103,11 +53,7 @@ impl crate::Runtime {
     }
 }
 
-async fn scheduler_loop(
-    runtime: Weak<crate::RuntimeInner>,
-    changed: Arc<tokio::sync::Notify>,
-    clock: Arc<dyn SchedulerClock>,
-) {
+async fn scheduler_loop(runtime: Weak<crate::RuntimeInner>, changed: Arc<tokio::sync::Notify>) {
     let mut pending: HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput> =
         HashMap::new();
     loop {
@@ -126,7 +72,7 @@ async fn scheduler_loop(
         }
         let host = crate::Runtime { inner };
         host.rewrite_due_user_profile(&changed).await;
-        let now = clock.now();
+        let now = Timestamp::now();
         let next_deadline = match scan_and_fire(&host, now, &mut pending).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
@@ -141,8 +87,12 @@ async fn scheduler_loop(
             return;
         }
         if let Some(deadline) = next_deadline {
+            let delay = Duration::try_from(deadline.as_utc() - Timestamp::now().as_utc())
+                .unwrap_or(Duration::ZERO);
+            let now = tokio::time::Instant::now();
+            let deadline = now.checked_add(delay).unwrap_or(now);
             tokio::select! {
-                () = clock.sleep_until(deadline) => {},
+                () = tokio::time::sleep_until(deadline) => {},
                 () = &mut notified => {},
             }
         } else {
