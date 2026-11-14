@@ -292,6 +292,7 @@ impl Runtime {
                 changed: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
+                routine_scheduler_stop: tokio_util::sync::CancellationToken::new(),
                 operations: Mutex::new(super::runtime_lifecycle::Operations::default()),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
             }),
