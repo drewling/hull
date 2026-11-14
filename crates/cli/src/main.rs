@@ -201,9 +201,7 @@ async fn open_command_runtime(
 ) -> Result<(hull_runtime::Runtime, hull_core::ProjectId), cli::CliError> {
     match command {
         CliCommand::SeatSend { text, .. }
-            if cli::is_help_request(text)
-                || cli::is_init_request(text)
-                || cli::is_undo_request(text) =>
+            if cli::is_help_request(text) || cli::is_init_request(text) =>
         {
             cli::open_help_runtime(data_dir).await
         }
