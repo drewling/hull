@@ -7,11 +7,11 @@ use super::presentation::{
     transcript_display_message, transcript_segments, transcript_truncation_notice,
 };
 use super::{
-    CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptView,
-    append_provisional_output, apply_activity_attempt_change, compaction_divider,
-    is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
-    transcript_message_for_display, transcript_message_without_paired_results,
-    transcript_tool_pairs,
+    CompactionDivider, ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
+    TranscriptRow, TranscriptRowKind, TranscriptView, append_provisional_output,
+    apply_activity_attempt_change, compaction_divider, is_duplicate_compaction_divider,
+    merge_run_descriptor, run_metadata_with_authored_message, transcript_message_for_display,
+    transcript_message_without_paired_results, transcript_tool_pairs,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
@@ -76,6 +76,32 @@ pub(crate) fn diagnostic(view: &TranscriptView) -> String {
             .map(|row| (row.run, row.message().role()))
             .collect::<Vec<_>>()
     )
+}
+
+pub(crate) fn settled_copy_target(view: &TranscriptView, expected: &str) -> Option<String> {
+    if view.history_load_state != TranscriptHistoryLoadState::Loaded
+        || view.pending_run_refresh.is_some()
+        || view.history_reload_pending
+    {
+        return None;
+    }
+    view.rows.iter().find_map(|row| {
+        let TranscriptRowKind::Block(block) = &row.kind else {
+            return None;
+        };
+        (view
+            .loaded_runs
+            .iter()
+            .any(|run| run.metadata.run == row.run && run.page_load_state.first_page_loaded())
+            && transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+        .then(|| {
+            let key = TranscriptMessageKey::Block {
+                run: row.run,
+                sequence: block.sequence,
+            };
+            format!("transcript-message-copy-{}", key.suffix())
+        })
+    })
 }
 
 pub(crate) fn has_load_error(view: &TranscriptView) -> bool {

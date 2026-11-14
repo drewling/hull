@@ -200,23 +200,44 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
         _ => panic!("local provider did not finish"),
     }
+    let lead_text = "Message from Lead on Test project:\n\nSeat says the work is finished.";
+    let hull_text = "Hull received the seat report.";
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (lead_id, hull_id) = loop {
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let transcript = transcript.read(cx);
+            (
+                crate::transcript::tests::settled_copy_target(transcript, lead_text),
+                crate::transcript::tests::settled_copy_target(transcript, hull_text),
+                crate::transcript::tests::diagnostic(transcript),
+            )
+        });
+        if let (Some(lead), Some(hull)) = (result.0, result.1) {
+            break (lead, hull);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "live chain did not settle: {}",
+            result.2
+        );
+        window.run_until_parked();
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    };
+    let is_target = |item: &gpui_kit::base::test_support::ElementSnapshot, id: &str| {
+        item.visible() && item.path().last() == Some(&gpui::ElementId::from(id.to_owned()))
+    };
     let snapshots =
         std::panic::AssertUnwindSafe(crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(10),
             |items| {
-                let lead = items.iter().find(|item| {
-                    item.label().is_some_and(|label| {
-                        label.starts_with("Copy message ") && label.ends_with(" from Lead")
-                    })
-                });
-                lead.is_some_and(|lead| {
-                    items.iter().any(|item| {
-                        item.label().is_some_and(|label| {
-                            label.starts_with("Copy message ") && label.ends_with(" from Hull")
-                        }) && item.bounds().origin.y > lead.bounds().origin.y
-                    })
-                })
+                items.iter().any(|item| is_target(item, &lead_id))
+                    && items.iter().any(|item| is_target(item, &hull_id))
             },
         ))
         .catch_unwind()
@@ -255,11 +276,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     };
     let lead_copy = snapshots
         .iter()
-        .find(|item| {
-            item.label().is_some_and(|label| {
-                label.starts_with("Copy message ") && label.ends_with(" from Lead")
-            })
-        })
+        .find(|item| is_target(item, &lead_id))
         .unwrap()
         .bounds();
     window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
@@ -268,23 +285,16 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             cx.read_from_clipboard()
                 .and_then(|item| item.text())
                 .as_deref(),
-            Some("Message from Lead on Test project:\n\nSeat says the work is finished.")
+            Some(lead_text)
         )
+    });
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
     });
     let copy = snapshots
         .iter()
-        .filter(|item| {
-            item.label().is_some_and(|label| {
-                label.starts_with("Copy message ") && label.ends_with(" from Hull")
-            }) && item.bounds().origin.y > lead_copy.origin.y
-        })
-        .max_by(|left, right| {
-            left.bounds()
-                .origin
-                .y
-                .partial_cmp(&right.bounds().origin.y)
-                .unwrap()
-        })
+        .find(|item| is_target(item, &hull_id))
         .unwrap()
         .bounds();
     window.simulate_click(copy.center(), gpui::Modifiers::default());
@@ -293,7 +303,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             cx.read_from_clipboard()
                 .and_then(|item| item.text())
                 .as_deref(),
-            Some("Hull received the seat report.")
+            Some(hull_text)
         )
     });
     window
