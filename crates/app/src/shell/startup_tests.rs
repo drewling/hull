@@ -110,6 +110,23 @@ fn emit_connection_completion(
     });
 }
 
+fn wait_for_switch(
+    checked: bool,
+) -> impl FnMut(&[gpui_kit::base::test_support::ElementSnapshot]) -> bool {
+    let mut previous = None;
+    move |items| {
+        let switch = items
+            .iter()
+            .find(|item| item.label() == Some("Learn from answers and overrides"));
+        let current = switch.map(|item| (item.checked(), item.visible(), item.bounds()));
+        if previous != Some(current) {
+            eprintln!("settings diagnostic last switch: {current:?}");
+            previous = Some(current);
+        }
+        switch.is_some_and(|item| item.checked() == Some(checked))
+    }
+}
+
 #[gpui::test]
 async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -129,20 +146,6 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
         assert_eq!(shell.destination, super::AppDestination::Settings);
         shell.host_runtime_data().unwrap()
     });
-    let wait_for_switch = |checked| {
-        let mut previous = None;
-        move |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
-            let switch = items
-                .iter()
-                .find(|item| item.label() == Some("Learn from answers and overrides"));
-            let current = switch.map(|item| (item.checked(), item.visible(), item.bounds()));
-            if previous != Some(current) {
-                eprintln!("settings diagnostic last switch: {current:?}");
-                previous = Some(current);
-            }
-            switch.is_some_and(|item| item.checked() == Some(checked))
-        }
-    };
     eprintln!("settings diagnostic: awaiting initial enabled switch");
     let controls = crate::notification_test_support::wait_for_rendered_view(
         window,
