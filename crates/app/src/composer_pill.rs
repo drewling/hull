@@ -19,6 +19,7 @@ mod chips;
 mod focus;
 mod model_chip;
 mod model_menu;
+mod outline;
 mod status;
 mod surface;
 
@@ -121,6 +122,15 @@ pub(crate) struct ComposerConfig {
     pub reserve_model_status_line: bool,
 }
 
+/// The composer card's treatment: the empty Hull chat glows most, the Hull chat in conversation less.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ComposerGlow {
+    #[default]
+    Plain,
+    Hull,
+    HullWelcome,
+}
+
 /// What only the parent knows, pushed in with `Composer::set_status`.
 #[expect(
     clippy::struct_excessive_bools,
@@ -130,6 +140,8 @@ pub(crate) struct ComposerConfig {
 pub(crate) struct ComposerStatus {
     pub input_label: String,
     pub show_open_folder: bool,
+    /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
+    pub glow: ComposerGlow,
     pub open_folder_error: Option<String>,
     pub routine_selected: bool,
     pub model: String,
@@ -337,7 +349,6 @@ impl Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
         self.sync_recovery_focus(window, cx);
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
@@ -345,10 +356,6 @@ impl Render for Composer {
         let rendered_voice_state = self.voice_state(cx);
         let voice_busy = rendered_voice_state.is_busy();
         let status = &self.status;
-        let composer_focus_active = editor_focused
-            && !status.sending
-            && !voice_busy
-            && status.send_disabled_reason.is_none();
         let mut presentation = presentation(
             &ask,
             status.sending,
@@ -368,16 +375,14 @@ impl Render for Composer {
         let focus_order = self.focus_order(&presentation, cx);
         let status_messages = self.status_messages(window, cx);
         let recovery_notice = self.recovery_notice_element(cx);
-        let border = if composer_focus_active {
-            theme.accent
-        } else {
-            theme.border
-        };
-        let mut pill = self.surface(editor_height, voice_busy, border, cx);
-        if editor_focused {
-            pill = pill.border_2().border_color(theme.focus);
-        }
-        let pill = pill.child(toolbar).children(status_messages);
+        let theme = cx.hull_theme();
+        let pill = self
+            .surface(editor_height, voice_busy, cx)
+            .when(editor_focused, |pill| {
+                pill.shadow(crate::theme::composer_focus_ring(theme.focus, theme.bg))
+            })
+            .child(toolbar)
+            .children(status_messages);
         let open_folder = self.open_folder_element(cx);
         let composer = self.container(recovery_notice, open_folder, pill);
         self.attach_focus_handlers(composer, focus_order, cx)
