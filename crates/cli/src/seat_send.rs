@@ -3,7 +3,7 @@
 use super::{
     CliError, CommandId, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId,
     ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId, parse_id, undo,
+    SeatModelRoute, SeatModelTarget, TaskId, parse_id,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -41,12 +41,6 @@ pub(super) async fn send(
     if super::is_help_request(text) {
         let seat = parse_id::<SeatId>(seat_id, "seat")?;
         return super::help::dispatch(runtime, project, Some(seat), text).await;
-    }
-    if super::is_undo_request(text) {
-        if text.trim() != "/undo" {
-            return Err(CliError("/undo takes no arguments".into()));
-        }
-        return undo(runtime, project, seat_id).await;
     }
     // Keep malformed /model forms on this path so they report selection errors instead of reaching
     // generation.
