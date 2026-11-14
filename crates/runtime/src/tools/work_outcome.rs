@@ -13,7 +13,7 @@ impl ToolRegistration {
             "project.complete_work",
             serde_json::json!({
                 "type": "object",
-                "description": "Declare the outcome of this task and close its final active assignment. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+                "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
                 "properties": {
                     "result": {"type": "string", "maxLength": 8192, "description": "A concise, nonblank account of what this work produced or established."},
                     "evidence": {

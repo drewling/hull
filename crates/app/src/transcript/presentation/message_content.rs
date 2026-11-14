@@ -1,7 +1,6 @@
 use super::{
-    ListState, Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget,
-    TranscriptMessageKey, TranscriptSummaryScrollControl, TranscriptToolPairs, TranscriptView,
-    Window, div, point, px,
+    Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget, TranscriptMessageKey,
+    TranscriptToolPairs, TranscriptView, Window, div, point, px,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
@@ -111,9 +110,6 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) weak: &'a gpui::WeakEntity<TranscriptView>,
     pub(super) copied_target: Option<TranscriptCopyTarget>,
     pub(super) code_scroll_controls: &'a HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    pub(super) summary_scroll_controls:
-        &'a HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
-    pub(super) transcript_list: &'a ListState,
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
@@ -169,11 +165,7 @@ pub(super) fn render_message_content(
                     div()
                         .w_full()
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(if role == "Summary" {
-                            context.cx.hull_theme().text_muted
-                        } else {
-                            context.cx.hull_theme().text
-                        })
+                        .text_color(context.cx.hull_theme().text)
                         .child(gpui::StyledText::new(text).with_highlights(
                             context.find.map_or_else(Vec::new, |find| {
                                 find.ranges((key, segment_index), context.cx)
