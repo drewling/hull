@@ -250,6 +250,7 @@ pub(super) fn render_shortcut_notice(
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     div()
+        .debug_selector(|| "settings-notice".to_owned())
         .text_color(theme.text)
         .child(text)
         .id(format!("shortcut-notice-{}", id.key()))

@@ -2,7 +2,7 @@ use gpui::{Context, Focusable, Keystroke, Window};
 
 use crate::keymap::{self, ActionId, KeymapState};
 
-use super::SettingsView;
+use super::{SettingsPage, SettingsView};
 
 impl SettingsView {
     pub(super) fn start_recording(
@@ -18,9 +18,13 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Cmd-F: the filter only exists on the Shortcuts page, so open it first and focus once it has drawn.
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.filter
-            .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+        self.select_page(SettingsPage::Shortcuts, cx);
+        cx.on_next_frame(window, |this, window, cx| {
+            this.filter
+                .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+        });
     }
 
     pub(crate) fn is_recording(&self) -> bool {
@@ -103,7 +107,9 @@ impl SettingsView {
             cx.stop_propagation();
             return;
         }
-        self.navigate_shortcuts_key(event, window, cx);
+        if self.page == SettingsPage::Shortcuts {
+            self.navigate_shortcuts_key(event, window, cx);
+        }
     }
 
     pub(super) fn record_shortcut_key(

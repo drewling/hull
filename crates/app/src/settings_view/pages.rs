@@ -50,6 +50,9 @@ impl SettingsView {
     pub(crate) fn select_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
+            // A shortcut recording or its message belongs to the page that started it.
+            self.recording = None;
+            self.notice = None;
             self.scroll.set_offset(gpui::Point::default());
             cx.notify();
         }
@@ -160,7 +163,7 @@ impl SettingsView {
     }
 
     /// Up/Down (and Left/Right in the row layout) move between the page entries while one has focus.
-    pub(super) fn handle_nav_key(
+    pub(crate) fn handle_nav_key(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
