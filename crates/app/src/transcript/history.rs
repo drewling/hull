@@ -356,8 +356,6 @@ impl TranscriptView {
         self.loaded_runs.retain(|loaded| loaded.metadata.run != run);
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.summary_scroll_controls
-            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         self.recalculate_loaded_run_count();
@@ -527,8 +525,6 @@ impl TranscriptView {
         }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
-        self.summary_scroll_controls
-            .retain(|key, _| key.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
         self.expanded_tool_calls.retain(|(key, _)| key.run() != run);
         if let Some(loaded) = self
