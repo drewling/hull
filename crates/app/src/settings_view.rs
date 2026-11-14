@@ -449,7 +449,10 @@ impl Render for SettingsView {
                     .flex_col()
                     .gap(px(spacing::LG))
                     .children(groups),
-            );
+            )
+            .when(keymap.customized(), |content| {
+                content.child(render_restore_defaults(cx))
+            });
         div()
             .id("settings-shortcuts-page")
             .track_focus(&self.focus)
@@ -505,9 +508,6 @@ impl Render for SettingsView {
                     ))
                     .child(render_voice_section(cx))
                     .child(file_access::render(&self.file_access, cx))
-                    .when(keymap.customized(), |page| {
-                        page.child(render_restore_defaults(cx))
-                    })
                     .when_some(self.notice.clone(), |page, (id, text)| {
                         page.child(render_shortcut_notice(id, text, cx))
                     }),
@@ -1081,6 +1081,49 @@ mod accessibility_tests {
         let shortcut = normalize_query("cmd-k");
         let query = normalize_query("cmd k");
         assert!(shortcut.contains(&query));
+    }
+
+    #[gpui::test]
+    async fn restore_defaults_remains_available_and_applies_after_the_shortcut_list(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::notification_test_support::wait_for_rendered_view;
+        use std::time::Duration;
+
+        test_cx.executor().allow_parking();
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("keymap.json"),
+            r#"{"open_settings":"ctrl-alt-j"}"#,
+        )
+        .unwrap();
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(KeymapState::load(Some(root.path())));
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|_, cx| {
+            settings.update(cx, |view, _| view.scroll.scroll_to_bottom());
+        });
+        let items = wait_for_rendered_view(window, Duration::from_secs(5), |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Restore defaults") && item.visible())
+        })
+        .await;
+        let restore = items
+            .iter()
+            .find(|item| item.label() == Some("Restore defaults") && item.visible())
+            .unwrap()
+            .bounds();
+        window.simulate_click(restore.center(), gpui::Modifiers::default());
+        wait_for_rendered_view(window, Duration::from_secs(5), |items| {
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Restore defaults") && item.visible())
+        })
+        .await;
+        assert!(!test_cx.update(|cx| cx.global::<KeymapState>().customized()));
     }
 
     #[test]

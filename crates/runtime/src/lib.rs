@@ -58,9 +58,11 @@ mod routines;
 mod runtime_builder;
 mod runtime_error;
 mod runtime_lifecycle;
+mod runtime_preferences;
 use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
+pub use runtime_preferences::{FileToolLimitPreference, load_file_tool_limit_preference};
 mod runtime_read;
 mod seat_credentials;
 mod seat_messages;

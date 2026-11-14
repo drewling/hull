@@ -1,5 +1,6 @@
+use fs4::{FileExt, TryLockError};
 use std::{
-    fs,
+    fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -8,6 +9,7 @@ use std::{
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
     pub limit_file_tools_to_project: bool,
+    pub file_tool_limit_needs_recovery: bool,
     path: PathBuf,
 }
 
@@ -17,10 +19,11 @@ impl VoicePreferences {
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let path = preferences_path(data_dir);
         let hold_to_talk = load_hold_to_talk(&path);
-        let limit_file_tools_to_project = load_limit_file_tools_to_project(&path);
+        let file_tool_preference = hull_runtime::load_file_tool_limit_preference(&path);
         Self {
             hold_to_talk,
-            limit_file_tools_to_project,
+            limit_file_tools_to_project: file_tool_preference.is_enabled(),
+            file_tool_limit_needs_recovery: file_tool_preference.needs_recovery(),
             path,
         }
     }
@@ -42,6 +45,7 @@ impl VoicePreferences {
             self.limit_file_tools_to_project = previous;
             return Err(error);
         }
+        self.file_tool_limit_needs_recovery = false;
         Ok(())
     }
 }
@@ -65,18 +69,6 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
         || PathBuf::from("preferences.json"),
         |home| PathBuf::from(home).join(".config/hull/preferences.json"),
     )
-}
-
-fn load_limit_file_tools_to_project(path: &Path) -> bool {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
-        .and_then(|value| {
-            value
-                .get("limit_file_tools_to_project")
-                .and_then(serde_json::Value::as_bool)
-        })
-        .unwrap_or(false)
 }
 
 fn load_hold_to_talk(path: &Path) -> bool {
@@ -232,14 +224,29 @@ fn update_preferences(
     let parent = path
         .parent()
         .ok_or_else(|| "Preferences path has no parent directory".to_owned())?;
-    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    fs::create_dir_all(parent).map_err(|_| "Could not create preferences directory".to_owned())?;
+    // why: atomic replacement changes the preferences inode, so writers need a stable sidecar lock.
+    let mut lock_name = path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(PathBuf::from(lock_name))
+        .map_err(|_| "Could not lock preferences".to_owned())?;
+    FileExt::try_lock(&lock_file).map_err(|error| match error {
+        TryLockError::WouldBlock => {
+            "Preferences are being updated by another Hull instance".to_owned()
+        }
+        TryLockError::Error(_) => "Could not lock preferences".to_owned(),
+    })?;
     let mut content = read_preferences(path)?;
     let Some(preferences) = content.as_object_mut() else {
         return Err("Preferences file must contain a JSON object".to_owned());
     };
     update(preferences)?;
     let bytes = serde_json::to_vec_pretty(&content).map_err(|error| error.to_string())?;
-    // Unique atomic replacement prevents torn JSON, but concurrent instances can still lose updates.
     let mut temporary =
         tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
     temporary
@@ -261,6 +268,121 @@ fn read_preferences(path: &Path) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{process::Command, sync::mpsc, thread};
+
+    #[test]
+    fn malformed_file_tool_preference_fails_closed_on_restart() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("preferences.json"),
+            br#"{"limit_file_tools_to_project": "yes"}"#,
+        )
+        .unwrap();
+
+        let preferences = VoicePreferences::load(Some(root.path()));
+        assert!(preferences.limit_file_tools_to_project);
+        assert!(preferences.file_tool_limit_needs_recovery);
+    }
+
+    #[test]
+    fn saving_a_valid_limit_repairs_a_wrong_type_preference() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        fs::write(&path, br#"{"limit_file_tools_to_project":"yes"}"#).unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+
+        assert!(preferences.limit_file_tools_to_project);
+        assert!(preferences.file_tool_limit_needs_recovery);
+        preferences.set_limit_file_tools_to_project(false).unwrap();
+        assert!(!preferences.limit_file_tools_to_project);
+        assert!(!preferences.file_tool_limit_needs_recovery);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved["limit_file_tools_to_project"], false);
+    }
+
+    #[test]
+    fn valid_preferences_without_the_limit_key_remain_off() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("preferences.json"),
+            br#"{"hold_to_talk":false}"#,
+        )
+        .unwrap();
+
+        let preferences = VoicePreferences::load(Some(root.path()));
+        assert!(!preferences.limit_file_tools_to_project);
+        assert!(!preferences.file_tool_limit_needs_recovery);
+    }
+
+    #[test]
+    fn invalid_preference_save_preserves_bytes_and_fail_closed_state() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        let invalid = b"{invalid saved preferences";
+        fs::write(&path, invalid).unwrap();
+        let mut preferences = VoicePreferences::load(Some(root.path()));
+
+        assert!(preferences.set_limit_file_tools_to_project(false).is_err());
+        assert!(preferences.limit_file_tools_to_project);
+        assert!(preferences.file_tool_limit_needs_recovery);
+        assert_eq!(fs::read(path).unwrap(), invalid);
+    }
+
+    #[test]
+    fn concurrent_app_writer_reports_conflict_without_losing_limit_preference() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preferences.json");
+        fs::write(&path, br#"{"hold_to_talk":true}"#).unwrap();
+        let (read_sender, read_receiver) = mpsc::channel();
+        let (continue_sender, continue_receiver) = mpsc::channel();
+        let update_path = path.clone();
+        let first_writer = thread::spawn(move || {
+            update_preferences(&update_path, |preferences| {
+                read_sender.send(()).unwrap();
+                continue_receiver.recv().unwrap();
+                preferences.insert(
+                    "limit_file_tools_to_project".to_owned(),
+                    serde_json::Value::Bool(true),
+                );
+                Ok(())
+            })
+        });
+        read_receiver.recv().unwrap();
+
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "voice_preferences::tests::preference_writer_child_expects_conflict",
+                "--nocapture",
+            ])
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        continue_sender.send(()).unwrap();
+        first_writer.join().unwrap().unwrap();
+        assert!(
+            child.status.success(),
+            "the concurrent App writer must report a save conflict"
+        );
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["limit_file_tools_to_project"], true);
+        assert_eq!(saved["hold_to_talk"], true);
+    }
+
+    #[test]
+    fn preference_writer_child_expects_conflict() {
+        let data_dir = std::env::current_dir().unwrap();
+        if !data_dir.join("preferences.json.lock").is_file() {
+            return;
+        }
+        let mut preferences = VoicePreferences::load(Some(&data_dir));
+        let error = preferences.set_hold_to_talk(false).unwrap_err();
+        assert_eq!(
+            error,
+            "Preferences are being updated by another Hull instance"
+        );
+        assert!(preferences.hold_to_talk);
+    }
 
     #[test]
     fn preference_updates_preserve_existing_keys_and_unrelated_temp_file() {

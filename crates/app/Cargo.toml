@@ -9,6 +9,7 @@ license.workspace = true
 libc.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.9" }
 futures-util.workspace = true
+fs4.workspace = true
 # Only for the shared offscreen UI-capture build, which needs the platform's renderer readback.
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.9", optional = true }
 gpui-component = { version = "=0.8.0", default-features = false }

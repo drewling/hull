@@ -7,22 +7,6 @@ use std::{
 
 const REFUSAL: &str = "File tools are limited to the selected project's folder. Name a project, or turn off the limit.";
 
-pub(crate) fn load_limit_preference(artifact_root: &Path) -> bool {
-    let settings_directory = if artifact_root
-        .file_name()
-        .is_some_and(|name| name == "artifacts")
-    {
-        artifact_root.parent().unwrap_or(artifact_root)
-    } else {
-        artifact_root
-    };
-    fs::read(settings_directory.join("preferences.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|value| value.get("limit_file_tools_to_project")?.as_bool())
-        .unwrap_or(false)
-}
-
 impl Runtime {
     pub(super) async fn ensure_file_tool_paths_allowed(
         &self,
@@ -146,20 +130,6 @@ pub(super) fn refusal() -> ToolOutcome {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-
-    #[test]
-    fn persisted_limit_defaults_off_and_loads_from_the_data_directory() {
-        let scratch = tempfile::tempdir().unwrap();
-        let artifact_root = scratch.path().join("artifacts");
-        fs::create_dir(&artifact_root).unwrap();
-        assert!(!load_limit_preference(&artifact_root));
-        fs::write(
-            scratch.path().join("preferences.json"),
-            r#"{"limit_file_tools_to_project":true}"#,
-        )
-        .unwrap();
-        assert!(load_limit_preference(&artifact_root));
-    }
 
     #[test]
     fn enabled_limit_allows_project_paths_and_rejects_traversal_and_symlink_escapes() {

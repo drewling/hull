@@ -210,8 +210,14 @@ impl Runtime {
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
-        let file_tools_limited_to_project =
-            super::file_tool_scope::load_limit_preference(&artifact_root);
+        let file_tool_preference =
+            super::runtime_preferences::load_limit_preference(&artifact_root);
+        if file_tool_preference.needs_recovery() {
+            tracing::warn!(
+                "Could not read the saved file access preference; file tools remain limited."
+            );
+        }
+        let file_tools_limited_to_project = file_tool_preference.is_enabled();
         let mut tools = tools;
         let hull_seat = store.hull_seat_id();
         let store = Arc::new(Mutex::new(Some(store)));
