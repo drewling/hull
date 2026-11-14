@@ -1635,6 +1635,8 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     lead_provider.requests(|requests| {
+        let guidance = format!("{:?}", requests[0].messages);
+        assert!(guidance.contains("If Hull delegated the work, send the actual result back to hull before calling project.complete_work"));
         let first = user_texts(&requests[0].messages);
         assert!(first.iter().any(|text| text.contains("Plant tomatoes")));
         assert!(first.iter().any(|text| text.contains("Hull")));
