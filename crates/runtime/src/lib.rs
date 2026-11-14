@@ -356,6 +356,8 @@ struct RuntimeInner {
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Cancelled once by shutdown; the scheduler and its profile rewrite stop on it.
+    routine_scheduler_stop: CancellationToken,
     operations: Mutex<runtime_lifecycle::Operations>,
     shell_tasks: Arc<shell::ShellTasks>,
 }

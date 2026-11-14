@@ -9,7 +9,11 @@ use tokio_util::sync::CancellationToken;
 use crate::{Runtime, RuntimeError};
 
 impl Runtime {
-    pub(super) async fn rewrite_due_user_profile(&self, changed: &Notify) {
+    pub(super) async fn rewrite_due_user_profile(
+        &self,
+        changed: &Notify,
+        stop: &CancellationToken,
+    ) {
         let Ok(_operation) = self.begin_public_operation() else {
             return;
         };
@@ -38,11 +42,11 @@ impl Runtime {
             let notified = changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.inner.is_shutting_down() {
-                cancellation.cancel();
-                break;
-            }
             tokio::select! {
+                () = stop.cancelled() => {
+                    cancellation.cancel();
+                    break;
+                }
                 result = &mut rewrite => {
                     if let Err(error) = result { tracing::warn!(%error, "automatic profile rewrite failed"); }
                     break;
