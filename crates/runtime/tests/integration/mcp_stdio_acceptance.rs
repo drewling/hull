@@ -64,7 +64,7 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
         vec![route],
         vec![provider_registration],
         vec![],
-        vec![stdio_registration(project, &root, &calls, &exit)],
+        vec![stdio_registration(project, &root, &calls, &exit, None)],
         Some(shell_environment(scratch.path()).await),
     )
     .await
@@ -316,26 +316,31 @@ fn stdio_registration(
     root: &Path,
     call_log: &Path,
     exit_marker: &Path,
+    exit_notify: Option<&str>,
 ) -> McpServerRegistration {
     let start_marker = call_log.with_extension("started");
+    let mut environment = vec![
+        (
+            OsString::from("MCP_CALL_LOG"),
+            call_log.as_os_str().to_owned(),
+        ),
+        (
+            OsString::from("MCP_START_MARKER"),
+            start_marker.as_os_str().to_owned(),
+        ),
+        (
+            OsString::from("MCP_EXIT_MARKER"),
+            exit_marker.as_os_str().to_owned(),
+        ),
+    ];
+    if let Some(address) = exit_notify {
+        environment.push((OsString::from("MCP_EXIT_NOTIFY"), address.into()));
+    }
     let server = StdioServer {
         program: "python3".into(),
         arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
         working_directory: root.to_path_buf(),
-        environment: vec![
-            (
-                OsString::from("MCP_CALL_LOG"),
-                call_log.as_os_str().to_owned(),
-            ),
-            (
-                OsString::from("MCP_START_MARKER"),
-                start_marker.as_os_str().to_owned(),
-            ),
-            (
-                OsString::from("MCP_EXIT_MARKER"),
-                exit_marker.as_os_str().to_owned(),
-            ),
-        ],
+        environment,
     };
     McpServerRegistration::stdio(
         project,
@@ -431,20 +436,29 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     fs::create_dir_all(&project_root).unwrap();
     let stdio_log = root.path().join("stdio-calls.jsonl");
     let exit_marker = root.path().join("stdio-exited");
+    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_notification.local_addr().unwrap().to_string();
     let stdio_project = ProjectId::new();
     exercise_successful_transport(
         stdio_project,
-        stdio_registration(stdio_project, &project_root, &stdio_log, &exit_marker),
+        stdio_registration(
+            stdio_project,
+            &project_root,
+            &stdio_log,
+            &exit_marker,
+            Some(&exit_address),
+        ),
         &stdio_log,
     )
     .await;
-    tokio::time::timeout(Duration::from_secs(60), async {
-        while !exit_marker.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Runtime shutdown must close its owned stdio session");
+    tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
+        .await
+        .expect("Runtime shutdown must close its owned stdio session")
+        .expect("fixture should connect its shutdown notification");
+    assert!(
+        exit_marker.exists(),
+        "fixture should write its shutdown marker"
+    );
 
     let http_log = root.path().join("http-calls.jsonl");
     let (mut http_child, endpoint) = start_http_fixture(root.path(), &http_log).await;
@@ -572,7 +586,13 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
         },
     );
     let call_log = root.path().join("calls.jsonl");
-    let healthy = stdio_registration(project, &project_root, &call_log, &root.path().join("exit"));
+    let healthy = stdio_registration(
+        project,
+        &project_root,
+        &call_log,
+        &root.path().join("exit"),
+        None,
+    );
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider.clone());
     let runtime = Runtime::new_with_mcp_servers(
@@ -616,6 +636,7 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
         &project_root,
         &call_log,
         &root.path().join("exit"),
+        None,
     );
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider("denied");
@@ -682,8 +703,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let exit_b = root.path().join("project-b-exit");
     let start_a = log_a.with_extension("started");
     let start_b = log_b.with_extension("started");
-    let server_a = stdio_registration(project_a, &project_a_root, &log_a, &exit_a);
-    let server_b = stdio_registration(project_b, &project_b_root, &log_b, &exit_b);
+    let server_a = stdio_registration(project_a, &project_a_root, &log_a, &exit_a, None);
+    let server_b = stdio_registration(project_b, &project_b_root, &log_b, &exit_b, None);
     let runtime_dir = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider);

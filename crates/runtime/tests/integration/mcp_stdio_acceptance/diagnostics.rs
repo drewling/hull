@@ -5,7 +5,13 @@ async fn missing_snapshot_denies_stdio_without_disabling_other_runtime_operation
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let calls = root.path().join("calls");
-    let registration = stdio_registration(project, root.path(), &calls, &root.path().join("exit"));
+    let registration = stdio_registration(
+        project,
+        root.path(),
+        &calls,
+        &root.path().join("exit"),
+        None,
+    );
     let runtime = Runtime::new_with_mcp_servers(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -56,6 +62,7 @@ async fn project_registration_reports_collision_with_an_existing_project_tool() 
         root.path(),
         &root.path().join("calls"),
         &root.path().join("installed-exit"),
+        None,
     );
     let runtime = Runtime::new_with_mcp_servers(
         Store::open(data.join("hull.sqlite")).unwrap(),
