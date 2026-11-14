@@ -100,7 +100,10 @@ fn build_answer(
         }
     };
     let needs_wake = snapshot.blocker_pin.is_some()
-        || (snapshot.source_run.is_some() && snapshot.request.origin.task.is_some());
+        || matches!(
+            snapshot.source,
+            Some(hull_core::DecisionSource::ToolCall { .. })
+        );
     let wake = needs_wake.then(|| {
         WakeId::from_uuid(uuid::Uuid::new_v5(
             &call.id().as_uuid(),

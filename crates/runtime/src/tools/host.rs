@@ -56,25 +56,7 @@ pub(crate) async fn dispatch(
     mut call: ToolCall,
     cancellation: CancellationToken,
 ) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
-    let schema = tool_schemas()
-        .into_iter()
-        .find(|schema| schema.name == call.name())
-        .or_else(|| {
-            runtime
-                .inner
-                .tools
-                .get(&(None, call.name().to_owned()))
-                .filter(|tool| {
-                    matches!(
-                        tool.backend,
-                        crate::ToolBackend::Skill {
-                            project_root: None,
-                            ..
-                        }
-                    )
-                })
-                .map(|tool| tool.schema().clone())
-        });
+    let schema = host_schema(runtime, call.name());
     let Some(schema) = schema else {
         let name = call.name();
         let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
@@ -116,6 +98,30 @@ pub(crate) async fn dispatch(
     Ok((call, outcome))
 }
 
+fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
+    tool_schemas()
+        .into_iter()
+        .find(|schema| schema.name == name)
+        .or_else(|| {
+            runtime
+                .inner
+                .tools
+                .get(&(None, name.to_owned()))
+                .filter(|tool| {
+                    (name == "project.ask_user"
+                        && matches!(tool.backend, crate::ToolBackend::Host(_)))
+                        || matches!(
+                            tool.backend,
+                            crate::ToolBackend::Skill {
+                                project_root: None,
+                                ..
+                            }
+                        )
+                })
+                .map(|tool| tool.schema().clone())
+        })
+}
+
 async fn execute(
     runtime: &Runtime,
     context: ToolExecutionContext,
@@ -129,6 +135,24 @@ async fn execute(
             crate::project_list_dir::targeted(runtime, context, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "project.ask_user" => {
+            let Some(crate::ToolBackend::Host(tool)) = runtime
+                .inner
+                .tools
+                .get(&(None, "project.ask_user".to_owned()))
+                .map(|registration| &registration.backend)
+            else {
+                return tool_error("unknown_tool", "project.ask_user is unavailable");
+            };
+            tool.invoke(context, call.clone(), cancellation)
+                .await
+                .unwrap_or_else(|_| {
+                    tool_error(
+                        "unknown_outcome",
+                        "The question may have been recorded; check the Inbox before retrying.",
+                    )
+                })
+        }
         "skill" => {
             let Some(crate::ToolBackend::Skill {
                 project_root: None,

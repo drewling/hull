@@ -278,7 +278,7 @@ async fn dispatch_due_foreground_wakes(
         wake_retry_after.remove(&wake_id);
         if let Err(error) = runtime
             .dispatch_wake(hull_runtime::WakeDispatchInput {
-                project,
+                project: Some(project),
                 wake,
                 generate_command_id: CommandId::new(),
                 route: host_routes.default_route.clone(),

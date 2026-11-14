@@ -281,7 +281,7 @@ fn decision_request(
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope,
+        scope: hull_core::DecisionScope::Project(scope),
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),

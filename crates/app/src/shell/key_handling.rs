@@ -33,9 +33,6 @@ impl AppShell {
         if self.handle_loading_scroll_key(&normalized_key, window, cx) {
             return;
         }
-        if self.handle_user_model_tab(&normalized_key, event, window, cx) {
-            return;
-        }
         if normalized_key == "escape" && !event.is_held && self.ui.roster.sidebar_overlay {
             self.handle_roster_key_down(event, window, cx);
             window.prevent_default();
@@ -368,36 +365,6 @@ impl AppShell {
         }
         self.create_project_from_picker(cx);
         window.prevent_default();
-        true
-    }
-
-    pub(super) fn handle_user_model_tab(
-        &self,
-        normalized_key: &str,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.destination != AppDestination::UserModel {
-            return false;
-        }
-        if normalized_key == "tab" {
-            let mut boundary_focused = false;
-            if let Some(view) = &self.user_model_view {
-                view.update(cx, |view, cx| {
-                    boundary_focused =
-                        view.focus_tab_stop(event.keystroke.modifiers.shift, window, cx);
-                });
-            }
-            if !boundary_focused {
-                if event.keystroke.modifiers.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            }
-            window.prevent_default();
-        }
         true
     }
 

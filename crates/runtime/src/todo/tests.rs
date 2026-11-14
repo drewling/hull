@@ -74,6 +74,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
             },
         },
         attempt: AttemptId::FIRST,
+        assistant_message: hull_core::MessageId::new(),
     };
     let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
     let trace_bytes = Arc::new(Mutex::new(Vec::new()));
@@ -138,6 +139,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
             },
         },
         attempt: AttemptId::FIRST,
+        assistant_message: hull_core::MessageId::new(),
     };
     let call = ToolCall::new(
         ToolCallId::new(),
@@ -199,7 +201,7 @@ fn invalid_active_todo_count_explains_the_rule_to_the_model() {
 }
 
 #[tokio::test]
-async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
+async fn cancelled_todo_waiter_owns_its_started_store_worker_until_it_finishes() {
     let root = tempfile::tempdir().unwrap();
     let store = Arc::new(Mutex::new(Some(
         Store::open(root.path().join("store.sqlite")).unwrap(),
@@ -232,7 +234,11 @@ async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
         .unwrap()
         .unwrap();
     cancellation.cancel();
-    assert!(matches!(operation.await.unwrap(), TodoStoreCall::Cancelled));
+    tokio::task::yield_now().await;
+    assert!(
+        !operation.is_finished(),
+        "the turn must retain its started Store call"
+    );
     let drain_workers = workers.clone();
     let drain = tokio::spawn(async move { drain_workers.wait().await });
     tokio::task::yield_now().await;
@@ -241,8 +247,33 @@ async fn cancelled_todo_waiter_still_drains_its_started_store_worker() {
         "drain must wait for the started Store worker"
     );
     release_tx.send(()).unwrap();
+    assert!(matches!(operation.await.unwrap(), TodoStoreCall::Cancelled));
     drain.await.unwrap();
     assert!(finished_rx.try_recv().is_ok());
+}
+
+#[tokio::test]
+async fn already_cancelled_todo_call_never_dispatches() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(Mutex::new(Some(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+    )));
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    let invoked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let marker = invoked.clone();
+    let result = run_todo_store_call(
+        tokio_util::task::TaskTracker::new(),
+        store,
+        cancellation,
+        move |_| {
+            marker.store(true, Ordering::Release);
+            Ok(())
+        },
+    )
+    .await;
+    assert!(matches!(result, TodoStoreCall::Cancelled));
+    assert!(!invoked.load(Ordering::Acquire));
 }
 
 type ObservedRequests = Arc<Mutex<Vec<Vec<(Role, Vec<String>)>>>>;

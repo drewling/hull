@@ -140,8 +140,14 @@ mod tests {
         let wakes = store.pending_wakes(project).unwrap();
         assert_eq!(wakes.len(), 1);
         assert_eq!(wakes[0].id, input.wake);
-        assert_eq!(wakes[0].task, task);
-        assert_eq!(wakes[0].target, worker);
+        assert_eq!(
+            wakes[0].target,
+            hull_core::WakeTarget::Project {
+                project,
+                task,
+                seat: worker
+            }
+        );
         let snapshot = store.work_snapshot(project, task, 8).unwrap();
         assert_eq!(snapshot.owner, worker);
         assert_eq!(snapshot.state, crate::TaskState::Pending);

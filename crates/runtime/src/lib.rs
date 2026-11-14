@@ -12,6 +12,7 @@ mod command_submission;
 pub mod commands;
 mod context_compaction;
 mod delegation;
+mod filesystem_scan;
 mod generation_activation;
 mod generation_admission;
 mod generation_commands;
@@ -207,6 +208,7 @@ const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecisionReadContext {
     authorized_projects: Vec<ProjectId>,
+    include_host: bool,
 }
 
 impl DecisionReadContext {
@@ -225,7 +227,19 @@ impl DecisionReadContext {
         }
         Ok(Self {
             authorized_projects,
+            include_host: false,
         })
+    }
+
+    /// Creates a local-user context that also authorizes project-free Hull decisions.
+    #[must_use]
+    pub fn for_local_user_including_host(mut authorized_projects: Vec<ProjectId>) -> Self {
+        authorized_projects.sort_unstable();
+        authorized_projects.dedup();
+        Self {
+            authorized_projects,
+            include_host: true,
+        }
     }
 }
 

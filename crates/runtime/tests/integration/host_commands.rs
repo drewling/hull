@@ -192,7 +192,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
                 .copied()
                 .filter(|name| name.starts_with("project."))
                 .collect::<Vec<_>>(),
-            vec!["project.list_dir"]
+            vec!["project.list_dir", "project.ask_user"]
         );
     });
     let transcript = runtime

@@ -1,6 +1,6 @@
 //! Runtime-backed global profile reads and controls.
 
-use super::{ProjectLoadError, ReadAdmission, RuntimeProjectData};
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use hull_core::{EventId, UserProfileSnapshot};
 use tokio_util::sync::CancellationToken;
 
@@ -20,7 +20,7 @@ pub(crate) enum ProfileChange {
     Rewrite,
 }
 
-impl RuntimeProjectData {
+impl RuntimeHostData {
     pub async fn load_user_profile(&self) -> Result<UserProfileSnapshot, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,

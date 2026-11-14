@@ -123,40 +123,31 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
 - Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
 - Evidence: `src/host_config/provider_routes/acceptance.rs` and `src/fallback_shutdown_regression.rs` are test-only files that supply most of the runtime's "53 prod unwraps". `lib.rs:447-448` has a duplicated `#[cfg(test)]` and test hook fields in RuntimeInner. `app_tool_flow.rs` (877 lines), `bootstrap/fixtures.rs` and `cli/pipe_foreground_tests.rs` (566 lines) are test-only but look like production. There are 144 `#[cfg(test)]` in app production files, 18 `*_for_test` fns, and 6 fault hooks in `project_event_subscription.rs:30-73`. RuntimeHostData has 5 cfg(test) fields. `PROJECT_PAGE_SIZE = if cfg!(test){2}` sits at `shell.rs:55`. Env names include `HULL_F5C_*`, `slice05-*`, F5b and Slice04. `tests/user_model_learning.rs` is an `#[ignore]` private-data eval. `openai_siwc.rs:33-35` reads `HULL_DISABLE_OPENAI_SIWC_KEYCHAIN` in production, and `shared.rs:24,205` has a cfg(test) task_local.
+- Boundary: several cited test-only files and runtime hooks are already absent from main; provider adapter seams (`openai_siwc.rs`, `shared.rs`) remain and are not cleared by those deletions.
 - How: move test-only files to `tests.rs`, `tests/*.rs` or `test_support.rs`. Replace hooks with public-API tests using ScriptedProvider (P2-36). Rename ticket codes to behaviour names. Move the eval to `evals/` as `user_model_predicts_held_out_answers`. Replace the Keychain-disable env var with one `--profile` or `HULL_KEYCHAIN_SERVICE_SUFFIX` that namespaces every Keychain service. Rename `user_model/mod.rs`.
 - Depends on: P2-36 for the hook rewrites.
 
 **P1-09 Away: the app answers ordinary questions as the user would**, blocker, build, M
-- Evidence: GOAL 10 and DECISIONS (2026-10-25 Away and return) say the Away switch enables autonomous decisions (GOAL 8: the app can take care of things while the user is away), but no production caller exists. `project.ask_user` always ends the turn waiting (`tool_turn.rs:191-200`), the Hull lead has only `list_projects` and `send_message` (`tools/host.rs:22`), and `AnswerOrigin::Automatic` is constructed only in tests; Store validates it only while Away (`decision/commands.rs:266-270`). The profile never reaches a prompt.
-- How: while Away, route an ordinary waiting question to the lead that asked for it (or the Hull lead) with the bounded, labelled untrusted profile as context, and give that lead one answer tool that records `AnswerOrigin::Automatic` with its basis through the existing continuation transaction. Risky, destructive or unclear questions stay in the Inbox. The return briefing already lists decisions and basis. Reuse the existing seams; no new subsystem.
-- Accept: with Away on, a question from a seat is answered by the lead without the user, the seat continues, and the briefing shows the decision and basis; with Away off it still waits in the Inbox.
+- Evidence: production Away routing now invokes `AnswerOrigin::Automatic` through `ask_user.rs`, `generation_inner/tool_turn.rs` and `tools/away_decision.rs`; task-backed automatic-answer continuation is covered by `automatic_answer_continuation.rs`. The project-chat/no-source-task case remains accepted without a wake, so the lead can leave the asker stranded after its execution task ends.
+- How: while Away, route ordinary waiting questions to the lead that asked (or Hull lead) with bounded, labelled, untrusted profile context; record the answer and basis and ensure every accepted source resumes or reaches an explicit terminal state. Risky, destructive or unclear questions stay in the Inbox. The return briefing already lists decisions and basis. Reuse existing seams; no new subsystem.
+- Accept: with Away on, questions from both task-backed and project-chat/no-task sources are answered and continued exactly once, and the briefing shows decision and basis; Away off still waits in the Inbox.
 
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
 
-**P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
-- Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
-- Evidence: `seats` still hardcodes the Hull lead UUID in a CHECK constraint, and Store and Runtime use the fixed ID to identify the project-free lead.
-- How: identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Preserve host-run and seat scope validation.
-- Depends on: P2-03. The table-group items below run inside this.
-
-**P2-05 Hull chat becomes a seat on the shared harness (app switch)**, blocker, rewrite, M
-- Merges: UX-02, APP-16.
-- Evidence: the runtime side is done. `Runtime::send_to_seat(SeatId::HULL_LEAD, text)` runs the Hull lead through the shared loop as a Host run with normal transcripts, host tools `list_projects` and `send_message`, and `prompts/hull_lead.md`. The app still renders a separate chat from `host_conversation_turns` and `host_conversation_draft` with its own renderer (`hull_conversation/render.rs`: prompt, reply and status only, with no tool, delegation or question rows), its own find and copy, its own broadcast and 4 generation counters, about 4.8K LOC. `hull.md`'s delegation strings have zero matches in code.
-- How: `HullConversationView` wraps `TranscriptView::new(SeatId::HULL_LEAD, TranscriptChrome::None)` with the composer and `send_to_seat`; read the Hull lead's runs through the same seat transcript queries as any seat (a Host run has no project, so those reads need a host form). Replace the draft table with `drafts(seat_id PK, text, revision)`. Move `find.rs` into `transcript/` so both chats get Cmd-F. Delete `host_conversation*` (runtime and store), its 2 tables, `HostConversationStreamEvent`, the host broadcast, `hull_conversation/{render,turns,send_tests}.rs`, `runtime_data/hull_conversation.rs` and `render_turn`. About -3.5K LOC, with hull_conversation at about 900.
-- Depends on: none.
-
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
+- Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
 - Depends on: P2-04.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
 - Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.
 - How: put these on seats: `model`, `max_turns`, `working_dir`, `lifecycle`, `last_active_at`, and `todo_json` validated by the existing `core/todo.rs` type (one active item). Read the model at turn admission. About 350 LOC.
+- Boundary: main's seat-model JSON and revision/outcome state remains; preserve pending-model behavior and turn-admission consistency.
 - Depends on: P2-04.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
@@ -169,14 +160,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-15, STORE-21, APP-12, ARCH-10, ARCH-M4.
 - Evidence: there are broadcasts for provisional, admitted and host_conversation (`runtime_builder.rs`), plus `tool_activity`. ProjectEventSubscription and ProjectListEventSubscription poll every 250ms under the store mutex. App `project_list_events.rs` (587, `load_consistent_project_window`), `project_events.rs` (671) and its tests (737) depend on this, as do 58 EventCursor uses and "Cursor" in 553 places. Lagged is handled four different ways. `runtime_data/bootstrap/seat_message.rs` ignores Lagged while waiting for admission and falls back to completion.
 - How: send_to_seat and start_work return a RunHandle with an mpsc of that run's deltas. Add one `broadcast<RuntimeEvent{ProjectChanged, SeatChanged, RunStateChanged, InboxChanged}>`. On Lagged, the only rule is to re-read the snapshot. Delete ToolActivityRegistry, the admitted and host channels, `project_events` and `project_list_events` in both crates, and every cursor type except `before_id` paging for transcripts and decision history. About -3.5K LOC.
-- Boundary: Runtime already exposes `subscribe_run_admitted` and queued `SeatMessageDelivery::Queued.started`; defer a unified per-intent handle until the P2-14 pop-to-active admission boundary is publicly observable.
+- Boundary: app still consumes `subscribe_run_admitted` and queued `SeatMessageDelivery::Queued.started`; no per-intent stream replaces the admission broadcast in main.
 - Depends on: P2-14.
 
 **P2-14 Intent-level Runtime API; the app stops orchestrating**, high, rewrite, L
 - Merges: APP-02, ARCH-09, APP-M02, APP-M05.
 - Evidence: `runtime_data` is 14,154 LOC. `runtime_data/bootstrap/seat_message.rs` spawns message delivery and races `subscribe_run_admitted` against completion with a multi-field filter; `runtime_data/bootstrap.rs:550-712` handles work-start dispatch. `ProjectRuntimeContexts` (`runtime_data/bootstrap/project_contexts.rs`) stores project contexts and a separate recovery-issues map. `read_admission.rs` (210) is a 4-slot gate that doubles as drain-on-shutdown. Dropping a gpui Task does not cancel the tokio read (`transcript.rs:11-19`). Prompt-command expansion exists only in the app (`bootstrap/prompt_commands.rs`).
 - How: each surface keeps one tokio host (the app's `runtime_host.rs`, like `zed/gpui_tokio`). `Runtime::start(handle, data_dir)` provides intent methods (`send_to_seat`, `start_work`, `answer_decision`, `set_away`, ...), and the runtime picks IDs and owns the multi-project host. Wrap `executor.spawn` in an AbortOnDrop JoinHandle (about 15 LOC). Replace `read_admission` with a TaskTracker. Move slash-command expansion into the runtime send path. App ProjectModel, SeatModel and InboxModel are gpui Entities. Target `runtime_data` about 3-4K LOC.
-- Boundary: a per-send handle needs a public pop-to-active barrier; revisit it with P2-43 shell and Runtime facade reshaping.
+- Boundary: app `runtime_data` still races admission with completion; Runtime has no per-intent handle/pop-to-active barrier.
 - Depends on: P2-17.
 
 **P2-15 The Runtime facade stops leaking Store**, medium, fix, M
@@ -195,24 +186,26 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-06, RT-16, ARCH-13.
 - Evidence: ActiveRun (`lib.rs:320-333`) has 6 atomics, a Notify and a Mutex plus an AsyncMutex. `cancel()` is about 70 lines of lock juggling (`runtime_lifecycle.rs:191-330`). There are RunReservation, CancelWaiterGuard, an admission_gate, `begin_public_operation` at 92 sites, and Weak-map gates for project context registration and writes. StoreWorkerPool puts a semaphore of 4 in front of one `Mutex<Connection>` (`store_workers.rs:9-60`, `call`/`call_inner` pass-through).
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
+- Boundary: main has a Store-worker `TaskTracker`; it does not establish the proposed one-token-per-run and shutdown ownership shape.
 - Depends on: none.
 
-**P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
+**P2-18 Remove file undo and mutation snapshot machinery**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.
-- How: move file writes into the runtime tools and keep atomic temp-plus-rename (invariant 2). Then either drop undo and the CLI subcommand (git is the undo, Q6), or keep one `undo_files(seat_id, path, before, turn_id)` overwritten every turn, with no pending state, pruning or gate. Remove `tempfile` from hull-store.
-- Depends on: owner (Q6).
+- How: delete file undo, its CLI command, pending gates and retention machinery. Move file writes into the runtime tools while retaining atomic temp-plus-rename, conflict checks and no-data-loss behavior. Remove `tempfile` from hull-store. Retain inert snapshot table definitions and existing rows until the next independently needed schema reset, which must preserve and report the old database.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
 - Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
 - How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
+- Boundary: source-hash comparison and transactional graph/root checks remain in main; preserve validation and data-integrity behavior if collapsing this mirror.
 - Depends on: none.
 
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
 - Merges: STORE-20.
 - Evidence: `lib.rs:163-410` has 106 variants with slice jargon ("W2a work intent", "owner fence is stale"). The runtime matches individual variants (`ask_user.rs:414`, `team_composition/reads.rs:185,304`).
 - How: shrink the enum alongside each table-group deletion, update the runtime matchers in the same PR, and finish at NotFound, Conflict, Invalid, Busy, AlreadyRunning, SchemaMismatch, SqliteTooOld, Sqlite, Io, Serde, Poisoned and Caused. Add a CI count of 15 or fewer.
+- Boundary: the live enum and Runtime error matches remain; do not collapse them without preserving public error classification.
 - Depends on: P2-04.
 
 #### 2b. Harness engine
@@ -226,8 +219,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-51 One seat kind and one common tool set**, high, simplify, M
 - Evidence: lead-only schemas are filtered in [generation_inner/setup.rs:95-160](../crates/runtime/src/generation_inner/setup.rs#L95-L160) and denied again in [tool_dispatch.rs:127-140](../crates/runtime/src/tool_dispatch.rs#L127-L140). Store repeats designation checks in [team_composition.rs:352-371](../crates/store/src/team_composition.rs#L352-L371), [project_lead_work.rs:111-121](../crates/store/src/project_lead_work.rs#L111-L121), [work_creation.rs:67-79](../crates/store/src/work_creation.rs#L67-L79), [routine.rs:178-203](../crates/store/src/routine.rs#L178-L203), [todo.rs:59-83](../crates/store/src/todo.rs#L59-L83) and [run_queries.rs:120-139](../crates/store/src/seat_view/run_queries.rs#L120-L139). Hull tools have a separate catalog and dispatcher in [tools/host.rs:22-90](../crates/runtime/src/tools/host.rs#L22-L90); Away answers are Hull-only in [away_decision.rs:21-31](../crates/runtime/src/tools/away_decision.rs#L21-L31). Profile context is lead-filtered in [provider_dispatch.rs:39-69](../crates/runtime/src/provider_dispatch.rs#L39-L69). Project file, shell and MCP dispatch resolve project context in [tool_dispatch.rs:190-229](../crates/runtime/src/tool_dispatch.rs#L190-L229).
+- Boundary: main still has role-filtered schemas/dispatch, Store designation checks, and Hull-only tools; preserve run ownership, project targets, and authorization while unifying seats.
 - How: Hull chat, the designated project seat and workers are one seat kind with one tool catalog and dispatcher. Remove `requires_project_lead`, lead-based schema filtering and dispatch denial, `active_project_lead_matches`, and lead-authorized team command/query APIs. Replace them with run-owner-validated commands and queries, retaining transactional project membership and target checks. Put project listing, cross-project messaging and decision answers in the common tool catalog; remove the Hull-only answer check. Context supplies project, root, configured MCP/provider routes and decision IDs as data, not role permission. Keep the default lead prompt and recipient routing for proactive coordination, but neither grants extra authority. Keep seat labels as identity and UX.
-- Scope and safety: Host project listing and cross-project messaging have no inherent role restriction; make them common tools with explicit project and seat targets. Project file, shell and MCP capabilities are also common; select the target project/root/server from invocation data for any seat. Keep path traversal, symlink and project-root checks and the existing app OS identity for shell execution. Keep provider credentials in Runtime and never return them to tools or transcripts. The profile is a relevance and privacy choice, not a capability gate; offer the same bounded, labelled, untrusted user context to any seat when relevant, or omit it by user choice. Every seat can use the Away-answer tool; keep the global Away setting and Store checks for the open decision, revision, option and continuation. "Ordinary, low-risk" remains prompt guidance, not a role gate.
+- Scope and safety: Host project listing and cross-project messaging have no inherent role restriction; make them common tools with explicit project and seat targets. Project file, shell and MCP capabilities are also common; select the target project/root/server from invocation data for any seat. Keep path traversal, symlink and project-root checks and the existing app OS identity for shell execution. Keep provider credentials in Runtime and never return them to tools or transcripts. The profile is a relevance and privacy choice, not a capability gate; offer the same bounded, labelled, untrusted user context to any seat when relevant, or omit it by user choice. Every seat can use the Away-answer tool; keep the global Away setting and Store checks for the open decision, revision, option and continuation. "Ordinary, low-risk" remains prompt guidance, not a role gate. GOAL 20 still needs cursor continuation for bounded `project.grep`, `project.glob` and `project.list_dir` results; the P2-51 path scan disclosure does not add cursors.
 - Accept: Public Runtime tests show Hull chat, a designated project seat and a non-designated worker receive and invoke the same team, project-list, cross-project messaging, file/shell/MCP and answer tools. Verify project/root/server targets resolve from context, root escapes are rejected for every seat, and credentials never appear in tool output or transcripts. Away off rejects automatic answers; Away on lets any seat answer a valid open decision and resumes its continuation once. Store rejects wrong run owners and invalid project/decision targets without designation checks.
 - Order: Consolidate Store commands and reads first, retaining run-owner and project-target validation; unify Runtime tools and replace role-gate tests second; then make profile context a relevance/privacy choice. Keep the default lead prompt and routing as preferences. This supersedes P2-23's caller-role scopes. No authorization framework is needed.
 
@@ -273,12 +267,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 
-**P2-47 View code out of the data layer**, high, split, M
-- Merges: APP-05, UX-20.
-- Evidence: `runtime_data/bootstrap/runtime_host.rs` imports `gpui::Global`; the runtime host is still coupled to the app framework.
-- How: keep views and user copy outside `runtime_data`, return typed states, and remove the host module's GPUI dependency.
-- Depends on: P2-14.
-
 **P2-50 Screen geometry out of the token file**, low, simplify, S
 - Merges: APP-25.
 - Evidence: 28 of the 73 constants in `theme.rs` are screen-specific. `shell.rs:34-42` imports 25 of them. There are 131 raw `px` literals.
@@ -290,25 +278,23 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-02 First-run path and one provider notice**, blocker, fix, M
 - Merges: UX-03, UX-M3.
 - Evidence: `no_provider_recovery_opens_settings` covers project-free startup before provider routes initialize; recovery loads two default OAuth profiles and exposes one Connect action that dispatches Settings. A real provider connection, message, answer and continuation remain unverified; QA did not sign in or send a model request.
+- Boundary: connected-provider first-run acceptance remains unverified; Settings recovery is not evidence of a real provider round trip.
 - How: replace the composer provider-choice popover with one Connect button that opens Settings directly. Keep provider selection in the model picker, use Connect for provider actions, and leave Open folder independently available. Acceptance: a clean no-project/no-provider install can connect, send in Hull chat and continue without opening a project.
 - Depends on: none.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
 - Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
+- Boundary: Hull chat now uses the shared seat transcript; inline answer controls in both chats remain unverified.
 - How: build the answer block on `gpui_component::questionnaire` if it fits, otherwise move it to `components/answer.rs`. Render it under the question row in both chats, submitting through the same decision command. The Inbox stays as the aggregate view.
-- Depends on: P2-05, P2-09.
+- Depends on: P2-09.
 
 **P3-04 Show edits as diffs**, high, fix, S
 - Merges: UX-18.
 - Evidence: there is no diff rendering anywhere in the app. edit and apply_patch show as generic tool cards. gpui-component ships `diff`.
+- Boundary: main still renders edit/apply_patch as generic tool cards; no applied-diff bytes are exposed to the UI.
 - How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
 - Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
-
-**P3-09 "What Hull has learned" becomes a Settings section**, high, simplify, M
-- Merges: UX-09.
-- Evidence: `user_model_view/` is 3,333 LOC with a scope segment and Learn and Use toggles, both off by default (`core/user_model/controls.rs:3`, `render.rs:245-346`). GOAL 8 calls for no per-project gating.
-- How: one "Learn from my answers" switch (default per Q7). Use follows away mode. One global profile with per-belief Correct and Forget. Move it under Settings. About 1.5K LOC.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
@@ -316,18 +302,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
 - Depends on: P3-01 to P3-05.
 
-**P3-16 Model picker lists what the connected provider offers**, high, fix, M
-- Evidence: the seat picker is Auto plus one entry per route in `provider-routes.json` (`model_picker/choices.rs`), and the default file seeds one model per provider, so a signed-in user sees two.
-- How: list each connected provider's models (`providers/src/catalog.rs` plus its list endpoint when it has one); picking one not in the file adds it. Per-seat model stays the one manual team control (DECISIONS; not the P3-07 New Work picker). Accept: the seat menu lists the provider's models, a pick applies at the next turn and survives restart.
-
 **P3-17 Rail items reachable by keyboard with a visible focus ring**, medium, fix, S
 - Evidence: rail item, Away-on dot, footer inset and switcher placement changes merged in #3188 (`fb4f9527`). I inspected `/tmp/hd-core/dd01c.png` and `df01c.png`; both show the toggle tooltip, not seat roving. The lead supplied a 02:51Z designer report for build commit `d043fb5b` (artifact `a39e20a8`) describing a 4-seat fixture with collapsed rail at light 1280: Builder focus, Down x5 to Lead and clamp, Up x5 back to Builder, immediate first movement, and focus-ring tracking. This interaction is reported, not independently observed here, and the screenshots do not corroborate it. Still unverified: dark mode, 760px Escape/Tab/Space on a bundle launched via `open`, and the running-seat dot (no running fixture was observed).
+- Boundary: dark/light capture evidence at both widths and a running-seat dot fixture remain unverified.
 - How: make the rail items focusable in the page Tab order (existing `HullRow` focus state) and keep Up/Down roving; one mounted key-path test.
 - Accept: from the page, Tab reaches each rail item with a visible ring in light and dark at 760 and 1280; Enter/Space activates; Esc returns focus to the content.
 - Depends on: none.
 
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Evidence: from the first user trial of main 1185ea7a (designer native review of the trial bundle, light). (a) Rail: the first item (Hull chat) sits 2-6px under the title-row hairline, so the rail looks jammed against the top; #3166 changed shape and size, not the top inset. (b) Expanded sidebar: seat rows are plain text indented about 56px with no icon while the collapsed rail shows letter avatars and the project row has a folder icon; the Hull/Inbox, projects and seats groups have no gap between them. (c) Chat: the page title is left-aligned at the pane edge while messages, composer and notices share a centred column (max 720px in code), and the composer pill can stack up to three status lines (notice, chip row, error or Next). (d) Model picker: the popup is sound after #3134; the rough part is its placement and the stacked notices.
+- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment and picker placement still need review.
 - How, existing primitives only: (1) `rail_item` gets a top inset of one rail gap (8px) and the same gap under the last item. (2) Reuse the rail seat avatar (`rail_seat_row`) as the leading 20px slot of the expanded seat row in `sidebar/rows.rs`, status dot unchanged, and one 8px group-gap token in `theme.rs`. (3) Align chat and seat page headers to the message column; one composer status line: notice or error or Next, never more than one visible. (4) Keep the model chip and move the provider notice into that single status line; no new picker.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement.
 - Depends on: sidebar collapse (#3178).
@@ -335,6 +319,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
+- Boundary: no real-model release smoke has been independently run; the local-build/no-Developer-ID decision remains binding until the owner changes it.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
 - Depends on: issue #3000 (Developer ID).
 
@@ -415,7 +400,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Per-tool-call overhead has no extra DB round trips (P2-18).
 
 **Capabilities (GOAL acceptance)**
-- [ ] Hull chat delegates, shows delegation rows and answers questions inline (P2-05, P3-03).
+- [ ] Hull chat delegates, shows delegation rows and answers questions inline (P3-03).
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.

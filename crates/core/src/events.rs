@@ -1,4 +1,4 @@
-use crate::{DecisionRequest, SeatId, TaskId};
+use crate::{DecisionRequest, DecisionSource, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// Immutable work version captured when a decision asks to resolve a blocker.
@@ -13,9 +13,9 @@ pub struct DecisionBlockerPin {
 pub struct DecisionSnapshot {
     pub request: DecisionRequest,
     pub blocker_pin: Option<DecisionBlockerPin>,
-    /// Run that invoked this decision, when created through the run-bound tool path.
+    /// Exact durable tool proposal, when created through the run-bound tool path.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source_run: Option<crate::RunId>,
+    pub source: Option<DecisionSource>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
