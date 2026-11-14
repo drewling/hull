@@ -147,20 +147,28 @@ fn create_routed_block(
             model: "automatic-answer-continuation-model".into(),
         })
         .unwrap();
+    let decision = DecisionId::new();
+    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
+    let assistant_message = MessageId::new();
     store
         .append_transcript(
             run,
             AttemptId::FIRST,
             &Message::new(
-                MessageId::new(),
+                assistant_message,
                 Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "Which routine option should I use?".into(),
-                }],
+                vec![
+                    ContentBlock::Text {
+                        text: "Which routine option should I use?".into(),
+                    },
+                    ContentBlock::ToolCall(
+                        hull_core::ToolCall::new(call, "project.ask_user", serde_json::json!({}))
+                            .unwrap(),
+                    ),
+                ],
             ),
         )
         .unwrap();
-    let decision = DecisionId::new();
     let option = DecisionOptionId::new();
     let created_at = Timestamp::now();
     let fixture = DecisionFixture {
@@ -175,8 +183,12 @@ fn create_routed_block(
     store
         .create_decision_for_run(CreateDecisionForRunInput {
             command_id: CommandId::new(),
-            run,
-            attempt: AttemptId::FIRST,
+            source: hull_core::DecisionSource::ToolCall {
+                run,
+                attempt: AttemptId::FIRST,
+                assistant_message,
+                call,
+            },
             actor: Actor::Seat(seat),
             owner: seat,
             request,
@@ -218,7 +230,7 @@ fn decision_request(fixture: &DecisionFixture) -> DecisionRequest {
     DecisionRequest {
         id: decision,
         revision: DecisionRevision::FIRST,
-        scope,
+        scope: hull_core::DecisionScope::Project(scope),
         created_at,
         origin: DecisionOrigin {
             task: Some(task),
@@ -399,8 +411,14 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, h.wake);
-    assert_eq!(pending[0].task, h.task);
-    assert_eq!(pending[0].target, h.seat);
+    assert_eq!(
+        pending[0].target,
+        hull_core::WakeTarget::Project {
+            project: h.project,
+            task: h.task,
+            seat: h.seat,
+        }
+    );
     assert_eq!(
         h.store
             .work_snapshot(h.project, h.task, 8)
@@ -411,7 +429,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
     let outcome = h
         .runtime
         .dispatch_wake(WakeDispatchInput {
-            project: h.project,
+            project: Some(h.project),
             wake: pending[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(h.route.clone()),
@@ -656,7 +674,7 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
     assert_eq!(wakes.len(), 1);
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wakes[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(route),
@@ -908,7 +926,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     assert_eq!(wakes.len(), 1);
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wakes[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(route),

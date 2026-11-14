@@ -4,19 +4,25 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, FocusHandle, Task, Window};
+use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
 use std::collections::HashMap;
 
 use crate::runtime_data::{
-    RuntimeProjectData,
+    RuntimeHostData,
     user_model::{ProfileChange, ProfileChangeError},
 };
 
-fn profile_change_error_copy(error: ProfileChangeError) -> String {
+fn profile_change_error_copy(error: ProfileChangeError, forgotten: bool) -> String {
     match error {
         ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
         ProfileChangeError::Runtime(error) => error.to_string(),
+        ProfileChangeError::RebuildRoute(_) if forgotten => {
+            "Evidence forgotten. Connect a provider or check provider settings, then update the profile.".to_owned()
+        }
+        ProfileChangeError::Rebuild(_) if forgotten => {
+            "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
+        }
         ProfileChangeError::RebuildRoute(error) => {
             format!("Profile saved, but it could not be rebuilt: {error}")
         }
@@ -33,8 +39,15 @@ enum Confirmation {
     Reset,
 }
 
+#[derive(Clone, Copy)]
+enum FocusAfterChange {
+    Forget { evidence: EventId, index: usize },
+    Reset,
+}
+
 pub(crate) struct UserModelView {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
+    window_handle: gpui::AnyWindowHandle,
     profile: Option<UserProfileSnapshot>,
     loading: bool,
     busy: bool,
@@ -51,12 +64,13 @@ pub(crate) struct UserModelView {
 
 impl UserModelView {
     pub(crate) fn new(
-        data: RuntimeProjectData,
-        _window: &mut Window,
+        data: RuntimeHostData,
+        window_handle: gpui::AnyWindowHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
             data,
+            window_handle,
             profile: None,
             loading: false,
             busy: false,
@@ -70,21 +84,16 @@ impl UserModelView {
             load_task: None,
             change_task: None,
         };
-        view.reload(cx);
+        view.reload(None, cx);
         view
     }
 
-    pub(crate) fn set_target(
-        &mut self,
-        data: RuntimeProjectData,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.data.project() != data.project() {
+    pub(crate) fn set_data(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
+        if self.data.data_dir() != data.data_dir() {
             self.data = data;
             self.profile = None;
             self.confirmation = None;
-            self.reload(cx);
+            self.reload(None, cx);
         }
     }
 
@@ -92,45 +101,73 @@ impl UserModelView {
         self.focus.focus(window, cx);
     }
 
-    pub(crate) fn focus_tab_stop(
-        &self,
-        _backwards: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> bool {
-        false
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn reload(&mut self, focus_after: Option<FocusAfterChange>, cx: &mut Context<Self>) {
         self.loading = true;
         let data = self.data.clone();
+        let window_handle = self.window_handle;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_user_profile().await;
-            // The view may have closed while the Store read was running.
-            this.update(cx, |this, cx| {
-                this.loading = false;
-                match result {
-                    Ok(profile) => {
-                        this.evidence_focus.retain(|id, _| {
-                            profile.evidence.iter().any(|evidence| evidence.id == *id)
-                        });
-                        for evidence in &profile.evidence {
-                            this.evidence_focus
-                                .entry(evidence.id)
-                                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+            // The view or window may have closed while the Store read was running.
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    this.loading = false;
+                    match result {
+                        Ok(profile) => {
+                            this.evidence_focus.retain(|id, _| {
+                                profile.evidence.iter().any(|evidence| evidence.id == *id)
+                            });
+                            for evidence in &profile.evidence {
+                                this.evidence_focus
+                                    .entry(evidence.id)
+                                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+                            }
+                            if let Some(focus_after) = focus_after {
+                                let evidence = match focus_after {
+                                    FocusAfterChange::Forget { evidence, index } => profile
+                                        .evidence
+                                        .iter()
+                                        .find(|item| item.id == evidence)
+                                        .or_else(|| profile.evidence.get(index))
+                                        .or_else(|| profile.evidence.last())
+                                        .map(|item| item.id),
+                                    FocusAfterChange::Reset => None,
+                                };
+                                cx.on_next_frame(window, move |this, window, cx| {
+                                    if window.focused(cx).is_some()
+                                        && !this.confirm_focus.is_focused(window)
+                                        && !this.focus.is_focused(window)
+                                    {
+                                        return;
+                                    }
+                                    if let Some(focus) =
+                                        evidence.and_then(|id| this.evidence_focus.get(&id))
+                                    {
+                                        focus.focus(window, cx);
+                                    } else {
+                                        this.focus.focus(window, cx);
+                                        window.focus_next(cx);
+                                    }
+                                });
+                            }
+                            this.profile = Some(profile);
                         }
-                        this.profile = Some(profile);
+                        Err(_) => {
+                            this.notice = Some("Could not load the profile. Try again.".into())
+                        }
                     }
-                    Err(_) => this.notice = Some("Could not load the profile. Try again.".into()),
-                }
-                cx.notify();
+                    cx.notify();
+                })
             })
             .ok();
         }));
         cx.notify();
     }
 
-    fn move_evidence_focus(
+    pub(crate) fn move_evidence_focus(
         &self,
         backwards: bool,
         window: &mut Window,
@@ -221,6 +258,15 @@ impl UserModelView {
         if self.busy {
             return;
         }
+        let focus_after = match (self.confirmation, self.profile.as_ref()) {
+            (Some(Confirmation::Forget(evidence)), Some(profile)) => profile
+                .evidence
+                .iter()
+                .position(|item| item.id == evidence)
+                .map(|index| FocusAfterChange::Forget { evidence, index }),
+            (Some(Confirmation::Reset), _) => Some(FocusAfterChange::Reset),
+            _ => None,
+        };
         if matches!(
             &change,
             ProfileChange::Forget { .. } | ProfileChange::Reset { .. }
@@ -232,13 +278,16 @@ impl UserModelView {
         self.notice = None;
         self.confirmation = None;
         let data = self.data.clone();
+        let forgotten = matches!(change, ProfileChange::Forget { .. });
         self.change_task = Some(cx.spawn(async move |this, cx| {
             let result = data.change_user_profile(change).await;
             // The view may have closed while the mutation was running.
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.notice = result.err().map(profile_change_error_copy);
-                this.reload(cx);
+                this.notice = result
+                    .err()
+                    .map(|error| profile_change_error_copy(error, forgotten));
+                this.reload(focus_after, cx);
             })
             .ok();
         }));

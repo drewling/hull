@@ -3,7 +3,6 @@ use hull_core::{ProjectId, Scope};
 
 use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
-use crate::user_model_view::UserModelView;
 
 use super::AppShell;
 
@@ -17,7 +16,7 @@ pub(in crate::shell) enum AppDestination {
     ProjectScope(Scope),
     Routines,
     AwayBriefing,
-    UserModel,
+    #[serde(alias = "UserModel")]
     Settings,
 }
 
@@ -380,23 +379,10 @@ impl AppShell {
     }
 
     pub(super) fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(data) = self.runtime_data.clone() else {
-            self.new_work_notice = Some("Connect Hull to view what it has learned".to_owned());
-            cx.notify();
-            return;
-        };
-        if let Some(view) = &self.user_model_view {
-            view.update(cx, |view, cx| view.set_target(data, window, cx));
-        } else {
-            self.user_model_view = Some(cx.new(|cx| UserModelView::new(data, window, cx)));
+        self.open_settings(window, cx);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| view.show_learned(window, cx));
         }
-        self.set_destination(AppDestination::UserModel, cx);
-        self.selected_index = None;
-        self.seat_view_target = None;
-        if let Some(view) = &self.user_model_view {
-            view.update(cx, |view, cx| view.focus_scope(window, cx));
-        }
-        cx.notify();
     }
 
     pub(crate) fn show_project_home(&mut self, cx: &mut Context<Self>) {
@@ -496,7 +482,7 @@ impl AppShell {
 
     pub(super) fn open_inbox_decision(
         &mut self,
-        project: hull_core::ProjectId,
+        project: Option<hull_core::ProjectId>,
         id: hull_core::DecisionId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -504,7 +490,7 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(Some(project), id, window, cx);
+                inbox.open_decision(project, id, window, cx);
                 inbox.focus(window, cx);
             });
         }

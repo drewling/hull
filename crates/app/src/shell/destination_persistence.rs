@@ -233,7 +233,6 @@ impl AppShell {
             AppDestination::Inbox => self.enter_inbox(window, cx),
             AppDestination::ProjectInbox(project) => self.enter_project_inbox(project, window, cx),
             AppDestination::Routines => self.open_routines(window, cx),
-            AppDestination::UserModel => self.open_user_model(window, cx),
             AppDestination::Settings => self.open_settings(window, cx),
             destination => self.set_destination(destination, cx),
         }

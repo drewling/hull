@@ -117,6 +117,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .decision_inbox_page(
             Actor::User,
             &[project],
+            false,
             DecisionInboxFilter::WaitingOnYou,
             None,
             10,
@@ -124,7 +125,10 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];
-    assert_eq!(decision.source_run, Some(run));
+    assert_eq!(
+        decision.source.map(hull_core::DecisionSource::run),
+        Some(run)
+    );
     assert_eq!(decision.request.origin.task, Some(task));
     let work = store.work_snapshot(project, task, 10).unwrap();
     assert!(
@@ -158,6 +162,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .decision_inbox_page(
             Actor::User,
             &[project],
+            false,
             DecisionInboxFilter::WaitingOnYou,
             None,
             10,
@@ -174,7 +179,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let wake = wakes.into_iter().next().unwrap();
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wake.clone(),
             generate_command_id: CommandId::new(),
             route: Some(route_id),
@@ -298,6 +303,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .decision_inbox_page(
             Actor::User,
             &[project],
+            false,
             DecisionInboxFilter::WaitingOnYou,
             None,
             8,
@@ -305,7 +311,10 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];
-    assert_eq!(decision.source_run, Some(run));
+    assert_eq!(
+        decision.source.map(hull_core::DecisionSource::run),
+        Some(run)
+    );
     assert_eq!(
         decision.blocker_pin.as_ref().map(|pin| pin.task),
         Some(task)
@@ -334,13 +343,19 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .await
         .unwrap();
     assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].task, task);
-    assert_eq!(wakes[0].target, seat);
+    assert_eq!(
+        wakes[0].target,
+        hull_core::WakeTarget::Project {
+            project,
+            task,
+            seat
+        }
+    );
 
     let wake = wakes.into_iter().next().unwrap();
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wake.clone(),
             generate_command_id: CommandId::new(),
             route: Some(route_id),

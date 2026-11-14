@@ -36,7 +36,7 @@ Open **Routines**, choose **New routine**, then set a name, frequency, time, tim
 
 ## See what Hull has learned about you
 
-Open **What Hull has learned**, then choose **This project** or **Everywhere**. Each belief shows its evidence.
+Open **Settings > What Hull has learned** to see the global profile and its evidence, pause learning, or forget evidence.
 
 ## Use prompt commands and skills
 

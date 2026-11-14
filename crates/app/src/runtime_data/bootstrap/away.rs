@@ -1,4 +1,4 @@
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, RuntimeHostData};
 use hull_core::{AwayBriefing, AwayInterval, AwayPolicy, ProjectId, SetPresenceInput};
 use hull_runtime::DecisionReadContext;
 use std::{fmt, sync::Arc};
@@ -10,7 +10,6 @@ const PROJECT_SCOPE_ATTEMPTS: usize = 3;
 pub(crate) enum AwayDataError {
     ProjectData(ProjectLoadError),
     ProjectListChanged,
-    NoAuthorizedProjects,
 }
 
 impl fmt::Display for AwayDataError {
@@ -20,9 +19,6 @@ impl fmt::Display for AwayDataError {
             Self::ProjectListChanged => {
                 formatter.write_str("the project list changed while preparing the briefing")
             }
-            Self::NoAuthorizedProjects => {
-                formatter.write_str("no authorized projects are available for the briefing")
-            }
         }
     }
 }
@@ -31,7 +27,7 @@ impl std::error::Error for AwayDataError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::ProjectData(error) => Some(error),
-            Self::ProjectListChanged | Self::NoAuthorizedProjects => None,
+            Self::ProjectListChanged => None,
         }
     }
 }
@@ -48,11 +44,10 @@ impl RuntimeHostData {
     }
 
     pub async fn load_away_policy(&self) -> Result<AwayPolicy, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -67,11 +62,10 @@ impl RuntimeHostData {
     }
 
     pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -88,11 +82,10 @@ impl RuntimeHostData {
     pub async fn load_latest_returned_away_interval(
         &self,
     ) -> Result<Option<AwayInterval>, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -111,11 +104,10 @@ impl RuntimeHostData {
         context: DecisionReadContext,
         interval: hull_core::AwayIntervalId,
     ) -> Result<AwayBriefing, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -144,7 +136,15 @@ impl RuntimeHostData {
         let mut offset = 0;
         let mut projects = Vec::<ProjectId>::new();
         loop {
-            let page = self.load_projects(offset, PROJECT_SCOPE_PAGE_SIZE).await?;
+            let runtime = self.runtime.clone();
+            let page = self
+                .run_on_executor(async move {
+                    runtime
+                        .list_projects(offset, PROJECT_SCOPE_PAGE_SIZE)
+                        .await
+                        .map_err(ProjectLoadError::from)
+                })
+                .await?;
             projects.extend(page.projects.into_iter().map(|project| project.id));
             let Some(next_offset) = page.next_offset else {
                 break;
@@ -167,12 +167,9 @@ impl RuntimeHostData {
                 }
             }
         }
-        if projects.is_empty() {
-            return Err(AwayDataError::NoAuthorizedProjects);
-        }
-        DecisionReadContext::for_local_user(projects)
-            .map(ScopeAttempt::Ready)
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
+        Ok(ScopeAttempt::Ready(
+            DecisionReadContext::for_local_user_including_host(projects),
+        ))
     }
 }
 

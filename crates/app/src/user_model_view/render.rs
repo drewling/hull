@@ -4,19 +4,24 @@ use gpui_component::{Disableable, Sizable, h_flex, switch::Switch};
 use hull_core::UserProfileSnapshot;
 
 use super::{Confirmation, ProfileChange, UserModelView};
-use crate::components::page_title;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let mut content = div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).mx_auto()
-            .p(px(spacing::XL)).flex().flex_col().gap(px(spacing::LG))
-            .child(page_title("What Hull has learned"))
-            .child(div().text_size(px(BODY_SIZE)).text_color(theme.text_muted)
-                .child("A global profile of how you make decisions, learned from your answers and overrides."));
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
         if let Some(notice) = &self.notice {
-            content = content.child(div().text_size(px(BODY_SIZE)).child(notice.clone()));
+            content = content.child(
+                div()
+                    .id("profile-notice")
+                    .role(gpui::Role::Status)
+                    .w_full()
+                    .py(px(spacing::XS))
+                    .bg(theme.raised)
+                    .text_color(theme.text)
+                    .text_size(px(BODY_SIZE))
+                    .child(notice.clone()),
+            );
         }
         if self.loading || self.busy {
             content = content.child(div().child(if self.busy {
@@ -35,6 +40,17 @@ impl Render for UserModelView {
                 if event.keystroke.key.eq_ignore_ascii_case("tab")
                     && this.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
                 {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                if !this.busy
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && this.confirmation.is_some()
+                {
+                    this.cancel_confirmation(window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -69,8 +85,6 @@ impl Render for UserModelView {
                 cx.stop_propagation();
             }))
             .w_full()
-            .h_full()
-            .overflow_y_scroll()
             .bg(theme.bg)
             .text_color(theme.text)
             .child(content)
@@ -176,7 +190,7 @@ impl UserModelView {
         let reset = Button::new("profile-reset")
             .label("Reset profile")
             .small()
-            .ghost()
+            .outline()
             .tab_stop(false)
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
@@ -197,7 +211,7 @@ impl UserModelView {
                 Button::new("profile-rebuild")
                     .label("Update now")
                     .small()
-                    .ghost()
+                    .outline()
                     .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
                     .on_click(move |_, _, cx| {
                         rewrite_weak
@@ -246,7 +260,7 @@ impl UserModelView {
                 let button = Button::new(format!("profile-forget-{evidence_id}"))
                     .label("Forget")
                     .small()
-                    .ghost()
+                    .outline()
                     .tab_stop(false)
                     .disabled(self.busy)
                     .on_click(move |_, window, cx| {

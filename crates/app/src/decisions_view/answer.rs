@@ -97,7 +97,10 @@ impl DecisionsView {
         let continuation_wake = continuation_wake(
             &payload,
             selected.blocker_pin.is_some()
-                || (selected.source_run.is_some() && selected.request.origin.task.is_some()),
+                || matches!(
+                    selected.source,
+                    Some(hull_core::DecisionSource::ToolCall { .. })
+                ),
         );
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -185,6 +188,10 @@ impl DecisionsView {
 
     pub(super) fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
+            if let Some(snapshot) = self.state.selected() {
+                self.submitted_decisions
+                    .insert(snapshot.request.id, snapshot.request.scope.project());
+            }
             self.confirmation = None;
             self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);

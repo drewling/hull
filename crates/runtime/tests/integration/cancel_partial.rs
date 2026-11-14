@@ -9,9 +9,16 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 
 fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
+    runtime_with_gate(root, started, Arc::new(Notify::new()))
+}
+
+fn runtime_with_gate(
+    root: &std::path::Path,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+) -> (Runtime, Arc<ScriptedProvider>) {
     let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("partial answer")])
-            .with_gate(started, Arc::new(Notify::new())),
+        ScriptedProvider::new(vec![text_turn("partial answer")]).with_gate(started, release),
     );
     let route = Route::new(
         RouteId::from("primary"),
@@ -155,6 +162,114 @@ async fn dropping_send_waiter_does_not_drop_the_active_turn() {
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text == "partial answer"))));
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_drains_turn_after_caller_drops() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
+    let run = RunId::new();
+    let running = runtime.clone();
+    let waiter = tokio::spawn(async move {
+        running
+            .send_to_seat(message(running.hull_seat_id(), run))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    waiter.abort();
+    assert!(matches!(waiter.await, Err(error) if error.is_cancelled()));
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 1);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        reopened.run_record(None, run).unwrap().unwrap().state,
+        RunState::Completed
+    );
+}
+
+fn portable_project(root: &std::path::Path) -> (hull_core::ProjectId, SeatId, std::path::PathBuf) {
+    let project_root = root.join("project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::write(project_root.join("lead.md"), "Portable lead instructions").unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = SeatId::new();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#),
+    ).unwrap();
+    (project, lead, project_root)
+}
+
+#[tokio::test]
+async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, lead, project_root) = portable_project(root.path());
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) = runtime_with_gate(root.path(), started, release.clone());
+    runtime
+        .import_project_folder(project_root)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), lead)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let execution = SeatMessageExecution {
+        run,
+        work: Some((hull_core::Scope::of_project(project), task)),
+        route: RouteId::from("primary"),
+        max_output_tokens: None,
+    };
+    let generation = runtime.generate(
+        CommandId::new(),
+        lead,
+        execution,
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Start".into(),
+            }],
+        )],
+        None,
+    );
+    tokio::pin!(generation);
+    assert!(futures_util::poll!(generation.as_mut()).is_pending());
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.project_roster(project, 1).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), generation)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(format!("{:?}", requests[0].messages).contains("Portable lead instructions"));
+    });
 }
 
 #[tokio::test]
