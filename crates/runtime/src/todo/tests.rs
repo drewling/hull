@@ -2,8 +2,8 @@ use super::*;
 use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
-    TaskId, TodoStatus, ToolCallId,
+    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId,
+    Scope, SeatId, TaskId, TodoStatus, ToolCallId,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
