@@ -136,7 +136,15 @@ impl RuntimeHostData {
         let mut offset = 0;
         let mut projects = Vec::<ProjectId>::new();
         loop {
-            let page = self.load_projects(offset, PROJECT_SCOPE_PAGE_SIZE).await?;
+            let runtime = self.runtime.clone();
+            let page = self
+                .run_on_executor(async move {
+                    runtime
+                        .list_projects(offset, PROJECT_SCOPE_PAGE_SIZE)
+                        .await
+                        .map_err(ProjectLoadError::from)
+                })
+                .await?;
             projects.extend(page.projects.into_iter().map(|project| project.id));
             let Some(next_offset) = page.next_offset else {
                 break;

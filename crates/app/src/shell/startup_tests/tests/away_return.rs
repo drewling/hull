@@ -73,10 +73,17 @@ async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui
             shell.destination_restore_finished && shell.hull_conversation.is_some()
         })
         .await;
-    let (chat, away) = window.update(|_, cx| {
+    let (chat, away, pressure_data) = window.update(|_, cx| {
         let shell = shell.read(cx);
         assert!(shell.runtime_data.is_none());
-        (shell.hull_conversation.clone().unwrap(), shell.away.clone())
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.away.clone(),
+            shell
+                .host_runtime_data()
+                .unwrap()
+                .for_project(hull_core::ProjectId::new(), "Unused"),
+        )
     });
     window
         .condition(&away, |away, _| {
@@ -101,6 +108,7 @@ async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui
             shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
         })
         .await;
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&pressure_data, window).await;
     window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(false, cx)));
     window
         .condition(&away, |away, _| {
@@ -108,8 +116,13 @@ async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui
                 && !away.footer_state().busy
         })
         .await;
+    wait_for_briefing(window, &shell).await;
+    drop(guards);
+}
+
+async fn wait_for_briefing(window: &mut gpui::VisualTestContext, shell: &gpui::Entity<AppShell>) {
     window
-        .condition(&shell, |shell, _| {
+        .condition(shell, |shell, _| {
             shell.destination == crate::shell::AppDestination::AwayBriefing
         })
         .await;
