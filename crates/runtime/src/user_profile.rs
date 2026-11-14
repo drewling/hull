@@ -2,7 +2,7 @@ use hull_core::{
     ContentBlock, EventId, Message, MessageId, Role, USER_PROFILE_MAX_BYTES, UserProfileSnapshot,
 };
 use hull_providers::{ProviderRequest, RouteId};
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -38,7 +38,7 @@ impl Runtime {
             let notified = changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.inner.shutting_down.load(Ordering::Acquire) {
+            if self.inner.is_shutting_down() {
                 cancellation.cancel();
                 break;
             }
