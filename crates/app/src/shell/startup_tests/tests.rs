@@ -173,7 +173,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         .id;
     window
         .condition(&inbox, |inbox, _| {
-            inbox.contains_decision_for_test(decision)
+            crate::decisions_view::tests::has_row(inbox, decision)
         })
         .await;
     window
