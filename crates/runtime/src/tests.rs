@@ -14,6 +14,19 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+impl Runtime {
+    /// Test accessor: the persisted messages of one run, oldest first.
+    pub(super) async fn load_transcript_history(
+        &self,
+        run: RunId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let records = self
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await?;
+        Ok(records.into_iter().map(|record| record.message).collect())
+    }
+}
+
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     std::fs::write(
         directory.join("hooks.json"),
