@@ -131,15 +131,51 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
     wake
 }
 
+async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
+    let wakes = garden
+        .runtime
+        .pending_wakes_due(garden.project, Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].id, wake);
+    WakeDispatchInput {
+        project: Some(garden.project),
+        wake: wakes[0].clone(),
+        generate_command_id: CommandId::new(),
+        route: Some(RouteId::from("lead-route")),
+        effort: None,
+        max_output_tokens: None,
+    }
+}
+
+async fn assert_wake_consumed(garden: &Garden, input: WakeDispatchInput) {
+    assert!(garden.runtime.dispatch_wake(input).await.is_err());
+    assert!(
+        garden
+            .runtime
+            .pending_wakes_due(garden.project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn question_turn() -> hull_runtime::testing::Turn {
+    tool_turn(
+        "ask",
+        "project.ask_user",
+        serde_json::json!({
+            "question": "Which direction?", "options": ["North", "South"]
+        }),
+    )
+}
+
 #[tokio::test]
 async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() {
     for state in ["interrupted", "failed", "cancelled"] {
         let root = tempfile::tempdir().unwrap();
-        let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
-            "ask",
-            "project.ask_user",
-            serde_json::json!({"question":"Which direction?", "options":["North", "South"]}),
-        )]));
+        let provider = Arc::new(ScriptedProvider::new(vec![question_turn()]));
         let garden = garden_with_providers(
             root.path(),
             Arc::new(ScriptedProvider::new(vec![])),
@@ -158,19 +194,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
             .unwrap();
         drop(connection);
         let wake = answer_project_chat(&garden, &question).await;
-        let wakes = garden
-            .runtime
-            .pending_wakes_due(garden.project, Timestamp::now(), 10)
-            .await
-            .unwrap();
-        let input = WakeDispatchInput {
-            project: Some(garden.project),
-            wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
-            route: Some(RouteId::from("lead-route")),
-            effort: None,
-            max_output_tokens: None,
-        };
+        let input = pending_dispatch(&garden, wake).await;
         let mut changes = garden.runtime.subscribe_changes();
         assert!(
             matches!(garden.runtime.dispatch_wake(input.clone()).await.unwrap(),
@@ -180,15 +204,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         assert!(
             matches!(change, hull_runtime::RuntimeChange::Data { project: Some(project), decision: Some(id) } if project == garden.project && id == question.request.id)
         );
-        assert!(garden.runtime.dispatch_wake(input).await.is_err());
-        assert!(
-            garden
-                .runtime
-                .pending_wakes_due(garden.project, Timestamp::now(), 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert_wake_consumed(&garden, input).await;
         let project = garden.project;
         let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
         let record = garden
@@ -222,13 +238,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
 async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "ask",
-            "project.ask_user",
-            serde_json::json!({
-                "question": "Which direction?", "options": ["North", "South"]
-            }),
-        ),
+        question_turn(),
         text_turn("Continuing north"),
     ]));
     let garden = garden_with_providers(
@@ -240,34 +250,12 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
     let task = completed_unpinned_task(&garden).await;
     let question = ask_from_project_chat(&garden, task).await;
     let wake = answer_project_chat(&garden, &question).await;
-    let wakes = garden
-        .runtime
-        .pending_wakes_due(garden.project, Timestamp::now(), 10)
-        .await
-        .unwrap();
-    assert_eq!(wakes.len(), 1);
-    assert_eq!(wakes[0].id, wake);
-    let input = WakeDispatchInput {
-        project: Some(garden.project),
-        wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
-        route: Some(RouteId::from("lead-route")),
-        effort: None,
-        max_output_tokens: None,
-    };
+    let input = pending_dispatch(&garden, wake).await;
     assert!(
         matches!(garden.runtime.dispatch_wake(input.clone()).await.unwrap(),
         WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
     );
-    assert!(garden.runtime.dispatch_wake(input).await.is_err());
-    assert!(
-        garden
-            .runtime
-            .pending_wakes_due(garden.project, Timestamp::now(), 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert_wake_consumed(&garden, input).await;
     provider.requests(|requests| {
         assert_eq!(requests.len(), 2);
         let context = format!("{:?}", requests[1].messages);
