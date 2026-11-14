@@ -1,5 +1,7 @@
 use super::*;
 
+mod away_authority;
+
 struct HostDecision {
     run: RunId,
     id: hull_core::DecisionId,

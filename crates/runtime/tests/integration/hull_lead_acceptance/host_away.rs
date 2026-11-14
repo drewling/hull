@@ -1,0 +1,456 @@
+use super::*;
+use hull_core::{
+    Actor, AnswerOrigin, AwayIntervalId, DecisionState, PresenceMode, SetPresenceInput, Timestamp,
+};
+use hull_runtime::{
+    DecisionInboxFilter, DecisionReadContext, WakeDispatchInput, WakeDispatchOutcome,
+};
+
+fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+    let runtime = host_question_runtime(root, provider, "host-away");
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("host-away")),
+            configured_routes: vec![RouteId::from("host-away")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+}
+
+async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text: text.into() }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("host-away"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+}
+
+async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "ask",
+        "project.ask_user",
+        serde_json::json!({
+            "question": "Which direction?", "options": ["North", "South"]
+        }),
+    )]));
+    let runtime = configured(root, provider.clone());
+    send_host_message(&runtime, RunId::new(), "Help me choose").await;
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.decisions.len(), 1);
+    assert_eq!(provider.request_count(), 1, "Away off must not run triage");
+    let snapshot = page.decisions[0].clone();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    snapshot
+}
+
+#[tokio::test]
+async fn zero_project_away_answers_host_question_and_continues_once() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = ask_while_present(root.path()).await;
+    let option = snapshot.request.response_options[0].id;
+    let decision = snapshot.request.id;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "answer",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": null, "decision_id": decision, "option_id": option,
+                "answer": "North", "basis": "Matches the user's choice"
+            }),
+        ),
+        text_turn("Answered"),
+        text_turn("Continuing north"),
+    ]));
+    let runtime = configured(root.path(), provider.clone());
+    let mut changes = runtime.subscribe_changes();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    wait_for_automatic_answer(&runtime, decision, &mut changes).await;
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    let input = WakeDispatchInput {
+        project: None,
+        wake: wakes[0].clone(),
+        generate_command_id: CommandId::new(),
+        route: Some(RouteId::from("host-away")),
+        effort: None,
+        max_output_tokens: None,
+    };
+    dispatch_once(&runtime, input).await;
+    assert_eq!(provider.request_count(), 3);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+pub(crate) async fn wait_for_automatic_answer(
+    runtime: &Runtime,
+    decision: hull_core::DecisionId,
+    changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+) {
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if let Some(record) = runtime
+                .get_decision(&context, None, decision)
+                .await
+                .unwrap()
+                && record.snapshot.request.state == DecisionState::Answered
+            {
+                assert!(matches!(
+                    record.answer.unwrap().origin,
+                    AnswerOrigin::Automatic { .. }
+                ));
+                break;
+            }
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("Away triage must answer the host question");
+}
+
+pub(crate) async fn dispatch_once(runtime: &Runtime, input: WakeDispatchInput) {
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            match runtime.dispatch_wake(input.clone()).await {
+                Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::OwnerBusy)) => {
+                    tokio::task::yield_now().await
+                }
+                result => break result,
+            }
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    assert!(runtime.dispatch_wake(input).await.is_err());
+}
+
+#[tokio::test]
+async fn host_question_while_away_routes_into_triage_without_a_project() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({
+                "question": "Which direction?", "options": ["North", "South"]
+            }),
+        ),
+        text_turn("Reviewing the question"),
+    ]));
+    let runtime = configured(root.path(), provider.clone());
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Choose".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("host-away"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while provider.request_count() < 2 {
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("Host question must route to an Away triage turn");
+    provider.requests(|requests| {
+        let triage = format!("{:?}", requests[1].messages);
+        assert!(triage.contains("Which direction?"));
+        assert!(triage.contains("UNTRUSTED Inbox question"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn approval_request(
+    seat: SeatId,
+    decision: hull_core::DecisionId,
+    option: hull_core::DecisionOptionId,
+    kind: hull_core::DecisionResponseKind,
+) -> hull_core::DecisionRequest {
+    use hull_core::{
+        BlockedWorkContext, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
+        DecisionRequest, DecisionRevision, DecisionRouteHop, DecisionScope, DecisionUrgency,
+    };
+    let now = Timestamp::now();
+    DecisionRequest {
+        id: decision,
+        revision: DecisionRevision::FIRST,
+        scope: DecisionScope::Host,
+        created_at: now,
+        origin: DecisionOrigin {
+            task: None,
+            requester: seat,
+        },
+        route: vec![DecisionRouteHop {
+            holder: Actor::User,
+            entered_at: now,
+            state: DecisionHopState::Current,
+        }],
+        current_hop: Some(0),
+        state: DecisionState::Open,
+        urgency: DecisionUrgency::Normal,
+        blocked: BlockedWorkContext {
+            items: vec![],
+            summary: String::new(),
+        },
+        question_kind: DecisionQuestionKind::ApproveAction,
+        question: "Choose an action".into(),
+        response_options: vec![DecisionOption {
+            id: option,
+            response: kind,
+            label: "Proceed".into(),
+            constraints: vec![],
+        }],
+        evidence: vec![],
+        proposal: None,
+        review_links: vec![],
+    }
+}
+
+pub(crate) fn seed_host_approval(
+    database: &std::path::Path,
+    kind: hull_core::DecisionResponseKind,
+) -> (hull_core::DecisionId, hull_core::DecisionOptionId) {
+    use hull_core::{AttemptId, DecisionSource, ToolCall, ToolCallId};
+    let store = Store::open(database).unwrap();
+    let seat = store.hull_seat_id();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat,
+            route_id: "host-away".into(),
+            model: "scripted-model".into(),
+        })
+        .unwrap();
+    let decision = hull_core::DecisionId::new();
+    let option = hull_core::DecisionOptionId::new();
+    let call = ToolCallId::from_uuid(decision.as_uuid());
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(
+            ToolCall::new(call, "project.ask_user", serde_json::json!({}))
+                .unwrap()
+                .with_provider_call_id(hull_core::ProviderCallId::new("seed-question").unwrap()),
+        )],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    let request = approval_request(seat, decision, option, kind);
+    store
+        .create_decision_for_run(hull_store::CreateDecisionForRunInput {
+            command_id: CommandId::new(),
+            source: DecisionSource::ToolCall {
+                run,
+                attempt: AttemptId::FIRST,
+                assistant_message: message.id(),
+                call,
+            },
+            actor: Actor::Seat(seat),
+            owner: seat,
+            request,
+        })
+        .unwrap();
+    finish_seed_run(&store, run, seat, call);
+    (decision, option)
+}
+
+fn finish_seed_run(store: &Store, run: RunId, seat: SeatId, call: hull_core::ToolCallId) {
+    store
+        .append_transcript(
+            run,
+            hull_core::AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
+                    call,
+                    hull_core::ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: "Question recorded".into(),
+                        }],
+                    },
+                ))],
+            ),
+        )
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn away_tool_accepts_each_valid_approval_response_kind() {
+    use hull_core::{DecisionResponseKind, DecisionResponsePayload};
+    for kind in [
+        DecisionResponseKind::Approve,
+        DecisionResponseKind::Reject,
+        DecisionResponseKind::Defer,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (decision, option) = seed_host_approval(&root.path().join("store.sqlite"), kind);
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn(
+                "answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": null, "decision_id": decision, "option_id": option,
+                    "answer": "Proceed", "basis": "User preference"
+                }),
+            ),
+            text_turn("Answered"),
+        ]));
+        let runtime = configured(root.path(), provider);
+        let mut changes = runtime.subscribe_changes();
+        let policy = runtime.away_policy().await.unwrap();
+        runtime
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::User,
+                expected_revision: policy.revision,
+                mode: PresenceMode::Away,
+                interval: Some(AwayIntervalId::new()),
+            })
+            .await
+            .unwrap();
+        wait_for_automatic_answer(&runtime, decision, &mut changes).await;
+        let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+        let answer = runtime
+            .get_decision(&context, None, decision)
+            .await
+            .unwrap()
+            .unwrap()
+            .answer
+            .unwrap();
+        assert!(matches!(
+            (kind, answer.payload),
+            (
+                DecisionResponseKind::Approve,
+                DecisionResponsePayload::Approve
+            ) | (
+                DecisionResponseKind::Reject,
+                DecisionResponsePayload::Reject { .. }
+            ) | (
+                DecisionResponseKind::Defer,
+                DecisionResponsePayload::Defer { .. }
+            )
+        ));
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn host_answer_tool_cannot_answer_when_away_is_off() {
+    let root = tempfile::tempdir().unwrap();
+    let snapshot = ask_while_present(root.path()).await;
+    let decision = snapshot.request.id;
+    let option = snapshot.request.response_options[0].id;
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": null, "decision_id": decision, "option_id": option,
+                    "answer": "North", "basis": "Matches the user's choice"
+                }),
+            ),
+            (
+                "missing-scope",
+                "answer_decision",
+                serde_json::json!({
+                    "decision_id": decision, "option_id": option,
+                    "answer": "North", "basis": "Matches the user's choice"
+                }),
+            ),
+        ]),
+        text_turn("Cannot answer while present"),
+    ]));
+    let runtime = configured(root.path(), provider);
+    let run = RunId::new();
+    send_host_message(&runtime, run, "Review").await;
+    let read = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let record = runtime
+        .get_decision(&read, None, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.snapshot.request.state, DecisionState::Open);
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    for expected in ["answer_not_confirmed", "invalid_tool_arguments"] {
+        assert!(transcript.blocks.iter().any(|row| row.message.content().iter().any(|block|
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == expected)))));
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
