@@ -1,14 +1,16 @@
 mod glob_newest;
+#[cfg(test)]
 use glob_newest::glob_sync;
+use glob_newest::glob_sync_with_links;
 
 use crate::{
-    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+    filesystem_scan::{LinkPolicy, ScanBudget, ScanStep, scan_budget_description},
     tools::tool_error,
 };
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
-use hull_core::{ContentBlock, ProjectId, RunContext, ToolCall, ToolOutcome};
+use hull_core::{ContentBlock, RunContext, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeSet,
@@ -21,14 +23,18 @@ const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Grep argument parsing and the cancellation-aware scan dispatch stay together."
+)]
 pub(super) async fn grep(
-    project: ProjectId,
     root: PathBuf,
     context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
+    limit_file_tools_to_project: bool,
 ) -> ToolOutcome {
-    if context.project() != Some(project) {
+    if context.project().is_none() {
         return denied();
     }
     if cancellation.is_cancelled() {
@@ -66,10 +72,11 @@ pub(super) async fn grep(
         .unwrap_or("files_with_matches")
         .to_owned();
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
+    let link_policy = LinkPolicy::for_project_limit(limit_file_tools_to_project);
     run_scan(
         cancellation,
         move |scan_cancellation| {
-            grep_sync(
+            grep_sync_with_links(
                 &root,
                 path_arg.as_deref(),
                 &pattern,
@@ -78,6 +85,7 @@ pub(super) async fn grep(
                 context_lines,
                 &mode,
                 limit,
+                link_policy,
                 scan_cancellation,
             )
         },
@@ -88,13 +96,13 @@ pub(super) async fn grep(
 }
 
 pub(super) async fn glob(
-    project: ProjectId,
     root: PathBuf,
     context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
+    limit_file_tools_to_project: bool,
 ) -> ToolOutcome {
-    if context.project() != Some(project) {
+    if context.project().is_none() {
         return denied();
     }
     if cancellation.is_cancelled() {
@@ -114,14 +122,16 @@ pub(super) async fn glob(
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
     let limit = bounded_limit(args.get("head_limit"), DEFAULT_RESULTS);
+    let link_policy = LinkPolicy::for_project_limit(limit_file_tools_to_project);
     run_scan(
         cancellation,
         move |scan_cancellation| {
-            glob_sync(
+            glob_sync_with_links(
                 &root,
                 path_arg.as_deref(),
                 &pattern,
                 limit,
+                link_policy,
                 scan_cancellation,
             )
         },
@@ -148,10 +158,10 @@ where
     }
 }
 
+#[cfg(test)]
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "The walk, filtering, and bounded result rendering share one iterator state and error boundary."
+    reason = "Existing unit tests use the unrestricted scan policy."
 )]
 fn grep_sync(
     root: &Path,
@@ -162,6 +172,37 @@ fn grep_sync(
     context_lines: usize,
     mode: &str,
     limit: usize,
+    cancellation: CancellationToken,
+) -> Result<String, ()> {
+    grep_sync_with_links(
+        root,
+        path,
+        pattern,
+        glob_pattern,
+        case_insensitive,
+        context_lines,
+        mode,
+        limit,
+        LinkPolicy::Follow,
+        cancellation,
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "The walk, filtering, and bounded result rendering share one iterator state and error boundary."
+)]
+fn grep_sync_with_links(
+    root: &Path,
+    path: Option<&str>,
+    pattern: &str,
+    glob_pattern: Option<&str>,
+    case_insensitive: bool,
+    context_lines: usize,
+    mode: &str,
+    limit: usize,
+    link_policy: LinkPolicy,
     cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
@@ -178,87 +219,92 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
-    let (incomplete, budget_reached) = walk_budgeted(&base, cancellation, |entry, incomplete| {
-        let metadata = match fs::metadata(entry.path()) {
-            Ok(metadata) => metadata,
-            Err(_) => {
+    let (incomplete, budget_reached) = walk_budgeted(
+        &base,
+        cancellation,
+        link_policy.follows_links(),
+        |entry, incomplete| {
+            let metadata = match fs::metadata(entry.path()) {
+                Ok(metadata) => metadata,
+                Err(_) => {
+                    *incomplete = true;
+                    return;
+                }
+            };
+            if !metadata.is_file() {
+                return;
+            }
+            if glob_matcher.as_ref().is_some_and(|matcher| {
+                !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
+            }) {
+                return;
+            }
+            if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
+                oversized_file_count += 1;
+                if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
+                    oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
+                }
+                return;
+            }
+            let mut line_numbers = BTreeSet::new();
+            let mut sink = sinks::UTF8(|line_number, _line: &str| {
+                if let Ok(line_number) = usize::try_from(line_number) {
+                    line_numbers.insert(line_number);
+                }
+                Ok(true)
+            });
+            if searcher
+                .search_path(&matcher, entry.path(), &mut sink)
+                .is_err()
+            {
                 *incomplete = true;
                 return;
             }
-        };
-        if !metadata.is_file() {
-            return;
-        }
-        if glob_matcher.as_ref().is_some_and(|matcher| {
-            !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
-        }) {
-            return;
-        }
-        if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
-            oversized_file_count += 1;
-            if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
+            if line_numbers.is_empty() {
+                return;
             }
-            return;
-        }
-        let mut line_numbers = BTreeSet::new();
-        let mut sink = sinks::UTF8(|line_number, _line: &str| {
-            if let Ok(line_number) = usize::try_from(line_number) {
-                line_numbers.insert(line_number);
-            }
-            Ok(true)
-        });
-        if searcher
-            .search_path(&matcher, entry.path(), &mut sink)
-            .is_err()
-        {
-            *incomplete = true;
-            return;
-        }
-        if line_numbers.is_empty() {
-            return;
-        }
-        let shown_path = relative_display(&canonical_root, &base, entry.path());
-        match mode {
-            "count" => push_bounded(
-                &mut output,
-                format!("{shown_path}:{}", line_numbers.len()),
-                limit,
-                &mut omitted,
-            ),
-            "content" => {
-                let Ok(text) = fs::read_to_string(entry.path()) else {
-                    *incomplete = true;
-                    return;
-                };
-                let lines: Vec<_> = text.lines().collect();
-                let mut selected = BTreeSet::new();
-                for line in &line_numbers {
-                    let start = line.saturating_sub(context_lines).max(1);
-                    let end = line.saturating_add(context_lines).min(lines.len());
-                    selected.extend(start..=end);
-                }
-                for number in selected {
-                    let Some(line) = lines.get(number.saturating_sub(1)) else {
-                        continue;
+            let shown_path = relative_display(&canonical_root, &base, entry.path());
+            match mode {
+                "count" => push_bounded(
+                    &mut output,
+                    format!("{shown_path}:{}", line_numbers.len()),
+                    limit,
+                    &mut omitted,
+                ),
+                "content" => {
+                    let Ok(text) = fs::read_to_string(entry.path()) else {
+                        *incomplete = true;
+                        return;
                     };
-                    let marker = if line_numbers.contains(&number) {
-                        ':'
-                    } else {
-                        '-'
-                    };
-                    let content = truncate_line(line);
-                    push_bounded(
-                        &mut output,
-                        format!("{shown_path}{marker}{number}{marker}{content}"),
-                        limit,
-                        &mut omitted,
-                    );
+                    let lines: Vec<_> = text.lines().collect();
+                    let mut selected = BTreeSet::new();
+                    for line in &line_numbers {
+                        let start = line.saturating_sub(context_lines).max(1);
+                        let end = line.saturating_add(context_lines).min(lines.len());
+                        selected.extend(start..=end);
+                    }
+                    for number in selected {
+                        let Some(line) = lines.get(number.saturating_sub(1)) else {
+                            continue;
+                        };
+                        let marker = if line_numbers.contains(&number) {
+                            ':'
+                        } else {
+                            '-'
+                        };
+                        let content = truncate_line(line);
+                        push_bounded(
+                            &mut output,
+                            format!("{shown_path}{marker}{number}{marker}{content}"),
+                            limit,
+                            &mut omitted,
+                        );
+                    }
                 }
+                _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
             }
-            _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
-        }
-    })?;
+        },
+    )?;
     if omitted > 0 {
         if incomplete || oversized_file_count > 0 || budget_reached {
             output.push(format!("[At least {omitted} scanned results omitted]"));
@@ -301,11 +347,11 @@ fn grep_sync(
     })
 }
 
-fn walker(base: &Path) -> WalkBuilder {
+fn walker(base: &Path, follow_links: bool) -> WalkBuilder {
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
-        .follow_links(true)
+        .follow_links(follow_links)
         .require_git(false)
         .add_custom_ignore_filename(".agentignore");
     builder
@@ -314,12 +360,13 @@ fn walker(base: &Path) -> WalkBuilder {
 fn walk_budgeted(
     base: &Path,
     cancellation: CancellationToken,
+    follow_links: bool,
     mut visit: impl FnMut(DirEntry, &mut bool),
 ) -> Result<(bool, bool), ()> {
     let mut incomplete = false;
     let mut budget_reached = false;
     let mut budget = ScanBudget::new(cancellation);
-    for entry in walker(base).build() {
+    for entry in walker(base, follow_links).build() {
         match budget.visit_entry() {
             ScanStep::Continue => {}
             ScanStep::LimitReached => {
@@ -332,6 +379,19 @@ fn walk_budgeted(
             incomplete = true;
             continue;
         };
+        if !follow_links {
+            match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    incomplete = true;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            }
+        }
         visit(entry, &mut incomplete);
     }
     Ok((incomplete, budget_reached))

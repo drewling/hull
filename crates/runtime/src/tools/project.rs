@@ -8,9 +8,9 @@ impl ToolRegistration {
             "project.read_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in the immediately following tool round by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits.",
+                "description": "Read UTF-8 project text. Path-only returns the full read for small files and the first bounded page for oversized files. Continue a page by passing its next_offset and version, with max_bytes<=65536. Offsets are bytes at UTF-8 boundaries; page ends round down to a boundary. Paged responses include exact coverage and a full observed-content hash, not an atomic snapshot. A page may authorize one exact edit wholly inside that page in the immediately following tool round by passing its version and byte offset to project.edit; replace_all is not supported for page-based edits. When the optional project-folder limit is on, paths must resolve inside this project.",
                 "properties": {
-                    "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed."},
+                    "path": {"type": "string", "description": "Path relative to the project root unless absolute. Parent components and symlinks are followed unless the optional project-folder limit is on; then paths must resolve inside this project."},
                     "offset": {"type": "integer", "description": "Nonnegative byte offset at a UTF-8 boundary."},
                     "max_bytes": {"type": "integer", "description": "Page byte budget from 4 through 65536, inclusive."},
                     "version": {"type": "string", "minLength": 64, "maxLength": 64, "description": "64 hexadecimal characters from the previous page's version."}
@@ -35,7 +35,7 @@ impl ToolRegistration {
             "project.write_file",
             serde_json::json!({
                 "type": "object",
-                "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed.",
+                "description": "Write a UTF-8 file atomically. Paths are relative to the project root unless absolute; parent components and symlinks are followed unless the optional project-folder limit is on; then paths must resolve inside this project.",
                 "properties": {
                     "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
                     "content": {"type": "string"},
@@ -61,7 +61,7 @@ impl ToolRegistration {
             "project.edit",
             serde_json::json!({
                 "type": "object",
-                "description": "Edit a file read in the immediately preceding tool round. Paths are relative to the project root unless absolute; parent components and symlinks are followed. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
+                "description": "Edit a file read in the immediately preceding tool round. Paths are relative to the project root unless absolute; parent components and symlinks are followed unless the optional project-folder limit is on; then paths must resolve inside this project. For a paged read, also pass that page's version and the absolute byte offset of old_string; the match must fit wholly within the page and replace_all must be false. Without offset and version, the read must be a complete file read.",
                 "properties": {
                     "path": {"type": "string", "description": "File path relative to the project root unless absolute."},
                     "old_string": {"type": "string"},
@@ -90,7 +90,7 @@ impl ToolRegistration {
             "project.grep",
             serde_json::json!({
                 "type": "object",
-                "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+                "description": "Search files relative to the project root by default; absolute paths, parent components, and symlinks are followed unless the optional project-folder limit is on. When on, paths must resolve inside this project; symlink entries are skipped and disclosed as incomplete. If a scan is incomplete, narrow the path or pattern and retry.",
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
@@ -120,7 +120,7 @@ impl ToolRegistration {
             "project.glob",
             serde_json::json!({
                 "type": "object",
-                "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed. If a scan is incomplete, narrow the path or pattern and retry.",
+                "description": "Match paths relative to the project root by default; absolute paths, parent components, and symlinks are followed unless the optional project-folder limit is on. When on, paths must resolve inside this project; symlink entries are skipped and disclosed as incomplete. If a scan is incomplete, narrow the path or pattern and retry.",
                 "properties": {
                     "pattern": {"type": "string"},
                     "path": {"type": "string", "description": "Directory or file to search, relative to the project root unless absolute."},
@@ -146,7 +146,7 @@ impl ToolRegistration {
             "project.apply_patch",
             serde_json::json!({
                 "type": "object",
-                "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed. Read existing targets before patching them.",
+                "description": "Apply a V4A file patch. Operation paths are relative to the project root unless absolute; parent components and symlinks are followed unless the optional project-folder limit is on; then paths must resolve inside this project. Read existing targets before patching them.",
                 "properties": {"patch": {"type": "string"}},
                 "required": ["patch"],
                 "additionalProperties": false

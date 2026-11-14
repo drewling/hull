@@ -19,14 +19,22 @@ const UPDATE: &str = "*** Update File: ";
 const DELETE: &str = "*** Delete File: ";
 const END_OF_FILE: &str = "*** End of File";
 
-pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
-    parse::parse_patch(patch).is_ok_and(|operations| {
-        !operations.is_empty()
-            && operations.iter().all(|operation| match operation {
+pub(crate) fn patch_target_paths(patch: &str) -> Option<Vec<String>> {
+    parse::parse_patch(patch).ok().map(|operations| {
+        operations
+            .into_iter()
+            .map(|operation| match operation {
                 parse::Operation::Add { path, .. }
                 | parse::Operation::Update { path, .. }
-                | parse::Operation::Delete { path } => Path::new(path).is_absolute(),
+                | parse::Operation::Delete { path } => path,
             })
+            .collect()
+    })
+}
+
+pub(crate) fn patch_targets_are_absolute(patch: &str) -> bool {
+    patch_target_paths(patch).is_some_and(|paths| {
+        !paths.is_empty() && paths.iter().all(|path| Path::new(path).is_absolute())
     })
 }
 

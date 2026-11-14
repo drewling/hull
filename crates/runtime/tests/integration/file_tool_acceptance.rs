@@ -986,6 +986,248 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
             matches!(block, ContentBlock::Text { text } if text.contains("needle"))
         }));
     }
+    assert!(!runtime.file_tools_limited_to_project());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise enabled path denial and bounded symlink-safe scans through Runtime dispatch."
+)]
+async fn project_folder_limit_blocks_external_paths_and_skips_external_symlink_scans() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let project_root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&project_root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("secret.txt"), "outside secret payload").unwrap();
+    symlink(&sibling, project_root.join("linked")).unwrap();
+    let outside_file = sibling.join("secret.txt").to_string_lossy().into_owned();
+    let outside_write = sibling.join("blocked.txt").to_string_lossy().into_owned();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let route = RouteId::from("folder-limit-route");
+    let provider_id = ProviderId::from("folder-limit-provider");
+    let calls = vec![
+        (
+            "outside-read",
+            "project.read_file",
+            serde_json::json!({"path":outside_file.clone()}),
+        ),
+        (
+            "symlink-read",
+            "project.read_file",
+            serde_json::json!({"path":"linked/secret.txt"}),
+        ),
+        (
+            "outside-write",
+            "project.write_file",
+            serde_json::json!({"path":outside_write.clone(), "content":"blocked", "expected_hash":null}),
+        ),
+        (
+            "root-grep",
+            "project.grep",
+            serde_json::json!({"pattern":"outside secret payload"}),
+        ),
+        ("root-list", "project.list_dir", serde_json::json!({})),
+    ];
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&calls),
+        text_turn("complete"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "folder limit acceptance".into(),
+            adapter: provider,
+        }],
+        hull_runtime::host_tool_registrations(project, &project_root, scratch.path()),
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, project_root.clone()).await;
+    runtime.set_file_tools_limited_to_project(true);
+    let on_run = RunId::new();
+    runtime
+        .generate(
+            CommandId::new(),
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run: on_run,
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(512),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "stay inside the project".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    let on_transcript = observer.transcripts_for_run(on_run).unwrap();
+    let outcomes = on_transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), calls.len(), "{on_transcript:?}");
+    for outcome in &outcomes[..3] {
+        assert!(
+            matches!(outcome, hull_core::ToolOutcome::Denied { reason } if reason.contains("limited to the selected project's folder")),
+            "{outcome:?}"
+        );
+    }
+    assert!(
+        matches!(
+            &outcomes[3],
+            hull_core::ToolOutcome::Success { content }
+                if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("incomplete")))
+                    && !format!("{content:?}").contains("outside secret payload")
+        ),
+        "{:?}",
+        outcomes[3]
+    );
+    assert!(
+        matches!(
+            &outcomes[4],
+            hull_core::ToolOutcome::Success { content }
+                if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("incomplete")))
+                    && !format!("{content:?}").contains("secret.txt")
+        ),
+        "{:?}",
+        outcomes[4]
+    );
+    assert_eq!(
+        fs::read_to_string(sibling.join("secret.txt")).unwrap(),
+        "outside secret payload"
+    );
+    assert!(!sibling.join("blocked.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The acceptance test exercises both missing-target refusal and explicit-project listing."
+)]
+async fn limited_host_listing_requires_a_target_but_allows_an_explicit_project() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project_root = scratch.path().join("project");
+    fs::create_dir(&project_root).unwrap();
+    fs::write(project_root.join("inside.txt"), "inside").unwrap();
+    fs::write(
+        scratch.path().join("preferences.json"),
+        r#"{"limit_file_tools_to_project":true}"#,
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let route_id = RouteId::from("limited-host-list-route");
+    let provider_id = ProviderId::from("limited-host-list-provider");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "explicit-project",
+            "project.list_dir",
+            serde_json::json!({"project_id":project}),
+        ),
+        text_turn("listed"),
+        tool_turn("missing-target", "project.list_dir", serde_json::json!({})),
+        text_turn("refused"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route_id, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "limited host listing".into(),
+            adapter: provider,
+        }],
+        Vec::new(),
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Target project".into(),
+            project_root,
+        )
+        .await
+        .unwrap();
+    assert!(runtime.file_tools_limited_to_project());
+    let explicit_run = RunId::new();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "list the named project".into(),
+                }],
+            ),
+            execution: hull_runtime::SeatMessageExecution {
+                run: explicit_run,
+                work: None,
+                route: route_id.clone(),
+                max_output_tokens: Some(64),
+            },
+        })
+        .await
+        .unwrap();
+    let missing_run = RunId::new();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "list without a project".into(),
+                }],
+            ),
+            execution: hull_runtime::SeatMessageExecution {
+                run: missing_run,
+                work: None,
+                route: route_id,
+                max_output_tokens: Some(64),
+            },
+        })
+        .await
+        .unwrap();
+    let explicit = observer.transcripts_for_run(explicit_run).unwrap();
+    assert!(
+        format!("{explicit:?}").contains("inside.txt"),
+        "{explicit:?}"
+    );
+    let missing = observer.transcripts_for_run(missing_run).unwrap();
+    assert!(
+        format!("{missing:?}").contains("File tools are limited to the selected project's folder"),
+        "{missing:?}"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

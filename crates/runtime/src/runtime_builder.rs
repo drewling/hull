@@ -210,6 +210,8 @@ impl Runtime {
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
         let artifact_root = artifact_root.into();
+        let file_tools_limited_to_project =
+            super::file_tool_scope::load_limit_preference(&artifact_root);
         let mut tools = tools;
         let hull_seat = store.hull_seat_id();
         let store = Arc::new(Mutex::new(Some(store)));
@@ -267,6 +269,7 @@ impl Runtime {
                 hull_seat,
                 store,
                 artifact_root: artifact_root.clone(),
+                file_tools_limited_to_project: AtomicBool::new(file_tools_limited_to_project),
                 shell_environment,
                 hook_config_paths,
                 host_project: Mutex::new(None),

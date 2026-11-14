@@ -298,6 +298,46 @@ fn search_tools_follow_symlinks_and_accept_parent_and_absolute_paths() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn limited_search_skips_symlinked_external_subtrees_and_discloses_incomplete() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let sibling = scratch.path().join("sibling");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&sibling).unwrap();
+    fs::write(sibling.join("needle.txt"), "secret needle").unwrap();
+    std::os::unix::fs::symlink(&sibling, root.join("linked")).unwrap();
+    let root = fs::canonicalize(root).unwrap();
+
+    let grep = super::grep_sync_with_links(
+        &root,
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "files_with_matches",
+        250,
+        super::LinkPolicy::Skip,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    let glob = super::glob_sync_with_links(
+        &root,
+        None,
+        "*.txt",
+        250,
+        super::LinkPolicy::Skip,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    assert!(grep.contains("Search incomplete"), "{grep}");
+    assert!(glob.contains("Glob incomplete"), "{glob}");
+    assert!(!grep.contains("needle.txt"), "{grep}");
+    assert!(!glob.contains("needle.txt"), "{glob}");
+}
+
 #[test]
 fn glob_patterns_reject_parent_components_and_absolute_paths() {
     assert!(compile_relative_glob("../secret").is_err());

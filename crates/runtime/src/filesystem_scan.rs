@@ -16,6 +16,22 @@ pub(crate) enum ScanStep {
     Cancelled,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum LinkPolicy {
+    Follow,
+    Skip,
+}
+
+impl LinkPolicy {
+    pub(crate) fn for_project_limit(limited: bool) -> Self {
+        if limited { Self::Skip } else { Self::Follow }
+    }
+
+    pub(crate) fn follows_links(self) -> bool {
+        matches!(self, Self::Follow)
+    }
+}
+
 pub(crate) struct ScanBudget {
     started: Instant,
     visited_entries: usize,

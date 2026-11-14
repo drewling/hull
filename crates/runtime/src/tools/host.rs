@@ -95,6 +95,7 @@ pub(crate) async fn dispatch(
     if cancellation.is_cancelled() {
         return Ok((call, ToolOutcome::Cancelled));
     }
+    let file_tools_limited_to_project = runtime.file_tools_limited_to_project();
     if original_answer.is_some_and(|original| {
         original != *call.arguments()
             && (original.get("project_id") == Some(&serde_json::Value::Null)
@@ -106,7 +107,14 @@ pub(crate) async fn dispatch(
         );
         return Ok((call, outcome));
     }
-    let outcome = execute(runtime, context, &call, cancellation).await;
+    let outcome = execute(
+        runtime,
+        context,
+        &call,
+        cancellation,
+        file_tools_limited_to_project,
+    )
+    .await;
     Ok((call, outcome))
 }
 
@@ -139,12 +147,20 @@ async fn execute(
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
+    file_tools_limited_to_project: bool,
 ) -> ToolOutcome {
     match call.name() {
         "list_projects" => list_projects(runtime).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.list_dir" => {
-            crate::project_list_dir::targeted(runtime, context, call, cancellation).await
+            crate::project_list_dir::targeted(
+                runtime,
+                context,
+                call,
+                cancellation,
+                file_tools_limited_to_project,
+            )
+            .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "project.ask_user" => {

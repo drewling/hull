@@ -22,6 +22,7 @@ use crate::{
 };
 use std::collections::HashMap;
 
+mod file_access;
 mod navigation;
 mod providers;
 
@@ -43,6 +44,7 @@ pub(crate) struct SettingsView {
     selected: Option<ActionId>,
     notice: Option<(ActionId, String)>,
     provider_profiles: providers::ProviderProfiles,
+    file_access: file_access::FileAccess,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
@@ -84,6 +86,7 @@ impl SettingsView {
             selected: None,
             notice: None,
             provider_profiles: providers::ProviderProfiles::default(),
+            file_access: file_access::FileAccess::default(),
             window_handle,
             runtime_starting: false,
             learned: None,
@@ -100,6 +103,8 @@ impl SettingsView {
     ) {
         self.runtime_starting = runtime_starting;
         self.provider_profiles.set_data(data.clone(), cx);
+        self.file_access
+            .set_runtime_state(data.clone(), runtime_starting);
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
             (Some(data), None) => {
@@ -499,6 +504,7 @@ impl Render for SettingsView {
                         cx,
                     ))
                     .child(render_voice_section(cx))
+                    .child(file_access::render(&self.file_access, cx))
                     .when(keymap.customized(), |page| {
                         page.child(render_restore_defaults(cx))
                     })

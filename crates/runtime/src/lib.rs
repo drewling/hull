@@ -12,6 +12,7 @@ mod command_submission;
 pub mod commands;
 mod context_compaction;
 mod delegation;
+mod file_tool_scope;
 mod filesystem_scan;
 mod generation_activation;
 mod generation_admission;
@@ -333,6 +334,7 @@ struct RuntimeInner {
     hull_seat: SeatId,
     store: Arc<Mutex<Option<Store>>>,
     artifact_root: PathBuf,
+    file_tools_limited_to_project: AtomicBool,
     shell_environment: Option<ShellEnvironment>,
     hook_config_paths: Option<hooks::HookConfigPaths>,
     host_project: Mutex<Option<ProjectId>>,
@@ -421,6 +423,23 @@ impl Runtime {
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {
         self.inner.hull_seat
+    }
+
+    /// Whether file tools in this Runtime are limited to the selected project's folder.
+    #[must_use]
+    pub fn file_tools_limited_to_project(&self) -> bool {
+        self.inner
+            .file_tools_limited_to_project
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Applies a persisted file-tool preference to this running Runtime.
+    ///
+    /// Persistence is owned by the application preferences store.
+    pub fn set_file_tools_limited_to_project(&self, enabled: bool) {
+        self.inner
+            .file_tools_limited_to_project
+            .store(enabled, std::sync::atomic::Ordering::Release);
     }
 
     /// Receives bounded provisional text and response-scoped context usage. Context-only events

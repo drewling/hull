@@ -7,6 +7,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct VoicePreferences {
     pub hold_to_talk: bool,
+    pub limit_file_tools_to_project: bool,
     path: PathBuf,
 }
 
@@ -16,7 +17,12 @@ impl VoicePreferences {
     pub(crate) fn load(data_dir: Option<&Path>) -> Self {
         let path = preferences_path(data_dir);
         let hold_to_talk = load_hold_to_talk(&path);
-        Self { hold_to_talk, path }
+        let limit_file_tools_to_project = load_limit_file_tools_to_project(&path);
+        Self {
+            hold_to_talk,
+            limit_file_tools_to_project,
+            path,
+        }
     }
 
     pub(crate) fn set_hold_to_talk(&mut self, enabled: bool) -> Result<(), String> {
@@ -24,6 +30,16 @@ impl VoicePreferences {
         self.hold_to_talk = enabled;
         if let Err(error) = save_hold_to_talk(&self.path, enabled) {
             self.hold_to_talk = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_limit_file_tools_to_project(&mut self, enabled: bool) -> Result<(), String> {
+        let previous = self.limit_file_tools_to_project;
+        self.limit_file_tools_to_project = enabled;
+        if let Err(error) = save_limit_file_tools_to_project(&self.path, enabled) {
+            self.limit_file_tools_to_project = previous;
             return Err(error);
         }
         Ok(())
@@ -51,6 +67,18 @@ pub(crate) fn preferences_path(data_dir: Option<&Path>) -> PathBuf {
     )
 }
 
+fn load_limit_file_tools_to_project(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .and_then(|value| {
+            value
+                .get("limit_file_tools_to_project")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false)
+}
+
 fn load_hold_to_talk(path: &Path) -> bool {
     fs::read_to_string(path)
         .ok()
@@ -64,8 +92,16 @@ fn load_hold_to_talk(path: &Path) -> bool {
 }
 
 fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
+    save_boolean_preference(path, "hold_to_talk", enabled)
+}
+
+fn save_limit_file_tools_to_project(path: &Path, enabled: bool) -> Result<(), String> {
+    save_boolean_preference(path, "limit_file_tools_to_project", enabled)
+}
+
+fn save_boolean_preference(path: &Path, key: &str, enabled: bool) -> Result<(), String> {
     update_preferences(path, |preferences| {
-        preferences.insert("hold_to_talk".to_owned(), serde_json::Value::Bool(enabled));
+        preferences.insert(key.to_owned(), serde_json::Value::Bool(enabled));
         Ok(())
     })
 }
@@ -234,13 +270,22 @@ mod tests {
         fs::write(&path, br#"{"unrelated":"preserve"}"#).unwrap();
         fs::write(&old_temporary, b"do not replace").unwrap();
         let mut preferences = VoicePreferences::load(Some(root.path()));
+        assert!(!preferences.limit_file_tools_to_project);
+        preferences.set_limit_file_tools_to_project(true).unwrap();
+        assert!(preferences.limit_file_tools_to_project);
+        preferences.set_limit_file_tools_to_project(false).unwrap();
+        assert!(!preferences.limit_file_tools_to_project);
+        preferences.set_limit_file_tools_to_project(true).unwrap();
         preferences.set_hold_to_talk(false).unwrap();
         preferences.set_hold_to_talk(true).unwrap();
         preferences.set_hold_to_talk(false).unwrap();
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["unrelated"], "preserve");
         assert_eq!(saved["hold_to_talk"], false);
+        assert_eq!(saved["limit_file_tools_to_project"], true);
         assert_eq!(fs::read(old_temporary).unwrap(), b"do not replace");
-        assert!(!VoicePreferences::load(Some(root.path())).hold_to_talk);
+        let reopened = VoicePreferences::load(Some(root.path()));
+        assert!(!reopened.hold_to_talk);
+        assert!(reopened.limit_file_tools_to_project);
     }
 }

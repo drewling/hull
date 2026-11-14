@@ -141,6 +141,14 @@ impl RuntimeHostData {
         self.runtime.hull_seat_id()
     }
 
+    pub(crate) fn file_tools_limited_to_project(&self) -> bool {
+        self.runtime.file_tools_limited_to_project()
+    }
+
+    pub(crate) fn set_file_tools_limited_to_project(&self, enabled: bool) {
+        self.runtime.set_file_tools_limited_to_project(enabled);
+    }
+
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
     }

@@ -26,6 +26,18 @@ fn not_dispatched(
     Ok((call.clone(), hull_core::ToolResult::new(call.id(), outcome)))
 }
 
+fn is_project_file_tool(backend: &ToolBackend) -> bool {
+    matches!(
+        backend,
+        ToolBackend::ProjectFileRead { .. }
+            | ToolBackend::ProjectFileWrite { .. }
+            | ToolBackend::ProjectEdit { .. }
+            | ToolBackend::ProjectApplyPatch { .. }
+            | ToolBackend::ProjectGrep { .. }
+            | ToolBackend::ProjectGlob { .. }
+    )
+}
+
 impl Runtime {
     #[expect(
         clippy::too_many_arguments,
@@ -246,6 +258,19 @@ impl Runtime {
             }
             return Err(error);
         }
+        let file_tools_limited_to_project = self.file_tools_limited_to_project();
+        if is_project_file_tool(&registration.backend)
+            && let Err(outcome) = self
+                .ensure_file_tool_paths_allowed(
+                    Some(project),
+                    Some(project_root.clone()),
+                    &call,
+                    file_tools_limited_to_project,
+                )
+                .await
+        {
+            return not_dispatched(&call, outcome);
+        }
         let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
             && matches!(
                 call.arguments()
@@ -321,10 +346,24 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(*project, root.clone(), context, &call, cancellation).await
-        } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(*project, root.clone(), context, &call, cancellation).await
+        } else if let ToolBackend::ProjectGrep { root, .. } = &registration.backend {
+            project_search::grep(
+                root.clone(),
+                context,
+                &call,
+                cancellation,
+                file_tools_limited_to_project,
+            )
+            .await
+        } else if let ToolBackend::ProjectGlob { root, .. } = &registration.backend {
+            project_search::glob(
+                root.clone(),
+                context,
+                &call,
+                cancellation,
+                file_tools_limited_to_project,
+            )
+            .await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,

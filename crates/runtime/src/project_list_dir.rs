@@ -1,6 +1,6 @@
 use crate::{
     Runtime, ToolExecutionContext,
-    filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+    filesystem_scan::{LinkPolicy, ScanBudget, ScanStep, scan_budget_description},
 };
 use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use ignore::{DirEntry, WalkBuilder};
@@ -18,10 +18,10 @@ const COLLAPSED_DIRS: [&str; 5] = [".git", "node_modules", "target", "dist", ".v
 pub(crate) fn schema() -> ToolSchema {
     let schema = serde_json::json!({
         "type": "object",
-        "description": "List a directory relative to the project root by default; absolute paths, parent components, and symlinks are followed. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
+        "description": "List a directory relative to the project root by default; absolute paths, parent components, and symlinks are followed unless the optional project-folder limit is on. When on, paths must resolve inside the selected project and symlink entries are skipped with an incomplete disclosure. Pass project_id to select another project; otherwise use the current project. If the listing is incomplete, narrow the path and retry.",
         "properties": {
             "project_id": {"type": "string"},
-            "path": {"type": "string", "description": "Directory path relative to the project root unless absolute."},
+            "path": {"type": "string", "description": "Directory path relative to the project root unless absolute. The optional project-folder limit requires the resolved path to remain inside the selected project."},
             "depth": {"type": "integer"},
             "max_entries": {"type": "integer", "description": "Maximum entries to return, from 1 to 500. The response reports omitted entries. Scans also stop at a disclosed entry/time budget."}
         },
@@ -35,34 +35,43 @@ pub(crate) fn schema() -> ToolSchema {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Run authorization must precede target lookup, scope validation and listing."
+)]
 pub(crate) async fn targeted(
     runtime: &Runtime,
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
+    file_tools_limited_to_project: bool,
 ) -> ToolOutcome {
     let target = match call.arguments().get("project_id") {
         Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
         None => context.run.project(),
     };
     let Some(target) = target else {
+        if file_tools_limited_to_project && call.arguments().get("project_id").is_none() {
+            return crate::file_tool_scope::refusal();
+        }
         return crate::tools::tool_error("invalid_tool_arguments", "Provide a valid project_id.");
     };
     let source = context.run.project();
     let run = context.run.run;
-    let record = match runtime.run_record(source, run).await {
-        Ok(Some(record))
-            if record.context == context.run
+    let record = runtime
+        .run_record(source, run)
+        .await
+        .ok()
+        .flatten()
+        .filter(|record| {
+            record.context == context.run
                 && record.attempt == context.attempt
-                && record.state == hull_core::RunState::Running =>
-        {
-            record
-        }
-        _ => {
-            return ToolOutcome::Denied {
-                reason: "the source run is no longer active".into(),
-            };
-        }
+                && record.state == hull_core::RunState::Running
+        });
+    let Some(record) = record else {
+        return ToolOutcome::Denied {
+            reason: "the source run is no longer active".into(),
+        };
     };
     if source.is_some() {
         let owner = record.context.owner;
@@ -90,7 +99,19 @@ pub(crate) async fn targeted(
             );
         }
     };
-    list_dir(roster.project.root, call, cancellation).await
+    if let Err(outcome) = runtime
+        .ensure_file_tool_paths_allowed(
+            Some(target),
+            Some(roster.project.root.clone()),
+            call,
+            file_tools_limited_to_project,
+        )
+        .await
+    {
+        return outcome;
+    }
+    let link_policy = LinkPolicy::for_project_limit(file_tools_limited_to_project);
+    list_dir(roster.project.root, call, cancellation, link_policy).await
 }
 
 #[derive(Default)]
@@ -100,7 +121,12 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
-async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToken) -> ToolOutcome {
+async fn list_dir(
+    root: PathBuf,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+    link_policy: LinkPolicy,
+) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
             code: "outcome_unknown".into(),
@@ -129,7 +155,14 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
     let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
     let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || {
-        list_dir_sync(&root, path.as_deref(), depth, limit, scan_cancellation)
+        list_dir_sync(
+            &root,
+            path.as_deref(),
+            depth,
+            limit,
+            scan_cancellation,
+            link_policy,
+        )
     })
     .await
     {
@@ -144,18 +177,24 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The synchronous scan needs its root, selection, bounds, cancellation and link policy."
+)]
 fn list_dir_sync(
     root: &Path,
     selected: Option<&str>,
     depth: usize,
     limit: usize,
     cancellation: CancellationToken,
+    link_policy: LinkPolicy,
 ) -> Result<String, ()> {
     let base = resolve_base(root, selected)?;
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete, budget_reached) = scan_directory(&base, depth, cancellation)?;
+    let (entries, incomplete, budget_reached) =
+        scan_directory(&base, depth, cancellation, link_policy)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
@@ -194,32 +233,43 @@ fn list_dir_sync(
     })
 }
 
-fn is_collapsed_name(entry: &DirEntry) -> bool {
+fn is_collapsed_name(entry: &DirEntry, follow_links: bool) -> bool {
+    let metadata = if follow_links {
+        fs::metadata(entry.path())
+    } else {
+        fs::symlink_metadata(entry.path())
+    };
     entry
         .file_name()
         .to_str()
         .is_some_and(|name| COLLAPSED_DIRS.contains(&name))
-        && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir())
+        && metadata.is_ok_and(|metadata| metadata.is_dir())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The directory walk and tree rendering share bounded scan and completeness state."
+)]
 fn scan_directory(
     base: &Path,
     depth: usize,
     cancellation: CancellationToken,
+    link_policy: LinkPolicy,
 ) -> Result<(Vec<String>, bool, bool), ()> {
+    let follow_links = link_policy.follows_links();
     let mut tree = Node {
         directory: true,
         ..Node::default()
     };
-    insert_collapsed_children(&mut tree, base, "");
+    insert_collapsed_children(&mut tree, base, "", follow_links);
     let mut builder = WalkBuilder::new(base);
     builder
         .hidden(false)
-        .follow_links(true)
+        .follow_links(follow_links)
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
-        .filter_entry(|entry| !is_collapsed_name(entry));
+        .filter_entry(move |entry| !is_collapsed_name(entry, follow_links));
     let mut incomplete = false;
     let mut budget_reached = false;
     let mut budget = ScanBudget::new(cancellation);
@@ -239,6 +289,19 @@ fn scan_directory(
         if entry.depth() == 0 {
             continue;
         }
+        if !follow_links {
+            match fs::symlink_metadata(entry.path()) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    incomplete = true;
+                    continue;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            }
+        }
         let metadata = match fs::metadata(entry.path()) {
             Ok(metadata) => metadata,
             Err(_) => {
@@ -254,7 +317,7 @@ fn scan_directory(
         let is_directory = metadata.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
-            insert_collapsed_children(&mut tree, entry.path(), &relative);
+            insert_collapsed_children(&mut tree, entry.path(), &relative, follow_links);
         }
     }
     let mut entries = Vec::new();
@@ -262,10 +325,20 @@ fn scan_directory(
     Ok((entries, incomplete, budget_reached))
 }
 
-fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &str) {
+fn insert_collapsed_children(
+    tree: &mut Node,
+    parent: &Path,
+    relative_parent: &str,
+    follow_links: bool,
+) {
     for name in COLLAPSED_DIRS {
         let path = parent.join(name);
-        let Ok(metadata) = fs::metadata(&path) else {
+        let metadata = if follow_links {
+            fs::metadata(&path)
+        } else {
+            fs::symlink_metadata(&path)
+        };
+        let Ok(metadata) = metadata else {
             continue;
         };
         if !metadata.is_dir() {
@@ -280,6 +353,10 @@ fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &s
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "These flags directly describe the directory and collapsed state of one tree node."
+)]
 fn insert(root: &mut Node, path: &str, is_directory: bool, collapsed: bool) {
     let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
     let mut current = root;
@@ -345,6 +422,7 @@ mod tests {
             depth,
             limit,
             tokio_util::sync::CancellationToken::new(),
+            super::LinkPolicy::Follow,
         )
     }
     #[cfg(unix)]
@@ -364,6 +442,7 @@ mod tests {
                 2,
                 500,
                 cancellation,
+                super::LinkPolicy::Follow,
             )
             .is_err()
         );
@@ -399,6 +478,31 @@ mod tests {
             let output = scan(&root, Some(path), 2, 500).unwrap();
             assert!(output.contains("secret.txt"), "{path}: {output}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn limited_listing_skips_symlinked_external_subtrees_and_reports_incomplete() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("private-name.txt"), "secret").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+
+        let output = super::list_dir_sync(
+            &root,
+            None,
+            3,
+            500,
+            tokio_util::sync::CancellationToken::new(),
+            super::LinkPolicy::Skip,
+        )
+        .unwrap();
+        assert!(!output.contains("private-name.txt"));
+        assert!(output.contains("incomplete"));
     }
 
     #[cfg(unix)]
