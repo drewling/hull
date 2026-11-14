@@ -136,13 +136,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-04 Replace the fat event journal with a slim activity log and real columns**, high, rewrite, XL
-- Merges: STORE-03, STORE-19, STORE-22, STORE-30, STORE-M6, ARCH-02.
-- Evidence: `seats` still hardcodes the Hull lead UUID in a CHECK constraint, and Store and Runtime use the fixed ID to identify the project-free lead.
-- How: identify the Hull lead by `project_id IS NULL AND role='lead'` with a partial unique index. Preserve host-run and seat scope validation.
-- Boundary: fixed-ID identity and host/project scope validation remain in main; replacing identity must preserve scope validation.
-- Depends on: P2-03. The table-group items below run inside this.
-
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
 - Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
@@ -159,8 +152,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
-- Evidence: runtime has `routines.rs` (771), `routine_scheduler.rs` (407), `routine_scheduler_task.rs` (292), `tools/routine.rs` (791) and `wake_runtime.rs` (656), about 2.9K. Store routines are about 3K, with 11 occurrence dispositions and 3 `json_extract` indexes. `wake_intents` has attempts, backoff and `attempts_exhausted`, with continuation_context carrying answer context. There are three loops: app `wake_consumer.rs` (5s poll, plus 792 test LOC), `cli/pipe.rs:332-356` (its own 30s retry), and the SchedulerClock task. `lib.rs:191` publicly exports the backoff policy.
-- How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop, the public backoff API and SchedulerClock. About 900 LOC runtime and about 500 store.
+- Evidence: routine occurrence and wake tables retain multiple dispositions, retry state and three `json_extract` indexes. Three loops remain: App `wake_consumer.rs`, the CLI foreground wake scan and the Runtime routine scheduler. The public backoff policy remains.
+- How: use `routines(id, project_id, seat_id, prompt, schedule, tz, paused, next_due_at, last_run_id, deleted_at)` plus `runs.routine_id`. One runtime scheduler started by `Runtime::start` on the handle it is given, driven by Notify plus `sleep_until`. On each tick, in one transaction: create a task for each due routine (missed occurrences collapse into one run), advance `next_due_at`, dispatch tasks whose `wake_at` has passed, and compute "due" seats with one query. Wake context becomes `pending_messages`. Keep the DST rules. Delete `wake_intents`, `occurrence_*`, `wake_consumer.rs`, the CLI loop and the public backoff API. About 900 LOC runtime and about 500 store.
 - Depends on: P2-13.
 
 **P2-13 Event delivery: one runtime event stream, no durable cursors in the UI**, high, simplify, L
@@ -196,12 +189,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Boundary: main has a Store-worker `TaskTracker`; it does not establish the proposed one-token-per-run and shutdown ownership shape.
 - Depends on: none.
 
-**P2-18 Undo: single-phase, out of the Store, or git**, high, rewrite, M
+**P2-18 Remove file undo and mutation snapshot machinery**, high, rewrite, M
 - Merges: RT-11, STORE-15.
 - Evidence: `tool_dispatch.rs:120-130` checks pending mutation snapshots before every dispatch. `project_mutation_rounds` and `project_mutation_snapshots` store BLOBs with pending and installed states and retention pruning. The store does project file IO with tempfile (`project_mutation.rs:32-75`). A pending snapshot blocks startup (`startup_reconciliation.rs:115`). The store side is 1,010 LOC. `hull undo` (`cli.rs:285-297`) runs in a separate process.
-- How: move file writes into the runtime tools and keep atomic temp-plus-rename (invariant 2). Then either drop undo and the CLI subcommand (git is the undo, Q6), or keep one `undo_files(seat_id, path, before, turn_id)` overwritten every turn, with no pending state, pruning or gate. Remove `tempfile` from hull-store.
-- Boundary: project mutation snapshots and startup recovery remain in main; the undo design still requires owner decision Q6.
-- Depends on: owner (Q6).
+- How: delete file undo, its CLI command, pending gates and retention machinery. Move file writes into the runtime tools while retaining atomic temp-plus-rename, conflict checks and no-data-loss behavior. Remove `tempfile` from hull-store. Retain inert snapshot table definitions and existing rows until the next independently needed schema reset, which must preserve and report the old database.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.

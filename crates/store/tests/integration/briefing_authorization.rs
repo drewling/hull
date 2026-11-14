@@ -25,6 +25,7 @@ fn briefing_rejects_empty_authorized_scope_without_changing_policy() {
             interval,
             actor: Actor::User,
             authorized_projects: Vec::new(),
+            include_host: false,
         }),
         Err(StoreError::LimitExceeded)
     ));

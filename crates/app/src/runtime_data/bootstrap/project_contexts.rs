@@ -273,10 +273,7 @@ impl ProjectRuntimeContexts {
     pub async fn discover_due_projects(&self) -> HashSet<ProjectId> {
         let mut paused = self.archived_projects.read().await.clone();
         paused.extend(self.recovery_issues.read().await.keys().copied());
-        let Ok(now) = self.root_runtime.scheduler_now() else {
-            tracing::warn!("could not read the project wake discovery clock");
-            return paused;
-        };
+        let now = hull_core::Timestamp::now();
         let offset = self.discovery_offset.load(Ordering::Relaxed);
         let page = match self
             .root_runtime

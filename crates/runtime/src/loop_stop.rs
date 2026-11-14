@@ -17,7 +17,7 @@ pub(super) fn max_turns(
     let decision = DecisionRequest {
         id: decision_id,
         revision: DecisionRevision::FIRST,
-        scope,
+        scope: hull_core::DecisionScope::Project(scope),
         created_at: now,
         origin: DecisionOrigin {
             task: None,

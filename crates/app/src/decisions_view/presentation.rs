@@ -124,15 +124,19 @@ impl DecisionsView {
     }
 
     pub(super) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
-        let mut groups: Vec<(ProjectId, String, Vec<DecisionId>)> = Vec::new();
+        let mut groups: Vec<(Option<ProjectId>, String, Vec<DecisionId>)> = Vec::new();
         for row in &self.state.rows {
             let project = row.request.scope.project();
-            let name = self
-                .state
-                .project_names
-                .get(&project)
-                .cloned()
-                .unwrap_or_else(|| project.to_string());
+            let name = project.map_or_else(
+                || "Hull".to_owned(),
+                |project| {
+                    self.state
+                        .project_names
+                        .get(&project)
+                        .cloned()
+                        .unwrap_or_else(|| project.to_string())
+                },
+            );
             if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
                 ids.push(row.request.id);
             } else {
@@ -211,6 +215,9 @@ impl Render for DecisionsView {
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .child(Self::render_header())
+            .when(self.submitted_decisions.keys().any(|decision| self.interrupted_decisions.contains(decision)) && self.state.selected.is_none_or(|selected| !self.interrupted_decisions.contains(&selected)), |root| {
+                root.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).w_full().px_4().text_color(theme.text_muted).child("An earlier question could not resume. See Answered, then send a message to continue."))
+            })
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, cx))

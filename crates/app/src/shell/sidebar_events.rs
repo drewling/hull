@@ -117,9 +117,10 @@ impl AppShell {
         self.inbox_count_task = Some(cx.spawn(async move |this, cx| {
             let result = match load_consistent_project_window(&data, None).await {
                 Ok(window) => Some(
-                    data.load_inbox_count(
-                        window.projects.iter().map(|project| project.id).collect(),
-                    )
+                    data.load_inbox_count(crate::runtime_data::InboxQuery {
+                        projects: window.projects.iter().map(|project| project.id).collect(),
+                        include_host: true,
+                    })
                     .await,
                 ),
                 Err(_) => None,

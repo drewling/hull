@@ -121,7 +121,6 @@ pub use provider_connection::{
     ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
-pub(crate) use routine_scheduler_task::SchedulerClock;
 pub use runtime_error::{ContextSourceCause, RuntimeError};
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
@@ -209,6 +208,7 @@ const MAX_PROJECT_FILE_BYTES: usize = 1_048_576;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecisionReadContext {
     authorized_projects: Vec<ProjectId>,
+    include_host: bool,
 }
 
 impl DecisionReadContext {
@@ -227,7 +227,19 @@ impl DecisionReadContext {
         }
         Ok(Self {
             authorized_projects,
+            include_host: false,
         })
+    }
+
+    /// Creates a local-user context that also authorizes project-free Hull decisions.
+    #[must_use]
+    pub fn for_local_user_including_host(mut authorized_projects: Vec<ProjectId>) -> Self {
+        authorized_projects.sort_unstable();
+        authorized_projects.dedup();
+        Self {
+            authorized_projects,
+            include_host: true,
+        }
     }
 }
 
@@ -351,7 +363,6 @@ struct RuntimeInner {
     changed: tokio::sync::Notify,
     routine_scheduler_changed: Arc<tokio::sync::Notify>,
     routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    routine_scheduler_clock: Mutex<Option<Arc<dyn SchedulerClock>>>,
     active_public_operations: AtomicUsize,
     admission_gate: Mutex<()>,
     shell_tasks: Arc<shell::ShellTasks>,
@@ -434,24 +445,6 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_changes(&self) -> broadcast::Receiver<RuntimeChange> {
         self.inner.changes.subscribe()
-    }
-
-    /// Reads wall time from the clock shared by scheduled routines and host wake dispatch.
-    ///
-    /// Before the scheduler starts, this uses the system clock. Once started, it uses the
-    /// scheduler's injected clock so wake eligibility and occurrence timestamps share one source.
-    ///
-    /// # Errors
-    /// Returns an error if the scheduler clock state lock is poisoned.
-    pub fn scheduler_now(&self) -> Result<Timestamp, RuntimeError> {
-        let clock = self
-            .inner
-            .routine_scheduler_clock
-            .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        Ok(clock
-            .as_ref()
-            .map_or_else(Timestamp::now, |clock| clock.now()))
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>

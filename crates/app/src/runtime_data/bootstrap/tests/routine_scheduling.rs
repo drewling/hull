@@ -170,10 +170,7 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
 }
 
 async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> WakeIntent {
-    let now = fixture
-        .runtime
-        .scheduler_now()
-        .expect("read scheduler wall clock");
+    let now = Timestamp::now();
     let candidate = fixture
         .runtime
         .prepare_scheduled_occurrence(fixture.project, routine, now)
@@ -194,7 +191,7 @@ async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> 
         .await
         .expect("read admitted scheduled wake")
         .into_iter()
-        .find(|wake| wake.id == wake_id && wake.task == task)
+        .find(|wake| wake.id == wake_id && matches!(wake.target, hull_core::WakeTarget::Project { task: target_task, .. } if target_task == task))
         .expect("admitted wake is durably due")
 }
 
@@ -209,7 +206,7 @@ async fn scheduled_admission(
             match admitted.recv().await {
                 Ok(event)
                     if event.project == Some(project)
-                        && event.task == Some(wake.task)
+                        && matches!(wake.target, hull_core::WakeTarget::Project { task, .. } if event.task == Some(task))
                         && event.owner == target =>
                 {
                     return event;
@@ -253,12 +250,13 @@ async fn wait_for_terminal_run(
 async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routine: RoutineId) {
     let mut admitted = fixture.runtime.subscribe_run_admitted();
     let wake = prepare_due_wake(fixture, routine).await;
-    assert_eq!(wake.project, fixture.project);
-    assert_eq!(wake.target, fixture.target);
+    assert!(
+        matches!(wake.target, hull_core::WakeTarget::Project { project, seat, .. } if project == fixture.project && seat == fixture.target)
+    );
     let outcome = fixture
         .runtime
         .dispatch_wake(WakeDispatchInput {
-            project: fixture.project,
+            project: Some(fixture.project),
             wake: wake.clone(),
             generate_command_id: CommandId::new(),
             route: Some(fixture.route.clone()),
@@ -287,7 +285,7 @@ async fn assert_fired_once(fixture: &RoutineProofFixture) {
         .pending_wakes_due(fixture.project, Timestamp::now(), 25)
         .await
         .expect("read remaining due wakes");
-    assert!(!pending.iter().any(|wake| wake.target == fixture.target));
+    assert!(!pending.iter().any(|wake| matches!(wake.target, hull_core::WakeTarget::Project { seat, .. } if seat == fixture.target)));
 }
 
 #[test]
@@ -357,13 +355,12 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
             .expect("project-lead run completes");
         let routine = assert_persisted_one_off(&fixture).await;
         let wake = prepare_due_wake(&fixture, routine).await;
-        assert_eq!(wake.project, fixture.project);
-        assert_eq!(wake.target, fixture.target);
+        assert!(matches!(wake.target, hull_core::WakeTarget::Project { project, seat, .. } if project == fixture.project && seat == fixture.target));
 
         let contexts = fixture.data.host.project_contexts.clone();
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         // Exercise the app's production consumer path instead of dispatching through Runtime directly.
-        let consumer = tokio::spawn(super::super::wake_consumer::run(contexts, stop_rx));
+        let consumer = tokio::spawn(super::super::wake_consumer::run(contexts, fixture.runtime.clone(), Some(fixture.route.clone()), stop_rx));
         let run = scheduled_admission(&mut admitted, fixture.project, &wake, fixture.target).await;
         assert_ne!(run.run, submitted_run);
         assert_eq!(

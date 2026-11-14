@@ -17,7 +17,7 @@ pub(crate) mod todo;
 mod transcript;
 pub(crate) mod user_model;
 mod wake_consumer;
-pub(crate) use decisions::AnswerSubmissionError;
+pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
