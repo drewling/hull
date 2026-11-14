@@ -36,7 +36,6 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
             .unwrap();
         store
             .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-                command_id: CommandId::new(),
                 project,
                 seat,
                 run,
@@ -153,7 +152,6 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
     store
         .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            command_id: CommandId::new(),
             project,
             seat: target.seat,
             run,
@@ -219,7 +217,6 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
     observer
         .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            command_id: CommandId::new(),
             project,
             seat: target.seat,
             run: next_run,
