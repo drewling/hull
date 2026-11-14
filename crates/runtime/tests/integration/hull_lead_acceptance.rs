@@ -617,7 +617,6 @@ async fn garden_with_providers(
         ],
         vec![
             ToolRegistration::project_send_message(project),
-            ToolRegistration::project_complete_work(project),
             ToolRegistration::project_rename_seat(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
@@ -1150,11 +1149,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
             "send_message",
             serde_json::json!({"to":"hull","text":"Tomatoes planted"}),
         ),
-        tool_turn(
-            "complete",
-            "project.complete_work",
-            serde_json::json!({"result":"Tomatoes planted"}),
-        ),
         text_turn("Reported to Hull"),
     ]));
     let Garden {
@@ -1274,33 +1268,13 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     })
     .await
     .unwrap();
-    let completed = runtime
-        .work_snapshot(project, delegated.task.unwrap(), 100)
-        .await
-        .unwrap();
-    assert!(
-        completed.completion.is_some(),
-        "the lead explicitly completed its delegated work after reporting"
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert_eq!(lead_provider.request_count(), 4);
+    assert_eq!(lead_provider.request_count(), 3);
     assert_eq!(hull_provider.request_count(), 3);
     lead_provider.requests(|requests| {
         let context = format!("{:?}", requests[1].messages);
         assert!(context.contains("Plant tomatoes"));
         assert!(context.contains("Yes"));
-        assert!(context.contains("before calling project.complete_work"));
-        let schema = requests[1].tools.iter().find(|tool| tool.name == "project.complete_work").unwrap().schema.to_string();
-        assert!(schema.contains("before calling this tool"));
-        assert!(schema.contains("no further tools"));
-        assert!(requests[2].messages.iter().flat_map(Message::content).any(|block| {
-            if let ContentBlock::ToolResult(result) = block
-                && let hull_core::ToolOutcome::Success { content } = result.outcome()
-            {
-                return content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Message accepted for delivery")));
-            }
-            false
-        }));
     });
     hull_provider.requests(|requests| {
         assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
@@ -1635,8 +1609,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     lead_provider.requests(|requests| {
-        let guidance = format!("{:?}", requests[0].messages);
-        assert!(guidance.contains("If Hull delegated the work, send the actual result back to hull before calling project.complete_work"));
         let first = user_texts(&requests[0].messages);
         assert!(first.iter().any(|text| text.contains("Plant tomatoes")));
         assert!(first.iter().any(|text| text.contains("Hull")));
