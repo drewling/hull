@@ -277,13 +277,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ### Phase 3: the UX core loop
 
-**P3-02 First-run path and one provider notice**, blocker, fix, M
-- Merges: UX-03, UX-M3.
-- Evidence: `no_provider_recovery_opens_settings` covers project-free startup before provider routes initialize; recovery loads two default OAuth profiles and exposes one Connect action that dispatches Settings. A real provider connection, message, answer and continuation remain unverified; QA did not sign in or send a model request.
-- Boundary: connected-provider first-run acceptance remains unverified; Settings recovery is not evidence of a real provider round trip.
-- How: replace the composer provider-choice popover with one Connect button that opens Settings directly. Keep provider selection in the model picker, use Connect for provider actions, and leave Open folder independently available. Acceptance: a clean no-project/no-provider install can connect, send in Hull chat and continue without opening a project.
-- Depends on: none.
-
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
 - Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
