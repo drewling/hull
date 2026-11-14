@@ -361,14 +361,18 @@ impl InboxState {
             .rows
             .iter()
             .fold(
-                HashMap::<ProjectId, (String, Vec<DecisionId>)>::new(),
+                HashMap::<Option<ProjectId>, (String, Vec<DecisionId>)>::new(),
                 |mut groups, row| {
                     let project = row.request.scope.project();
-                    let name = self
-                        .project_names
-                        .get(&project)
-                        .cloned()
-                        .unwrap_or_else(|| project.to_string());
+                    let name = project.map_or_else(
+                        || "Hull".to_owned(),
+                        |project| {
+                            self.project_names
+                                .get(&project)
+                                .cloned()
+                                .unwrap_or_else(|| project.to_string())
+                        },
+                    );
                     groups
                         .entry(project)
                         .or_insert_with(|| (name, Vec::new()))

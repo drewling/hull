@@ -9,7 +9,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
         request: DecisionRequest {
             id,
             revision: DecisionRevision::FIRST,
-            scope: Scope::new(ProjectId::new(), None, None).unwrap(),
+            scope: DecisionScope::Project(Scope::new(ProjectId::new(), None, None).unwrap()),
             created_at: now,
             origin: DecisionOrigin {
                 task: None,
@@ -40,7 +40,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
             review_links: Vec::new(),
         },
         blocker_pin: None,
-        source_run: None,
+        source: None,
     };
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {

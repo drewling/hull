@@ -76,7 +76,7 @@ fn decision_request(
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap()),
         created_at,
         origin: DecisionOrigin {
             task: Some(task),

@@ -76,6 +76,7 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
         interval,
         actor: Actor::User,
         authorized_projects: vec![project],
+        include_host: false,
     };
     let first = store.away_briefing(input.clone()).unwrap();
     let failures: Vec<_> = first

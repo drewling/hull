@@ -3,7 +3,7 @@
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use crate::decisions::AnswerRejection;
-use hull_core::{CommandId, DecisionHistoryPage, DecisionId, DecisionSnapshot, ProjectId};
+use hull_core::{CommandId, DecisionHistoryPage, DecisionId, ProjectId};
 use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
 use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 
@@ -40,6 +40,20 @@ impl From<RuntimeError> for AnswerSubmissionError {
     }
 }
 
+pub(crate) struct InboxQuery {
+    pub projects: Vec<ProjectId>,
+    pub include_host: bool,
+}
+
+impl From<Vec<ProjectId>> for InboxQuery {
+    fn from(projects: Vec<ProjectId>) -> Self {
+        Self {
+            projects,
+            include_host: false,
+        }
+    }
+}
+
 pub struct InboxLoadOutcome {
     pub request: CommandId,
     pub result: Result<DecisionInboxPage, ProjectLoadError>,
@@ -49,9 +63,13 @@ impl RuntimeHostData {
     /// Counts decisions waiting on the user.
     pub async fn load_inbox_count(
         &self,
-        projects: Vec<ProjectId>,
+        query: impl Into<InboxQuery>,
     ) -> Result<usize, ProjectLoadError> {
-        if projects.is_empty() {
+        let InboxQuery {
+            projects,
+            include_host,
+        } = query.into();
+        if projects.is_empty() && !include_host {
             return Ok(0);
         }
         let guard = self
@@ -62,7 +80,11 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let context = DecisionReadContext::for_local_user(projects)?;
+            let context = if include_host {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
             let mut after_id = None;
             let mut count = 0usize;
             loop {
@@ -84,9 +106,13 @@ impl RuntimeHostData {
 
     pub async fn load_handling_inbox(
         &self,
-        projects: Vec<ProjectId>,
+        query: impl Into<InboxQuery>,
         previously_loaded: usize,
     ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
+        let InboxQuery {
+            projects,
+            include_host,
+        } = query.into();
         let mut retained = DecisionInboxPage {
             decisions: Vec::new(),
             next_after_id: None,
@@ -98,7 +124,10 @@ impl RuntimeHostData {
             let page = self
                 .load_inbox(
                     CommandId::new(),
-                    projects.clone(),
+                    InboxQuery {
+                        projects: projects.clone(),
+                        include_host,
+                    },
                     DecisionInboxFilter::InProgressElsewhere,
                     cursor,
                 )
@@ -119,11 +148,15 @@ impl RuntimeHostData {
     pub async fn load_inbox(
         &self,
         request: CommandId,
-        projects: Vec<ProjectId>,
+        query: impl Into<InboxQuery>,
         filter: DecisionInboxFilter,
         after_id: Option<DecisionId>,
     ) -> InboxLoadOutcome {
-        if projects.is_empty() {
+        let InboxQuery {
+            projects,
+            include_host,
+        } = query.into();
+        if projects.is_empty() && !include_host {
             return InboxLoadOutcome {
                 request,
                 result: Ok(DecisionInboxPage {
@@ -141,7 +174,11 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let context = DecisionReadContext::for_local_user(projects)?;
+            let context = if include_host {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
             runtime
                 .decision_inbox_page(&context, filter, after_id, 100)
                 .await
@@ -156,22 +193,23 @@ impl RuntimeHostData {
     pub async fn load_decision_snapshot(
         &self,
         projects: Vec<ProjectId>,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
-    ) -> Result<Option<DecisionSnapshot>, ProjectLoadError> {
+    ) -> Result<Option<hull_core::DecisionRecord>, ProjectLoadError> {
+        let project = project.into();
         let guard = self
             .tracker
-            .begin_when_available()
-            .await
+            .begin_operation()
             .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let context = DecisionReadContext::for_local_user(projects)?;
-            runtime
-                .get_decision(&context, project, decision)
-                .await
-                .map(|record| record.map(|record| record.snapshot))
+            let context = if project.is_none() {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
+            runtime.get_decision(&context, project, decision).await
         });
         tokio_util::task::AbortOnDropHandle::new(task)
             .await
@@ -182,10 +220,11 @@ impl RuntimeHostData {
     pub async fn authorized_review_link_activation(
         &self,
         projects: Vec<ProjectId>,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         selected: hull_core::ReviewLink,
     ) -> Result<Option<ReviewLinkActivation>, ProjectLoadError> {
+        let project = project.into();
         let guard = self
             .tracker
             .begin_when_available()
@@ -194,7 +233,11 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let context = DecisionReadContext::for_local_user(projects)?;
+            let context = if project.is_none() {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
             runtime
                 .authorized_review_link_activation(&context, project, decision, &selected)
                 .await
@@ -208,10 +251,11 @@ impl RuntimeHostData {
     pub async fn load_decision_history(
         &self,
         projects: Vec<ProjectId>,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         before_id: Option<u64>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
+        let project = project.into();
         let guard = self
             .tracker
             .begin_when_available()
@@ -220,7 +264,11 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         let task = self.executor.spawn(async move {
             let _guard = guard;
-            let context = DecisionReadContext::for_local_user(projects)?;
+            let context = if project.is_none() {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
             runtime
                 .decision_history_page(&context, project, decision, before_id, 100)
                 .await
@@ -346,7 +394,8 @@ pub(super) mod tests {
                 .await
                 .unwrap();
             let now = Timestamp::now();
-            snapshot.request.scope = Scope::new(project, None, None).unwrap();
+            snapshot.request.scope =
+                hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap());
             snapshot.request.origin = DecisionOrigin {
                 task: Some(task),
                 requester: seat,
@@ -480,7 +529,7 @@ pub(super) mod tests {
             .unwrap();
         for _ in 0..101 {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.scope = Scope::of_project(project);
+            snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
             snapshot.request.origin.requester = seat;
             snapshot.request.route[0].holder = Actor::Seat(seat);
             store

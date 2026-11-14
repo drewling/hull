@@ -291,7 +291,7 @@ pub(super) fn create_question(
     let request = DecisionRequest {
         id: decision,
         revision: DecisionRevision::FIRST,
-        scope: Scope::of_project(project),
+        scope: hull_core::DecisionScope::Project(Scope::of_project(project)),
         created_at: now,
         origin: DecisionOrigin {
             task: None,

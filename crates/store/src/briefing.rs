@@ -67,7 +67,7 @@ impl Store {
         if input.actor != Actor::User {
             return Err(StoreError::BriefingNotAuthorized);
         }
-        if input.authorized_projects.is_empty() {
+        if input.authorized_projects.is_empty() && !input.include_host {
             return Err(StoreError::LimitExceeded);
         }
         let mut projects = input.authorized_projects;
@@ -92,13 +92,16 @@ impl Store {
                 items.extend(load_run_activity(&transaction, *project, input.interval)?);
                 items.extend(load_decision_activity(
                     &transaction,
-                    *project,
+                    Some(*project),
                     input.interval,
                 )?);
                 let (work_items, changed) =
                     load_work_activity(&transaction, *project, input.interval)?;
                 items.extend(work_items);
                 changed_tasks.extend(changed);
+            }
+            if input.include_host {
+                items.extend(load_decision_activity(&transaction, None, input.interval)?);
             }
             carry_in_items
                 .retain(|item| item.task.is_none_or(|task| !changed_tasks.contains(&task)));
@@ -138,7 +141,7 @@ fn load_blocked_task_carry_in(
             Ok(BriefingItem {
                 id: format!("blocked/{interval}/{}", task.task_id),
                 occurred_at: started_at,
-                project,
+                project: Some(project),
                 kind: BriefingKind::Waiting,
                 task: Some(task.task_id),
                 decision: None,
@@ -190,7 +193,7 @@ fn work_briefing_item(
     Ok(BriefingItem {
         id: format!("activity/{}", fact.id),
         occurred_at: crate::parse_timestamp(&fact.at)?,
-        project,
+        project: Some(project),
         kind: if completed {
             BriefingKind::WorkCompleted
         } else {
@@ -274,14 +277,14 @@ fn load_work_activity(
 
 fn load_decision_activity(
     transaction: &rusqlite::Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     interval: AwayIntervalId,
 ) -> Result<Vec<BriefingItem>, StoreError> {
     let (start, end) = activity_window(transaction, interval)?;
     let mut statement = transaction.prepare(
-        "SELECT a.id,a.at,a.kind,a.ref_id,d.snapshot_json,d.answer_command_json FROM activity a JOIN (SELECT ref_id,MAX(id) AS id FROM activity WHERE project_id=?1 AND kind LIKE 'decision_%' AND id<=?2 GROUP BY ref_id) latest ON a.id=latest.id JOIN decisions d ON d.project_id=a.project_id AND d.decision_id=a.ref_id WHERE a.project_id=?1 ORDER BY a.id",
+        "SELECT a.id,a.at,a.kind,a.ref_id,d.snapshot_json,d.answer_command_json FROM activity a JOIN (SELECT ref_id,MAX(id) AS id FROM activity WHERE project_id IS ?1 AND kind LIKE 'decision_%' AND id<=?2 GROUP BY ref_id) latest ON a.id=latest.id JOIN decisions d ON d.project_id IS a.project_id AND d.decision_id=a.ref_id WHERE a.project_id IS ?1 ORDER BY a.id",
     )?;
-    let rows = statement.query_map(params![project.to_string(), end], |row| {
+    let rows = statement.query_map(params![project.map(|id| id.to_string()), end], |row| {
         Ok((
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
@@ -372,7 +375,7 @@ fn load_run_activity(
         items.push(BriefingItem {
             id: format!("activity/{id}"),
             occurred_at: crate::parse_timestamp(&at)?,
-            project,
+            project: Some(project),
             kind,
             task: task.as_deref().map(parse_id::<TaskId>).transpose()?,
             decision: None,

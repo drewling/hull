@@ -14,7 +14,8 @@ pub use decision::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
     DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRouteHop,
-    DecisionState, DecisionUrgency, DecisionValue, PinnedProposal, ReviewLink,
+    DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue, PinnedProposal,
+    ReviewLink,
 };
 pub use occurrence::{
     HoldReason, NominalRange, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,

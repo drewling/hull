@@ -153,9 +153,12 @@ pub(crate) fn begin_run_in_transaction(
             (Some(project.to_string()), Some(task.to_string()), source)
         }
         RunTarget::Host => {
-            if new.seat != SeatId::HULL_LEAD {
-                return Err(StoreError::WrongOwner);
-            }
+            crate::seat_view::validate_seat_scope(transaction, None, new.seat).map_err(
+                |error| match error {
+                    StoreError::SeatNotFound => StoreError::WrongOwner,
+                    other => other,
+                },
+            )?;
             (None, None, None)
         }
     };
@@ -297,7 +300,7 @@ pub(crate) fn validate_run_project(
 }
 
 /// State, owner and task lineage checks shared by every live-run authority check.
-fn validate_live_run(
+pub(crate) fn validate_live_run(
     transaction: &Transaction<'_>,
     record: &RunRecord,
     owner: SeatId,

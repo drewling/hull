@@ -1,4 +1,5 @@
 mod decisions;
+mod project_chat;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
@@ -131,7 +132,7 @@ fn run_decision_request(project: ProjectId, owner: SeatId, task: TaskId) -> Deci
     DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None).unwrap(),
+        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap()),
         created_at: now,
         origin: DecisionOrigin {
             task: Some(task),
@@ -254,7 +255,7 @@ fn max_turns_stop_input(
         decision: DecisionRequest {
             id: DecisionId::new(),
             revision: DecisionRevision::FIRST,
-            scope: Scope::new(project, None, None).unwrap(),
+            scope: hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap()),
             created_at: now,
             origin: DecisionOrigin {
                 task: None,
@@ -297,7 +298,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let input = max_turns_stop_input(project, owner, run, attempt);
 
     let mut mismatched_scope = input.clone();
-    mismatched_scope.decision.scope = Scope::new(project, Some(MissionId::new()), None).unwrap();
+    mismatched_scope.decision.scope = hull_core::DecisionScope::Project(
+        Scope::new(project, Some(MissionId::new()), None).unwrap(),
+    );
     assert!(matches!(
         store.stop_run_with_decision(mismatched_scope),
         Err(StoreError::InvalidDecisionState)
@@ -312,6 +315,7 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .decision_inbox_page(
             Actor::User,
             &[project],
+            false,
             DecisionInboxFilter::WaitingOnYou,
             None,
             10,

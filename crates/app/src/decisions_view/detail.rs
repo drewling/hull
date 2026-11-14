@@ -161,16 +161,22 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
+        if self.interrupted_decisions.contains(&request.id) {
+            content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
+                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
+            ));
+        }
         let requester = seat_name(
             request.scope.project(),
             request.origin.requester,
             &self.state.seat_names,
         );
-        let project = self
-            .state
-            .project_names
-            .get(&request.scope.project())
-            .map_or("Unknown project", String::as_str);
+        let project = request.scope.project().map_or("Hull", |project| {
+            self.state
+                .project_names
+                .get(&project)
+                .map_or("Unknown project", String::as_str)
+        });
         let blocking = if request.blocked.items.is_empty() {
             "Doesn't block other work".to_owned()
         } else {

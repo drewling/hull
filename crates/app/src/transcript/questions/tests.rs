@@ -2,6 +2,7 @@ use super::*;
 use hull_core::{ContentBlock, ToolOutcome};
 
 mod continuation;
+mod host;
 
 #[test]
 fn recorded_question_extracts_decision_without_trusting_other_results() {

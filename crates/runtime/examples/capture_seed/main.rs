@@ -685,7 +685,7 @@ fn seed_question(
     let request = DecisionRequest {
         id: DecisionId::new(),
         revision: DecisionRevision::FIRST,
-        scope: Scope::new(project, None, None)?,
+        scope: hull_core::DecisionScope::Project(Scope::new(project, None, None)?),
         created_at,
         origin: DecisionOrigin {
             task: None,
