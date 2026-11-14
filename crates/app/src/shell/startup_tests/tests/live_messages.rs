@@ -108,6 +108,46 @@ fn hex_name(name: &str) -> String {
     )
 }
 
+async fn wait_for_clipboard(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    expected: &str,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let actual = window.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        if actual.as_deref() == Some(expected) {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            let (labels, destination, diagnostic) = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let labels = gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .filter_map(|item| item.label().map(|label| (label.to_owned(), item.bounds())))
+                    .collect::<Vec<_>>();
+                let shell = shell.read(cx);
+                (
+                    labels,
+                    format!("{:?}", shell.destination),
+                    crate::seat_view::tests::diagnostic(
+                        shell.hull_conversation.as_ref().unwrap().read(cx),
+                        cx,
+                    ),
+                )
+            });
+            panic!(
+                "copy did not reach clipboard: expected={expected:?}; actual={actual:?}; destination={destination}; labels_and_bounds={labels:?}; diagnostic={diagnostic}"
+            );
+        }
+        window.run_until_parked();
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    }
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -200,23 +240,44 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
         _ => panic!("local provider did not finish"),
     }
+    let lead_text = "Message from Lead on Test project:\n\nSeat says the work is finished.";
+    let hull_text = "Hull received the seat report.";
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (lead_id, hull_id) = loop {
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let transcript = transcript.read(cx);
+            (
+                crate::transcript::tests::settled_copy_target(transcript, lead_text),
+                crate::transcript::tests::settled_copy_target(transcript, hull_text),
+                crate::transcript::tests::diagnostic(transcript),
+            )
+        });
+        if let (Some(lead), Some(hull)) = (result.0, result.1) {
+            break (lead, hull);
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "live chain did not settle: {}",
+            result.2
+        );
+        window.run_until_parked();
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    };
+    let is_target = |item: &gpui_kit::base::test_support::ElementSnapshot, id: &str| {
+        item.visible() && item.path().last() == Some(&gpui::ElementId::from(id.to_owned()))
+    };
     let snapshots =
         std::panic::AssertUnwindSafe(crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(10),
             |items| {
-                let lead = items.iter().find(|item| {
-                    item.label().is_some_and(|label| {
-                        label.starts_with("Copy message ") && label.ends_with(" from Lead")
-                    })
-                });
-                lead.is_some_and(|lead| {
-                    items.iter().any(|item| {
-                        item.label().is_some_and(|label| {
-                            label.starts_with("Copy message ") && label.ends_with(" from Hull")
-                        }) && item.bounds().origin.y > lead.bounds().origin.y
-                    })
-                })
+                items.iter().any(|item| is_target(item, &lead_id))
+                    && items.iter().any(|item| is_target(item, &hull_id))
             },
         ))
         .catch_unwind()
@@ -255,47 +316,22 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     };
     let lead_copy = snapshots
         .iter()
-        .find(|item| {
-            item.label().is_some_and(|label| {
-                label.starts_with("Copy message ") && label.ends_with(" from Lead")
-            })
-        })
+        .find(|item| is_target(item, &lead_id))
         .unwrap()
         .bounds();
     window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some("Message from Lead on Test project:\n\nSeat says the work is finished.")
-        )
+    wait_for_clipboard(window, &shell, lead_text).await;
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
     });
     let copy = snapshots
         .iter()
-        .filter(|item| {
-            item.label().is_some_and(|label| {
-                label.starts_with("Copy message ") && label.ends_with(" from Hull")
-            }) && item.bounds().origin.y > lead_copy.origin.y
-        })
-        .max_by(|left, right| {
-            left.bounds()
-                .origin
-                .y
-                .partial_cmp(&right.bounds().origin.y)
-                .unwrap()
-        })
+        .find(|item| is_target(item, &hull_id))
         .unwrap()
         .bounds();
     window.simulate_click(copy.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some("Hull received the seat report.")
-        )
-    });
+    wait_for_clipboard(window, &shell, hull_text).await;
     window
         .condition(&shell, |shell, _| {
             shell
