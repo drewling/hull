@@ -44,6 +44,7 @@ async fn project_edit_accepts_a_read_from_the_same_run_in_the_previous_tool_roun
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
+            path: None,
             saw_read_result: saw_read_result.clone(),
             change_file_before_edit: None,
             saw_changed_file_error: saw_changed_file_error.clone(),
@@ -96,6 +97,7 @@ async fn public_project_edit_replaces_a_match_from_a_large_file_page() {
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
+            path: None,
             saw_read_result: saw_read_result.clone(),
             change_file_before_edit: None,
             saw_changed_file_error: Arc::new(AtomicBool::new(false)),
@@ -147,6 +149,7 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
         root.path(),
         Arc::new(ProjectReadThenEditProvider {
             calls: calls.clone(),
+            path: None,
             saw_read_result: saw_read_result.clone(),
             change_file_before_edit: Some(file_path.clone()),
             saw_changed_file_error: saw_changed_file_error.clone(),
@@ -180,7 +183,7 @@ async fn project_edit_rejects_a_file_changed_after_the_authorized_read() {
 }
 
 #[tokio::test]
-async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
+async fn project_patch_accepts_paged_read_of_large_file() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
@@ -251,33 +254,6 @@ async fn project_patch_accepts_paged_read_of_large_file_and_undo_restores_it() {
     );
     assert_eq!(provider.request_count(), 3);
     assert!(provider.requests(|requests| has_tool_result(&requests[2])));
-    let (first, second) = tokio::join!(
-        runtime.undo_latest_project_turn(project, seat),
-        runtime.undo_latest_project_turn(project, seat),
-    );
-    let first = first.unwrap();
-    let second = second.unwrap();
-    assert_eq!(first.restored_paths.len() + second.restored_paths.len(), 2);
-    assert!(first.conflicts.is_empty() && second.conflicts.is_empty());
-    let undo = if first.restored_paths.is_empty() {
-        second
-    } else {
-        first
-    };
-    assert_eq!(undo.restored_paths.len(), 2, "undo result: {undo:?}");
-    assert!(
-        undo.restored_paths
-            .contains(&ProjectRelativePath::new("created.txt").unwrap())
-    );
-    assert!(
-        undo.restored_paths
-            .contains(&ProjectRelativePath::new("updated.txt").unwrap())
-    );
-    assert!(!project_root.join("created.txt").exists());
-    assert_file_contents(
-        &project_root.join("updated.txt"),
-        &format!("before\n{suffix}"),
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -524,21 +500,171 @@ async fn paged_read_cannot_authorize_delete_or_unseen_patch_hunk() {
 }
 
 #[tokio::test]
-async fn project_writes_wait_for_each_other_but_not_for_other_projects() {
+async fn project_write_accepts_external_path_after_project_root_moves() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = test_runtime(root.path());
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let target = root.path().join("outside.txt");
+    let target_text = target.to_string_lossy().into_owned();
     let project = ProjectId::new();
-
-    let held = runtime.project_write_lock(project).await;
-    let same_project = runtime.project_write_lock(project);
-    tokio::pin!(same_project);
-    assert!(
-        tokio::time::timeout(std::time::Duration::ZERO, &mut same_project)
-            .await
-            .is_err()
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "write",
+                "project.write_file",
+                serde_json::json!({"path":target_text.clone(),"content":"created","expected_hash":null}),
+            ),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
     );
-    drop(runtime.project_write_lock(ProjectId::new()).await);
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![ToolRegistration::project_file_write(
+            project,
+            project_root.clone(),
+        )],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
 
-    drop(held);
-    drop(same_project.await);
+    let generation = generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "write the external file",
+        Some(64),
+    );
+    let move_project_root = async {
+        started.notified().await;
+        fs::rename(&project_root, root.path().join("moved-project")).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let (result, ()) = tokio::join!(generation, move_project_root);
+        result
+    })
+    .await
+    .unwrap()
+    .unwrap();
+
+    assert_eq!(fs::read_to_string(&target).unwrap(), "created");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_edit_accepts_absolute_external_path() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let target = root.path().join("outside.txt");
+    fs::write(&target, "before").unwrap();
+    let target_text = target.to_string_lossy().into_owned();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let saw_read_result = Arc::new(AtomicBool::new(false));
+    let provider = Arc::new(ProjectReadThenEditProvider {
+        calls: Arc::new(AtomicUsize::new(0)),
+        path: Some(target_text.clone()),
+        saw_read_result: saw_read_result.clone(),
+        change_file_before_edit: None,
+        saw_changed_file_error: Arc::new(AtomicBool::new(false)),
+        large_page_edit: false,
+    });
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_edit(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "edit the external file",
+        Some(64),
+    )
+    .await
+    .unwrap();
+
+    assert!(saw_read_result.load(Ordering::SeqCst));
+    assert_eq!(fs::read_to_string(&target).unwrap(), "after");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_patch_accepts_absolute_external_path() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let target = root.path().join("outside.txt");
+    fs::write(&target, "before\n").unwrap();
+    let target_text = target.to_string_lossy().into_owned();
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: {target_text}\n@@\n-before\n+after\n*** End Patch"
+    );
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "read",
+            "project.read_file",
+            serde_json::json!({"path":target_text.clone()}),
+        ),
+        tool_turn(
+            "patch",
+            "project.apply_patch",
+            serde_json::json!({"patch":patch}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider,
+        vec![
+            ToolRegistration::project_file_read(project, project_root.clone()),
+            ToolRegistration::project_apply_patch(project, project_root.clone()),
+        ],
+    );
+    create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
+
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::new(project, None, None).unwrap(),
+        seat,
+        MessageId::new(),
+        "patch the external file",
+        Some(64),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fs::read_to_string(&target).unwrap(), "after\n");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
