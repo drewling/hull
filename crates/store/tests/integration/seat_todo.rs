@@ -46,25 +46,27 @@ fn seat_todo_plan_survives_reopen() {
     assert_eq!(initial.revision, 0);
     assert!(initial.items.is_empty());
     let run = active_run(&store, project, seat);
-    let saved = store
-        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            command_id: CommandId::new(),
-            project,
-            seat,
-            run,
-            actor: Actor::Seat(seat),
-            owner: seat,
-            expected_revision: 0,
-            content: TodoPlanContent {
-                items: vec![TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Persist this work".into(),
-                    status: TodoStatus::InProgress,
-                    blocked_reason: None,
-                }],
-            },
-        })
-        .unwrap();
+    let input = ReplaceSeatTodoPlanInput {
+        project,
+        seat,
+        run,
+        actor: Actor::Seat(seat),
+        owner: seat,
+        expected_revision: 0,
+        content: TodoPlanContent {
+            items: vec![TodoItem {
+                id: TodoItemId::new(),
+                title: "Persist this work".into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            }],
+        },
+    };
+    let saved = store.replace_seat_todo_plan(input.clone()).unwrap();
+    assert!(matches!(
+        store.replace_seat_todo_plan(input),
+        Err(StoreError::RevisionConflict)
+    ));
     assert_eq!(
         store
             .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
@@ -73,7 +75,6 @@ fn seat_todo_plan_survives_reopen() {
     );
     let replace = |expected_revision, items| {
         store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            command_id: CommandId::new(),
             project,
             seat,
             run,

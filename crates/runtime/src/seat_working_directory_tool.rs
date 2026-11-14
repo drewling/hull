@@ -1,7 +1,5 @@
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
-use hull_core::{
-    AttemptId, CommandId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
-};
+use hull_core::{AttemptId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
 use hull_store::SetSeatWorkingDirectoryForRunInput;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -47,7 +45,6 @@ pub(crate) async fn set_working_directory(
         return crate::tools::no_project();
     };
     let input = SetSeatWorkingDirectoryForRunInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         run: context.run,
         attempt,

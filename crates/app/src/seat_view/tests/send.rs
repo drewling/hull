@@ -584,6 +584,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 
             assert_eq!(view.editor.read(cx).value(), "spoken words");
             assert!(!view.composer_sending);
+            assert!(view.composer_notice.is_none());
 
             let completed_run = RunId::new();
             view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned());

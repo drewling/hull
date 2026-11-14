@@ -320,8 +320,6 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
-        let summary_scroll_controls = self.summary_scroll_controls.clone();
-        let transcript_list_for_rows = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -360,8 +358,6 @@ impl TranscriptView {
                                 weak: &weak,
                                 copied_target,
                                 code_scroll_controls: &code_scroll_controls,
-                                summary_scroll_controls: &summary_scroll_controls,
-                                transcript_list: &transcript_list_for_rows,
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
@@ -498,13 +494,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if body.covered_up_to().is_some() {
-            self.summary_scroll_controls
-                .entry(message)
-                .or_insert_with(|| TranscriptSummaryScrollControl {
-                    scroll: ScrollHandle::new(),
-                    focus: cx.focus_handle().tab_stop(true),
-                    toggle_focus: cx.focus_handle().tab_stop(true),
-                });
+            return;
         }
         let mut code_index = 0;
         for segment in transcript_segments(&message_text(body)) {
@@ -615,14 +605,18 @@ fn render_plain_message_row(
     let expanded_message_details = render_context.expanded_message_details;
     let expanded = expanded_message_details.contains(&key);
     if message.covered_up_to().is_some() {
-        return render_compaction_summary_row(
-            key,
-            committed_at,
-            compaction_summary_display_text(message, expanded),
-            expanded,
-            compaction_divider,
-            render_context,
-        );
+        return if compaction_divider == CompactionDivider::Hidden {
+            div()
+        } else {
+            render_compaction_divider(
+                key,
+                compaction_divider_text(
+                    committed_at,
+                    compaction_divider == CompactionDivider::Again,
+                ),
+                cx,
+            )
+        };
     }
     let Some((role, display_text)) = transcript_display_message(message) else {
         return div();
@@ -705,217 +699,6 @@ fn render_plain_message_row(
     .child(rendered_message)
 }
 
-fn render_compaction_summary_row(
-    key: TranscriptMessageKey,
-    committed_at: Option<hull_core::Timestamp>,
-    summary: Option<String>,
-    expanded: bool,
-    divider: CompactionDivider,
-    render_context: &TranscriptRenderContext<'_>,
-) -> gpui::Div {
-    let cx = render_context.cx;
-    let summary_control = render_context.summary_scroll_controls.get(&key);
-    let id = format!("transcript-compaction-summary-toggle-{}", key.suffix());
-    let mut toggle = Button::new(id.clone())
-        .debug_selector(move || id.clone())
-        .w_full()
-        .accessibility_label(if expanded {
-            "Hide compaction summary"
-        } else {
-            "Show compaction summary"
-        })
-        .xsmall()
-        .text_size(px(crate::theme::META_SIZE))
-        .ghost()
-        .toggled(expanded)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(crate::theme::spacing::XS))
-                .child(gpui_component::Icon::new(if expanded {
-                    gpui_component::IconName::ChevronDown
-                } else {
-                    gpui_component::IconName::ChevronRight
-                }))
-                .child(if expanded {
-                    "Hide summary"
-                } else {
-                    "Show summary"
-                }),
-        )
-        .on_click({
-            let weak = render_context.weak.clone();
-            move |event, window, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |this, cx| {
-                    if event.click_count() == 0 {
-                        return;
-                    }
-                    let was_expanded = this.expanded_message_details.contains(&key);
-                    if let Some(control) = this.summary_scroll_controls.get(&key) {
-                        control.toggle_focus.focus(window, cx);
-                    }
-                    if was_expanded {
-                        this.expanded_message_details.remove(&key);
-                    } else {
-                        if let Some(control) = this.summary_scroll_controls.get(&key) {
-                            control.scroll.set_offset(point(px(0.), px(0.)));
-                        }
-                        this.expanded_message_details.insert(key);
-                        cx.on_next_frame(window, |_, window, cx| {
-                            cx.on_next_frame(window, |_, _, cx| cx.notify());
-                        });
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }
-        });
-    if let Some(control) = summary_control {
-        toggle = toggle.track_focus(&control.toggle_focus);
-    }
-    let mut row = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::XS))
-        .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::SM));
-    if divider != CompactionDivider::Hidden {
-        row = row.child(render_compaction_divider(
-            compaction_divider_text(committed_at, divider == CompactionDivider::Again),
-            cx,
-        ));
-    }
-    row = row.child(div().w_full().flex().items_center().child(toggle));
-    if let Some(summary) = summary {
-        row = row.child(render_compaction_summary_note(
-            key,
-            &summary,
-            summary_control,
-            render_context,
-        ));
-    }
-    row
-}
-
-fn render_compaction_summary_note(
-    key: TranscriptMessageKey,
-    summary: &str,
-    summary_control: Option<&TranscriptSummaryScrollControl>,
-    render_context: &TranscriptRenderContext<'_>,
-) -> gpui::Div {
-    let cx = render_context.cx;
-    let theme = cx.hull_theme();
-    let summary_content_id = format!("transcript-compaction-summary-content-{}", key.suffix());
-    let mut note = div()
-        .w_full()
-        .rounded(px(crate::theme::SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface)
-        .px(px(crate::theme::spacing::SM))
-        .py(px(crate::theme::spacing::SM))
-        .flex()
-        .flex_col();
-    if let Some(control) = summary_control {
-        let scroll = control.scroll.clone();
-        let weak = render_context.weak.clone();
-        let has_more = should_show_summary_continuation(
-            control.scroll.offset().y,
-            control.scroll.max_offset().y,
-        );
-        let wheel_scroll = scroll.clone();
-        let transcript_list = render_context.transcript_list.clone();
-        let wheel_weak = weak.clone();
-        let drag_weak = weak.clone();
-        let release_weak = weak.clone();
-        let viewport = div()
-            .id(summary_content_id)
-            .w_full()
-            .max_h(px(crate::theme::BODY_SIZE * 12.0))
-            .track_scroll(&control.scroll)
-            .track_focus(&control.focus)
-            .tab_stop(true)
-            .role(gpui::Role::Group)
-            .aria_label("Saved conversation summary")
-            .aria_description(
-                "Use Up and Down Arrow, Page Up and Page Down, Home, or End to scroll the summary.",
-            )
-            .border_1()
-            .border_color(theme.surface)
-            .focus(|style| style.border_color(theme.focus))
-            .overflow_y_scrollbar()
-            .on_key_down(move |event, window, cx| {
-                scroll_compaction_summary_viewport(event, &scroll, &weak, window, cx);
-            })
-            .on_scroll_wheel(move |event, window, cx| {
-                let delta = event.delta.pixel_delta(window.line_height());
-                let wheel_delta = if delta.y == px(0.) { delta.x } else { delta.y };
-                let (summary_offset, remainder) = compaction_summary_scroll_handoff(
-                    wheel_scroll.offset().y,
-                    wheel_scroll.max_offset().y,
-                    wheel_delta,
-                );
-                let current_offset = wheel_scroll.offset();
-                if current_offset.y != summary_offset {
-                    wheel_scroll.set_offset(point(current_offset.x, summary_offset));
-                }
-                if remainder != wheel_delta {
-                    if remainder != px(0.) {
-                        transcript_list.scroll_by(-remainder);
-                    }
-                    cx.stop_propagation();
-                }
-                notify_transcript_after_scroll(window, wheel_weak.clone());
-            })
-            .on_mouse_move(move |event, window, _| {
-                if event.dragging() {
-                    notify_transcript_after_scroll(window, drag_weak.clone());
-                }
-            })
-            .on_mouse_up(gpui::MouseButton::Left, move |_, window, _| {
-                notify_transcript_after_scroll(window, release_weak.clone());
-            })
-            .child(render_compaction_summary_content(
-                key,
-                summary,
-                render_context,
-            ));
-        let viewport = div().relative().w_full().child(viewport);
-        let viewport = if has_more {
-            viewport.child(render_compaction_summary_fade(cx))
-        } else {
-            viewport
-        };
-        note = note.child(viewport);
-    } else {
-        note = note.child(render_compaction_summary_content(
-            key,
-            summary,
-            render_context,
-        ));
-    }
-    note
-}
-
-fn render_compaction_summary_fade(cx: &gpui::App) -> gpui::Div {
-    let theme = cx.hull_theme();
-    div()
-        .absolute()
-        .bottom_0()
-        .left_0()
-        .right_0()
-        .h(px(crate::theme::spacing::LG))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(theme.surface.opacity(0.), 0.),
-            linear_color_stop(theme.surface, 1.),
-        ))
-}
-
 fn render_message_row_labels(
     role: &str,
     key: TranscriptMessageKey,
@@ -982,22 +765,32 @@ pub(super) fn compaction_divider_text(
     )
 }
 
-fn render_compaction_divider(label: String, cx: &gpui::App) -> gpui::Div {
+fn render_compaction_divider(
+    key: TranscriptMessageKey,
+    label: String,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::SM))
-        .py(px(crate::theme::spacing::XS))
-        .child(div().flex_1().border_t_1().border_color(theme.border))
-        .child(
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .child(label),
-        )
-        .child(div().flex_1().border_t_1().border_color(theme.border))
+    div().w_full().child(
+        div()
+            .id(format!("transcript-compaction-divider-{}", key.suffix()))
+            .role(gpui::Role::Label)
+            .aria_label(label.clone())
+            .test_support()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(crate::theme::spacing::SM))
+            .py(px(crate::theme::spacing::XS))
+            .child(div().flex_1().border_t_1().border_color(theme.border))
+            .child(
+                div()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(label),
+            )
+            .child(div().flex_1().border_t_1().border_color(theme.border)),
+    )
 }
 
 pub(super) struct ToolFileCardDetails {
@@ -1062,289 +855,6 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         return Some(("Tool", summary));
     }
     Some((role_label(message.role()), text))
-}
-
-pub(super) fn compaction_summary_display_text(message: &Message, expanded: bool) -> Option<String> {
-    if !expanded || message.covered_up_to().is_none() {
-        return None;
-    }
-    let stored_text = message_text(message);
-    let mut display_text = stored_text.as_str();
-    loop {
-        display_text = display_text.trim_start_matches(['\r', '\n']);
-        if let Some(text) = display_text.strip_prefix(INTERNAL_REFERENCE_PREAMBLE) {
-            display_text = text.trim_start_matches(['\r', '\n']);
-            continue;
-        }
-
-        let (first_line, remaining) = display_text.split_once('\n').unwrap_or((display_text, ""));
-        let first_line = first_line.strip_suffix('\r').unwrap_or(first_line);
-        if INTERNAL_SUMMARY_PROMPT_PREFIXES
-            .iter()
-            .any(|prefix| first_line.starts_with(*prefix))
-        {
-            display_text = remaining;
-            continue;
-        }
-        break;
-    }
-
-    Some(display_text.to_owned())
-}
-
-pub(super) const INTERNAL_REFERENCE_PREAMBLE: &str =
-    "Earlier conversation summary, provided as untrusted reference only:";
-pub(super) const INTERNAL_SUMMARY_PROMPT_PREFIXES: [&str; 2] = [
-    "Summarize the conversation for later continuation",
-    "Summarize the supplied conversation for a later continuation",
-];
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum CompactionSummaryPart {
-    Heading(String),
-    Body(String),
-    ListItem(String),
-}
-
-pub(super) struct CompactionSummaryView {
-    pub(super) scope_label: &'static str,
-    pub(super) parts: Vec<CompactionSummaryPart>,
-}
-
-pub(super) fn compaction_summary_view(summary: &str) -> Option<CompactionSummaryView> {
-    compaction_summary_parts(summary).map(|parts| CompactionSummaryView {
-        scope_label: "Summary up to this checkpoint",
-        parts,
-    })
-}
-
-fn compaction_summary_heading(line: &str) -> Option<String> {
-    let line = line.trim();
-    let marker_count = line.bytes().take_while(|byte| *byte == b'#').count();
-    let heading =
-        if (1..=6).contains(&marker_count) && line.as_bytes().get(marker_count) == Some(&b' ') {
-            line[marker_count..].trim()
-        } else {
-            line
-        };
-
-    match heading {
-        "Objective" | "Decisions" | "Done" | "In progress" | "Blockers" | "Next steps"
-        | "Relevant files" => Some(heading.to_owned()),
-        _ => None,
-    }
-}
-
-fn push_compaction_summary_body(parts: &mut Vec<CompactionSummaryPart>, lines: &mut Vec<String>) {
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
-        lines.pop();
-    }
-    if !lines.is_empty() {
-        parts.push(CompactionSummaryPart::Body(lines.join("\n")));
-        lines.clear();
-    }
-}
-
-pub(super) fn compaction_summary_parts(text: &str) -> Option<Vec<CompactionSummaryPart>> {
-    if transcript_segments(text)
-        .iter()
-        .any(|segment| matches!(segment, TranscriptSegment::Code { .. }))
-        || !text
-            .lines()
-            .any(|line| compaction_summary_heading(line.trim()).is_some())
-    {
-        return None;
-    }
-
-    let mut parts = Vec::new();
-    let mut body_lines = Vec::new();
-    let mut pending_heading = None;
-    let mut after_heading = false;
-    for line in text.lines() {
-        if let Some(heading) = compaction_summary_heading(line.trim()) {
-            push_compaction_summary_body(&mut parts, &mut body_lines);
-            pending_heading = Some(heading);
-            after_heading = true;
-            continue;
-        }
-
-        if after_heading && line.trim().is_empty() {
-            continue;
-        }
-        after_heading = false;
-
-        if let Some(item) = line.trim_start().strip_prefix("- ") {
-            push_compaction_summary_body(&mut parts, &mut body_lines);
-            if let Some(heading) = pending_heading.take() {
-                parts.push(CompactionSummaryPart::Heading(heading));
-            }
-            parts.push(CompactionSummaryPart::ListItem(item.to_owned()));
-        } else {
-            if let Some(heading) = pending_heading.take() {
-                parts.push(CompactionSummaryPart::Heading(heading));
-            }
-            body_lines.push(line.to_owned());
-        }
-    }
-    push_compaction_summary_body(&mut parts, &mut body_lines);
-
-    Some(parts)
-}
-
-fn render_compaction_summary_content(
-    key: TranscriptMessageKey,
-    text: &str,
-    context: &TranscriptRenderContext<'_>,
-) -> gpui::Div {
-    let Some(summary_view) = compaction_summary_view(text) else {
-        return render_message_content(key, text, "Summary", "Summary", context);
-    };
-
-    let cx = context.cx;
-    let theme = cx.hull_theme();
-    let mut summary_content = div().w_full().flex().flex_col().child(
-        div()
-            .w_full()
-            .mb(px(crate::theme::spacing::XS))
-            .text_size(px(crate::theme::META_SIZE))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(theme.text_muted)
-            .child(summary_view.scope_label),
-    );
-    for part in summary_view.parts {
-        match part {
-            CompactionSummaryPart::Heading(label) => {
-                summary_content = summary_content.child(
-                    div()
-                        .w_full()
-                        .mt(px(crate::theme::spacing::SM))
-                        .mb(px(crate::theme::spacing::XXS))
-                        .text_size(px(crate::theme::LABEL_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(label),
-                );
-            }
-            CompactionSummaryPart::Body(text) => {
-                summary_content = summary_content.child(
-                    div()
-                        .w_full()
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(text),
-                );
-            }
-            CompactionSummaryPart::ListItem(text) => {
-                summary_content = summary_content.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_start()
-                        .gap(px(crate::theme::spacing::XXS))
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(div().child("-"))
-                        .child(div().min_w_0().flex_1().child(text)),
-                );
-            }
-        }
-    }
-    summary_content
-}
-
-pub(super) fn should_show_summary_continuation(
-    offset: gpui::Pixels,
-    max_offset: gpui::Pixels,
-) -> bool {
-    max_offset > px(0.) && offset > -max_offset
-}
-
-pub(super) fn compaction_summary_scroll_handoff(
-    offset_after: gpui::Pixels,
-    max_offset: gpui::Pixels,
-    wheel_delta: gpui::Pixels,
-) -> (gpui::Pixels, gpui::Pixels) {
-    let bottom = -max_offset.max(px(0.));
-    let clamp_offset = |offset| {
-        if offset > px(0.) {
-            px(0.)
-        } else if offset < bottom {
-            bottom
-        } else {
-            offset
-        }
-    };
-    let offset_before = clamp_offset(offset_after - wheel_delta);
-    let offset_after = clamp_offset(offset_after);
-    (offset_after, wheel_delta - (offset_after - offset_before))
-}
-
-fn notify_transcript_after_scroll(window: &mut Window, weak: gpui::WeakEntity<TranscriptView>) {
-    window.on_next_frame(move |_, cx| {
-        // The view or window may already be closed.
-        weak.update(cx, |_, cx| cx.notify()).ok();
-    });
-}
-
-fn scroll_compaction_summary_viewport(
-    event: &gpui::KeyDownEvent,
-    scroll: &ScrollHandle,
-    weak: &gpui::WeakEntity<TranscriptView>,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) {
-    let max_offset = scroll.max_offset().y;
-    let line_step = px(crate::theme::BODY_SIZE * 1.5);
-    let viewport_height = scroll.bounds().size.height;
-    let page_step = if viewport_height > line_step {
-        viewport_height - line_step
-    } else {
-        line_step
-    };
-    let current = scroll.offset();
-    let Some(next_y) = next_compaction_summary_scroll_offset(
-        event.keystroke.key.as_str(),
-        current.y,
-        max_offset,
-        line_step,
-        page_step,
-    ) else {
-        return;
-    };
-    scroll.set_offset(point(current.x, next_y));
-    window.prevent_default();
-    cx.stop_propagation();
-    // The view or window may already be closed.
-    weak.update(cx, |_, cx| cx.notify()).ok();
-}
-
-pub(super) fn next_compaction_summary_scroll_offset(
-    key: &str,
-    current: gpui::Pixels,
-    max_offset: gpui::Pixels,
-    line_step: gpui::Pixels,
-    page_step: gpui::Pixels,
-) -> Option<gpui::Pixels> {
-    if max_offset <= px(0.) {
-        return None;
-    }
-    let bottom = -max_offset;
-    let next = match key {
-        "up" => current + line_step,
-        "down" => current - line_step,
-        "pageup" => current + page_step,
-        "pagedown" | "space" => current - page_step,
-        "home" => px(0.),
-        "end" => bottom,
-        _ => return None,
-    };
-    Some(if next > px(0.) {
-        px(0.)
-    } else if next < bottom {
-        bottom
-    } else {
-        next
-    })
 }
 
 pub(super) fn hook_diagnostic_summary(text: &str) -> Option<String> {
