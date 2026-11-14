@@ -250,7 +250,7 @@ impl Runtime {
         else {
             return Ok(None);
         };
-        let roster = self.project_roster(project, 1).await?;
+        let roster = self.project_roster_internal(project, 1).await?;
         let read_root = roster.project.root;
         let read_path = source.path.clone();
         let expected_hash = source.content_hash.clone();

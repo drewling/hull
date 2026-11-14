@@ -199,6 +199,75 @@ async fn shutdown_drains_turn_after_caller_drops() {
 }
 
 #[tokio::test]
+async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::write(project_root.join("lead.md"), "Portable lead instructions").unwrap();
+    let project = hull_core::ProjectId::new();
+    let lead = SeatId::new();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        format!(r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#),
+    ).unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) = runtime_with_gate(root.path(), started, release.clone());
+    runtime
+        .import_project_folder(project_root)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), lead)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let execution = SeatMessageExecution {
+        run,
+        work: Some((hull_core::Scope::of_project(project), task)),
+        route: RouteId::from("primary"),
+        max_output_tokens: None,
+    };
+    let generation = runtime.generate(
+        CommandId::new(),
+        lead,
+        execution,
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Start".into(),
+            }],
+        )],
+        None,
+    );
+    tokio::pin!(generation);
+    assert!(futures_util::poll!(generation.as_mut()).is_pending());
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.project_roster(project, 1).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), generation)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 1);
+        assert!(format!("{:?}", requests[0].messages).contains("Portable lead instructions"));
+    });
+}
+
+#[tokio::test]
 async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
