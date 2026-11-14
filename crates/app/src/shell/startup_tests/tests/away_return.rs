@@ -18,6 +18,49 @@ fn question_provider(
 }
 
 #[gpui::test]
+async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let (away, data) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.away.clone(),
+            shell
+                .host_runtime_data()
+                .unwrap()
+                .for_project(hull_core::ProjectId::new(), "Unused"),
+        )
+    });
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
+        })
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(true, cx)));
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().status == AwayFooterStatus::Away && !away.footer_state().busy
+        })
+        .await;
+    window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(false, cx)));
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
+        })
+        .await;
+    drop(guards);
+}
+
+#[gpui::test]
 async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();

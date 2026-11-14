@@ -1,4 +1,4 @@
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, RuntimeHostData};
 use hull_core::{AwayBriefing, AwayInterval, AwayPolicy, ProjectId, SetPresenceInput};
 use hull_runtime::DecisionReadContext;
 use std::{fmt, sync::Arc};
@@ -44,11 +44,10 @@ impl RuntimeHostData {
     }
 
     pub async fn load_away_policy(&self) -> Result<AwayPolicy, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -63,11 +62,10 @@ impl RuntimeHostData {
     }
 
     pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -84,11 +82,10 @@ impl RuntimeHostData {
     pub async fn load_latest_returned_away_interval(
         &self,
     ) -> Result<Option<AwayInterval>, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
@@ -107,11 +104,10 @@ impl RuntimeHostData {
         context: DecisionReadContext,
         interval: hull_core::AwayIntervalId,
     ) -> Result<AwayBriefing, AwayDataError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy.into()),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped.into()),
-        };
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         self.executor
             .spawn(async move {
