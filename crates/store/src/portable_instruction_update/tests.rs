@@ -268,7 +268,7 @@ fn portable_instruction_replacement_preserves_target_mode() {
 }
 
 #[test]
-fn portable_instruction_rejects_a_replaced_temporary_directory_entry() {
+fn portable_instruction_rejects_a_replaced_temporary_entry() {
     let root = tempfile::tempdir().expect("project root");
     let file = root.path().join("file");
     let substitute = root.path().join("substitute");
@@ -288,6 +288,22 @@ fn portable_instruction_rejects_a_replaced_temporary_directory_entry() {
 
     assert_eq!(result, Err(ProjectFileWriteError::Conflict));
     assert_eq!(std::fs::read(file).unwrap(), BEFORE);
+    let remaining_temporary_entries: Vec<_> = std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with(".hull-") && name.ends_with(".tmp")
+            })
+        })
+        .collect();
+    assert_eq!(remaining_temporary_entries.len(), 1);
+    assert_eq!(
+        std::fs::read(&remaining_temporary_entries[0]).unwrap(),
+        b"substituted"
+    );
 }
 
 #[test]

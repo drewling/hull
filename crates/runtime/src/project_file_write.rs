@@ -221,7 +221,7 @@ fn write_replacement<R: Read>(
         Ok(Some(after_hash))
     })();
     if result.is_err() {
-        remove_temporary_file(parent, &temporary_name);
+        remove_temporary_file(parent, &temporary_name, &temporary);
     }
     result
 }
@@ -253,7 +253,7 @@ fn install_temporary_file(
     leaf: &CString,
     expected: Option<&ContentHash>,
 ) -> Result<(), ProjectFileWriteError> {
-    // macOS renames by name, so this detects prior swaps but cannot fence a same-user race.
+    // macOS rename/link/unlink are name-based; checks catch prior swaps, not same-user races.
     verify_named_file_matches(parent, temporary, temporary_file)?;
     let result = if expected.is_some() {
         // SAFETY: both names are NUL-terminated and relative to the same open directory.
@@ -286,12 +286,16 @@ fn install_temporary_file(
         };
     }
     if expected.is_none() {
-        remove_temporary_file(parent, temporary);
+        remove_temporary_file(parent, temporary, temporary_file);
     }
     Ok(())
 }
 
-fn remove_temporary_file(parent: &File, temporary: &CString) {
+fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &File) {
+    if verify_named_file_matches(parent, temporary, temporary_file).is_err() {
+        tracing::warn!("temporary project write entry changed; leaving it untouched");
+        return;
+    }
     // SAFETY: parent is an open directory and temporary is NUL-terminated.
     if unsafe { libc::unlinkat(parent.as_raw_fd(), temporary.as_ptr(), 0) } != 0 {
         tracing::warn!("could not remove temporary project write");
@@ -347,13 +351,30 @@ fn verify_named_file_matches(
     name: &CString,
     expected_file: &File,
 ) -> Result<(), ProjectFileWriteError> {
-    let named = open_named_file(parent, name)?.ok_or(ProjectFileWriteError::Conflict)?;
-    let named_metadata = named.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    // SAFETY: libc::stat is a plain C struct with no invalid bit patterns.
+    let mut named_metadata: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: parent is an open directory and name is NUL-terminated; fstatat fills the struct.
+    let result = unsafe {
+        libc::fstatat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            &mut named_metadata,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::NotFound {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
     let expected_metadata = expected_file
         .metadata()
         .map_err(|_| ProjectFileWriteError::Io)?;
-    if named_metadata.dev() != expected_metadata.dev()
-        || named_metadata.ino() != expected_metadata.ino()
+    if named_metadata.st_dev as u64 != expected_metadata.dev()
+        || named_metadata.st_ino as u64 != expected_metadata.ino()
     {
         return Err(ProjectFileWriteError::Conflict);
     }
@@ -590,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn replacement_rejects_a_replaced_temporary_directory_entry() {
+    fn replacement_rejects_a_replaced_temporary_entry() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("file");
         let substitute = root.path().join("substitute");
@@ -612,6 +633,22 @@ mod tests {
 
         assert_eq!(result, Err(ProjectFileWriteError::Conflict));
         assert_eq!(fs::read(path).unwrap(), b"before");
+        let remaining_temporary_entries: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with(".hull-") && name.ends_with(".tmp")
+                })
+            })
+            .collect();
+        assert_eq!(remaining_temporary_entries.len(), 1);
+        assert_eq!(
+            fs::read(&remaining_temporary_entries[0]).unwrap(),
+            b"substituted"
+        );
     }
 
     #[test]

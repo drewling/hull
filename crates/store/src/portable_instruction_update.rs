@@ -136,7 +136,7 @@ fn write_replacement<R: Read>(
         Ok(Some(after_hash))
     })();
     if result.is_err() {
-        remove_temporary_file(parent, &temporary_name);
+        remove_temporary_file(parent, &temporary_name, &temporary);
     }
     result
 }
@@ -168,7 +168,7 @@ fn install_temporary_file(
     leaf: &CString,
     expected_hash: Option<&ContentHash>,
 ) -> Result<(), ProjectFileWriteError> {
-    // macOS renames by name, so this detects prior swaps but cannot fence a same-user race.
+    // macOS rename/link/unlink are name-based; checks catch prior swaps, not same-user races.
     verify_named_file_matches(parent, temporary, temporary_file)?;
     let result = if expected_hash.is_some() {
         // SAFETY: both names are NUL-terminated and relative to the same open directory.
@@ -201,12 +201,16 @@ fn install_temporary_file(
         };
     }
     if expected_hash.is_none() {
-        remove_temporary_file(parent, temporary);
+        remove_temporary_file(parent, temporary, temporary_file);
     }
     Ok(())
 }
 
-fn remove_temporary_file(parent: &File, temporary: &CString) {
+fn remove_temporary_file(parent: &File, temporary: &CString, temporary_file: &File) {
+    if verify_named_file_matches(parent, temporary, temporary_file).is_err() {
+        tracing::warn!("temporary project write entry changed; leaving it untouched");
+        return;
+    }
     // SAFETY: parent is an open directory and temporary is NUL-terminated.
     if unsafe { libc::unlinkat(parent.as_raw_fd(), temporary.as_ptr(), 0) } != 0 {
         tracing::warn!("could not remove temporary project write");
@@ -241,13 +245,30 @@ fn verify_named_file_matches(
     name: &CString,
     expected_file: &File,
 ) -> Result<(), ProjectFileWriteError> {
-    let named = open_named_file(parent, name)?.ok_or(ProjectFileWriteError::Conflict)?;
-    let named_metadata = named.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    // SAFETY: libc::stat is a plain C struct with no invalid bit patterns.
+    let mut named_metadata: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: parent is an open directory and name is NUL-terminated; fstatat fills the struct.
+    let result = unsafe {
+        libc::fstatat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            &mut named_metadata,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::NotFound {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
     let expected_metadata = expected_file
         .metadata()
         .map_err(|_| ProjectFileWriteError::Io)?;
-    if named_metadata.dev() != expected_metadata.dev()
-        || named_metadata.ino() != expected_metadata.ino()
+    if named_metadata.st_dev as u64 != expected_metadata.dev()
+        || named_metadata.st_ino as u64 != expected_metadata.ino()
     {
         return Err(ProjectFileWriteError::Conflict);
     }
