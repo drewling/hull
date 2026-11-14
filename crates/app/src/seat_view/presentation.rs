@@ -190,7 +190,6 @@ impl SeatView {
             .into_any_element();
         let stop_action = self.stop_action(cx);
         let overflow = self.render_seat_overflow(window, cx);
-
         div()
             .w_full()
             .flex()
@@ -303,6 +302,7 @@ impl SeatView {
             input_label: format!("Message {}", self.seat_name()),
             routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
+            welcome: self.transcript.read(cx).is_empty_hull_chat(),
             open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: picker.map_or(ModelChipState::Quiet, |picker| {

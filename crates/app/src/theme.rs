@@ -304,6 +304,16 @@ pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
 pub const COMPOSER_RADIUS: f32 = 12.0;
+/// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
+pub const COMPOSER_GRADIENT: [u32; 3] = [0x0036_51d4, 0x00d4_36c4, 0x00d4_8a36];
+/// Where the pink stop sits along the outline gradient (FigCraft stop 0.4239).
+pub const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
+/// CSS angle that reproduces the FigCraft handle line (top right to bottom left of the 720x122 card)
+/// in gpui's aspect-corrected gradient convention.
+pub const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
+/// Glow blur radius and opacity: the empty Hull chat, then every other composer.
+pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
+pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
