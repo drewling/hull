@@ -37,12 +37,14 @@ fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         let decision = view.update(cx, |view, _| {
             view.load_task = None;
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.scope = hull_core::Scope::of_project(project);
+            snapshot.request.scope =
+                hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
             snapshot.request.question = "A question handled by the team".into();
             let decision = snapshot.request.id;
             view.state.status = InboxStatus::Ready;
             let (mut waiting, _) = crate::decisions::test_support::fixture();
-            waiting.request.scope = hull_core::Scope::of_project(project);
+            waiting.request.scope =
+                hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
             view.state.selected = Some(waiting.request.id);
             view.state.rows = vec![waiting];
             view.state.handling_rows = vec![snapshot];
@@ -209,7 +211,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     ] {
         for _ in 0..count {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
-            snapshot.request.scope = Scope::of_project(project);
+            snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
             snapshot.request.origin.requester = seat;
             snapshot.request.route[0].holder = Actor::Seat(seat);
             store
@@ -241,7 +243,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     assert!(
         page.decisions
             .iter()
-            .all(|row| row.request.scope.project() == first_project)
+            .all(|row| row.request.scope.project() == Some(first_project))
     );
     let cursor = page.next_after_id.expect("next page");
     let (view, window) = cx.add_window_view(move |window, cx| {
@@ -266,7 +268,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             state
                 .handling_rows
                 .iter()
-                .any(|row| row.request.scope.project() == later_project)
+                .any(|row| row.request.scope.project() == Some(later_project))
         );
         assert_eq!(
             state

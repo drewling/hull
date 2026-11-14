@@ -482,7 +482,7 @@ impl AppShell {
 
     pub(super) fn open_inbox_decision(
         &mut self,
-        project: hull_core::ProjectId,
+        project: Option<hull_core::ProjectId>,
         id: hull_core::DecisionId,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -490,7 +490,7 @@ impl AppShell {
         self.enter_inbox(window, cx);
         if let Some(inbox) = &self.inbox {
             inbox.update(cx, |inbox, cx| {
-                inbox.open_decision(Some(project), id, window, cx);
+                inbox.open_decision(project, id, window, cx);
                 inbox.focus(window, cx);
             });
         }

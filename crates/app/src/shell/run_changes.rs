@@ -77,8 +77,9 @@ impl AppShell {
                 let mut after = None;
                 let mut decisions = std::collections::HashSet::new();
                 loop {
-                    let page = data.load_inbox(CommandId::new(), projects.clone(),
-                        hull_runtime::DecisionInboxFilter::WaitingOnYou, after).await.result?;
+                    let page = data.load_inbox(CommandId::new(), crate::runtime_data::InboxQuery {
+                        projects: projects.clone(), include_host: true,
+                    }, hull_runtime::DecisionInboxFilter::WaitingOnYou, after).await.result?;
                     decisions.extend(page.decisions.into_iter().map(|snapshot| {
                         (snapshot.request.scope.project(), snapshot.request.id)
                     }));
@@ -94,10 +95,12 @@ impl AppShell {
                     let Ok(current) = result else { return; };
                     if let Some(previous) = shell.actionable_decisions.replace(current.clone()) {
                         for (project, decision) in previous.difference(&current) {
-                            cx.dismiss_system_notification(&format!("hull-decision-{project}-{decision}"));
+                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                            cx.dismiss_system_notification(&format!("hull-decision-{scope}-{decision}"));
                         }
                         for (project, decision) in current.difference(&previous) {
-                            let tag = format!("hull-decision-{project}-{decision}");
+                            let scope = project.map_or_else(|| "host".to_owned(), |id| id.to_string());
+                            let tag = format!("hull-decision-{scope}-{decision}");
                             if window.is_window_active() {
                                 cx.dismiss_system_notification(&tag);
                             } else {

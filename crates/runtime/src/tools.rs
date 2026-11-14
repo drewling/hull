@@ -1,4 +1,6 @@
-use hull_core::{AttemptId, ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{
+    AttemptId, ContentHash, MessageId, ProjectId, RunContext, ToolCall, ToolOutcome, ToolSchema,
+};
 use hull_mcp::McpSession;
 use hull_providers::{Provider, ProviderError, ProviderSearchResult, Route};
 use std::{
@@ -121,6 +123,8 @@ pub struct ToolRegistrationError;
 pub struct ToolExecutionContext {
     pub run: RunContext,
     pub attempt: AttemptId,
+    /// Persisted assistant proposal containing this tool call.
+    pub assistant_message: MessageId,
 }
 
 /// Route-scoped, one-shot search capability. It exposes no provider credentials or general API.

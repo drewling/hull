@@ -263,7 +263,7 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
         ))
         .expect("seat");
     let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
-    snapshot.request.scope = Scope::of_project(project);
+    snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
     snapshot.request.origin.requester = seat;
     snapshot.request.route[0].holder = Actor::Seat(seat);
     answer.answer.actor = Actor::Seat(seat);
@@ -619,7 +619,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     window.update(|_, cx| {
         let view = view.read(cx);
         let selected = view.state.selected().expect("answered direct snapshot");
-        assert_eq!(selected.request.scope.project(), project);
+        assert_eq!(selected.request.scope.project(), Some(project));
         assert_eq!(selected.request.state, DecisionState::Answered);
         assert!(!view.state.can_answer());
     });
@@ -664,7 +664,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     window.update(|_, cx| {
         let view = view.read(cx);
         let selected = view.state.selected().expect("waiting direct snapshot");
-        assert_eq!(selected.request.scope.project(), project);
+        assert_eq!(selected.request.scope.project(), Some(project));
         assert_eq!(selected.request.state, DecisionState::Open);
         assert_eq!(
             view.direct_decision_target,
@@ -740,8 +740,9 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
             view.dictation = dictation;
             let (mut first, _) = crate::decisions::test_support::fixture();
             let (mut second, _) = crate::decisions::test_support::fixture();
-            first.request.scope =
-                hull_core::Scope::new(project, None, None).expect("question scope");
+            first.request.scope = hull_core::DecisionScope::Project(
+                hull_core::Scope::new(project, None, None).expect("question scope"),
+            );
             second.request.scope = first.request.scope;
             let (first_id, second_id) = (first.request.id, second.request.id);
             view.state.rows = vec![first, second];

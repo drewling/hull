@@ -1,1 +1,1 @@
-SELECT id,at,kind,json_extract(summary_json,'$.answer_label'),json_extract(summary_json,'$.reason') FROM activity WHERE project_id=?1 AND ref_id=?2 AND kind LIKE 'decision_%' AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT ?4
+SELECT id,at,kind,json_extract(summary_json,'$.answer_label'),json_extract(summary_json,'$.reason') FROM activity WHERE project_id IS ?1 AND ref_id=?2 AND kind LIKE 'decision_%' AND (?3 IS NULL OR id<?3) ORDER BY id DESC LIMIT ?4

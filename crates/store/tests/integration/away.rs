@@ -203,6 +203,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     assert!(
@@ -214,7 +215,12 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
                 && entry.occurred_at == start
                 && entry.reason.as_deref() == Some("waiting"))
     );
-    assert!(briefing.items.iter().all(|entry| entry.project == project));
+    assert!(
+        briefing
+            .items
+            .iter()
+            .all(|entry| entry.project == Some(project))
+    );
     assert!(
         briefing
             .items
@@ -256,6 +262,7 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
             interval,
             actor: Actor::User,
             authorized_projects: vec![project],
+            include_host: false,
         })
         .unwrap();
     assert_eq!(

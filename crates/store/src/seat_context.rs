@@ -67,7 +67,11 @@ impl Store {
     /// Returns a Store error for malformed persisted data.
     pub fn host_chat_history(&self) -> Result<Vec<ChatHistory>, StoreError> {
         self.with_connection(|connection| {
-            let seat = SeatId::HULL_LEAD;
+            let seat: String = connection.query_row(
+                "SELECT id FROM seats WHERE project_id IS NULL AND role='lead'",
+                [], |row| row.get(0),
+            )?;
+            let seat = parse_id::<SeatId>(&seat)?;
             let start = context_start(connection, seat)?;
             let mut statement = connection.prepare(
                 "SELECT id FROM runs WHERE project_id IS NULL AND seat_id=?1 AND state='completed' ORDER BY rowid",
