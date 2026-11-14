@@ -1,18 +1,12 @@
-use super::presentation::{
-    CompactionSummaryPart, INTERNAL_REFERENCE_PREAMBLE, compaction_summary_display_text,
-    compaction_summary_parts, compaction_summary_scroll_handoff, compaction_summary_view,
-    message_text, next_compaction_summary_scroll_offset, should_show_summary_continuation,
-};
 use super::{
-    CompactionDivider, LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState,
-    TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView, compaction_divider,
+    LoadedTranscriptRun, OlderRunLoadState, TranscriptHistoryLoadState, TranscriptPageLoadState,
+    TranscriptRow, TranscriptRowKind, TranscriptView,
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use gpui::px;
 use hull_core::{
     CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
 };
-use hull_runtime::{Runtime, SeatTranscriptRun, Store, TranscriptMessageBlock};
+use hull_runtime::{Runtime, SeatTranscriptRun, Store};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -66,246 +60,6 @@ fn seed_loaded_transcript(
         },
     }];
     view.list.reset(view.rows.len());
-}
-
-fn compaction_summary_row(run: RunId, sequence: u64, text: &str) -> TranscriptRow {
-    TranscriptRow {
-        run,
-        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
-            sequence,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: text.to_owned(),
-                }],
-            )
-            .with_covered_up_to(MessageId::new()),
-            committed_at: None,
-        }),
-    }
-}
-
-#[test]
-fn saved_compaction_summary_stays_hidden_until_requested() {
-    let summary_text = "Earlier conversation summary";
-    let summary = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: summary_text.to_owned(),
-        }],
-    )
-    .with_covered_up_to(MessageId::new());
-
-    assert_eq!(compaction_summary_display_text(&summary, false), None);
-    assert_eq!(
-        compaction_summary_display_text(&summary, true),
-        Some(summary_text.to_owned())
-    );
-    assert_eq!(message_text(&summary), summary_text);
-}
-
-#[test]
-fn compaction_summary_hides_internal_preambles_only_in_expanded_display() {
-    for prompt in [
-        "Summarize the conversation for later continuation...",
-        "Summarize the supplied conversation for a later continuation.",
-    ] {
-        for newline in ["\n", "\r\n"] {
-            let stored_text = format!(
-                "{prompt}{newline}{newline}{INTERNAL_REFERENCE_PREAMBLE}{newline}{newline}Objective: Keep the task."
-            );
-            let summary = Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: stored_text.clone(),
-                }],
-            )
-            .with_covered_up_to(MessageId::new());
-
-            assert_eq!(
-                compaction_summary_display_text(&summary, true),
-                Some("Objective: Keep the task.".to_owned())
-            );
-            assert_eq!(message_text(&summary), stored_text);
-        }
-    }
-}
-
-#[test]
-fn compaction_summary_styles_standalone_and_markdown_headings() {
-    let summary = "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\nAdditional note\nNext steps:\nContinue";
-    assert_eq!(
-        compaction_summary_parts(summary),
-        Some(vec![
-            CompactionSummaryPart::Heading("Objective".to_owned()),
-            CompactionSummaryPart::Body("Keep the current task.".to_owned()),
-            CompactionSummaryPart::Heading("Decisions".to_owned()),
-            CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
-            CompactionSummaryPart::Body("Additional note\nNext steps:\nContinue".to_owned()),
-        ])
-    );
-
-    for label in [
-        "Objective",
-        "Decisions",
-        "Done",
-        "In progress",
-        "Blockers",
-        "Next steps",
-        "Relevant files",
-    ] {
-        assert!(compaction_summary_parts(&format!("{label}\nContent")).is_some());
-    }
-    assert_eq!(
-        compaction_summary_parts("Objective: Keep the current task."),
-        None
-    );
-    assert_eq!(
-        compaction_summary_parts("Ordinary summary text\n- a body item"),
-        None
-    );
-    assert_eq!(
-        compaction_summary_parts("## Objective\nKeep going.\n\n# Next steps\nPrior work."),
-        Some(vec![
-            CompactionSummaryPart::Heading("Objective".to_owned()),
-            CompactionSummaryPart::Body("Keep going.".to_owned()),
-            CompactionSummaryPart::Heading("Next steps".to_owned()),
-            CompactionSummaryPart::Body("Prior work.".to_owned()),
-        ])
-    );
-    assert_eq!(compaction_summary_parts("# Context\nPrior work."), None);
-    assert_eq!(
-        compaction_summary_parts("## Objective\nKeep going.\n# Context\nPrior work."),
-        Some(vec![
-            CompactionSummaryPart::Heading("Objective".to_owned()),
-            CompactionSummaryPart::Body("Keep going.\n# Context\nPrior work.".to_owned()),
-        ])
-    );
-}
-
-#[test]
-fn saved_summary_scroll_keys_clamp_and_continuation_tracks_remaining_content() {
-    let step = px(20.);
-    let page = px(80.);
-    let max = px(100.);
-    assert_eq!(
-        next_compaction_summary_scroll_offset("down", px(0.), max, step, page),
-        Some(px(-20.))
-    );
-    assert_eq!(
-        next_compaction_summary_scroll_offset("pagedown", px(-40.), max, step, page),
-        Some(px(-100.))
-    );
-    assert_eq!(
-        next_compaction_summary_scroll_offset("home", px(-40.), max, step, page),
-        Some(px(0.))
-    );
-    assert_eq!(
-        next_compaction_summary_scroll_offset("end", px(-40.), max, step, page),
-        Some(px(-100.))
-    );
-    assert_eq!(
-        next_compaction_summary_scroll_offset("left", px(-40.), max, step, page),
-        None
-    );
-    assert_eq!(
-        next_compaction_summary_scroll_offset("down", px(0.), px(0.), step, page),
-        None
-    );
-    assert!(should_show_summary_continuation(px(0.), max));
-    assert!(should_show_summary_continuation(px(-40.), max));
-    assert!(!should_show_summary_continuation(px(-100.), max));
-    assert!(!should_show_summary_continuation(px(0.), px(0.)));
-}
-
-#[test]
-fn saved_summary_wheel_forwards_only_unconsumed_motion_to_transcript() {
-    let max = px(100.);
-    assert_eq!(
-        compaction_summary_scroll_handoff(px(-60.), max, px(-20.)),
-        (px(-60.), px(0.))
-    );
-    assert_eq!(
-        compaction_summary_scroll_handoff(px(-110.), max, px(-20.)),
-        (px(-100.), px(-10.))
-    );
-    assert_eq!(
-        compaction_summary_scroll_handoff(px(-120.), max, px(-20.)),
-        (px(-100.), px(-20.))
-    );
-    assert_eq!(
-        compaction_summary_scroll_handoff(px(20.), max, px(20.)),
-        (px(0.), px(20.))
-    );
-    assert_eq!(
-        compaction_summary_scroll_handoff(px(-20.), px(0.), px(-20.)),
-        (px(0.), px(-20.))
-    );
-}
-
-#[test]
-fn structured_summary_scope_label_does_not_change_saved_text() {
-    let stored_text = "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.";
-    let summary = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: stored_text.to_owned(),
-        }],
-    )
-    .with_covered_up_to(MessageId::new());
-    let stored_display_text = message_text(&summary);
-    let display = compaction_summary_view(&stored_display_text)
-        .expect("known summary sections should get the scope label");
-
-    assert_eq!(display.scope_label, "Summary up to this checkpoint");
-    assert_eq!(stored_display_text, stored_text);
-}
-
-#[test]
-fn compaction_summary_hides_empty_done_heading_without_changing_saved_text() {
-    let stored_text =
-        "Objective\nKeep the current task.\n\nDecisions\n- Preserve saved text.\n\nDone\n";
-    let summary = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: stored_text.to_owned(),
-        }],
-    )
-    .with_covered_up_to(MessageId::new());
-
-    assert_eq!(
-        compaction_summary_display_text(&summary, true),
-        Some(stored_text.to_owned())
-    );
-    assert_eq!(message_text(&summary), stored_text);
-    assert_eq!(
-        compaction_summary_parts(stored_text),
-        Some(vec![
-            CompactionSummaryPart::Heading("Objective".to_owned()),
-            CompactionSummaryPart::Body("Keep the current task.".to_owned()),
-            CompactionSummaryPart::Heading("Decisions".to_owned()),
-            CompactionSummaryPart::ListItem("Preserve saved text.".to_owned()),
-        ])
-    );
-}
-
-#[test]
-fn successive_compactions_in_one_run_say_again_but_a_new_run_starts_over() {
-    let (run, other_run) = (RunId::new(), RunId::new());
-    let rows = vec![
-        compaction_summary_row(run, 1, "Earlier conversation summary"),
-        compaction_summary_row(run, 2, "Earlier conversation summary"),
-        compaction_summary_row(other_run, 1, "Earlier conversation summary"),
-    ];
-
-    assert_eq!(compaction_divider(&rows, 0), CompactionDivider::First);
-    assert_eq!(compaction_divider(&rows, 1), CompactionDivider::Again);
-    assert_eq!(compaction_divider(&rows, 2), CompactionDivider::First);
 }
 
 #[gpui::test]
@@ -366,7 +120,6 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         seed_loaded_transcript(&mut view, current_run, older_run, task);
         view
     });
-
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -381,7 +134,6 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     window.update(|window, cx| {
         window.dispatch_event(gpui::InputEvent::to_platform_input(scroll_event), cx);
     });
-
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(

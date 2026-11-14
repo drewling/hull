@@ -1,8 +1,8 @@
 use super::presentation::{
     MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, TranscriptSegment, compaction_divider_text,
-    compaction_summary_display_text, decode_provider_tool_name, inbox_question_result_for_message,
-    message_text, research_result_for_message, research_result_from_json, sender_display_label,
+    decode_provider_tool_name, inbox_question_result_for_message, message_text,
+    research_result_for_message, research_result_from_json, sender_display_label,
     tool_file_card_details, tool_name_display, tool_result_details_text,
     transcript_display_message, transcript_segments, transcript_truncation_notice,
 };
