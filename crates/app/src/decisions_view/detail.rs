@@ -161,12 +161,7 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
-        if self.interrupted_decision == Some(request.id)
-            && (self.inline
-                || self
-                    .last_answered
-                    .is_none_or(|(_, decision)| decision != request.id))
-        {
+        if self.interrupted_decisions.contains(&request.id) {
             content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
                 "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
             ));
@@ -613,15 +608,6 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        if !self.inline
-            && self
-                .last_answered
-                .is_some_and(|(_, decision)| self.interrupted_decision == Some(decision))
-        {
-            content = content.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).text_color(theme.text_muted).child(
-                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
-            ));
-        }
         for event in &self.history {
             content = content.child(
                 div()

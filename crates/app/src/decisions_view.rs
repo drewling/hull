@@ -21,7 +21,7 @@ use keyboard::{
 use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -102,8 +102,8 @@ pub(crate) struct DecisionsView {
         hull_core::ToolCallId,
     )>,
     inline_refresh_pending: bool,
-    interrupted_decision: Option<DecisionId>,
-    last_answered: Option<(Option<ProjectId>, DecisionId)>,
+    interrupted_decisions: HashSet<DecisionId>,
+    submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -340,8 +340,8 @@ impl DecisionsView {
             inline: false,
             inline_source: None,
             inline_refresh_pending: false,
-            interrupted_decision: None,
-            last_answered: None,
+            interrupted_decisions: HashSet::new(),
+            submitted_decisions: HashMap::new(),
             focus_handle: cx.focus_handle(),
             detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
@@ -455,10 +455,10 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((project, decision)) = self.last_answered
-            && changed_decisions.contains(&decision)
-        {
-            self.refresh_answer_continuation(project, decision, cx);
+        for decision in changed_decisions {
+            if let Some(project) = self.submitted_decisions.get(decision).copied() {
+                self.refresh_answer_continuation(project, *decision, cx);
+            }
         }
         let selected = self
             .state
@@ -490,6 +490,14 @@ impl DecisionsView {
         changed_projects: Option<&[ProjectId]>,
         cx: &mut Context<Self>,
     ) -> oneshot::Receiver<bool> {
+        let submitted = self.submitted_decisions.clone();
+        for (decision, project) in submitted {
+            if changed_projects
+                .is_none_or(|projects| project.is_none_or(|id| projects.contains(&id)))
+            {
+                self.refresh_answer_continuation(project, decision, cx);
+            }
+        }
         if let Some(snapshot) = self
             .state
             .selected()
@@ -622,6 +630,9 @@ impl DecisionsView {
             }
             self.confirmation = None;
             self.refresh_history(cx);
+            if let Some(snapshot) = self.state.selected() {
+                self.refresh_answer_continuation(snapshot.request.scope.project(), id, cx);
+            }
             cx.notify();
         }
     }
@@ -663,6 +674,7 @@ impl DecisionsView {
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.confirmation = None;
             self.refresh_history(cx);
+            self.refresh_answer_continuation(project, id, cx);
         } else if self.state.begin_direct_detail(id) {
             self.direct_decision_target = Some((project, id));
             self.direct_decision_projects.clear();

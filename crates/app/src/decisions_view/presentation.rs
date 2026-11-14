@@ -215,6 +215,9 @@ impl Render for DecisionsView {
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .child(Self::render_header())
+            .when(self.submitted_decisions.keys().any(|decision| self.interrupted_decisions.contains(decision)) && self.state.selected.is_none_or(|selected| !self.interrupted_decisions.contains(&selected)), |root| {
+                root.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).w_full().px_4().text_color(theme.text_muted).child("An earlier question could not resume. See Answered, then send a message to continue."))
+            })
             .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, cx))

@@ -1,5 +1,44 @@
 use super::*;
 
+pub(crate) fn answer_settled(view: &DecisionsView) -> bool {
+    !view.state.answer_in_flight
+        && view.state.pending_answer.is_none()
+        && view.direct_decision_loading.is_none()
+}
+
+pub(crate) fn answer_ready(view: &DecisionsView, decision: DecisionId) -> bool {
+    view.state.selected == Some(decision)
+        && view.state.can_answer()
+        && view.direct_decision_loading.is_none()
+}
+
+pub(crate) fn selected_is(view: &DecisionsView, decision: DecisionId) -> bool {
+    view.state.selected == Some(decision)
+}
+
+pub(crate) fn has_row(view: &DecisionsView, decision: DecisionId) -> bool {
+    view.state.rows.iter().any(|row| row.request.id == decision)
+}
+
+pub(crate) fn select_row(
+    view: &mut DecisionsView,
+    decision: DecisionId,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<DecisionsView>,
+) {
+    view.select(decision, true, window, cx);
+}
+
+pub(crate) fn choose_first(
+    view: &mut DecisionsView,
+    decision: DecisionId,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<DecisionsView>,
+) {
+    view.select_answer_choice(decision, 0, window, cx);
+    view.answer_selected_choice(window, cx);
+}
+
 #[test]
 fn scoped_inbox_queries_use_only_the_authorized_project() {
     let first = ProjectId::new();

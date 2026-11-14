@@ -23,7 +23,8 @@ impl DecisionsView {
                 .load_decision_snapshot(projects, project, decision)
                 .await;
             this.update(cx, |this, cx| {
-                if this.last_answered == Some((project, decision))
+                if (this.submitted_decisions.contains_key(&decision)
+                    || this.state.selected == Some(decision))
                     && result.is_ok_and(|record| {
                         record.is_some_and(|record| {
                             record.continuation_stop
@@ -31,7 +32,7 @@ impl DecisionsView {
                         })
                     })
                 {
-                    this.interrupted_decision = Some(decision);
+                    this.interrupted_decisions.insert(decision);
                     cx.notify();
                 }
             })
@@ -322,7 +323,7 @@ impl DecisionsView {
                                 == Some(hull_core::WakeStopReason::SourceInterrupted)
                         })
                     }) {
-                        this.interrupted_decision = Some(decision);
+                        this.interrupted_decisions.insert(decision);
                     }
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
@@ -404,7 +405,9 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(record))) => {
-                        this.interrupted_decision = (record.continuation_stop == Some(hull_core::WakeStopReason::SourceInterrupted)).then_some(decision);
+                        if record.continuation_stop == Some(hull_core::WakeStopReason::SourceInterrupted) {
+                            this.interrupted_decisions.insert(decision);
+                        }
                         let snapshot = record.snapshot;
                         if this.inline_source.is_some_and(|(seat, run, message, call)| {
                             snapshot.request.scope.project() != project
@@ -429,7 +432,6 @@ impl DecisionsView {
                         }
                     }
                     Ok((projects, _, None)) => {
-                        this.interrupted_decision = None;
                         this.direct_decision_projects = projects;
                         this.state.finish_direct_detail(decision, None);
                         this.notices.error =

@@ -227,7 +227,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     if case == QuestionCase::InterruptedInbox {
         interrupted_inbox(
             test_cx,
-            (&runtime, &executor, &data),
+            (&runtime, &executor, &data, &store),
             (root.path(), project, seat, run, decision),
             route,
         )
@@ -483,7 +483,12 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
 )]
 async fn interrupted_inbox(
     test_cx: &mut gpui::TestAppContext,
-    fixture: (&Runtime, &tokio::runtime::Runtime, &RuntimeProjectData),
+    fixture: (
+        &Runtime,
+        &tokio::runtime::Runtime,
+        &RuntimeProjectData,
+        &Store,
+    ),
     identity: (
         &std::path::Path,
         ProjectId,
@@ -497,7 +502,7 @@ async fn interrupted_inbox(
         StreamExt,
         future::{Either, select},
     };
-    let (runtime, executor, data) = fixture;
+    let (runtime, executor, data, store) = fixture;
     let (root, project, _seat, run, decision) = identity;
     let (inbox, window) = test_cx.add_window_view(|window, cx| {
         crate::decisions_view::DecisionsView::new_host(
@@ -540,6 +545,36 @@ async fn interrupted_inbox(
         .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
         .unwrap();
     assert_eq!(wakes.len(), 1);
+    window
+        .condition(&inbox, |view, _| {
+            crate::decisions_view::tests::answer_settled(view)
+        })
+        .await;
+    let second = crate::runtime_data::test_support::create_routed_question(data, store)
+        .answer
+        .decision;
+    window.update(|window, cx| {
+        inbox.update(cx, |inbox, cx| {
+            inbox.open_decision(Some(project), second, window, cx)
+        })
+    });
+    window
+        .condition(&inbox, |view, _| {
+            crate::decisions_view::tests::answer_ready(view, second)
+        })
+        .await;
+    window.update(|window, cx| {
+        inbox.update(cx, |view, cx| {
+            crate::decisions_view::tests::choose_first(view, second, window, cx)
+        })
+    });
+    window
+        .condition(&inbox, |_, _| {
+            executor
+                .block_on(runtime.get_decision(&context, project, second))
+                .is_ok_and(|record| record.is_some_and(|record| record.answer.is_some()))
+        })
+        .await;
     assert!(
         std::process::Command::new("sqlite3")
             .arg(root.join("store.sqlite"))
@@ -567,9 +602,9 @@ async fn interrupted_inbox(
             ..
         }
     ));
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         inbox.update(cx, |inbox, cx| {
-            inbox.refresh_external(&[decision], window, cx)
+            drop(inbox.refresh_external_projects(None, cx))
         })
     });
     let mut updates = window.notifications(&inbox);
@@ -584,6 +619,66 @@ async fn interrupted_inbox(
             _ => panic!("Inbox did not show the stopped continuation"),
         }
     }
+    let (reopened, reopened_window) = test_cx.add_window_view(|window, cx| {
+        crate::decisions_view::DecisionsView::new_host(
+            data.host_data(),
+            DecisionInboxFilter::Answered,
+            None,
+            window,
+            cx,
+        )
+    });
+    reopened_window
+        .condition(&reopened, |view, _| {
+            crate::decisions_view::tests::has_row(view, decision)
+        })
+        .await;
+    reopened_window.update(|window, cx| {
+        reopened.update(cx, |view, cx| {
+            crate::decisions_view::tests::select_row(view, decision, window, cx)
+        })
+    });
+    let mut updates = reopened_window.notifications(&reopened);
+    let mut timeout = Box::pin(
+        reopened_window
+            .executor()
+            .timer(std::time::Duration::from_secs(5)),
+    );
+    loop {
+        reopened_window.update(|window, cx| window.draw(cx).clear(cx));
+        if reopened_window
+            .debug_bounds("question-source-interrupted")
+            .is_some()
+        {
+            break;
+        }
+        match select(updates.next(), timeout).await {
+            Either::Left((Some(()), remaining)) => timeout = remaining,
+            _ => panic!("reopened Answered row did not show the stopped continuation"),
+        }
+    }
+    reopened_window
+        .condition(&reopened, |view, _| {
+            crate::decisions_view::tests::has_row(view, second)
+        })
+        .await;
+    reopened_window.update(|window, cx| {
+        reopened.update(cx, |view, cx| {
+            crate::decisions_view::tests::select_row(view, second, window, cx)
+        })
+    });
+    reopened_window
+        .condition(&reopened, |view, _| {
+            crate::decisions_view::tests::selected_is(view, second)
+        })
+        .await;
+    reopened_window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        reopened_window
+            .debug_bounds("question-source-interrupted")
+            .is_none(),
+        "a different question must not inherit the interruption"
+    );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
