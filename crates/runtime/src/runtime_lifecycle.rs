@@ -38,6 +38,10 @@ impl Runtime {
             let changed = self.inner.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
+            // Check operation ownership first: a caller can register a run and release its
+            // operation between these snapshots. New public operations are already stopped.
+            let operations_finished =
+                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
             let active = self
                 .inner
                 .active
@@ -63,10 +67,7 @@ impl Runtime {
                     }
                 }
             }
-            let active_empty = active.is_empty();
-            let operations_finished =
-                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
-            if active_empty && operations_finished {
+            if active.is_empty() && operations_finished {
                 break;
             }
             changed.await;

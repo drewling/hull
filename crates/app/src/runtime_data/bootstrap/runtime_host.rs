@@ -137,6 +137,8 @@ impl RuntimeHost {
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),
+                    runtime.clone(),
+                    data.route_settings.default_route.clone(),
                     wake_stop_rx,
                 ));
                 if ready_tx

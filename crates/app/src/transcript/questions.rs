@@ -42,55 +42,71 @@ impl TranscriptView {
             .flat_map(|row| {
                 row_question_decisions(row, &pairs)
                     .into_iter()
-                    .map(move |decision| (decision, row.run))
+                    .map(move |decision| (decision, row.run, row.message().id()))
             })
             .collect();
         let window = self.window;
         let target = self.target;
-        let (Some(project), false) = (target.project, decisions.is_empty()) else {
+        if decisions.is_empty() {
             return;
-        };
+        }
         let weak = cx.entity().downgrade();
         cx.defer(move |cx| {
             // The window or transcript may have closed before this deferred update.
             window
                 .update(cx, |_, window, cx| {
                     weak.update(cx, |this, cx| {
-                        if this.target != target {
-                            return;
-                        }
-                        for (decision, run) in decisions {
-                            if this.question_answers.contains_key(&decision) {
-                                continue;
-                            }
-                            let data = this.data.for_project(project, "");
-                            let answer = cx.new(|cx| {
-                                DecisionsView::new_inline(
-                                    &data,
-                                    (project, target.seat, run),
-                                    decision,
-                                    window,
-                                    cx,
-                                )
-                            });
-                            cx.observe(&answer, move |this, _, cx| {
-                                let pairs = transcript_tool_pairs(&this.rows);
-                                for (index, row) in this.rows.iter().enumerate() {
-                                    if row_question_decisions(row, &pairs).contains(&decision) {
-                                        this.list.splice(index..index + 1, 1);
-                                    }
-                                }
-                                cx.notify();
-                            })
-                            .detach();
-                            this.question_answers.insert(decision, answer);
-                        }
-                        cx.notify();
+                        this.install_question_answers(target, decisions, window, cx);
                     })
                     .ok();
                 })
                 .ok();
         });
+    }
+
+    fn install_question_answers(
+        &mut self,
+        target: crate::seat_view::SeatViewTarget,
+        decisions: HashSet<(DecisionId, hull_core::RunId, hull_core::MessageId)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target {
+            return;
+        }
+        for (decision, run, message) in decisions {
+            if self.question_answers.contains_key(&decision) {
+                continue;
+            }
+            let data = self.data.clone();
+            let answer = cx.new(|cx| {
+                DecisionsView::new_inline(
+                    data,
+                    (
+                        target.project,
+                        target.seat,
+                        run,
+                        message,
+                        hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+                    ),
+                    decision,
+                    window,
+                    cx,
+                )
+            });
+            cx.observe(&answer, move |this, _, cx| {
+                let pairs = transcript_tool_pairs(&this.rows);
+                for (index, row) in this.rows.iter().enumerate() {
+                    if row_question_decisions(row, &pairs).contains(&decision) {
+                        this.list.splice(index..index + 1, 1);
+                    }
+                }
+                cx.notify();
+            })
+            .detach();
+            self.question_answers.insert(decision, answer);
+        }
+        cx.notify();
     }
 
     pub(crate) fn refresh_questions(

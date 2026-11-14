@@ -160,7 +160,13 @@ async fn assert_reopened_task(
             .pending_wakes_due(project, Timestamp::now(), 10)
             .await?
             .iter()
-            .any(|pending| pending.id == wake && pending.task == task && pending.target == seat)
+            .any(|pending| pending.id == wake
+                && pending.target
+                    == hull_core::WakeTarget::Project {
+                        project,
+                        task,
+                        seat
+                    })
     );
     Ok(())
 }

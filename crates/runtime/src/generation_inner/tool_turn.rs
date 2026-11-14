@@ -76,6 +76,7 @@ pub(super) async fn run(
     }
     assistant_content.extend(turn.tool_calls.iter().cloned().map(ContentBlock::ToolCall));
     let assistant_message = Message::new(MessageId::new(), Role::Assistant, assistant_content);
+    let assistant_message_id = assistant_message.id();
     *transcript_sequence = transcript_sequence.saturating_add(1);
     runtime
         .persist_transcript(run, attempt, assistant_message.clone())
@@ -139,6 +140,7 @@ pub(super) async fn run(
                     crate::ToolExecutionContext {
                         run: context.clone(),
                         attempt,
+                        assistant_message: assistant_message_id,
                     },
                     call.clone(),
                     tool_round,

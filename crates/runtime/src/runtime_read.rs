@@ -209,8 +209,16 @@ impl Runtime {
     ) -> Result<DecisionInboxPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
         self.store_call(move |store| {
-            store.decision_inbox_page(Actor::User, &projects, filter, after_id, limit)
+            store.decision_inbox_page(
+                Actor::User,
+                &projects,
+                include_host,
+                filter,
+                after_id,
+                limit,
+            )
         })
         .await
     }
@@ -227,13 +235,18 @@ impl Runtime {
     pub async fn get_decision(
         &self,
         context: &DecisionReadContext,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
     ) -> Result<Option<hull_core::DecisionRecord>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
+        let project = project.into();
         self.store_call(move |store| {
-            match store.get_decision(Actor::User, &projects, project, decision) {
+            match store.get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &projects, include_host, project),
+                decision,
+            ) {
                 Ok(record) => Ok(Some(record)),
                 Err(StoreError::DecisionNotFound) => Ok(None),
                 Err(error) => Err(error),
@@ -254,10 +267,11 @@ impl Runtime {
     pub async fn authorized_review_link_activation(
         &self,
         context: &DecisionReadContext,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         selected: &hull_core::ReviewLink,
     ) -> Result<Option<ReviewLinkActivation>, RuntimeError> {
+        let project = project.into();
         let Some(record) = self.get_decision(context, project, decision).await? else {
             return Ok(None);
         };
@@ -279,6 +293,11 @@ impl Runtime {
                 )))
             }
             hull_core::ReviewLink::ProjectFile { target, .. } => {
+                let Some(project) = project else {
+                    return Ok(Some(ReviewLinkActivation::Unavailable(
+                        ReviewLinkUnavailableReason::OutsideProject,
+                    )));
+                };
                 let roster = self.project_roster(project, 1).await?;
                 let root = roster.project.root;
                 let target = target.clone();
@@ -286,7 +305,7 @@ impl Runtime {
                     .await
             }
             hull_core::ReviewLink::Artifact { target, .. } => {
-                if let Some(run) = snapshot.source_run {
+                if let Some(run) = snapshot.source.map(hull_core::DecisionSource::run) {
                     let records = self
                         .store_call(move |store| store.transcripts_for_run(run))
                         .await?;
@@ -309,7 +328,9 @@ impl Runtime {
                     .path
                     .as_str()
                     .split_once('/')
-                    .is_none_or(|(namespace, _)| namespace != project.to_string())
+                    .is_none_or(|(namespace, _)| {
+                        project.is_none_or(|project| namespace != project.to_string())
+                    })
                 {
                     return Ok(Some(ReviewLinkActivation::Unavailable(
                         ReviewLinkUnavailableReason::OutsideProject,
@@ -332,15 +353,25 @@ impl Runtime {
     pub async fn decision_history_page(
         &self,
         context: &DecisionReadContext,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
+        let project = project.into();
         self.store_call(move |store| {
-            store.decision_history_page(Actor::User, &projects, project, decision, before_id, limit)
+            store.decision_history_page(
+                Actor::User,
+                &projects,
+                include_host,
+                project,
+                decision,
+                before_id,
+                limit,
+            )
         })
         .await
     }

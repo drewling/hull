@@ -71,8 +71,18 @@ pub(super) fn validate_seat_scope(
 ) -> Result<(), StoreError> {
     match project {
         Some(project) => validate_project_seat(transaction, project, seat),
-        None if seat == SeatId::HULL_LEAD => Ok(()),
-        None => Err(StoreError::SeatNotFound),
+        None => {
+            let exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id IS NULL)",
+                [seat.to_string()],
+                |row| row.get(0),
+            )?;
+            if exists {
+                Ok(())
+            } else {
+                Err(StoreError::SeatNotFound)
+            }
+        }
     }
 }
 

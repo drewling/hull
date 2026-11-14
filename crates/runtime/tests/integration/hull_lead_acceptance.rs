@@ -6,10 +6,12 @@ use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
     SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
 use std::sync::Arc;
+
+mod project_chat;
 
 fn route(id: &str) -> (Route, ProviderId) {
     let provider = ProviderId::from(format!("{id}-provider").as_str());
@@ -34,10 +36,6 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     drop(store);
     let alternate = SeatId::new();
     let connection = rusqlite::Connection::open(&path).unwrap();
-    // Schema 91 still fixes this identity; simulate the schema-92 seat in scratch data.
-    connection
-        .execute_batch("PRAGMA ignore_check_constraints=ON")
-        .unwrap();
     connection
         .execute(
             "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
@@ -172,6 +170,377 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
             ]
         );
     });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+use hull_core::{
+    Actor, AnswerOrigin, AwayIntervalId, DecisionAnswer, DecisionResponsePayload, DecisionScope,
+    DecisionSnapshot, DecisionSource, DecisionValue, PresenceMode, SetPresenceInput, Timestamp,
+    WakeId, WakeTarget,
+};
+use hull_runtime::{
+    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, RuntimeChange,
+    WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
+};
+
+struct HostQuestionFixture {
+    root: tempfile::TempDir,
+    runtime: Runtime,
+    provider: Arc<ScriptedProvider>,
+    interval: AwayIntervalId,
+    changes: tokio::sync::broadcast::Receiver<RuntimeChange>,
+    source_run: RunId,
+    snapshot: DecisionSnapshot,
+}
+
+fn host_question_runtime(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    id: &str,
+) -> Runtime {
+    let (route, provider_id) = route(id);
+    Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
+}
+
+async fn set_host_presence(runtime: &Runtime, interval: AwayIntervalId, mode: PresenceMode) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+}
+
+fn host_question_provider() -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "ask",
+                "project.ask_user",
+                serde_json::json!({
+                    "question": "Which direction?", "options": ["North", "South"]
+                }),
+            ),
+            (
+                "second",
+                "project.ask_user",
+                serde_json::json!({
+                    "question": "Also choose?", "options": ["A", "B"]
+                }),
+            ),
+        ]),
+        text_turn("Continuing north"),
+    ]))
+}
+
+async fn host_question_fixture() -> HostQuestionFixture {
+    let root = tempfile::tempdir().unwrap();
+    let provider = host_question_provider();
+    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question");
+    let interval = AwayIntervalId::new();
+    set_host_presence(&runtime, interval, PresenceMode::Away).await;
+    let changes = runtime.subscribe_changes();
+    let source_run = RunId::new();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Choose a direction".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: source_run,
+                work: None,
+                route: RouteId::from("host-question"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let inbox = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        inbox.decisions.len(),
+        1,
+        "transcript: {:?}",
+        runtime
+            .transcript_content_page(None, source_run, None, 100, 1_000_000)
+            .await
+            .unwrap()
+            .blocks
+    );
+    let snapshot = inbox.decisions[0].clone();
+    assert_eq!(snapshot.request.scope, DecisionScope::Host);
+    HostQuestionFixture {
+        root,
+        runtime,
+        provider,
+        interval,
+        changes,
+        source_run,
+        snapshot,
+    }
+}
+
+async fn assert_host_briefing_and_project_scope(fixture: &HostQuestionFixture) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let root = &fixture.root;
+    let interval = fixture.interval;
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    set_host_presence(runtime, interval, PresenceMode::Present).await;
+    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    assert!(
+        briefing
+            .items
+            .iter()
+            .any(|item| item.project.is_none() && item.decision == Some(snapshot.request.id))
+    );
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Other".into(), project_root)
+        .await
+        .unwrap();
+    let project_only = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    assert!(
+        runtime
+            .get_decision(&project_only, None, snapshot.request.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        runtime
+            .decision_inbox_page(&project_only, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+}
+
+async fn assert_host_question_provenance(fixture: &mut HostQuestionFixture) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let source_run = fixture.source_run;
+    let changes = &mut fixture.changes;
+    let Some(DecisionSource::ToolCall {
+        run,
+        attempt,
+        assistant_message,
+        call,
+    }) = snapshot.source
+    else {
+        panic!("missing tool-call provenance")
+    };
+    assert_eq!(run, source_run);
+    assert_eq!(snapshot.request.id.as_uuid(), call.as_uuid());
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 1_000_000)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|record| record.message.id() == assistant_message && record.message.role() == Role::Assistant && record.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))));
+    assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "awaiting_user")
+    ))));
+    assert_eq!(attempt, hull_core::AttemptId::FIRST);
+    assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(|change| matches!(change, RuntimeChange::Data { project: None, decision: Some(id) } if id == snapshot.request.id)));
+}
+
+fn host_answer(snapshot: &DecisionSnapshot, wake: WakeId) -> AnswerDecisionInput {
+    let option = &snapshot.request.response_options[0];
+    AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: snapshot.request.id,
+            expected_revision: snapshot.request.revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option.id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(option.label.clone()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: Some(wake),
+    }
+}
+
+async fn answer_host_question(fixture: &HostQuestionFixture) -> (WakeId, WakeDispatchInput) {
+    let runtime = &fixture.runtime;
+    let snapshot = &fixture.snapshot;
+    let source_run = fixture.source_run;
+    let wake = WakeId::new();
+    let answer = host_answer(snapshot, wake);
+    runtime.answer_decision(answer.clone()).await.unwrap();
+    runtime.answer_decision(answer).await.unwrap();
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    let past = Timestamp::from_utc(jiff::Timestamp::new(1_000_000_000, 0).unwrap()).unwrap();
+    assert!(matches!(
+        runtime
+            .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
+            .await
+            .unwrap(),
+        WakeRetryDecision::RetryAt(_)
+    ));
+    assert!(
+        runtime
+            .defer_wake_failure(wakes[0].clone(), WakeFailure::Transient, past)
+            .await
+            .is_err()
+    );
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].attempts, 1);
+    assert_eq!(
+        wakes[0].target,
+        WakeTarget::Host {
+            source_run,
+            seat: SeatId::HULL_LEAD
+        }
+    );
+    let input = WakeDispatchInput {
+        project: None,
+        wake: wakes[0].clone(),
+        generate_command_id: CommandId::new(),
+        route: Some(RouteId::from("host-question")),
+        effort: None,
+        max_output_tokens: None,
+    };
+    (wake, input)
+}
+
+async fn assert_host_continuation(
+    fixture: &HostQuestionFixture,
+    wake: WakeId,
+    input: WakeDispatchInput,
+) {
+    let runtime = &fixture.runtime;
+    let provider = &fixture.provider;
+    let past = Timestamp::from_utc(jiff::Timestamp::new(1_000_000_000, 0).unwrap()).unwrap();
+    assert!(
+        matches!(runtime.dispatch_wake(input.clone()).await.unwrap(), WakeDispatchOutcome::Dispatched { wake: id } if id == wake)
+    );
+    assert!(runtime.dispatch_wake(input.clone()).await.is_err());
+    assert!(
+        runtime
+            .defer_wake_failure(input.wake, WakeFailure::Transient, past)
+            .await
+            .is_err()
+    );
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 2);
+        assert!(format!("{:?}", requests[1].messages).contains("North"));
+        assert!(format!("{:?}", requests[1].messages).contains("Which direction?"));
+    });
+}
+
+#[tokio::test]
+async fn project_free_question_is_visible_and_answer_continues_once() {
+    let mut fixture = host_question_fixture().await;
+    assert_host_briefing_and_project_scope(&fixture).await;
+    assert_host_question_provenance(&mut fixture).await;
+    let (wake, input) = answer_host_question(&fixture).await;
+    assert_host_continuation(&fixture, wake, input).await;
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_free_question_rejects_project_file_references() {
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext};
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({
+                "question": "Choose?", "options": ["A", "B"],
+                "references": [{"kind": "project_file", "target": "secret.txt", "label": "secret"}]
+            }),
+        ),
+        text_turn("The reference was rejected"),
+    ]));
+    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference");
+    let run = RunId::new();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: SeatId::HULL_LEAD,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Ask me".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("host-invalid-reference"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    assert!(
+        runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments")
+    ))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -460,6 +829,54 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn noncanonical_hull_identity_chats_and_messages_a_project_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("store.sqlite");
+    drop(Store::open(&path).unwrap());
+    let alternate = SeatId::new();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET id=?1 WHERE project_id IS NULL AND role='lead'",
+            [alternate.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"to": "Garden lead", "text": "Please help"}),
+        ),
+        text_turn("Delegated"),
+    ]));
+    let lead = Arc::new(ScriptedProvider::new(vec![text_turn("Ready to help")]));
+    let garden = garden_with_providers(root.path(), host, lead.clone()).await;
+    assert_eq!(garden.runtime.hull_seat_id(), alternate);
+    let mut admitted = garden.runtime.subscribe_run_admitted();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(garden.project) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("the project lead must receive the noncanonical Hull message");
+    assert_eq!(event.owner, garden.lead);
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    lead.requests(|requests| {
+        assert!(format!("{:?}", requests[0].messages).contains("Please help"));
+    });
+    drop(garden);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.hull_seat_id(), alternate);
+    assert!(!reopened.host_chat_history().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -827,7 +1244,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     assert_eq!(wakes[0].id, wake);
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
-            project,
+            project: Some(project),
             wake: wakes[0].clone(),
             generate_command_id: CommandId::new(),
             route: Some(RouteId::from("lead-route")),
@@ -1221,6 +1638,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                 [
                     "answer_decision",
                     "list_projects",
+                    "project.ask_user",
                     "project.list_dir",
                     "send_message"
                 ]
@@ -1617,7 +2035,10 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     .unwrap()
     .unwrap();
     let decision = store
-        .get_decision(Actor::User, &[project], project, decision)
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
         .unwrap();
     assert_eq!(
         decision.snapshot.request.state,
@@ -1750,7 +2171,10 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let still_waiting = store
-            .get_decision(Actor::User, &[project], project, decision)
+            .get_decision(
+                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                decision,
+            )
             .unwrap();
         assert_eq!(
             still_waiting.snapshot.request.state,

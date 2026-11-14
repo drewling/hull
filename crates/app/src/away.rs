@@ -19,7 +19,7 @@ pub(crate) enum AwayEvent {
     ShowBriefing,
     Dismissed,
     OpenDecision {
-        project: ProjectId,
+        project: Option<ProjectId>,
         decision: DecisionId,
     },
     OpenProject {
