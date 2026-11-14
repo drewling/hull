@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, CommandId, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem,
-    TodoPlan, TodoPlanContent, ToolCall, ToolOutcome, ToolSchema,
+    Actor, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem, TodoPlan,
+    TodoPlanContent, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -201,7 +201,6 @@ impl TodoTool {
             execute_todo_action(
                 (store_workers, store, changes),
                 context,
-                call,
                 arguments,
                 cancellation,
             )
@@ -231,7 +230,6 @@ async fn execute_todo_action(
         tokio::sync::broadcast::Sender<crate::RuntimeChange>,
     ),
     context: ToolExecutionContext,
-    call: ToolCall,
     arguments: TodoArguments,
     cancellation: CancellationToken,
 ) -> Result<ToolOutcome, ToolFailure> {
@@ -268,7 +266,6 @@ async fn execute_todo_action(
                 ));
             };
             let input = ReplaceSeatTodoPlanInput {
-                command_id: CommandId::from_uuid(call.id().as_uuid()),
                 project,
                 seat,
                 run,

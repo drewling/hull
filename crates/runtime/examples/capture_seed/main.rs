@@ -604,7 +604,6 @@ fn seed_transcript(
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-        command_id: CommandId::new(),
         project,
         seat,
         run,

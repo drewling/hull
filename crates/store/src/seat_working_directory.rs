@@ -1,6 +1,6 @@
 use super::{
-    AttemptId, CommandId, ProjectId, ProjectRelativePath, RunId, SeatId, SeatWorkingDirectory,
-    Store, StoreError, TransactionBehavior,
+    AttemptId, ProjectId, ProjectRelativePath, RunId, SeatId, SeatWorkingDirectory, Store,
+    StoreError, TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,6 @@ struct WorkingDirectoryChange {
 /// redirect an agent mutation to another project or seat.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatWorkingDirectoryForRunInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub run: RunId,
     pub attempt: AttemptId,
@@ -159,7 +158,7 @@ fn load_working_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::Scope;
+    use hull_core::{CommandId, Scope};
     use tempfile::TempDir;
 
     #[test]
@@ -210,7 +209,6 @@ mod tests {
         let attempt = AttemptId::FIRST;
 
         let input = SetSeatWorkingDirectoryForRunInput {
-            command_id: CommandId::new(),
             project,
             run,
             attempt,
@@ -225,6 +223,19 @@ mod tests {
         assert_eq!(changed.seat, seat);
         assert_eq!(changed.revision, 1);
         assert_eq!(changed.path, input.path);
+        assert!(matches!(
+            store.set_seat_working_directory_for_run(input.clone()),
+            Err(StoreError::RevisionConflict)
+        ));
+        let wrong_attempt = SetSeatWorkingDirectoryForRunInput {
+            attempt: attempt.next().unwrap(),
+            expected_revision: changed.revision,
+            ..input.clone()
+        };
+        assert!(matches!(
+            store.set_seat_working_directory_for_run(wrong_attempt),
+            Err(StoreError::WrongOwner)
+        ));
 
         let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
             project: ProjectId::new(),

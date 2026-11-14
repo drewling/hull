@@ -123,10 +123,9 @@ profile text). Ratchets: `command_id_new`, `source_revision_new`, `const_max`.
 ## Invariants
 These are load-bearing. A PR that removes one needs the owner. Each names the behaviour test that
 fails if it breaks (paths under `crates/`):
-1. File writes in one project are serialized (one per-project async lock).
-   Test: `project_writes_wait_for_each_other_but_not_for_other_projects` (runtime/src/tests/project_file_tools.rs).
+1. File edits and patches reject files changed since the authorized read. Test: `project_edit_rejects_a_file_changed_after_the_authorized_read` (runtime/src/tests/project_file_tools.rs). Mutation serialization uses a shared synchronous mutex only inside blocking work; no mutex spans `.await`.
 2. File writes are atomic (temp file + rename).
-   Test: `failed_write_leaves_the_original_file_untouched` (store/tests/project_mutation.rs).
+   Test: `failed_write_leaves_original_and_removes_temporary_file` (runtime/src/project_file_write.rs).
 3. A tool call from an interrupted run is never re-dispatched automatically; on restart an
    unmatched `tool_use` gets a synthetic "interrupted, outcome unknown" result. Provider fallback
    never retries an attempt that already dispatched a tool.
@@ -135,9 +134,8 @@ fails if it breaks (paths under `crates/`):
 4. Secrets never enter transcripts, logs, Debug output or web_fetch headers.
    Tests: `route_debug_redacts_configured_secrets` (providers/src/lib.rs),
    `fetch_returns_readable_content_without_exposing_query_secrets` (runtime/src/web_fetch/tests.rs).
-5. Project-root and symlink escapes are rejected (descriptor-relative open).
-   Tests: `project_file_reads_reject_symlink_targets` (runtime/src/project_apply_patch/tests.rs),
-   `pinned_seat_instruction_cannot_escape_project_root_through_symlink` (runtime/src/prompt_context/tests.rs).
+5. File-tool paths default to OS-user access. The planned optional project-folder limit, once implemented, must reject paths outside the selected canonical root, including symlink escapes; other path contexts stay independent.
+   Test: `project_file_tools_accept_parent_absolute_and_symlink_paths` covers current default behavior; P2-51 tracks restricted-mode acceptance.
 6. web_fetch pins DNS and blocks local redirects.
    Tests: `fetch_pins_connections_to_the_validated_dns_addresses`,
    `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs).

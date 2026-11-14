@@ -31,7 +31,6 @@ const BUILT_INS: &[(&str, &str)] = &[
         "Preview project instructions without overwriting files",
     ),
     ("model", "Choose the model for the current work"),
-    ("undo", "Undo the last supported operation"),
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

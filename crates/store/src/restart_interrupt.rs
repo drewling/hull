@@ -21,15 +21,6 @@ pub(crate) fn interrupt_unfinished(transaction: &Transaction<'_>) -> Result<(), 
     for run_text in running {
         interrupt_run(transaction, parse_id::<RunId>(&run_text)?)?;
     }
-    transaction.execute(
-        "UPDATE project_mutation_rounds SET state='unavailable'
-          WHERE id IN (SELECT round_id FROM project_mutation_snapshots WHERE state='pending')",
-        [],
-    )?;
-    transaction.execute(
-        "DELETE FROM project_mutation_snapshots WHERE state='pending'",
-        [],
-    )?;
     Ok(())
 }
 

@@ -1,82 +1,7 @@
-use super::{
-    ApplyPatchError, PlannedFileChange, read_project_file, restore_project_mutation_snapshots,
-    validate_patch,
-};
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, ToolOutcome};
-use hull_store::{ProjectMutationSnapshot, ProjectMutationSnapshotState};
+use super::{ApplyPatchError, PlannedFileChange, read_project_file, validate_patch};
+use hull_core::ToolOutcome;
 use std::collections::BTreeMap;
 use tempfile::TempDir;
-
-fn path(value: &str) -> ProjectRelativePath {
-    ProjectRelativePath::new(value.to_owned()).unwrap()
-}
-
-#[test]
-fn undo_restores_clean_paths_and_reports_conflicts_per_path() {
-    let temporary = TempDir::new().unwrap();
-    let root = temporary.path().join("project");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("clean.txt"), b"after").unwrap();
-    std::fs::write(root.join("conflict.txt"), b"later user edit").unwrap();
-    std::fs::write(root.join("created.txt"), b"created").unwrap();
-    let root_identity = std::fs::canonicalize(&root)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let run = RunId::new();
-    let snapshot =
-        |name: &str, before: Option<&[u8]>, after: Option<&[u8]>| ProjectMutationSnapshot {
-            project,
-            seat,
-            run,
-            tool_round: 1,
-            root_identity: root_identity.clone(),
-            path: path(name),
-            before_exists: before.is_some(),
-            before_bytes: before.map(<[u8]>::to_vec),
-            before_hash: before.map(ContentHash::sha256),
-            after_hash: after.map(ContentHash::sha256),
-            state: ProjectMutationSnapshotState::Installed,
-        };
-    let mut other_root = snapshot("other-root.txt", Some(b"before"), Some(b"after"));
-    other_root.root_identity = "another-project-folder".to_owned();
-    let snapshots = vec![
-        snapshot("clean.txt", Some(b"before"), Some(b"after")),
-        snapshot("conflict.txt", Some(b"old"), Some(b"written")),
-        snapshot("created.txt", None, Some(b"created")),
-        snapshot("deleted.txt", Some(b"deleted before"), None),
-        other_root,
-    ];
-
-    let report =
-        restore_project_mutation_snapshots(&std::fs::canonicalize(&root).unwrap(), snapshots)
-            .unwrap();
-
-    assert_eq!(report.restored_paths.len(), 3);
-    assert_eq!(report.conflicts.len(), 2);
-    assert_eq!(report.conflicts[0].path, path("conflict.txt"));
-    assert_eq!(
-        report.conflicts[0].reason,
-        "file changed since this undo was saved"
-    );
-    assert_eq!(report.conflicts[1].path, path("other-root.txt"));
-    assert_eq!(
-        report.conflicts[1].reason,
-        "project folder changed since this undo was saved"
-    );
-    assert_eq!(std::fs::read(root.join("clean.txt")).unwrap(), b"before");
-    assert_eq!(
-        std::fs::read(root.join("conflict.txt")).unwrap(),
-        b"later user edit"
-    );
-    assert!(!root.join("created.txt").exists());
-    assert_eq!(
-        std::fs::read(root.join("deleted.txt")).unwrap(),
-        b"deleted before"
-    );
-}
 
 #[test]
 fn validates_all_files_before_returning_any_changes() {
@@ -86,7 +11,7 @@ fn validates_all_files_before_returning_any_changes() {
     ]);
     let patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n alpha\n-beta\n+BETA\n*** Update File: b.txt\n@@\n missing\n+replacement\n*** End Patch";
 
-    let result = validate_patch(patch, |file| Ok(files.get(file.as_str()).cloned()));
+    let result = validate_patch(patch, |file| Ok(files.get(file).cloned()));
 
     assert_eq!(result, Err(ApplyPatchError::InvalidContext));
     assert_eq!(files["a.txt"], b"alpha\nbeta\n");
@@ -103,7 +28,7 @@ fn applies_context_hunks_and_preserves_crlf_and_final_newline() {
     assert_eq!(
         changes,
         vec![PlannedFileChange {
-            path: path("note.txt"),
+            path: "note.txt".to_owned(),
             before: Some(original),
             after: Some(b"first\r\nsecond\r\nTHIRD\r\n".to_vec()),
         }]
@@ -155,15 +80,12 @@ fn adds_and_deletes_files_and_rejects_duplicate_paths() {
 }
 
 #[test]
-fn patch_rejects_paths_outside_the_project_root() {
-    let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+blocked\n*** End Patch";
+fn patch_preserves_external_paths_for_resolved_mutation() {
+    let patch = "*** Begin Patch\n*** Add File: ../outside.txt\n+allowed\n*** End Patch";
 
-    assert_eq!(
-        validate_patch(patch, |_| panic!(
-            "invalid paths must be rejected before file reads"
-        )),
-        Err(ApplyPatchError::InvalidPath)
-    );
+    let changes = validate_patch(patch, |_| Ok(None)).unwrap();
+
+    assert_eq!(changes[0].path, "../outside.txt");
 }
 
 #[test]
@@ -187,7 +109,7 @@ fn add_to_missing_parent_reports_the_missing_directory() {
 
 #[cfg(unix)]
 #[test]
-fn project_file_reads_reject_symlink_targets() {
+fn project_file_reads_follow_symlink_targets() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("project");
     std::fs::create_dir(&root).unwrap();
@@ -196,8 +118,8 @@ fn project_file_reads_reject_symlink_targets() {
     std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
 
     assert_eq!(
-        read_project_file(&std::fs::canonicalize(&root).unwrap(), &path("linked.txt")),
-        Err(ApplyPatchError::InvalidPath)
+        read_project_file(&std::fs::canonicalize(&root).unwrap(), "linked.txt"),
+        Ok(Some(b"outside\n".to_vec()))
     );
 }
 
@@ -209,17 +131,17 @@ fn partial_install_failure_identifies_changed_and_uninstalled_files() {
     std::fs::write(root.join("conflict.txt"), b"external edit").unwrap();
     let changes = vec![
         PlannedFileChange {
-            path: path("changed.txt"),
+            path: "changed.txt".to_owned(),
             before: Some(b"before".to_vec()),
             after: Some(b"after".to_vec()),
         },
         PlannedFileChange {
-            path: path("conflict.txt"),
+            path: "conflict.txt".to_owned(),
             before: Some(b"expected".to_vec()),
             after: Some(b"patched".to_vec()),
         },
         PlannedFileChange {
-            path: path("not-installed.txt"),
+            path: "not-installed.txt".to_owned(),
             before: None,
             after: Some(b"new".to_vec()),
         },
