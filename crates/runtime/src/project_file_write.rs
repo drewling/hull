@@ -1,12 +1,16 @@
-//! Path-based atomic writes for user-selected project-file targets.
-use hull_core::ContentHash;
+//! Path-based target resolution with directory-anchored mutations for project files.
+use hull_core::{ContentHash, SeatId};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, OpenOptions},
+    ffi::CString,
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
     },
     path::{Path, PathBuf},
 };
@@ -126,57 +130,171 @@ pub(crate) fn atomic_replace_project_file<R: Read>(
     expected: Option<&ContentHash>,
     after: Option<R>,
 ) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    verify_target_identity(target)?;
+    let (parent, leaf) = open_target_parent(target)?;
+    replace_in_directory(&parent, &leaf, expected, after)
+}
+
+fn open_target_parent(
+    target: &ProjectMutationTarget,
+) -> Result<(File, CString), ProjectFileWriteError> {
     let path = &target.absolute_path;
-    let current = current_hash(path)?;
+    let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
+    let leaf = path.file_name().ok_or(ProjectFileWriteError::InvalidPath)?;
+    if hex(leaf.as_bytes()) != target.identity.leaf_name_hex {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let directory = options
+        .open(parent)
+        .map_err(|_| ProjectFileWriteError::Conflict)?;
+    let metadata = directory
+        .metadata()
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    if metadata.dev() != target.identity.parent_device
+        || metadata.ino() != target.identity.parent_inode
+    {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    let leaf = CString::new(leaf.as_bytes()).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    Ok((directory, leaf))
+}
+
+fn replace_in_directory<R: Read>(
+    parent: &File,
+    leaf: &CString,
+    expected: Option<&ContentHash>,
+    after: Option<R>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let current = current_hash(parent, leaf)?;
     if current.as_ref().map(|(hash, _)| hash) != expected {
         return Err(ProjectFileWriteError::Conflict);
     }
-    let Some(mut after) = after else {
-        if current.is_none() {
-            return Ok(None);
+    let Some(after) = after else {
+        if let Some(expected) = expected {
+            delete_file_at(parent, leaf, expected)?;
         }
-        verify_target_identity(target)?;
-        fs::remove_file(path).map_err(|_| ProjectFileWriteError::Io)?;
         return Ok(None);
     };
+    let permissions = current.map(|(_, permissions)| permissions);
+    write_replacement(parent, leaf, expected, permissions, after)
+}
 
-    let parent = path.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
-    let mut builder = tempfile::Builder::new();
-    builder.permissions(fs::Permissions::from_mode(0o666));
-    let mut temporary = builder
-        .tempfile_in(parent)
-        .map_err(|_| ProjectFileWriteError::Io)?;
-    io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
-    temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
-    if let Some((_, permissions)) = &current {
-        temporary
-            .as_file()
-            .set_permissions(permissions.clone())
-            .map_err(|_| ProjectFileWriteError::Io)?;
-    }
-    let after_hash = current_hash(temporary.path())?
-        .map(|(hash, _)| hash)
-        .ok_or(ProjectFileWriteError::Io)?;
-    verify_target_identity(target)?;
-    let current = current_hash(path)?;
-    if current.as_ref().map(|(hash, _)| hash) != expected {
+fn delete_file_at(
+    parent: &File,
+    leaf: &CString,
+    expected: &ContentHash,
+) -> Result<(), ProjectFileWriteError> {
+    if current_hash(parent, leaf)?.as_ref().map(|(hash, _)| hash) != Some(expected) {
         return Err(ProjectFileWriteError::Conflict);
     }
-    if expected.is_some() {
-        temporary
-            .persist(path)
-            .map_err(|_| ProjectFileWriteError::Io)?;
-    } else {
-        temporary.persist_noclobber(path).map_err(|error| {
-            if error.error.kind() == io::ErrorKind::AlreadyExists {
-                ProjectFileWriteError::Conflict
-            } else {
-                ProjectFileWriteError::Io
-            }
-        })?;
+    // SAFETY: parent is an open directory and leaf is NUL-terminated.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), leaf.as_ptr(), 0) } != 0 {
+        return Err(ProjectFileWriteError::Io);
     }
-    Ok(Some(after_hash))
+    Ok(())
+}
+
+fn write_replacement<R: Read>(
+    parent: &File,
+    leaf: &CString,
+    expected: Option<&ContentHash>,
+    permissions: Option<fs::Permissions>,
+    mut after: R,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let (temporary_name, mut temporary) = create_temporary_file(parent)?;
+    let result = (|| {
+        if let Some(permissions) = permissions {
+            temporary
+                .set_permissions(permissions)
+                .map_err(|_| ProjectFileWriteError::Io)?;
+        }
+        io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
+        temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
+        let after_hash = current_hash(parent, &temporary_name)?
+            .map(|(hash, _)| hash)
+            .ok_or(ProjectFileWriteError::Io)?;
+        if current_hash(parent, leaf)?.as_ref().map(|(hash, _)| hash) != expected {
+            return Err(ProjectFileWriteError::Conflict);
+        }
+        install_temporary_file(parent, &temporary_name, leaf, expected)?;
+        Ok(Some(after_hash))
+    })();
+    if result.is_err() {
+        remove_temporary_file(parent, &temporary_name);
+    }
+    result
+}
+
+fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWriteError> {
+    let name = CString::new(format!(".hull-{}.tmp", SeatId::new()))
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    // SAFETY: parent is an open directory and name is NUL-terminated. O_EXCL avoids collisions.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o666,
+        )
+    };
+    if descriptor < 0 {
+        return Err(ProjectFileWriteError::Io);
+    }
+    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
+    let file = unsafe { File::from_raw_fd(descriptor) };
+    Ok((name, file))
+}
+
+fn install_temporary_file(
+    parent: &File,
+    temporary: &CString,
+    leaf: &CString,
+    expected: Option<&ContentHash>,
+) -> Result<(), ProjectFileWriteError> {
+    let result = if expected.is_some() {
+        // SAFETY: both names are NUL-terminated and relative to the same open directory.
+        unsafe {
+            libc::renameat(
+                parent.as_raw_fd(),
+                temporary.as_ptr(),
+                parent.as_raw_fd(),
+                leaf.as_ptr(),
+            )
+        }
+    } else {
+        // SAFETY: both names are NUL-terminated and relative to the same open directory.
+        unsafe {
+            libc::linkat(
+                parent.as_raw_fd(),
+                temporary.as_ptr(),
+                parent.as_raw_fd(),
+                leaf.as_ptr(),
+                0,
+            )
+        }
+    };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        return if expected.is_none() && error.kind() == io::ErrorKind::AlreadyExists {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
+    if expected.is_none() {
+        remove_temporary_file(parent, temporary);
+    }
+    Ok(())
+}
+
+fn remove_temporary_file(parent: &File, temporary: &CString) {
+    // SAFETY: parent is an open directory and temporary is NUL-terminated.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), temporary.as_ptr(), 0) } != 0 {
+        tracing::warn!("could not remove temporary project write");
+    }
 }
 
 pub(crate) fn verify_target_identity(
@@ -201,20 +319,29 @@ pub(crate) fn verify_target_identity(
 }
 
 fn current_hash(
-    path: &Path,
+    parent: &File,
+    name: &CString,
 ) -> Result<Option<(ContentHash, fs::Permissions)>, ProjectFileWriteError> {
-    let mut options = OpenOptions::new();
-    options
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    let mut file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
-            return Err(ProjectFileWriteError::Conflict);
-        }
-        Err(_) => return Err(ProjectFileWriteError::Io),
+    // SAFETY: parent is an open directory and name is NUL-terminated.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
     };
+    if descriptor < 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::NotFound {
+            Ok(None)
+        } else if error.raw_os_error() == Some(libc::ELOOP) {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
+    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
+    let mut file = unsafe { File::from_raw_fd(descriptor) };
     let metadata = file.metadata().map_err(|_| ProjectFileWriteError::Io)?;
     if !metadata.is_file() {
         return Err(ProjectFileWriteError::InvalidPath);
@@ -251,6 +378,41 @@ mod tests {
         fs,
         os::unix::fs::{PermissionsExt, symlink},
     };
+
+    struct ParentSwapReader {
+        parent: PathBuf,
+        moved: PathBuf,
+        outside: PathBuf,
+        content: &'static [u8],
+        swapped: bool,
+    }
+
+    impl Read for ParentSwapReader {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if !self.swapped {
+                fs::rename(&self.parent, &self.moved)?;
+                symlink(&self.outside, &self.parent)?;
+                self.swapped = true;
+            }
+            let count = self.content.len().min(buffer.len());
+            if count == 0 {
+                return Ok(0);
+            }
+            let source = self
+                .content
+                .get(..count)
+                .ok_or_else(|| io::Error::other("invalid source range"))?;
+            let destination = buffer
+                .get_mut(..count)
+                .ok_or_else(|| io::Error::other("invalid destination range"))?;
+            destination.copy_from_slice(source);
+            self.content = self
+                .content
+                .get(count..)
+                .ok_or_else(|| io::Error::other("invalid remaining range"))?;
+            Ok(count)
+        }
+    }
 
     #[test]
     fn failed_write_leaves_original_and_removes_temporary_file() {
@@ -350,5 +512,55 @@ mod tests {
             Err(ProjectFileWriteError::Conflict)
         );
         assert_eq!(fs::read(&path).unwrap(), b"changed");
+    }
+
+    #[test]
+    fn opened_parent_anchors_writes_after_a_symlink_swap() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let parent = root.path().join("parent");
+        let moved = root.path().join("moved");
+        fs::create_dir(&parent).unwrap();
+        fs::write(parent.join("file"), b"before").unwrap();
+        fs::write(outside.path().join("file"), b"outside").unwrap();
+        let target = resolve_project_mutation_target(root.path(), "parent/file", false).unwrap();
+        let reader = ParentSwapReader {
+            parent: parent.clone(),
+            moved: moved.clone(),
+            outside: outside.path().to_path_buf(),
+            content: b"after",
+            swapped: false,
+        };
+
+        let result = atomic_replace_project_file(
+            &target,
+            Some(&ContentHash::sha256(b"before")),
+            Some(reader),
+        );
+
+        assert_eq!(result, Ok(Some(ContentHash::sha256(b"after"))));
+        assert_eq!(fs::read(moved.join("file")).unwrap(), b"after");
+        assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"outside");
+        assert!(parent.is_symlink());
+    }
+
+    #[test]
+    fn opened_parent_anchors_deletes_after_a_symlink_swap() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let parent_path = root.path().join("parent");
+        let moved = root.path().join("moved");
+        fs::create_dir(&parent_path).unwrap();
+        fs::write(parent_path.join("file"), b"before").unwrap();
+        fs::write(outside.path().join("file"), b"outside").unwrap();
+        let target = resolve_project_mutation_target(root.path(), "parent/file", false).unwrap();
+        let (parent, leaf) = open_target_parent(&target).unwrap();
+        fs::rename(&parent_path, &moved).unwrap();
+        symlink(outside.path(), &parent_path).unwrap();
+
+        delete_file_at(&parent, &leaf, &ContentHash::sha256(b"before")).unwrap();
+
+        assert!(!moved.join("file").exists());
+        assert_eq!(fs::read(outside.path().join("file")).unwrap(), b"outside");
     }
 }

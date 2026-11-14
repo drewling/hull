@@ -1,11 +1,19 @@
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{self, Read};
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::{
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt},
+        },
+    },
+};
 
 use crate::{PortableDefinitionEntity, PortableSourceReference, Store, StoreError, project_paths};
 
@@ -16,62 +24,220 @@ pub(crate) enum ProjectFileWriteError {
     Io,
 }
 
-/// Replaces or removes one project file after checking its observed content hash.
-pub(crate) fn atomic_replace_project_file<R: Read>(
+/// Resolves a portable source and anchors its final mutation to the opened parent directory.
+struct OpenedProjectFileTarget {
+    parent: File,
+    leaf: CString,
+}
+
+fn open_project_file_target(
     root: &Path,
     path: &ProjectRelativePath,
+    create_parent: bool,
+) -> Result<OpenedProjectFileTarget, ProjectFileWriteError> {
+    let root = project_paths::canonical_project_root(root)
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let checked = project_paths::checked_target_path(&root, path, create_parent)
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let parent_path = checked
+        .path
+        .parent()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let leaf = checked
+        .path
+        .file_name()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let leaf = CString::new(leaf.as_bytes()).map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let parent = options
+        .open(parent_path)
+        .map_err(|_| ProjectFileWriteError::Conflict)?;
+    let metadata = parent.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    if metadata.dev() != checked.parent_device || metadata.ino() != checked.parent_inode {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    Ok(OpenedProjectFileTarget { parent, leaf })
+}
+
+fn atomic_replace_opened_file<R: Read>(
+    target: &OpenedProjectFileTarget,
     expected_hash: Option<&ContentHash>,
     after: Option<R>,
 ) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    let root = project_paths::canonical_project_root(root)
-        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
-    let target = project_paths::checked_target_path(&root, path, after.is_some())
-        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
-    let current_hash = hash_project_file(&target)?;
-    if current_hash.as_ref() != expected_hash {
+    let current = current_hash(&target.parent, &target.leaf)?;
+    if current.as_ref().map(|(hash, _)| hash) != expected_hash {
         return Err(ProjectFileWriteError::Conflict);
     }
-
-    let Some(mut after) = after else {
-        if current_hash.is_none() {
-            return Ok(None);
+    let Some(after) = after else {
+        if let Some(expected_hash) = expected_hash {
+            delete_file_at(&target.parent, &target.leaf, expected_hash)?;
         }
-        fs::remove_file(&target).map_err(|_| ProjectFileWriteError::Io)?;
         return Ok(None);
     };
-    let parent = target.parent().ok_or(ProjectFileWriteError::InvalidPath)?;
-    let permissions = fs::metadata(&target)
-        .ok()
-        .map(|metadata| metadata.permissions());
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    builder.permissions(fs::Permissions::from_mode(0o666));
-    let mut temporary = builder
-        .tempfile_in(parent)
-        .map_err(|_| ProjectFileWriteError::Io)?;
-    io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
-    if let Some(permissions) = permissions {
-        fs::set_permissions(temporary.path(), permissions)
-            .map_err(|_| ProjectFileWriteError::Io)?;
-    }
-    let after_hash = hash_project_file(temporary.path())?.ok_or(ProjectFileWriteError::Io)?;
-    temporary
-        .persist(&target)
-        .map_err(|_| ProjectFileWriteError::Io)?;
-    Ok(Some(after_hash))
+    let permissions = current.map(|(_, permissions)| permissions);
+    write_replacement(
+        &target.parent,
+        &target.leaf,
+        expected_hash,
+        permissions,
+        after,
+    )
 }
 
-fn hash_project_file(path: &Path) -> Result<Option<ContentHash>, ProjectFileWriteError> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(ProjectFileWriteError::Io),
+fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
+    match error {
+        ProjectFileWriteError::Conflict => StoreError::SourceRevisionChanged,
+        ProjectFileWriteError::InvalidPath => StoreError::InvalidProjectFilePath,
+        ProjectFileWriteError::Io => StoreError::Io(io::Error::other(
+            "portable instruction atomic replacement failed",
+        )),
+    }
+}
+
+fn delete_file_at(
+    parent: &File,
+    leaf: &CString,
+    expected_hash: &ContentHash,
+) -> Result<(), ProjectFileWriteError> {
+    if current_hash(parent, leaf)?.as_ref().map(|(hash, _)| hash) != Some(expected_hash) {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    // SAFETY: parent is an open directory and leaf is NUL-terminated.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), leaf.as_ptr(), 0) } != 0 {
+        return Err(ProjectFileWriteError::Io);
+    }
+    Ok(())
+}
+
+fn write_replacement<R: Read>(
+    parent: &File,
+    leaf: &CString,
+    expected_hash: Option<&ContentHash>,
+    permissions: Option<fs::Permissions>,
+    mut after: R,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let (temporary_name, mut temporary) = create_temporary_file(parent)?;
+    let result = (|| {
+        if let Some(permissions) = permissions {
+            temporary
+                .set_permissions(permissions)
+                .map_err(|_| ProjectFileWriteError::Io)?;
+        }
+        io::copy(&mut after, &mut temporary).map_err(|_| ProjectFileWriteError::Io)?;
+        temporary.flush().map_err(|_| ProjectFileWriteError::Io)?;
+        let after_hash = current_hash(parent, &temporary_name)?
+            .map(|(hash, _)| hash)
+            .ok_or(ProjectFileWriteError::Io)?;
+        if current_hash(parent, leaf)?.as_ref().map(|(hash, _)| hash) != expected_hash {
+            return Err(ProjectFileWriteError::Conflict);
+        }
+        install_temporary_file(parent, &temporary_name, leaf, expected_hash)?;
+        Ok(Some(after_hash))
+    })();
+    if result.is_err() {
+        remove_temporary_file(parent, &temporary_name);
+    }
+    result
+}
+
+fn create_temporary_file(parent: &File) -> Result<(CString, File), ProjectFileWriteError> {
+    let name = CString::new(format!(".hull-{}.tmp", SeatId::new()))
+        .map_err(|_| ProjectFileWriteError::Io)?;
+    // SAFETY: parent is an open directory and name is NUL-terminated. O_EXCL avoids collisions.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o666,
+        )
     };
-    if !file
-        .metadata()
-        .map_err(|_| ProjectFileWriteError::Io)?
-        .is_file()
-    {
+    if descriptor < 0 {
+        return Err(ProjectFileWriteError::Io);
+    }
+    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
+    let file = unsafe { File::from_raw_fd(descriptor) };
+    Ok((name, file))
+}
+
+fn install_temporary_file(
+    parent: &File,
+    temporary: &CString,
+    leaf: &CString,
+    expected_hash: Option<&ContentHash>,
+) -> Result<(), ProjectFileWriteError> {
+    let result = if expected_hash.is_some() {
+        // SAFETY: both names are NUL-terminated and relative to the same open directory.
+        unsafe {
+            libc::renameat(
+                parent.as_raw_fd(),
+                temporary.as_ptr(),
+                parent.as_raw_fd(),
+                leaf.as_ptr(),
+            )
+        }
+    } else {
+        // SAFETY: both names are NUL-terminated and relative to the same open directory.
+        unsafe {
+            libc::linkat(
+                parent.as_raw_fd(),
+                temporary.as_ptr(),
+                parent.as_raw_fd(),
+                leaf.as_ptr(),
+                0,
+            )
+        }
+    };
+    if result != 0 {
+        let error = io::Error::last_os_error();
+        return if expected_hash.is_none() && error.kind() == io::ErrorKind::AlreadyExists {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
+    if expected_hash.is_none() {
+        remove_temporary_file(parent, temporary);
+    }
+    Ok(())
+}
+
+fn remove_temporary_file(parent: &File, temporary: &CString) {
+    // SAFETY: parent is an open directory and temporary is NUL-terminated.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), temporary.as_ptr(), 0) } != 0 {
+        tracing::warn!("could not remove temporary project write");
+    }
+}
+
+fn current_hash(
+    parent: &File,
+    name: &CString,
+) -> Result<Option<(ContentHash, fs::Permissions)>, ProjectFileWriteError> {
+    // SAFETY: parent is an open directory and name is NUL-terminated.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::NotFound {
+            Ok(None)
+        } else if error.raw_os_error() == Some(libc::ELOOP) {
+            Err(ProjectFileWriteError::Conflict)
+        } else {
+            Err(ProjectFileWriteError::Io)
+        };
+    }
+    // SAFETY: openat returned a fresh descriptor and File assumes its ownership.
+    let mut file = unsafe { File::from_raw_fd(descriptor) };
+    let metadata = file.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    if !metadata.is_file() {
         return Err(ProjectFileWriteError::InvalidPath);
     }
     let mut digest = Sha256::new();
@@ -83,16 +249,16 @@ fn hash_project_file(path: &Path) -> Result<Option<ContentHash>, ProjectFileWrit
         if count == 0 {
             break;
         }
-        digest.update(&buffer[..count]);
+        digest.update(buffer.get(..count).ok_or(ProjectFileWriteError::Io)?);
     }
-    let mut hex = String::with_capacity(64);
-    for byte in digest.finalize() {
-        hex.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
-        hex.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
-    }
-    Ok(Some(
-        ContentHash::new(hex).map_err(|_| ProjectFileWriteError::Io)?,
-    ))
+    let value: String = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    ContentHash::new(value)
+        .map(|hash| Some((hash, metadata.permissions())))
+        .map_err(|_| ProjectFileWriteError::Io)
 }
 
 /// Input for the lead seat's fixed-path portable instruction update.
@@ -142,19 +308,14 @@ impl Store {
             Ok(())
         })?;
 
-        let after_hash = atomic_replace_project_file(
-            &root,
-            &source.path,
+        let file_target = open_project_file_target(&root, &source.path, false)
+            .map_err(map_project_file_write_error)?;
+        let after_hash = atomic_replace_opened_file(
+            &file_target,
             Some(&source.content_hash),
             Some(std::io::Cursor::new(input.bytes.as_slice())),
         )
-        .map_err(|error| match error {
-            ProjectFileWriteError::Conflict => StoreError::SourceRevisionChanged,
-            ProjectFileWriteError::InvalidPath => StoreError::InvalidProjectFilePath,
-            ProjectFileWriteError::Io => StoreError::Io(std::io::Error::other(
-                "portable instruction atomic replacement failed",
-            )),
-        })?
+        .map_err(map_project_file_write_error)?
         .ok_or(StoreError::SourceRevisionChanged)?;
 
         let metadata = self.with_connection(|connection| {
@@ -188,9 +349,8 @@ impl Store {
         });
 
         if let Err(error) = metadata {
-            let restored = atomic_replace_project_file(
-                &root,
-                &source.path,
+            let restored = atomic_replace_opened_file(
+                &file_target,
                 Some(&after_hash),
                 Some(std::io::Cursor::new(input.before_bytes.as_slice())),
             );
