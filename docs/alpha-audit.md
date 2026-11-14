@@ -128,7 +128,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Depends on: P2-36 for the hook rewrites.
 
 **P1-09 Away: the app answers ordinary questions as the user would**, blocker, build, M
-- Evidence: Away routing records automatic answers through `ask_user.rs` and `tools/away_decision.rs`; task-backed, project-chat and project-free Host continuation have scripted Runtime coverage. Real-account automatic answering and continuation remain unverified.
+- Evidence: Away routing records automatic answers through `ask_user.rs` and `tools/away_decision.rs`; task-backed, project-chat and project-free Host continuation have scripted Runtime coverage. A Host PreToolUse hook that changes answer arguments fails closed because its effective input is not durably bound to the answer transaction. Real-account automatic answering and continuation remain unverified.
 - How: while Away, route waiting questions to the lead that asked (or Hull lead) with bounded, labelled, untrusted profile context; record the answer and basis and ensure every accepted source resumes or reaches an explicit terminal state. Ordinary and low-risk are prompt guidance, not a decision-kind permission gate. The return briefing lists decisions and basis. Reuse existing seams; no new subsystem.
 - Accept: with Away on, questions from task-backed, project-chat/no-task and Host sources are answered and continued exactly once, and the briefing shows decision and basis; Away off still waits in the Inbox.
 

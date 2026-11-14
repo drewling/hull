@@ -1,8 +1,8 @@
 use super::*;
 use hull_core::{
     Actor, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, ContentBlock,
-    DecisionAnswer, DecisionResponsePayload, DecisionRevision, DecisionValue, Message, MessageId,
-    PresenceMode, Role, SetPresenceInput, ToolCall, ToolCallId, WakeId,
+    DecisionAnswer, DecisionResponsePayload, DecisionRevision, DecisionSource, DecisionValue,
+    Message, MessageId, PresenceMode, Role, SetPresenceInput, ToolCall, ToolCallId, WakeId,
 };
 
 fn automatic_answer(decision: &HostDecision, call: ToolCallId) -> hull_store::AnswerDecisionInput {
@@ -32,65 +32,72 @@ fn append_answer_call(
     run: RunId,
     call: ToolCallId,
     input: &hull_store::AnswerDecisionInput,
-) {
+) -> DecisionSource {
+    let message =
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+        ToolCall::new(call, "answer_decision", serde_json::json!({
+            "project_id": null, "decision_id": input.answer.decision,
+            "option_id": input.answer.selected_option, "answer": "Use the proposed option",
+            "basis": "User preference"
+        })).unwrap(),
+    )],
+        );
     store
-        .append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::ToolCall(
-                    ToolCall::new(
-                        call,
-                        "answer_decision",
-                        serde_json::json!({
-                            "project_id": null,
-                            "decision_id": input.answer.decision,
-                            "option_id": input.answer.selected_option,
-                            "answer": "Use the proposed option",
-                            "basis": "User preference"
-                        }),
-                    )
-                    .unwrap(),
-                )],
-            ),
-        )
+        .append_transcript(run, AttemptId::FIRST, &message)
         .unwrap();
+    DecisionSource::ToolCall {
+        run,
+        attempt: AttemptId::FIRST,
+        assistant_message: message.id(),
+        call,
+    }
 }
 
 fn reject_forged_authority(
     store: &Store,
     decision: &HostDecision,
-    triage: RunId,
+    source: DecisionSource,
     input: &hull_store::AnswerDecisionInput,
 ) {
     assert!(
         store
-            .answer_decision_from_host_run(input.clone(), triage, AttemptId::FIRST, SeatId::new())
+            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
             .is_err()
     );
+    let DecisionSource::ToolCall {
+        run,
+        assistant_message,
+        call,
+        ..
+    } = source
+    else {
+        panic!("tool call")
+    };
+    let stale = DecisionSource::ToolCall {
+        run,
+        attempt: AttemptId::FIRST.next().unwrap(),
+        assistant_message,
+        call,
+    };
     assert!(
         store
-            .answer_decision_from_host_run(
-                input.clone(),
-                triage,
-                AttemptId::FIRST.next().unwrap(),
-                decision.owner
-            )
+            .answer_decision_from_host_run(input.clone(), stale, decision.owner)
             .is_err()
     );
     let forged = automatic_answer(decision, ToolCallId::new());
     assert!(
         store
-            .answer_decision_from_host_run(forged, triage, AttemptId::FIRST, decision.owner)
+            .answer_decision_from_host_run(forged, source, decision.owner)
             .is_err()
     );
     let mut changed = input.clone();
     changed.answer.note = Some("Different basis".into());
     assert!(
         store
-            .answer_decision_from_host_run(changed, triage, AttemptId::FIRST, decision.owner)
+            .answer_decision_from_host_run(changed, source, decision.owner)
             .is_err()
     );
     let mut changed = input.clone();
@@ -99,7 +106,7 @@ fn reject_forged_authority(
     };
     assert!(
         store
-            .answer_decision_from_host_run(changed, triage, AttemptId::FIRST, decision.owner)
+            .answer_decision_from_host_run(changed, source, decision.owner)
             .is_err()
     );
     let mut changed = input.clone();
@@ -107,7 +114,7 @@ fn reject_forged_authority(
     changed.answer.actor = Actor::User;
     assert!(
         store
-            .answer_decision_from_host_run(changed, triage, AttemptId::FIRST, decision.owner)
+            .answer_decision_from_host_run(changed, source, decision.owner)
             .is_err()
     );
 }
@@ -117,21 +124,16 @@ fn reject_project_authority(
     directory: &TempDir,
     input: &hull_store::AnswerDecisionInput,
     call: ToolCallId,
-    triage: RunId,
+    source: DecisionSource,
 ) {
     let project = super::super::create_project(store, directory.path());
     let project_owner = SeatId::new();
     let (_, _, project_run) = super::super::create_run(store, project, project_owner);
     store.begin_run(&project_run).unwrap();
-    append_answer_call(store, project_run.id, call, input);
+    let project_source = append_answer_call(store, project_run.id, call, input);
     assert!(
         store
-            .answer_decision_from_host_run(
-                input.clone(),
-                project_run.id,
-                AttemptId::FIRST,
-                project_owner
-            )
+            .answer_decision_from_host_run(input.clone(), project_source, project_owner)
             .is_err()
     );
     let project_decision = hull_core::DecisionId::new();
@@ -152,7 +154,7 @@ fn reject_project_authority(
     changed.continuation_wake = None;
     assert!(
         store
-            .answer_decision_from_host_run(changed, triage, AttemptId::FIRST, SeatId::HULL_LEAD)
+            .answer_decision_from_host_run(changed, source, SeatId::HULL_LEAD)
             .is_err()
     );
 }
@@ -189,50 +191,12 @@ fn another_host_question(
     )
 }
 
-#[test]
-fn host_answer_call_cannot_be_retargeted_to_another_valid_decision_or_option() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let first = create_host_tool_decision(&store);
-    let (second, alternative) = another_host_question(&store, &first);
-    let call = ToolCallId::new();
-    let input = automatic_answer(&second, call);
-    let triage = begin_triage(&store, &second, call, &input);
-    store
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: AwayPolicyRevision::FIRST,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .unwrap();
-    let mut wrong_decision = input.clone();
-    wrong_decision.answer.decision = first.id;
-    wrong_decision.answer.selected_option = first.option;
-    assert!(
-        store
-            .answer_decision_from_host_run(wrong_decision, triage, AttemptId::FIRST, second.owner)
-            .is_err()
-    );
-    let mut wrong_option = input.clone();
-    wrong_option.answer.selected_option = alternative;
-    assert!(
-        store
-            .answer_decision_from_host_run(wrong_option, triage, AttemptId::FIRST, second.owner)
-            .is_err()
-    );
-    store
-        .answer_decision_from_host_run(input, triage, AttemptId::FIRST, second.owner)
-        .unwrap();
-}
-
 fn begin_triage(
     store: &Store,
     decision: &HostDecision,
     call: ToolCallId,
     input: &hull_store::AnswerDecisionInput,
-) -> RunId {
+) -> DecisionSource {
     store
         .finish_run(
             decision.run,
@@ -251,40 +215,10 @@ fn begin_triage(
             model: "model".into(),
         })
         .unwrap();
-    append_answer_call(store, triage, call, input);
-    triage
+    append_answer_call(store, triage, call, input)
 }
 
-#[test]
-fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_call() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let decision = create_host_tool_decision(&store);
-    let call = ToolCallId::new();
-    let input = automatic_answer(&decision, call);
-    append_answer_call(&store, decision.run, call, &input);
-    assert!(
-        store.answer_decision(input.clone()).is_err(),
-        "unbound system answer must fail"
-    );
-    assert!(
-        store
-            .answer_decision_from_host_run(
-                input.clone(),
-                decision.run,
-                AttemptId::FIRST,
-                decision.owner
-            )
-            .is_err(),
-        "source run cannot answer its own question"
-    );
-    let triage = begin_triage(&store, &decision, call, &input);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), triage, AttemptId::FIRST, decision.owner)
-            .is_err(),
-        "Away off must fail"
-    );
+fn enable_away(store: &Store) {
     store
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
@@ -294,13 +228,112 @@ fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_cal
             interval: Some(AwayIntervalId::new()),
         })
         .unwrap();
-    reject_forged_authority(&store, &decision, triage, &input);
-    reject_project_authority(&store, &directory, &input, call, triage);
+}
+
+#[test]
+fn host_answer_call_cannot_be_retargeted_to_another_valid_decision_or_option() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let first = create_host_tool_decision(&store);
+    let (second, alternative) = another_host_question(&store, &first);
+    let call = ToolCallId::new();
+    let input = automatic_answer(&second, call);
+    let source = begin_triage(&store, &second, call, &input);
+    enable_away(&store);
+    let mut changed = input.clone();
+    changed.answer.decision = first.id;
+    changed.answer.selected_option = first.option;
+    assert!(
+        store
+            .answer_decision_from_host_run(changed, source, second.owner)
+            .is_err()
+    );
+    let mut changed = input.clone();
+    changed.answer.selected_option = alternative;
+    assert!(
+        store
+            .answer_decision_from_host_run(changed, source, second.owner)
+            .is_err()
+    );
     store
-        .answer_decision_from_host_run(input.clone(), triage, AttemptId::FIRST, decision.owner)
+        .answer_decision_from_host_run(input, source, second.owner)
+        .unwrap();
+}
+
+#[test]
+fn host_answer_authority_binds_current_assistant_message_not_earlier_reused_call_id() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let decision = create_host_tool_decision(&store);
+    let call = ToolCallId::new();
+    let input = automatic_answer(&decision, call);
+    let earlier = begin_triage(&store, &decision, call, &input);
+    enable_away(&store);
+    let mut changed = input.clone();
+    changed.answer.note = Some("Other basis".into());
+    let current_message =
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+        ToolCall::new(call, "answer_decision", serde_json::json!({
+            "project_id": null, "decision_id": decision.id, "option_id": decision.option,
+            "answer": "Use the proposed option", "basis": "Other basis"
+        })).unwrap(),
+    )],
+        );
+    store
+        .append_transcript(earlier.run(), AttemptId::FIRST, &current_message)
+        .unwrap();
+    let current = DecisionSource::ToolCall {
+        run: earlier.run(),
+        attempt: AttemptId::FIRST,
+        assistant_message: current_message.id(),
+        call,
+    };
+    assert!(
+        store
+            .answer_decision_from_host_run(input, current, decision.owner)
+            .is_err()
+    );
+    store
+        .answer_decision_from_host_run(changed, current, decision.owner)
+        .unwrap();
+}
+
+#[test]
+fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_call() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let decision = create_host_tool_decision(&store);
+    let call = ToolCallId::new();
+    let input = automatic_answer(&decision, call);
+    let source = append_answer_call(&store, decision.run, call, &input);
+    assert!(
+        store.answer_decision(input.clone()).is_err(),
+        "unbound system answer must fail"
+    );
+    assert!(
+        store
+            .answer_decision_from_host_run(input.clone(), source, decision.owner)
+            .is_err(),
+        "source cannot answer its own question"
+    );
+    let source = begin_triage(&store, &decision, call, &input);
+    assert!(
+        store
+            .answer_decision_from_host_run(input.clone(), source, decision.owner)
+            .is_err(),
+        "Away off must fail"
+    );
+    enable_away(&store);
+    reject_forged_authority(&store, &decision, source, &input);
+    reject_project_authority(&store, &directory, &input, call, source);
+    store
+        .answer_decision_from_host_run(input.clone(), source, decision.owner)
         .unwrap();
     store
-        .answer_decision_from_host_run(input, triage, AttemptId::FIRST, decision.owner)
+        .answer_decision_from_host_run(input, source, decision.owner)
         .unwrap();
     let wakes = store
         .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)

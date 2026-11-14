@@ -56,10 +56,11 @@ pub(super) async fn answer(
     };
     let result = if host {
         let decision = answer.answer.decision;
-        let (run, attempt, owner) = (context.run.run, context.attempt, context.run.owner);
+        let source = context.decision_source(call.id());
+        let owner = context.run.owner;
         runtime
             .store_change(None, Some(decision), move |store| {
-                store.answer_decision_from_host_run(answer, run, attempt, owner)
+                store.answer_decision_from_host_run(answer, source, owner)
             })
             .await
     } else {

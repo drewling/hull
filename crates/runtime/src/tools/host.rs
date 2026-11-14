@@ -71,6 +71,7 @@ pub(crate) async fn dispatch(
             ),
         ));
     }
+    let original_answer = (call.name() == "answer_decision").then(|| call.arguments().clone());
     if let Some(paths) = runtime.hook_paths_for_run(context.run.project()) {
         match runtime
             .run_pre_tool_use_hooks(PreToolUseSpec {
@@ -93,6 +94,17 @@ pub(crate) async fn dispatch(
     }
     if cancellation.is_cancelled() {
         return Ok((call, ToolOutcome::Cancelled));
+    }
+    if original_answer.is_some_and(|original| {
+        original != *call.arguments()
+            && (original.get("project_id") == Some(&serde_json::Value::Null)
+                || call.arguments().get("project_id") == Some(&serde_json::Value::Null))
+    }) {
+        let outcome = tool_error(
+            "unrecorded_hook_input",
+            "The transformed answer cannot be verified against the recorded proposal; the question remains open.",
+        );
+        return Ok((call, outcome));
     }
     let outcome = execute(runtime, context, &call, cancellation).await;
     Ok((call, outcome))

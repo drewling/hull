@@ -216,12 +216,7 @@ impl RuntimeTool for AskUserTool {
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
                 command_id: call_id,
-                source: hull_core::DecisionSource::ToolCall {
-                    run: context.run.run,
-                    attempt: context.attempt,
-                    assistant_message: context.assistant_message,
-                    call: call.id(),
-                },
+                source: context.decision_source(call.id()),
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,
                 request,

@@ -112,7 +112,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-async fn wait_for_automatic_answer(
+pub(crate) async fn wait_for_automatic_answer(
     runtime: &Runtime,
     decision: hull_core::DecisionId,
     changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
@@ -139,7 +139,7 @@ async fn wait_for_automatic_answer(
     .expect("Away triage must answer the host question");
 }
 
-async fn dispatch_once(runtime: &Runtime, input: WakeDispatchInput) {
+pub(crate) async fn dispatch_once(runtime: &Runtime, input: WakeDispatchInput) {
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             match runtime.dispatch_wake(input.clone()).await {
@@ -264,12 +264,12 @@ fn approval_request(
     }
 }
 
-fn seed_host_approval(
-    root: &std::path::Path,
+pub(crate) fn seed_host_approval(
+    database: &std::path::Path,
     kind: hull_core::DecisionResponseKind,
 ) -> (hull_core::DecisionId, hull_core::DecisionOptionId) {
     use hull_core::{AttemptId, DecisionSource, ToolCall, ToolCallId};
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let store = Store::open(database).unwrap();
     let seat = store.hull_seat_id();
     let run = RunId::new();
     store
@@ -288,7 +288,9 @@ fn seed_host_approval(
         MessageId::new(),
         Role::Assistant,
         vec![ContentBlock::ToolCall(
-            ToolCall::new(call, "project.ask_user", serde_json::json!({})).unwrap(),
+            ToolCall::new(call, "project.ask_user", serde_json::json!({}))
+                .unwrap()
+                .with_provider_call_id(hull_core::ProviderCallId::new("seed-question").unwrap()),
         )],
     );
     store
@@ -309,10 +311,32 @@ fn seed_host_approval(
             request,
         })
         .unwrap();
+    finish_seed_run(&store, run, seat, call);
+    (decision, option)
+}
+
+fn finish_seed_run(store: &Store, run: RunId, seat: SeatId, call: hull_core::ToolCallId) {
+    store
+        .append_transcript(
+            run,
+            hull_core::AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(hull_core::ToolResult::new(
+                    call,
+                    hull_core::ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: "Question recorded".into(),
+                        }],
+                    },
+                ))],
+            ),
+        )
+        .unwrap();
     store
         .finish_run(run, hull_core::RunState::Completed, seat, None)
         .unwrap();
-    (decision, option)
 }
 
 #[tokio::test]
@@ -324,7 +348,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         DecisionResponseKind::Defer,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let (decision, option) = seed_host_approval(root.path(), kind);
+        let (decision, option) = seed_host_approval(&root.path().join("store.sqlite"), kind);
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
                 "answer",

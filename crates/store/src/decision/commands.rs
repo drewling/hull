@@ -254,11 +254,10 @@ impl Store {
     pub fn answer_decision_from_host_run(
         &self,
         input: AnswerDecisionInput,
-        run: hull_core::RunId,
-        attempt: hull_core::AttemptId,
+        source: DecisionSource,
         owner: hull_core::SeatId,
     ) -> Result<(), StoreError> {
-        self.answer_decision_inner(input, Some((run, attempt, owner)))
+        self.answer_decision_inner(input, Some((source, owner)))
     }
 
     #[expect(
@@ -272,7 +271,7 @@ impl Store {
     fn answer_decision_inner(
         &self,
         input: AnswerDecisionInput,
-        host_run: Option<(hull_core::RunId, hull_core::AttemptId, hull_core::SeatId)>,
+        host_run: Option<(DecisionSource, hull_core::SeatId)>,
     ) -> Result<(), StoreError> {
         let answer = &input.answer;
         self.with_connection(|connection| {
@@ -424,9 +423,21 @@ fn validate_host_automatic_answer(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
     answer: &hull_core::DecisionAnswer,
-    host_run: Option<(hull_core::RunId, hull_core::AttemptId, hull_core::SeatId)>,
+    host_run: Option<(DecisionSource, hull_core::SeatId)>,
 ) -> Result<(), StoreError> {
-    let (run, attempt, owner) = host_run.ok_or(StoreError::DecisionNotAuthorized)?;
+    let (source, owner) = host_run.ok_or(StoreError::DecisionNotAuthorized)?;
+    let DecisionSource::ToolCall {
+        run,
+        attempt,
+        assistant_message,
+        call,
+    } = source
+    else {
+        return Err(StoreError::DecisionNotAuthorized);
+    };
+    if call.as_uuid() != answer.command.as_uuid() {
+        return Err(StoreError::DecisionNotAuthorized);
+    }
     let record = crate::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &record, owner)?;
     if record.context.target != hull_core::RunTarget::Host
@@ -436,21 +447,28 @@ fn validate_host_automatic_answer(
         return Err(StoreError::DecisionNotAuthorized);
     }
     crate::seat_view::validate_seat_scope(transaction, None, owner)?;
-    let mut statement = transaction.prepare(
-        "SELECT message_json FROM transcripts WHERE run_id=?1 AND attempt=?2 ORDER BY sequence DESC",
-    )?;
-    let messages = statement.query_map(params![run.to_string(), attempt.get()], |row| {
-        row.get::<_, String>(0)
-    })?;
-    for message in messages {
-        let message: hull_core::Message = serde_json::from_str(&message?)?;
-        if message.role() == hull_core::Role::Assistant && message.content().iter().any(|block| {
-            matches!(block, hull_core::ContentBlock::ToolCall(call) if call.id().as_uuid() == answer.command.as_uuid() && call.name() == "answer_decision" && host_answer_matches_call(call.arguments(), answer, snapshot))
-        }) {
-            return Ok(());
-        }
+    let message: Option<String> = transaction
+        .query_row(
+            "SELECT message_json FROM transcripts WHERE run_id=?1 AND attempt=?2 AND message_id=?3",
+            params![
+                run.to_string(),
+                attempt.get(),
+                assistant_message.to_string()
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let message: hull_core::Message =
+        serde_json::from_str(&message.ok_or(StoreError::DecisionNotAuthorized)?)?;
+    if message.id() == assistant_message && message.role() == hull_core::Role::Assistant
+        && message.content().iter().any(|block| {
+            matches!(block, hull_core::ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "answer_decision" && host_answer_matches_call(proposal.arguments(), answer, snapshot))
+        })
+    {
+        Ok(())
+    } else {
+        Err(StoreError::DecisionNotAuthorized)
     }
-    Err(StoreError::DecisionNotAuthorized)
 }
 
 fn host_answer_matches_call(
