@@ -32,11 +32,6 @@ impl DecisionsView {
         }
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
-            if self.inline_source_interrupted {
-                content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(cx.hull_theme().text_muted).child(
-                    "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
-                ));
-            }
             if !self.state.can_answer() && self.state.pending_answer.is_none() {
                 content = content.child(div().text_color(cx.hull_theme().text_muted).child(
                     match snapshot.request.state {
@@ -166,6 +161,16 @@ impl DecisionsView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
         let request = &snapshot.request;
+        if self.interrupted_decision == Some(request.id)
+            && (self.inline
+                || self
+                    .last_answered
+                    .is_none_or(|(_, decision)| decision != request.id))
+        {
+            content = content.child(div().id("question-source-interrupted").debug_selector(|| "question-source-interrupted".to_owned()).text_color(theme.text_muted).child(
+                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
+            ));
+        }
         let requester = seat_name(
             request.scope.project(),
             request.origin.requester,
@@ -608,6 +613,15 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
+        if !self.inline
+            && self
+                .last_answered
+                .is_some_and(|(_, decision)| self.interrupted_decision == Some(decision))
+        {
+            content = content.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).text_color(theme.text_muted).child(
+                "This question’s earlier run was interrupted, so it can’t resume. Send a message to continue.",
+            ));
+        }
         for event in &self.history {
             content = content.child(
                 div()

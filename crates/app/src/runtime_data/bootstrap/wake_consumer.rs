@@ -31,26 +31,58 @@ pub(super) async fn run(
     host_route: Option<hull_runtime::RouteId>,
     mut stop: oneshot::Receiver<()>,
 ) {
+    let (host_stop, host_receiver) = oneshot::channel();
+    let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(run_host_wakes(
+        host_runtime,
+        host_route,
+        host_receiver,
+    )));
+    run_project_wakes(contexts, &mut stop).await;
+    if host_stop.send(()).is_err() {
+        tracing::debug!("host wake consumer already stopped");
+    }
+    if let Err(error) = host_task.await {
+        tracing::error!(%error, "host wake consumer failed");
+    }
+}
+
+async fn run_host_wakes(
+    runtime: Runtime,
+    route: Option<hull_runtime::RouteId>,
+    mut stop: oneshot::Receiver<()>,
+) {
+    loop {
+        if scan_host_wakes(&runtime, route.clone(), &mut stop).await {
+            return;
+        }
+        tokio::select! {
+            _ = &mut stop => return,
+            () = tokio::time::sleep_until(tokio::time::Instant::now() + WAKE_POLL_INTERVAL) => {},
+        }
+    }
+}
+
+async fn run_project_wakes(
+    contexts: std::sync::Arc<ProjectRuntimeContexts>,
+    stop: &mut oneshot::Receiver<()>,
+) {
     loop {
         let changed = contexts.changed().notified();
         tokio::pin!(changed);
-        if scan_host_wakes(&host_runtime, host_route.clone(), &mut stop).await {
-            return;
-        }
         let paused_projects = contexts.discover_due_projects().await;
         for context in contexts.opened().await {
-            if shutdown_requested(&mut stop) {
+            if shutdown_requested(stop) {
                 return;
             }
             if !paused_projects.contains(&context.project)
-                && scan_project_wakes(&context, &mut stop).await
+                && scan_project_wakes(&context, stop).await
             {
                 return;
             }
         }
 
         tokio::select! {
-            _ = &mut stop => return,
+            _ = &mut *stop => return,
             () = tokio::time::sleep(WAKE_POLL_INTERVAL) => {},
             () = &mut changed => {},
         }

@@ -77,6 +77,171 @@ fn scripted_question() -> hull_runtime::testing::Turn {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise independent scans and graceful drain against real Runtime wakes."
+)]
+async fn held_host_continuation_does_not_block_project_wake_and_drains() {
+    use hull_core::{
+        ArtifactRef, ContentHash, CreateWorkInput, ProjectRelativePath, Scope, TaskId,
+    };
+    use hull_runtime::{HostProviderRouteSettings, WorkExecutionInputV1, testing::text_turn};
+    use tokio::sync::Notify;
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![scripted_question(), text_turn("continued")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider.clone());
+    let settings = HostProviderRouteSettings {
+        default_route: Some(RouteId::from("host-wake-test")),
+        ..Default::default()
+    };
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+    let asking = runtime.clone();
+    let ask = tokio::spawn(async move { answered_host_wake(&asking).await });
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    ask.await.unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Test".into(),
+            root.path().to_owned(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::of_project(project),
+            title: "Work".into(),
+            outcome: "Done".into(),
+            done_condition: "Done".into(),
+            owner: seat,
+            source_revision: None,
+        })
+        .await
+        .unwrap();
+    let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+        version: 1,
+        messages: vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "project work".into(),
+            }],
+        )],
+    })
+    .unwrap();
+    let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
+    let file = root.path().join("artifacts").join(path.as_str());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, &bytes).unwrap();
+    runtime
+        .set_work_execution_input(
+            project,
+            task,
+            Actor::User,
+            0,
+            ArtifactRef {
+                path,
+                content_hash: ContentHash::sha256(&bytes),
+                media_type: Some("application/json".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let contexts = Arc::new(
+        super::super::project_contexts::test_support::without_data_dir(
+            Some(project),
+            runtime.clone(),
+            settings,
+        ),
+    );
+    let (stop, stop_rx) = oneshot::channel();
+    let mut admitted = runtime.subscribe_run_admitted();
+    let consumer = tokio::spawn(run(
+        contexts,
+        runtime.clone(),
+        Some(RouteId::from("host-wake-test")),
+        stop_rx,
+    ));
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let wake = WakeId::new();
+    let sql = format!(
+        "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES('{wake}','{project}','{task}','{seat}','pending')"
+    );
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(root.path().join("hull.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let project_run = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(project) {
+                break event.run;
+            }
+        }
+    })
+    .await
+    .expect("project wake must be admitted while the host provider is held");
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 3);
+    stop.send(()).unwrap();
+    assert!(!consumer.is_finished(), "shutdown must drain the held runs");
+    release.notify_waiters();
+    tokio::time::timeout(Duration::from_secs(5), consumer)
+        .await
+        .expect("consumer drains both scans")
+        .unwrap();
+    let record = runtime
+        .run_record(Some(project), project_run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Completed);
+    assert_eq!(
+        provider.request_count(),
+        3,
+        "shutdown must not replay either wake"
+    );
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn pending_host_wake_is_reread_and_deferred_after_pre_admission_failure() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![scripted_question()]));

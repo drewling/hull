@@ -102,7 +102,8 @@ pub(crate) struct DecisionsView {
         hull_core::ToolCallId,
     )>,
     inline_refresh_pending: bool,
-    inline_source_interrupted: bool,
+    interrupted_decision: Option<DecisionId>,
+    last_answered: Option<(Option<ProjectId>, DecisionId)>,
     focus_handle: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
@@ -339,7 +340,8 @@ impl DecisionsView {
             inline: false,
             inline_source: None,
             inline_refresh_pending: false,
-            inline_source_interrupted: false,
+            interrupted_decision: None,
+            last_answered: None,
             focus_handle: cx.focus_handle(),
             detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
@@ -453,6 +455,11 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some((project, decision)) = self.last_answered
+            && changed_decisions.contains(&decision)
+        {
+            self.refresh_answer_continuation(project, decision, cx);
+        }
         let selected = self
             .state
             .selected()

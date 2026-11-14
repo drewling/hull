@@ -10,6 +10,36 @@ use super::{
 };
 
 impl DecisionsView {
+    pub(super) fn refresh_answer_continuation(
+        &mut self,
+        project: Option<ProjectId>,
+        decision: DecisionId,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.data.clone();
+        let projects = self.state.authorized_projects.clone();
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .load_decision_snapshot(projects, project, decision)
+                .await;
+            this.update(cx, |this, cx| {
+                if this.last_answered == Some((project, decision))
+                    && result.is_ok_and(|record| {
+                        record.is_some_and(|record| {
+                            record.continuation_stop
+                                == Some(hull_core::WakeStopReason::SourceInterrupted)
+                        })
+                    })
+                {
+                    this.interrupted_decision = Some(decision);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn refresh_inline_answer(&mut self, cx: &mut Context<Self>) {
         if self.inline {
             self.inline_refresh_pending = true;
@@ -281,12 +311,20 @@ impl DecisionsView {
             let result = data
                 .load_decision_snapshot(projects, project, decision)
                 .await
-                .map(|record| record.map(|record| record.snapshot))
                 .map_err(|error| read_error(&error).to_owned());
             // The view or window may already be closed.
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |this, cx| {
                     let selected = this.state.selected;
+                    if result.as_ref().is_ok_and(|record| {
+                        record.as_ref().is_some_and(|record| {
+                            record.continuation_stop
+                                == Some(hull_core::WakeStopReason::SourceInterrupted)
+                        })
+                    }) {
+                        this.interrupted_decision = Some(decision);
+                    }
+                    let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
                         if this.state.selected != selected {
                             this.invalidate_review_link_activation();
@@ -366,7 +404,7 @@ impl DecisionsView {
                 this.direct_decision_loading = None;
                 match result {
                     Ok((projects, names, Some(record))) => {
-                        this.inline_source_interrupted = matches!(record.continuation_stop, Some(hull_core::WakeStopReason::SourceInterrupted));
+                        this.interrupted_decision = (record.continuation_stop == Some(hull_core::WakeStopReason::SourceInterrupted)).then_some(decision);
                         let snapshot = record.snapshot;
                         if this.inline_source.is_some_and(|(seat, run, message, call)| {
                             snapshot.request.scope.project() != project
@@ -391,7 +429,7 @@ impl DecisionsView {
                         }
                     }
                     Ok((projects, _, None)) => {
-                        this.inline_source_interrupted = false;
+                        this.interrupted_decision = None;
                         this.direct_decision_projects = projects;
                         this.state.finish_direct_detail(decision, None);
                         this.notices.error =

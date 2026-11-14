@@ -32,11 +32,19 @@ async fn interrupted_question_shows_durable_inline_notice(test_cx: &mut gpui::Te
     project_seat_question_continues(test_cx, QuestionCase::Interrupted).await;
 }
 
+#[gpui::test]
+async fn inbox_reports_an_interrupted_continuation_without_reopening(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    project_seat_question_continues(test_cx, QuestionCase::InterruptedInbox).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum QuestionCase {
     ActiveWork,
     CompletedWork,
     Interrupted,
+    InterruptedInbox,
 }
 
 #[expect(
@@ -216,6 +224,16 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         project,
         "Inline",
     );
+    if case == QuestionCase::InterruptedInbox {
+        interrupted_inbox(
+            test_cx,
+            (&runtime, &executor, &data),
+            (root.path(), project, seat, run, decision),
+            route,
+        )
+        .await;
+        return;
+    }
     let host = data.host_data();
     let target = SeatViewTarget {
         project: Some(project),
@@ -454,6 +472,118 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .unwrap()
             .is_empty()
     );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted Inbox answer and live stop notification form one journey."
+)]
+async fn interrupted_inbox(
+    test_cx: &mut gpui::TestAppContext,
+    fixture: (&Runtime, &tokio::runtime::Runtime, &RuntimeProjectData),
+    identity: (
+        &std::path::Path,
+        ProjectId,
+        SeatId,
+        RunId,
+        hull_core::DecisionId,
+    ),
+    route: RouteId,
+) {
+    use futures_util::{
+        StreamExt,
+        future::{Either, select},
+    };
+    let (runtime, executor, data) = fixture;
+    let (root, project, _seat, run, decision) = identity;
+    let (inbox, window) = test_cx.add_window_view(|window, cx| {
+        crate::decisions_view::DecisionsView::new_host(
+            data.host_data(),
+            DecisionInboxFilter::WaitingOnYou,
+            None,
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| {
+        inbox.update(cx, |inbox, cx| {
+            inbox.open_decision(Some(project), decision, window, cx)
+        })
+    });
+    let mut updates = window.notifications(&inbox);
+    let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(5)));
+    let editor = loop {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if let Some(bounds) = window.debug_bounds("inbox-answer-editor") {
+            break bounds;
+        }
+        match select(updates.next(), timeout).await {
+            Either::Left((Some(()), remaining)) => timeout = remaining,
+            _ => panic!("Inbox editor did not become ready"),
+        }
+    };
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
+    window.simulate_input("Proceed carefully");
+    window.simulate_keystrokes("secondary-enter");
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    window
+        .condition(&inbox, |_, _| {
+            executor
+                .block_on(runtime.get_decision(&context, project, decision))
+                .is_ok_and(|record| record.is_some_and(|record| record.answer.is_some()))
+        })
+        .await;
+    let wakes = executor
+        .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 8))
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert!(
+        std::process::Command::new("sqlite3")
+            .arg(root.join("store.sqlite"))
+            .arg(format!(
+                "UPDATE runs SET state='interrupted' WHERE id='{run}'"
+            ))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let stopped = executor
+        .block_on(runtime.dispatch_wake(WakeDispatchInput {
+            project: Some(project),
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(route),
+            effort: None,
+            max_output_tokens: None,
+        }))
+        .unwrap();
+    assert!(matches!(
+        stopped,
+        WakeDispatchOutcome::Stopped {
+            reason: hull_core::WakeStopReason::SourceInterrupted,
+            ..
+        }
+    ));
+    window.update(|window, cx| {
+        inbox.update(cx, |inbox, cx| {
+            inbox.refresh_external(&[decision], window, cx)
+        })
+    });
+    let mut updates = window.notifications(&inbox);
+    let mut timeout = Box::pin(window.executor().timer(std::time::Duration::from_secs(5)));
+    loop {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if window.debug_bounds("inbox-source-interrupted").is_some() {
+            break;
+        }
+        match select(updates.next(), timeout).await {
+            Either::Left((Some(()), remaining)) => timeout = remaining,
+            _ => panic!("Inbox did not show the stopped continuation"),
+        }
+    }
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

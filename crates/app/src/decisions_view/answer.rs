@@ -188,6 +188,10 @@ impl DecisionsView {
 
     pub(super) fn begin_submission(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
         if self.state.begin_answer(input.clone()) {
+            self.last_answered = self
+                .state
+                .selected()
+                .map(|snapshot| (snapshot.request.scope.project(), snapshot.request.id));
             self.confirmation = None;
             self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);
