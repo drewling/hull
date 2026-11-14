@@ -156,13 +156,13 @@ impl Runtime {
             )
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             runtime
-                .refresh_host_provider_routes_locked(&data_dir)
+                .refresh_host_provider_routes_admitted(&data_dir)
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             Ok::<_, RuntimeError>(route)
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        self.request_seat_model_change(
+        self.request_seat_model_change_admitted(
             command_id,
             request.project,
             request.seat,
@@ -225,8 +225,7 @@ impl Runtime {
         })
     }
 
-    /// Saves a configured route or a reset to the host default using last-request-wins semantics.
-    /// Explicit route targets must name a currently configured route.
+    /// Saves a configured route using last-request-wins semantics.
     ///
     /// # Errors
     /// Returns an error if authorization fails, the expected revision is stale, the target is
@@ -240,6 +239,24 @@ impl Runtime {
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
+        self.request_seat_model_change_admitted(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            target,
+        )
+        .await
+    }
+
+    async fn request_seat_model_change_admitted(
+        &self,
+        command_id: CommandId,
+        project: ProjectId,
+        seat: SeatId,
+        expected_revision: u64,
+        target: SeatModelTarget,
+    ) -> Result<SeatModelSelection, RuntimeError> {
         if matches!(target, SeatModelTarget::HostDefault) {
             return Err(RuntimeError::SeatModelRouteUnavailable);
         }
