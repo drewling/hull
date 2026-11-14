@@ -11,6 +11,118 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 #[tokio::test]
+async fn admitted_active_work_tool_finishes_during_drain() {
+    let root = TempDir::new().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "active-work",
+                "project.list_active_work",
+                serde_json::json!({}),
+            ),
+            text_turn("finished"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let (runtime, project, seat, task, route) = active_work_fixture(&root, provider.clone()).await;
+    let run = RunId::new();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        running
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(128),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Inspect work".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.project_active_work_snapshot(project).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|item|
+        matches!(item, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))),
+        "the admitted tool must return its active-work snapshot"));
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+}
+
+async fn active_work_fixture(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+) -> (Runtime, ProjectId, SeatId, TaskId, RouteId) {
+    let route = RouteId::from("primary");
+    let provider_id = ProviderId::from("primary");
+    let project = ProjectId::new();
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::project_list_active_work(project)],
+        None,
+    )
+    .unwrap();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    runtime
+        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .await
+        .unwrap();
+    (runtime, project, seat, task, route)
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Both seats share one Runtime and scripted provider so schemas and durable effects can be compared."
