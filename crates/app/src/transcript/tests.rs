@@ -8,10 +8,11 @@ use super::presentation::{
 };
 use super::{
     CompactionDivider, ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
-    TranscriptRow, TranscriptRowKind, TranscriptView, append_provisional_output,
-    apply_activity_attempt_change, compaction_divider, is_duplicate_compaction_divider,
-    merge_run_descriptor, run_metadata_with_authored_message, transcript_message_for_display,
-    transcript_message_without_paired_results, transcript_tool_pairs,
+    TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView,
+    append_provisional_output, apply_activity_attempt_change, compaction_divider,
+    is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
+    transcript_message_for_display, transcript_message_without_paired_results,
+    transcript_tool_pairs,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunId, TaskId, ToolCall, ToolCallId,
@@ -89,11 +90,9 @@ pub(crate) fn settled_copy_target(view: &TranscriptView, expected: &str) -> Opti
         let TranscriptRowKind::Block(block) = &row.kind else {
             return None;
         };
-        (view
-            .loaded_runs
-            .iter()
-            .any(|run| run.metadata.run == row.run && run.page_load_state.first_page_loaded())
-            && transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+        (view.loaded_runs.iter().any(|run| {
+            run.metadata.run == row.run && run.page_load_state == TranscriptPageLoadState::Loaded
+        }) && transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
         .then(|| {
             let key = TranscriptMessageKey::Block {
                 run: row.run,
