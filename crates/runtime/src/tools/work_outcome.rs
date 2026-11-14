@@ -13,13 +13,13 @@ impl ToolRegistration {
             "project.complete_work",
             serde_json::json!({
                 "type": "object",
-                "description": "Declare the outcome of this task and close its final active assignment. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+                "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
                 "properties": {
                     "result": {"type": "string", "maxLength": 8192, "description": "A concise, nonblank account of what this work produced or established."},
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -55,7 +55,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": 32,
-                        "description": "Optional project artifact references to record with this outcome. These are verified before recording; use an empty list when none apply.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -250,8 +250,11 @@ async fn record_work_outcome(
         return kind.rejected();
     };
     let command_id = CommandId::from_uuid(call.id().as_uuid());
+    // The admitted turn already owns this read; public admission may be closed during Drain.
     let snapshot = match runtime
-        .work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
+        .store_call(move |store| {
+            store.work_snapshot(project, task, crate::workflows::WORK_SNAPSHOT_LIMIT)
+        })
         .await
     {
         Ok(snapshot) if snapshot.task == task && snapshot.scope.project() == project => snapshot,
@@ -270,12 +273,17 @@ async fn record_work_outcome(
     let run = context.run.run;
     let attempt = context.attempt;
     let evidence = declaration.evidence().to_vec();
-    if runtime
+    if let Err(error) = runtime
         .verify_work_artifacts(project, task, evidence.clone())
         .await
-        .is_err()
     {
-        return kind.rejected();
+        return match error {
+            RuntimeError::ArtifactWrite | RuntimeError::ArtifactWriteCause(_) => ToolOutcome::Error {
+                code: "invalid_work_evidence".into(),
+                message: "Evidence could not be verified as an internal Hull artifact; project files are not artifact references. Use only an explicitly supplied internal artifact reference, or omit evidence when none was supplied. No outcome was recorded.".into(),
+            },
+            error => work_command_failure(error, kind),
+        };
     }
     let result = match declaration {
         WorkOutcomeDeclaration::Completion { result, evidence } => {

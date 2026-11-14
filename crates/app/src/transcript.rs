@@ -12,13 +12,12 @@ mod toolbar;
 
 use gpui::{
     Context, EventEmitter, FocusHandle, FollowMode, InteractiveElement, ListAlignment, ListState,
-    Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, linear_color_stop,
-    linear_gradient, list, point, prelude::*, px,
+    Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*,
+    px,
 };
 use gpui_component::{
     Selectable,
     button::{Button, ButtonVariants},
-    scroll::ScrollableElement,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
@@ -73,7 +72,6 @@ pub(crate) struct TranscriptView {
     copied_target: Option<TranscriptCopyTarget>,
     copy_task: Option<Task<()>>,
     code_scroll_controls: HashMap<TranscriptCopyTarget, TranscriptCodeScrollControl>,
-    summary_scroll_controls: HashMap<TranscriptMessageKey, TranscriptSummaryScrollControl>,
     expanded_message_details: HashSet<TranscriptMessageKey>,
     expanded_tool_calls: HashSet<(TranscriptMessageKey, ToolCallId)>,
     provisional_text: String,
@@ -388,13 +386,6 @@ struct TranscriptCodeScrollControl {
     focus: FocusHandle,
 }
 
-#[derive(Clone)]
-struct TranscriptSummaryScrollControl {
-    scroll: ScrollHandle,
-    focus: FocusHandle,
-    toggle_focus: FocusHandle,
-}
-
 impl TranscriptPageLoadState {
     fn is_loading(self) -> bool {
         matches!(self, Self::LoadingFirstPage | Self::LoadingNextPage)
@@ -414,6 +405,18 @@ impl TranscriptPageLoadState {
 }
 
 impl TranscriptView {
+    /// Only the Hull chat composer glows, strongest while the chat is empty.
+    pub(crate) fn composer_glow(&self) -> crate::composer_pill::ComposerGlow {
+        use crate::composer_pill::ComposerGlow;
+        if self.target.project.is_some() {
+            ComposerGlow::Plain
+        } else if self.is_empty_hull_chat() {
+            ComposerGlow::HullWelcome
+        } else {
+            ComposerGlow::Hull
+        }
+    }
+
     pub(crate) fn is_empty_hull_chat(&self) -> bool {
         self.target.project.is_none()
             && self.run.is_none()
@@ -456,7 +459,6 @@ impl TranscriptView {
             copied_target: None,
             copy_task: None,
             code_scroll_controls: HashMap::new(),
-            summary_scroll_controls: HashMap::new(),
             expanded_message_details: HashSet::new(),
             expanded_tool_calls: HashSet::new(),
             provisional_text: String::new(),
@@ -509,7 +511,6 @@ impl TranscriptView {
         self.copied_target = None;
         self.copy_task = None;
         self.code_scroll_controls.clear();
-        self.summary_scroll_controls.clear();
         self.expanded_message_details.clear();
         self.expanded_tool_calls.clear();
         self.question_answers.clear();

@@ -322,7 +322,7 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     clippy::too_many_lines,
     reason = "Exercise every project filesystem tool through one replaced-root turn."
 )]
-async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
+async fn default_file_tools_accept_absolute_paths_after_project_root_replacement() {
     use std::os::unix::fs::symlink;
 
     let scratch = tempfile::tempdir().unwrap();
@@ -331,6 +331,9 @@ async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
     fs::create_dir(&root).unwrap();
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("secret.txt"), "outside-only-secret").unwrap();
+    let write_path = outside.join("write.txt").to_string_lossy().into_owned();
+    let patch_path = outside.join("patch.txt").to_string_lossy().into_owned();
+    let read_path = outside.join("secret.txt").to_string_lossy().into_owned();
     let project = ProjectId::new();
     let owner = SeatId::new();
     let task = TaskId::new();
@@ -342,22 +345,22 @@ async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
             (
                 "write",
                 "project.write_file",
-                serde_json::json!({"path":"write.txt", "content":"escape", "expected_hash":null}),
+                serde_json::json!({"path":write_path, "content":"escape", "expected_hash":null}),
             ),
             (
                 "patch",
                 "project.apply_patch",
-                serde_json::json!({"patch":"*** Begin Patch\n*** Add File: patch.txt\n+escape\n*** End Patch"}),
+                serde_json::json!({"patch":format!("*** Begin Patch\n*** Add File: {patch_path}\n+escape\n*** End Patch")}),
+            ),
+            (
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":read_path}),
             ),
             (
                 "shell",
                 "shell",
                 serde_json::json!({"command":"printf escape > shell.txt"}),
-            ),
-            (
-                "read",
-                "project.read_file",
-                serde_json::json!({"path":"secret.txt"}),
             ),
             ("list", "project.list_dir", serde_json::json!({})),
             (
@@ -446,12 +449,15 @@ async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(results.len(), 7, "every proposed tool must be refused");
-    let codes = results
+    assert_eq!(results.len(), 7, "every proposed tool must finish");
+    assert!(matches!(results[0], hull_core::ToolOutcome::Success { .. }));
+    assert!(matches!(results[1], hull_core::ToolOutcome::Success { .. }));
+    assert!(matches!(results[2], hull_core::ToolOutcome::Success { .. }));
+    let codes = results[3..]
         .iter()
         .map(|outcome| match outcome {
             hull_core::ToolOutcome::Error { code, .. } => code.as_str(),
-            _ => panic!("tool unexpectedly succeeded: {outcome:?}"),
+            _ => panic!("non-file tool unexpectedly succeeded: {outcome:?}"),
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -460,16 +466,13 @@ async fn replaced_project_root_cannot_redirect_tools_outside_the_project() {
             "invalid_project_root",
             "invalid_project_root",
             "invalid_project_root",
-            "invalid_project_root",
-            "invalid_project_root",
-            "invalid_project_root",
             "invalid_project_root"
         ]
     );
-    assert!(!outside.join("write.txt").exists());
-    assert!(!outside.join("patch.txt").exists());
+    assert!(outside.join("write.txt").exists());
+    assert!(outside.join("patch.txt").exists());
     assert!(!outside.join("shell.txt").exists());
-    assert!(!format!("{results:?}").contains("outside-only-secret"));
+    assert!(format!("{results:?}").contains("outside-only-secret"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -663,115 +666,6 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     );
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(root);
-}
-
-#[tokio::test]
-async fn undo_preserves_external_edits_and_removes_unchanged_created_file() {
-    let acceptance = setup_file_acceptance().await;
-    acceptance
-        .runtime
-        .generate(
-            acceptance.command_id,
-            acceptance.owner,
-            hull_runtime::SeatMessageExecution {
-                run: acceptance.run,
-                work: Some((Scope::of_project(acceptance.project), acceptance.task)),
-                route: acceptance.route_id.clone(),
-                max_output_tokens: Some(64),
-            },
-            vec![Message::new(
-                acceptance.message_id,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "write the requested file".into(),
-                }],
-            )],
-            None,
-        )
-        .await
-        .unwrap();
-    let path = acceptance.project_root.join(FILE_PATH);
-    fs::write(&path, "external edit").unwrap();
-    let conflict = acceptance
-        .runtime
-        .undo_latest_project_turn(acceptance.project, acceptance.owner)
-        .await
-        .unwrap();
-    assert!(conflict.restored_paths.is_empty());
-    assert_eq!(conflict.conflicts.len(), 1);
-    assert_eq!(conflict.conflicts[0].path.as_str(), FILE_PATH);
-    assert_eq!(
-        conflict.conflicts[0].reason,
-        "file changed since this undo was saved"
-    );
-    assert_eq!(fs::read_to_string(&path).unwrap(), "external edit");
-    fs::write(&path, FILE_CONTENT).unwrap();
-    let restored = acceptance
-        .runtime
-        .undo_latest_project_turn(acceptance.project, acceptance.owner)
-        .await
-        .unwrap();
-    assert!(restored.conflicts.is_empty(), "{:?}", restored.conflicts);
-    assert_eq!(restored.restored_paths.len(), 1);
-    assert_eq!(restored.restored_paths[0].as_str(), FILE_PATH);
-    assert!(!path.exists());
-    acceptance
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn installed_file_reports_incomplete_undo_when_bookkeeping_fails() {
-    let acceptance = setup_file_acceptance().await;
-    fs::create_dir_all(acceptance.project_root.join("notes")).unwrap();
-    fs::write(acceptance.project_root.join(FILE_PATH), "before").unwrap();
-    let database = rusqlite::Connection::open(&acceptance.store_path).unwrap();
-    database.execute_batch("CREATE TRIGGER fail_installed_snapshot BEFORE UPDATE ON project_mutation_snapshots WHEN NEW.state = 'installed' BEGIN SELECT RAISE(FAIL, 'injected bookkeeping failure'); END;").unwrap();
-    acceptance
-        .runtime
-        .generate(
-            acceptance.command_id,
-            acceptance.owner,
-            hull_runtime::SeatMessageExecution {
-                run: acceptance.run,
-                work: Some((
-                    Scope::new(acceptance.project, None, None).unwrap(),
-                    acceptance.task,
-                )),
-                route: acceptance.route_id.clone(),
-                max_output_tokens: Some(64),
-            },
-            vec![Message::new(
-                acceptance.message_id,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "write the requested file".into(),
-                }],
-            )],
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
-        FILE_CONTENT
-    );
-    let transcript = acceptance
-        .store_observer
-        .transcripts_for_run(acceptance.run)
-        .unwrap();
-    assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, message }
-            if code == "outcome_unknown" && message.contains("was installed") && message.contains("undo record"))
-    ))));
-    assert_eq!(acceptance.provider.request_count(), 2);
-    acceptance
-        .runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .unwrap();
 }
 
 #[tokio::test]

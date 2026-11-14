@@ -3687,6 +3687,7 @@ dependencies = [
  "fs4",
  "hull-core",
  "jiff",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

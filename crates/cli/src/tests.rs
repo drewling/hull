@@ -100,20 +100,6 @@ async fn cli_compact_requires_a_target_seat_and_does_not_create_a_task() {
 }
 
 #[tokio::test]
-async fn undo_rejects_a_missing_seat() {
-    let directory = tempfile::tempdir().unwrap();
-    let (runtime, project) = open_runtime(directory.path()).await.unwrap();
-    let missing_seat = SeatId::new().to_string();
-
-    let error = undo(&runtime, project, &missing_seat)
-        .await
-        .expect_err("undo for a missing seat must fail");
-
-    assert_eq!(error.to_string(), "seat was not found in this project");
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn compact_without_a_default_route_reports_the_compact_requirement() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();

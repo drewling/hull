@@ -45,7 +45,6 @@ mod project_mutation;
 mod project_root;
 mod project_search;
 mod project_shell;
-mod project_undo;
 pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
@@ -111,7 +110,6 @@ pub use project_active_work::{
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
-pub use project_undo::{ProjectUndoConflict, ProjectUndoResult};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
     TokenMeasurement,
@@ -176,7 +174,6 @@ use hull_core::{
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
 use hull_store::{WakeState, WakeStopReason};
-use project_mutation::ProjectMutationContext;
 use project_shell::project_shell_environment;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 #[cfg(test)]
@@ -348,7 +345,7 @@ struct RuntimeInner {
     project_context_registration_gates: AsyncMutex<
         HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
     >,
-    project_write_locks: Mutex<HashMap<ProjectId, Arc<AsyncMutex<()>>>>,
+    project_mutation_lock: Arc<Mutex<()>>,
     project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,

@@ -1,13 +1,14 @@
 use super::presentation::{
     MAX_FETCH_PREVIEW_CHARS, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
     MAX_TOOL_CARD_PREVIEW_CHARS, TranscriptSegment, compaction_divider_text,
-    compaction_summary_display_text, decode_provider_tool_name, inbox_question_result_for_message,
-    message_text, research_result_for_message, research_result_from_json, sender_display_label,
+    decode_provider_tool_name, inbox_question_result_for_message, message_text,
+    research_result_for_message, research_result_from_json, sender_display_label,
     tool_file_card_details, tool_name_display, tool_result_details_text,
     transcript_display_message, transcript_segments, transcript_truncation_notice,
 };
 use super::{
-    CompactionDivider, ProvisionalOutputEvent, TranscriptRow, TranscriptRowKind, TranscriptView,
+    CompactionDivider, ProvisionalOutputEvent, TranscriptHistoryLoadState, TranscriptMessageKey,
+    TranscriptPageLoadState, TranscriptRow, TranscriptRowKind, TranscriptView,
     append_provisional_output, apply_activity_attempt_change, compaction_divider,
     is_duplicate_compaction_divider, merge_run_descriptor, run_metadata_with_authored_message,
     transcript_message_for_display, transcript_message_without_paired_results,
@@ -76,6 +77,30 @@ pub(crate) fn diagnostic(view: &TranscriptView) -> String {
             .map(|row| (row.run, row.message().role()))
             .collect::<Vec<_>>()
     )
+}
+
+pub(crate) fn settled_copy_target(view: &TranscriptView, expected: &str) -> Option<String> {
+    if view.history_load_state != TranscriptHistoryLoadState::Loaded
+        || view.pending_run_refresh.is_some()
+        || view.history_reload_pending
+    {
+        return None;
+    }
+    view.rows.iter().find_map(|row| {
+        let TranscriptRowKind::Block(block) = &row.kind else {
+            return None;
+        };
+        (view.loaded_runs.iter().any(|run| {
+            run.metadata.run == row.run && run.page_load_state == TranscriptPageLoadState::Loaded
+        }) && transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+        .then(|| {
+            let key = TranscriptMessageKey::Block {
+                run: row.run,
+                sequence: block.sequence,
+            };
+            format!("transcript-message-copy-{}", key.suffix())
+        })
+    })
 }
 
 pub(crate) fn has_load_error(view: &TranscriptView) -> bool {

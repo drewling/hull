@@ -42,11 +42,11 @@ fn open_inner(root: &Path, relative: &ProjectRelativePath) -> Result<File, OpenF
     open_bound_inner(&root, relative)
 }
 
-pub(super) fn open_path(path: &Path) -> Result<File, RuntimeError> {
+pub(crate) fn open_path(path: &Path) -> Result<File, RuntimeError> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
-    options.custom_flags(libc::O_NONBLOCK); // Avoid blocking on FIFOs before rejecting non-files.
+    options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW); // Avoid FIFOs and symlink swaps.
     let file = options.open(path).map_err(project_read_cause)?;
     if !file.metadata().map_err(project_read_cause)?.is_file() {
         return Err(RuntimeError::ArtifactWrite);

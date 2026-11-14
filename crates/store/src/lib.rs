@@ -22,12 +22,12 @@ mod decision;
 mod generation_admission;
 mod pending_messages;
 mod persistence;
+mod portable_instruction_update;
 mod project_active_work;
 mod project_completed_work;
 mod project_definition;
 mod project_lead;
 mod project_lead_work;
-mod project_mutation;
 mod project_paths;
 mod project_reads;
 mod project_tree;
@@ -66,6 +66,7 @@ use hull_core::{
 };
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
+pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -73,11 +74,6 @@ pub use project_definition::{
     PortableSourceReference, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
-pub use project_mutation::{
-    ProjectFileWriteError, ProjectMutationAfterImage, ProjectMutationCapture, ProjectMutationRound,
-    ProjectMutationSnapshot, ProjectMutationSnapshotState, ReplaceLeadSeatInstruction,
-    atomic_replace_project_file,
-};
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use runs::NewRun;
@@ -254,10 +250,6 @@ pub enum StoreError {
     InvalidTransition,
     #[error("project file path or root is invalid")]
     InvalidProjectFilePath,
-    #[error("project mutation snapshot context is invalid")]
-    InvalidProjectMutation,
-    #[error("project file exceeds the Store undo retention budget")]
-    ProjectMutationFileTooLarge,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]

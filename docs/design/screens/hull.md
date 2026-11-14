@@ -1,7 +1,7 @@
 # Hull (app-wide conversation)
 
 Job: "Get things done across my projects by talking to Hull." The Hull lead chat: a PM across every project that reads projects, seats, status and the Inbox, hands work to project leads and seats, and reports results here. It is a seat on the shared harness and renders through [seat-view chat](seat-view.md) without seat chrome.
-Primary action: Send in the shared composer ("Message Hull"), Enter.
+Primary action: Send in the shared composer ("Message Hull"), Enter. Only this composer carries the gradient outline and glow (strongest while the chat is empty); seat and project-lead composers keep a plain grey outline.
 
 ## Layout
 
@@ -26,7 +26,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Error | Draft kept, error plus plain Retry. |
 | Copy | User turn: muted Copy icon right. Assistant: after completion only. Code block: header with language and Copy icon, tooltip "Copy". |
 | Context ring | 16 px ring with percentage in a ghost control at the footer right; tooltip shows latest response usage, remaining tokens, cache hit rate and context window. Starts Unknown after reload until a response reports usage; missing usage and cache breakdowns stay unknown rather than reading zero-filled history as zero. Warn and error colours. |
-| Compaction | "Compacting…" tool row; then "Context compacted · {time}" divider with expandable muted summary; failure shows one inline error with Retry. |
+| Compaction | "Compacting…" tool row; then "Context compacted · {time}" divider; failure shows one inline error with Retry. |
 | Voice | Missing model: "To record, run hull voice install in Terminal."; "Transcribing…", "Canceling…", "Esc to cancel" only where Esc cancels. |
 | Asked a lead | Muted single-line row "Asked {Lead} in {project}" plus live status chip; opens that seat. |
 | Target unavailable | "Can't reach {Lead} in {project}", reason on a second muted line (e.g. "The seat is stopped"), seat link if available. |

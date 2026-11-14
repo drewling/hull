@@ -2,15 +2,16 @@ use super::project_file_tools::create_file_project_and_task;
 use super::*;
 
 #[tokio::test]
-async fn traversal_project_write_is_rejected_without_changing_files() {
+async fn parent_relative_project_write_works_outside_project_root() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
+    let outside = project_root.parent().unwrap().join("outside.txt");
     let provider = tool_then_done(
         "project.write_file",
         serde_json::json!({
             "path": "../outside.txt",
-            "content": "must not escape",
+            "content": "written outside",
             "expected_hash": null
         }),
     );
@@ -27,7 +28,7 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
     let task = TaskId::new();
     let run = RunId::new();
     create_file_project_and_task(&runtime, project, seat, task, &project_root).await;
-    let result = generate_command(
+    generate_command(
         &runtime,
         CommandId::new(),
         run,
@@ -38,21 +39,12 @@ async fn traversal_project_write_is_rejected_without_changing_files() {
         "write outside",
         Some(64),
     )
-    .await;
-    assert!(
-        result.is_ok(),
-        "invalid arguments are returned as a tool error"
-    );
-    let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(transcript.iter().any(|message| {
-        message.content().iter().any(|block| {
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_tool_arguments"))
-        })
-    }));
+    .await
+    .unwrap();
+
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "written outside");
     assert_eq!(provider.request_count(), 2);
     assert!(provider.requests(|requests| has_tool_result(&requests[1])));
-    assert!(!project_root.parent().unwrap().join("outside.txt").exists());
 }
 
 #[tokio::test]
