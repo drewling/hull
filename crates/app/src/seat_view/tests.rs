@@ -18,6 +18,10 @@ pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
     )
 }
 
+pub(crate) fn transcript(view: &SeatView) -> Entity<crate::transcript::TranscriptView> {
+    view.transcript.clone()
+}
+
 struct SeatViewFocusHarness {
     view: Entity<SeatView>,
 }
