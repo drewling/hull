@@ -58,7 +58,6 @@ struct AdmissionState {
 }
 
 struct FirstAdmissionInput {
-    command_id: hull_core::CommandId,
     run: hull_core::RunId,
     route_id: String,
     model: String,
@@ -252,7 +251,6 @@ async fn prepare_first_admission(
     let initial_user_turn = initial_user_turn_message.clone();
     let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     let admission_input = FirstAdmissionInput {
-        command_id: input.command_id,
         run: input.run,
         route_id: routes.route.id.as_str().to_owned(),
         model: routes.route.model.clone(),
@@ -290,7 +288,6 @@ fn admit_first_generate(
     input: FirstAdmissionInput,
 ) -> Result<hull_store::GenerateAdmission, hull_store::StoreError> {
     let FirstAdmissionInput {
-        command_id,
         run,
         route_id,
         model,
@@ -302,7 +299,6 @@ fn admit_first_generate(
         pending_message,
     } = input;
     store.admit_generate(
-        command_id,
         &hull_store::NewRun {
             id: run,
             target,

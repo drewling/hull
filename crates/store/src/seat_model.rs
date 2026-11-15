@@ -285,7 +285,6 @@ pub(super) fn apply_pending_for_admission(
     project: Option<ProjectId>,
     seat: SeatId,
     admission: &SeatModelAdmission,
-    _command_id: CommandId,
 ) -> Result<(), StoreError> {
     if !admission.apply_pending {
         return Ok(());

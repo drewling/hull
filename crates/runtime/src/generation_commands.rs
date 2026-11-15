@@ -42,7 +42,6 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.generate_operation(generation_payload::GenerateInnerInput {
-            command_id: CommandId::new(),
             run,
             work: Some((scope, task)),
             owner,
@@ -67,7 +66,7 @@ impl Runtime {
     /// Returns an error if admission, provider execution, or finalization fails.
     pub async fn generate(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         owner: SeatId,
         execution: crate::SeatMessageExecution,
         messages: Vec<Message>,
@@ -78,7 +77,6 @@ impl Runtime {
             .work
             .ok_or(RuntimeError::InvalidWorkExecutionInput)?;
         self.generate_operation(generation_payload::GenerateInnerInput {
-            command_id,
             run: execution.run,
             work: Some(work),
             owner,
@@ -174,7 +172,6 @@ impl Runtime {
             Some(execution.route)
         };
         self.generate_operation(generation_payload::GenerateInnerInput {
-            command_id: input.command_id,
             run: execution.run,
             work: execution.work,
             owner: input.seat,
