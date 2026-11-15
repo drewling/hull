@@ -376,9 +376,6 @@ fn project_list_reflects_cross_project_updates() {
         .unwrap();
     store.rename_project(second, "Renamed").unwrap();
     store.set_project_archived(first, true).unwrap();
-    store
-        .reorder_project(CommandId::new(), second, None)
-        .unwrap();
 
     let fourth = ProjectId::new();
     store

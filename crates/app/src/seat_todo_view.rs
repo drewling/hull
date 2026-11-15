@@ -14,12 +14,11 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     seat_view::SeatViewTarget,
-    theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE,
-        TODO_PLAN_ITEM_ROW_HEIGHT, TODO_PLAN_SCROLL_MAX_HEIGHT, spacing,
-    },
+    theme::{BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
 };
 
+const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
+const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
 const SEAT_RECOVERY_SUMMARY: &str = "Waiting: this seat needs to be restarted";
 

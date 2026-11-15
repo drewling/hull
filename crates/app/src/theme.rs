@@ -60,6 +60,8 @@ pub struct Theme {
     pub status_waiting: Rgba,
     pub status_error: Rgba,
     pub overlay_scrim: Rgba,
+    /// Five hues for seat symbols (FigCraft color/seat-symbol-blue, teal, violet, amber, rose).
+    pub seat_tones: [Rgba; 5],
 }
 
 impl gpui::Global for Theme {}
@@ -146,6 +148,14 @@ impl Theme {
                 status_waiting: rgb(0x00fb_bf24),
                 status_error: rgb(0x00f8_7171),
                 overlay_scrim: rgba(0x0000_00a6),
+                seat_tones: [
+                    0x008a_a0ff,
+                    0x0066_d5c6,
+                    0x00c3_a5f0,
+                    0x00f0_c06a,
+                    0x00f1_9dbb,
+                ]
+                .map(rgb),
             }
         } else {
             Self {
@@ -178,6 +188,14 @@ impl Theme {
                 status_waiting: rgb(0x008a_4d00),
                 status_error: rgb(0x00b4_2318),
                 overlay_scrim: rgba(0x0000_008c),
+                seat_tones: [
+                    0x0036_51d4,
+                    0x0012_736e,
+                    0x0070_44a5,
+                    0x008a_5500,
+                    0x00a7_3560,
+                ]
+                .map(rgb),
             }
         }
     }
@@ -279,10 +297,11 @@ pub const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 pub const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
 pub const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
 pub const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
+/// Seat symbols draw at 14px inside their 20px (list) or 24px (rail) slot, as in the FigCraft frames.
+pub const SEAT_SYMBOL_SIZE: f32 = 14.0;
 pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
-pub const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
@@ -322,9 +341,6 @@ pub(crate) fn composer_focus_ring(focus: Rgba, page: Rgba) -> Vec<gpui::BoxShado
 /// Glow blur radius and opacity: the empty Hull chat, then every other composer.
 pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
-pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
-pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
-pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
 pub const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 pub const INBOX_LIST_WIDTH: f32 = 350.0;
@@ -334,10 +350,6 @@ pub const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 pub const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 pub const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
-pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
-pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
-pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
-pub const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
@@ -408,14 +420,6 @@ pub(crate) fn prepare_test_app_context(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(init_test_app);
 }
-
-pub const TITLEBAR_HEIGHT: f32 = 38.0;
-pub const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
-pub const TITLEBAR_TOP_PAD: f32 = 4.0;
-pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
-pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
-pub const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
-pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {

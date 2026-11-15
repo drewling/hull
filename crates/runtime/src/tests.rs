@@ -14,6 +14,19 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
+impl Runtime {
+    /// Test accessor: the persisted messages of one run, oldest first.
+    pub(super) async fn load_transcript_history(
+        &self,
+        run: RunId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let records = self
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await?;
+        Ok(records.into_iter().map(|record| record.message).collect())
+    }
+}
+
 fn write_hook_config(directory: &std::path::Path, config: &serde_json::Value) {
     std::fs::write(
         directory.join("hooks.json"),
@@ -113,8 +126,20 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
 
     let pending_target =
         SeatModelTarget::Explicit(SeatModelRoute::new(pending_route.as_str()).unwrap());
+    let revision = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection
+        .revision;
     let pending = runtime
-        .request_seat_model_change(CommandId::new(), project, seat, 0, pending_target.clone())
+        .request_seat_model_change(
+            CommandId::new(),
+            project,
+            seat,
+            revision,
+            pending_target.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
@@ -146,7 +171,10 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         Err(RuntimeError::SeatModelRouteUnavailable)
     ));
     let failed = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(failed.selection.current, SeatModelTarget::HostDefault);
+    assert_eq!(
+        failed.selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new(current_route.as_str()).unwrap())
+    );
     assert_eq!(failed.selection.pending, Some(pending_target));
     assert_eq!(
         failed.selection.outcome,
@@ -167,6 +195,53 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     release.notify_one();
     next_generation.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn catalog_model_change_admitted_before_drain_finishes_selection() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
+    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let request = crate::CatalogModelRequest {
+        project: Some(project),
+        seat,
+        expected_revision: 0,
+        source_route: RouteId::from("base"),
+        model: "chosen-model".to_owned(),
+        route_source: settings.route_source.unwrap(),
+    };
+    let (locked, ready) = std::sync::mpsc::sync_channel(0);
+    let (release, released) = std::sync::mpsc::sync_channel(0);
+    let inner = runtime.inner.clone();
+    let holder = std::thread::spawn(move || {
+        let _guard = inner.provider_config_writes.lock().unwrap();
+        locked.send(()).unwrap();
+        released.recv().unwrap();
+    });
+    ready.recv().unwrap();
+    let change = runtime.request_catalog_model_change(root.path(), CommandId::new(), request);
+    tokio::pin!(change);
+    assert!(futures_util::poll!(change.as_mut()).is_pending());
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    release.send(()).unwrap();
+    holder.join().unwrap();
+    assert!(matches!(
+        runtime.seat_model_selection(project, seat).await,
+        Err(RuntimeError::ShuttingDown)
+    ));
+    let selection = change.await.unwrap();
+    assert!(matches!(selection.current, SeatModelTarget::Explicit(_)));
+    shutdown.await.unwrap();
+    let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        store.seat_model_selection(project, seat).unwrap().current,
+        selection.current
+    );
 }
 
 // Bespoke: builds each edit from the previous tool result and changes the file between turns.

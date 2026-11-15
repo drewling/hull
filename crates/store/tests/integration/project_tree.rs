@@ -168,7 +168,6 @@ fn create_tree(
     ] {
         store
             .create_mission(CreateMissionInput {
-                command_id: CommandId::new(),
                 project,
                 mission,
                 name: name.to_owned(),
@@ -179,7 +178,6 @@ fn create_tree(
     }
     store
         .create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
             parent: Scope::new(project, Some(first_mission), None).unwrap(),
             slice,
             name: "First slice".to_owned(),
@@ -187,7 +185,6 @@ fn create_tree(
         .unwrap();
     store
         .create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
             parent: Scope::new(project, Some(first_mission), None).unwrap(),
             slice: second_slice,
             name: "Second slice".to_owned(),

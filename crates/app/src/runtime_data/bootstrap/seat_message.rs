@@ -39,13 +39,10 @@ impl RuntimeProjectData {
         let Ok(Some(task)) = seat.current_task else {
             return Err("This seat has no current task. Try again after it reloads.".to_owned());
         };
-        let context = self.project_runtime_context(self.project).await?;
-        let route_settings = if self.project_contexts.is_startup_project(self.project) {
-            self.route_settings.clone()
-        } else {
-            context.route_settings
-        };
-        let route = super::RuntimeHostData::resolve_start_route_with_settings(&route_settings)?;
+        self.project_runtime_context(self.project).await?;
+        let route = super::RuntimeModelData::new(self.host_data(), Some(self.project))
+            .resolve_seat_route(seat.seat)
+            .await?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let task_id = task.id;
@@ -92,7 +89,9 @@ impl super::RuntimeHostData {
                 if text.is_empty() {
                     return Err("Write a message for Hull.".to_owned());
                 }
-                let route = self.resolve_start_route()?;
+                let route = super::RuntimeModelData::new(self.clone(), None)
+                    .resolve_seat_route(target.seat)
+                    .await?;
                 self.dispatch_seat_message(DeliverSeatMessageInput {
                     command_id: CommandId::new(),
                     seat: target.seat,

@@ -4,30 +4,50 @@ use hull_core::{
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
 use std::sync::Arc;
 use tempfile::TempDir;
 
 #[tokio::test]
-async fn admitted_active_work_tool_finishes_during_drain() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise an admitted tool through Drain and inspect its durable pending message."
+)]
+async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     let root = TempDir::new().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
         ScriptedProvider::new(vec![
             tool_turn(
-                "active-work",
-                "project.list_active_work",
-                serde_json::json!({}),
+                "message",
+                "send_message",
+                serde_json::json!({"to":"Teammate", "text":"Continue the work"}),
             ),
-            text_turn("finished"),
+            text_turn("Sent"),
         ])
         .with_gate(started.clone(), release.clone()),
     );
-    let (runtime, project, seat, task, route) = active_work_fixture(&root, provider.clone()).await;
-    let run = RunId::new();
+    let (seat, task, recipient) = (SeatId::new(), TaskId::new(), SeatId::new());
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_send_message(project)],
+        (seat, task),
+    )
+    .await;
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            recipient,
+            "Teammate".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
     let running = runtime.clone();
     let turn = tokio::spawn(async move {
         running
@@ -35,7 +55,7 @@ async fn admitted_active_work_tool_finishes_during_drain() {
                 CommandId::new(),
                 seat,
                 SeatMessageExecution {
-                    run,
+                    run: RunId::new(),
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
                     route,
                     max_output_tokens: Some(128),
@@ -44,7 +64,7 @@ async fn admitted_active_work_tool_finishes_during_drain() {
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
-                        text: "Inspect work".into(),
+                        text: "Send a message".into(),
                     }],
                 )],
                 None,
@@ -58,30 +78,58 @@ async fn admitted_active_work_tool_finishes_during_drain() {
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     assert!(matches!(
-        runtime.project_active_work_snapshot(project).await,
+        runtime.seat_view_snapshot(project, 500).await,
         Err(hull_runtime::RuntimeError::ShuttingDown)
     ));
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|item|
-        matches!(item, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))),
-        "the admitted tool must return its active-work snapshot"));
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Message accepted for delivery"))))))));
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let pending = store.pending_messages(Some(project)).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].seat, recipient);
+    assert_eq!(pending[0].from_seat, seat);
+    assert!(pending[0].work.is_some_and(|(scope, _)| scope == project));
+    assert_eq!(pending[0].text, "Continue the work");
 }
 
-async fn active_work_fixture(
-    root: &TempDir,
-    provider: Arc<ScriptedProvider>,
-) -> (Runtime, ProjectId, SeatId, TaskId, RouteId) {
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise seat creation, pod assignment and first instructions through Drain and Store reopen."
+)]
+async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during_drain() {
+    let root = TempDir::new().unwrap();
+    let (project, seat, task, pod) = (
+        ProjectId::new(),
+        SeatId::new(),
+        TaskId::new(),
+        hull_core::PodId::new(),
+    );
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "create",
+                "project.create_seat",
+                serde_json::json!({"name":"Helper", "instructions":"Inspect the issue", "pod":pod}),
+            ),
+            text_turn("Created"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let project = ProjectId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
+        store.clone(),
         root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
@@ -95,12 +143,10 @@ async fn active_work_fixture(
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_list_active_work(project)],
+        vec![ToolRegistration::project_create_seat(project)],
         None,
     )
     .unwrap();
-    let seat = SeatId::new();
-    let task = TaskId::new();
     runtime
         .create_project(CommandId::new(), project, "Team".into(), root.path().into())
         .await
@@ -119,7 +165,263 @@ async fn active_work_fixture(
         .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
         .await
         .unwrap();
-    (runtime, project, seat, task, route)
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project,
+            pod,
+            name: "Build".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        running
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route,
+                    max_output_tokens: Some(128),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Create a teammate".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.project_roster(project, 100).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let messages = &requests[1].messages;
+        let success = messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Created seat")))))
+        });
+        assert!(success, "{messages:?}");
+    });
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+    drop(store);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let roster = reopened.project_roster(project, 100).unwrap();
+    let helpers: Vec<_> = roster
+        .seats
+        .iter()
+        .filter(|seat| seat.name == "Helper")
+        .collect();
+    assert_eq!(helpers.len(), 1);
+    assert_eq!(helpers[0].pod, Some(pod));
+    let wakes = reopened
+        .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    let hull_core::WakeTarget::Project {
+        project: wake_project,
+        task: wake_task,
+        seat: wake_seat,
+    } = wakes[0].target
+    else {
+        panic!("expected project wake")
+    };
+    assert_eq!(wake_project, project);
+    assert_eq!(wake_seat, helpers[0].id);
+    let artifact = reopened
+        .task_execution_input(project, wake_task)
+        .unwrap()
+        .unwrap();
+    let input = std::fs::read_to_string(root.path().join("artifacts").join(artifact.path.as_str()))
+        .unwrap();
+    assert!(input.contains("Inspect the issue"));
+}
+
+#[tokio::test]
+async fn admitted_active_work_tool_finishes_during_drain() {
+    assert_tools_finish_during_drain(
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        |_, _| {
+            vec![(
+                "active-work",
+                "project.list_active_work",
+                serde_json::json!({}),
+            )]
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn admitted_team_read_tools_finish_during_drain() {
+    assert_tools_finish_during_drain(
+        |project| {
+            vec![
+                ToolRegistration::project_list_seats(project),
+                ToolRegistration::project_list_missions(project),
+                ToolRegistration::project_read_seat_plan(project),
+                ToolRegistration::project_read_task_result(project),
+            ]
+        },
+        |seat, task| {
+            vec![
+                ("seats", "project.list_seats", serde_json::json!({})),
+                ("missions", "project.list_missions", serde_json::json!({})),
+                (
+                    "plan",
+                    "project.read_seat_plan",
+                    serde_json::json!({"seat_id": seat}),
+                ),
+                (
+                    "result",
+                    "project.read_task_result",
+                    serde_json::json!({"task_id": task}),
+                ),
+            ]
+        },
+    )
+    .await;
+}
+
+/// Holds one model response that calls `calls`, starts Drain, then releases it: every tool call in
+/// the already-admitted turn must still succeed, while a new public read is rejected.
+async fn assert_tools_finish_during_drain(
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    calls: impl FnOnce(SeatId, TaskId) -> Vec<(&'static str, &'static str, serde_json::Value)>,
+) {
+    let root = TempDir::new().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let calls = calls(seat, task);
+    let expected = calls.len();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![tool_calls_turn(&calls), text_turn("finished")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let (runtime, project, route) =
+        drain_fixture(&root, provider.clone(), tools, (seat, task)).await;
+    let run = RunId::new();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        running
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(128),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Inspect the team".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.work_snapshot(project, task, 100).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let succeeded = provider.requests(|requests| {
+        requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter(|item| {
+                matches!(item, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+            })
+            .count()
+    });
+    assert_eq!(
+        succeeded, expected,
+        "every admitted tool call must succeed during Drain"
+    );
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+}
+
+async fn drain_fixture(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+) -> (Runtime, ProjectId, RouteId) {
+    let route = RouteId::from("primary");
+    let provider_id = ProviderId::from("primary");
+    let project = ProjectId::new();
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        tools(project),
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .await
+        .unwrap();
+    (runtime, project, route)
 }
 
 #[tokio::test]

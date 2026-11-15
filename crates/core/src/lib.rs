@@ -63,7 +63,8 @@ pub use seat_model::{
 };
 pub use seat_view::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatTurnLimit,
-    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptPage, TranscriptRecord, ViewError,
+    SeatView, SeatViewSnapshot, TranscriptCursor, TranscriptFragmentCursor, TranscriptJsonFragment,
+    TranscriptPage, TranscriptRecord, ViewError,
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
@@ -80,9 +81,9 @@ pub use user_profile::{
 pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
     CreateProjectLeadWorkInput, CreateWorkInput, PendingWorkObligations,
-    ProjectActiveWorkCandidate, ProjectActiveWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState,
-    WakeStopReason, WakeTarget, WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord,
-    WorkSnapshot,
+    ProjectActiveWorkCandidate, ProjectActiveWorkListItem, ProjectActiveWorkListPage,
+    ProjectActiveWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState, WakeStopReason, WakeTarget,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

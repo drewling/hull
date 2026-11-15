@@ -1,6 +1,7 @@
 mod cli_help;
 mod cli_init;
 mod cli_missing_profile;
+mod cli_transcript_fragments;
 mod cli_truncation;
 mod compact_cli;
 
@@ -52,4 +53,5 @@ fn route() -> Route {
 mod auth;
 mod history;
 mod restart;
+mod routes_routines;
 mod tool_send;

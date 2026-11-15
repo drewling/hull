@@ -6,6 +6,7 @@ use super::{
 use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
 use std::{fs, time::Duration};
+use tokio::io::AsyncWriteExt;
 
 mod openrouter_tool_dispatch;
 
@@ -108,8 +109,8 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
 
     let project = ProjectId::new();
     let start_marker = directory.path().join("mcp-started");
-    let request_waiting_marker = directory.path().join("mcp-request-waiting");
-    let request_release = directory.path().join("mcp-request-release");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gate_address = listener.local_addr().unwrap().to_string();
     let exit_marker = directory.path().join("mcp-exited");
     let call_log = directory.path().join("mcp-calls");
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -124,8 +125,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
                     "MCP_CALL_LOG": call_log,
                     "MCP_START_MARKER": start_marker,
                     "MCP_EXIT_MARKER": exit_marker,
-                    "MCP_REQUEST_WAITING_MARKER": request_waiting_marker,
-                    "MCP_REQUEST_RELEASE": request_release,
+                    "MCP_REQUEST_GATE": gate_address,
                 }
             }
         }
@@ -162,30 +162,21 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             .register_host_project_context(&first_data_dir, project)
             .await
     });
-    let first_finished_before_mcp = tokio::select! {
-        result = &mut first => Some(result),
-        () = async {
-            while fs::read_to_string(&request_waiting_marker)
-                .map(|contents| contents.lines().count())
-                .unwrap_or_default()
-                < 1
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        } => None,
+    let mut gate = tokio::select! {
+        result = &mut first => {
+            let starts = fs::read_to_string(&start_marker).unwrap_or_default();
+            let first_result = result.ok().and_then(Result::ok);
+            runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+            panic!(
+                "first registration returned before reaching an MCP request; child starts: {}; result: {:?}",
+                starts.lines().count(),
+                first_result
+            );
+        },
+        accepted = tokio::time::timeout(Duration::from_secs(60), listener.accept()) => {
+            accepted.expect("the MCP fixture must reach the request gate").unwrap().0
+        }
     };
-    let first_reached_mcp = first_finished_before_mcp.is_none();
-    if let Some(result) = first_finished_before_mcp {
-        let starts = fs::read_to_string(&start_marker).unwrap_or_default();
-        fs::write(&request_release, "continue").unwrap();
-        let first_result = result.ok().and_then(Result::ok);
-        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-        panic!(
-            "first registration returned before reaching an MCP request; child starts: {}; result: {:?}",
-            starts.lines().count(),
-            first_result
-        );
-    }
     let registration_gate = runtime.project_context_registration_gate(project).await;
 
     let second_runtime = runtime.clone();
@@ -198,12 +189,14 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     let second_finished_before_gate = tokio::select! {
         result = &mut second => Some(result),
         () = async {
-            while !registration_gate
-                .contention_observed
-                .load(std::sync::atomic::Ordering::Acquire)
-            {
-                tokio::task::yield_now().await;
-            }
+            tokio::time::timeout(Duration::from_secs(60), async {
+                while !registration_gate
+                    .contention_observed
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("the second registration must reach the gate");
         } => None,
     };
     let second_reached_gate = second_finished_before_gate.is_none();
@@ -212,7 +205,8 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
         .lines()
         .count();
 
-    fs::write(&request_release, "continue").unwrap();
+    gate.write_all(b"1").await.unwrap();
+    drop(gate);
     let first_result = first.await.ok().and_then(Result::ok);
     let second_result = if let Some(result) = second_finished_before_gate {
         result.ok().and_then(Result::ok)
@@ -229,10 +223,6 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     let child_exited = exit_marker.exists();
     let starts = fs::read_to_string(&start_marker).unwrap_or_default();
 
-    assert!(
-        first_reached_mcp,
-        "first registration should reach an MCP request"
-    );
     assert!(
         second_reached_gate,
         "second registration should queue on the held project gate"

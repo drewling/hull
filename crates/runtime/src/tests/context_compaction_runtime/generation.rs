@@ -51,7 +51,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .unwrap();
     runtime
         .create_task_with_input(
-            CommandId::new(),
             project,
             task,
             "inspect the large output and finish".into(),
@@ -132,7 +131,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .unwrap();
     reopened
         .create_task_with_input(
-            CommandId::new(),
             project,
             followup_task,
             "continue after summary restart".into(),

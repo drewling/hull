@@ -15,6 +15,12 @@ impl AssetSource for AppAssets {
             "status/stale.svg" => include_bytes!("../assets/status/stale.svg").as_slice(),
             "status/waiting.svg" => include_bytes!("../assets/status/waiting.svg").as_slice(),
             "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
+            path if path.starts_with("seat/") => {
+                return Ok(crate::seat_symbol::SEAT_SYMBOLS
+                    .iter()
+                    .find(|(name, _)| path == format!("seat/{name}.svg"))
+                    .map(|(_, bytes)| Cow::Borrowed(*bytes)));
+            }
             // gpui-component widgets ask for their Lucide icons under
             // `icons/`. Serve the kit's default set so Inbox and chevrons draw.
             path if path.starts_with("icons/") => {

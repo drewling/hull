@@ -2,6 +2,8 @@ use super::*;
 use crate::components::empty_state_note;
 use crate::theme::ActiveHullTheme as _;
 
+const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 36.0;
+
 pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
@@ -84,7 +86,7 @@ pub(super) fn project_scope_slices(
             let row = h_flex()
                 .id(format!("project-scope-slice-row-{}", slice.id))
                 .w_full()
-                .h(px(PROJECT_HOME_ROW_HEIGHT))
+                .h(px(PROJECT_SCOPE_SLICE_ROW_HEIGHT))
                 .items_center()
                 .child(button);
             rows = rows.child(theme.list_row(row, false));

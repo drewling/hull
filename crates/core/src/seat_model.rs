@@ -64,7 +64,7 @@ pub enum SeatModelSelectionOutcome {
 /// atomically with a fresh admission. An absent legacy current value means `HostDefault`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SeatModelSelection {
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub seat: SeatId,
     pub revision: u64,
     pub current: SeatModelTarget,

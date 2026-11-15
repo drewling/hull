@@ -1,6 +1,9 @@
 @AGENTS.md
 
 ## Lessons
+- Never print process environments while checking build lanes; inspect only filtered process IDs and executable names.
+- Continue assigned implementation between coordination messages rather than repeating unchanged status.
+- Verify a PR actually merged before describing its changes as included in main.
 - Do not reuse a target across divergent worktrees without checking for stale fingerprints; verify the expected tests are discovered before trusting a run.
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
@@ -36,7 +39,7 @@
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
-- Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.
+- Keep mounted GPUI tests and fixture constructors within the 60-line ratchet; keep huge transcript payloads out of Markdown-visible text; after adding per-run fields, search every struct literal; size fragment-test click bounds from raw chunk capacity.
 - The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
@@ -53,4 +56,6 @@
 - When a composer status accessibility label includes both notice and error, assert notice containment and test the recovery control's actual click separately; persistent success notices must yield to terminal selection failures because failed admission emits no turn-start event; construct Tokio timers inside the runtime context because `Runtime::block_on(tokio::time::timeout(...))` constructs the timer too early; preserve the Markdown line-count ratchet when adding future lessons; inspect the target test module's imports before assuming a sibling module's imports are in scope; prefer let-chains for nested conditional filters so strict Clippy stays clean; keep audit items open until every acceptance dimension, including native evidence, is proven, and report partial verification without claiming closure.
 - For rig send payloads with apostrophes or backticks, use a heredoc rather than single-quoting the payload or interpolating backticks.
 - Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
-- Before running commands from an old queue item's worktree, verify the worktree still exists; recheck the item's claim immediately before superseding it; check for equivalent `CLAUDE.md` lessons before adding another; when scanning Cargo lane writers, match process names before target paths and exclude the scan process to prevent self-matches; never infer a host-load ceiling absent an explicit lead instruction; ensure delegated-report guidance covers work with and without an Inbox question.
+- Before running commands from an old queue item's worktree, verify the worktree still exists; recheck the item's claim immediately before superseding it; check for equivalent `CLAUDE.md` lessons before adding another; when scanning Cargo lane writers, match process names before target paths and exclude the scan process to prevent self-matches; never infer a host-load ceiling absent an explicit lead instruction; ensure delegated-report guidance covers work with and without an Inbox question. Chain nextest, clippy and scripts/check with `&&` before `git push`, rerun the ratchet after merging main, and verify a head contains a PR with `git merge-base --is-ancestor` before saying it does.
+- Before declaring a cited symbol absent, search its owning crate for relocated definitions; an obsolete path does not prove the behavior is gone.
+- Before removing an audit item, find and repair its surviving checklist and dependency references without converting open acceptance checks into done claims.

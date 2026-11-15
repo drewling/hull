@@ -715,6 +715,120 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise project decision authorization and its queued continuation during Drain."
+)]
+async fn admitted_away_answer_to_project_decision_queues_continuation_during_drain() {
+    let root = tempfile::tempdir().unwrap();
+    let route = RouteId::from("automatic-answer-continuation-route");
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let setup_provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
+    seed_project_work(
+        &setup,
+        &root.path().join("artifacts"),
+        project,
+        seat,
+        task,
+        "Continue",
+    )
+    .await;
+    let (decision, option) = create_routed_block(&store, project, seat, task);
+    setup
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": project, "decision_id": decision, "option_id": option,
+                    "answer": "Use the reversible option", "basis": "Low risk"
+                }),
+            ),
+            text_turn("Answered"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let provider_id = ProviderId::from("drain-away");
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    enable_away(&runtime).await;
+    let running = runtime.clone();
+    let send = tokio::spawn(async move {
+        running
+            .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: running.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Answer the waiting question".into(),
+                    }],
+                ),
+                execution: hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route,
+                    max_output_tokens: None,
+                },
+            })
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(hull_runtime::ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("The decision was recorded"))))))));
+    release.notify_one();
+    send.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+    let projects = [project];
+    let scope = hull_store::DecisionReadScope::new(Actor::User, &projects, false, Some(project));
+    let record = store.get_decision(scope, decision).unwrap();
+    assert_eq!(record.snapshot.request.state, DecisionState::Answered);
+    assert!(matches!(
+        record.answer.unwrap().origin,
+        AnswerOrigin::Automatic { .. }
+    ));
+    assert_eq!(
+        store
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");

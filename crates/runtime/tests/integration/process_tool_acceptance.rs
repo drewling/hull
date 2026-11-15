@@ -69,13 +69,12 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 async fn wait_for_process_exit(pid: u32) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while process_is_alive(pid) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("process-group cancellation must terminate the same-group grandchild");
+    crate::eventually(
+        Duration::from_secs(30),
+        "process-group cancellation must terminate the same-group grandchild",
+        || !process_is_alive(pid),
+    )
+    .await;
 }
 
 impl ProviderGate {
@@ -324,13 +323,12 @@ fn child_checkpoint_args(
 }
 
 async fn wait_for_checkpoint(marker: &std::path::Path, grandchild_pid: &std::path::Path) {
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !marker.exists() || !grandchild_pid.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("child and same-group grandchild must reach their checkpoint before termination");
+    crate::eventually(
+        Duration::from_secs(30),
+        "child and same-group grandchild must reach their checkpoint before termination",
+        || marker.exists() && grandchild_pid.exists(),
+    )
+    .await;
 }
 
 #[tokio::test]

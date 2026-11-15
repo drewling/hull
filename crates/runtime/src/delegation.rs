@@ -13,7 +13,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error for an invalid project/task/message payload, a wrong-owner or stale run, an
     /// invalid target seat/scope, artifact failure, or Store persistence failure.
-    pub async fn create_project_lead_work(
+    pub(crate) async fn create_project_lead_work(
         &self,
         work: CreateWorkInput,
         messages: Vec<Message>,
@@ -21,7 +21,7 @@ impl Runtime {
         owner: SeatId,
         wake: WakeId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
+        // This is called only from an admitted tool turn, including during Drain.
         let project = work.scope.project();
         if messages.is_empty()
             || messages.len() > 128

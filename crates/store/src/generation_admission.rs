@@ -110,7 +110,8 @@ impl Store {
                     _ => return Err(StoreError::WakeNotEligible),
                 }
             }
-            if let (Some(seat_model_admission), Some((project, _))) = (selection, project_task) {
+            if let Some(seat_model_admission) = selection {
+                let project = project_task.map(|(project, _)| project);
                 super::seat_model::validate_admission(
                     &transaction,
                     project,

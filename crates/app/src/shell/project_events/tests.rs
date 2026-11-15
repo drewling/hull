@@ -305,7 +305,7 @@ async fn wait_for_inbox_decision(
         window,
         &inbox,
         Duration::from_secs(5),
-        |inbox, _| inbox.contains_decision_for_test(decision),
+        |inbox, _| crate::decisions_view::tests::has_row(inbox, decision),
     )
     .await;
 }
@@ -422,7 +422,12 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
         shell_entity.update(cx, |shell, cx| {
             let inbox = shell.inbox.as_ref().expect("Inbox is mounted");
             inbox.update(cx, |inbox, cx| {
-                assert!(inbox.prepare_confirmation_for_test(first_decision, window, cx));
+                assert!(crate::decisions_view::tests::prepare_confirmation(
+                    inbox,
+                    first_decision,
+                    window,
+                    cx,
+                ));
             });
         });
     });
@@ -464,9 +469,15 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
             .as_ref()
             .expect("Inbox remains mounted")
             .read(cx);
-        assert!(inbox.contains_decision_for_test(first_decision));
-        assert!(inbox.contains_decision_for_test(second_decision));
-        assert_eq!(inbox.confirmation_decision_for_test(), Some(first_decision));
+        assert!(crate::decisions_view::tests::has_row(inbox, first_decision));
+        assert!(crate::decisions_view::tests::has_row(
+            inbox,
+            second_decision
+        ));
+        assert_eq!(
+            crate::decisions_view::tests::confirmation_decision(inbox),
+            Some(first_decision)
+        );
     });
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -527,7 +538,7 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
         window,
         &inbox,
         Duration::from_secs(5),
-        |inbox, _| inbox.contains_decision_for_test(first),
+        |inbox, _| crate::decisions_view::tests::has_row(inbox, first),
     )
     .await;
     executor

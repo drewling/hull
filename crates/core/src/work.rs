@@ -62,6 +62,25 @@ pub enum TaskState {
     Cancelled,
 }
 
+/// One bounded active-work entry; a recorded run is not a live execution claim.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectActiveWorkListItem {
+    pub task: TaskId,
+    pub title: String,
+    pub title_truncated: bool,
+    pub owner: Option<SeatId>,
+    pub state: TaskState,
+    pub recorded_running: bool,
+}
+
+/// A live keyset page of active work in one project.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectActiveWorkListPage {
+    pub project: ProjectId,
+    pub items: Vec<ProjectActiveWorkListItem>,
+    pub next_after: Option<TaskId>,
+}
+
 /// Authoritative task metadata for project work lists.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectWorkItem {

@@ -29,9 +29,18 @@ impl Store {
                 name: name.to_owned(),
                 role: role.to_owned(),
                 actor: Actor::User,
+                initial_model: None,
             },
             None,
         )
+    }
+
+    /// Creates a project member with the model chosen at creation.
+    ///
+    /// # Errors
+    /// Returns an error when seat creation or the initial route is invalid.
+    pub fn create_seat_configured(&self, input: CreateSeatInput) -> Result<(), StoreError> {
+        self.create_seat_inner(input, None)
     }
 
     /// Creates a project member under a live run owner's authority.
@@ -67,8 +76,15 @@ impl Store {
                 seat,
                 name,
                 role,
+                initial_model,
                 ..
             } = input;
+            let initial_model = initial_model.map(|route| {
+                hull_core::SeatModelRoute::new(route.route_id)
+                    .map(hull_core::SeatModelTarget::Explicit)
+                    .map_err(|_| StoreError::InvalidSeatModelRoute)
+                    .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
+            }).transpose()?;
             if role.trim().is_empty()
                 || role.chars().count() > 128
                 || role.chars().any(char::is_control)
@@ -85,13 +101,14 @@ impl Store {
                 return Err(StoreError::SeatAlreadyExists);
             }
             transaction.execute(
-                "INSERT INTO seats(id,project_id,name,role,created_at) VALUES (?1,?2,?3,?4,?5)",
+                "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES (?1,?2,?3,?4,?5,?6)",
                 params![
                     seat.to_string(),
                     project.to_string(),
                     name,
                     role,
-                    created_at.to_string()
+                    created_at.to_string(),
+                    initial_model
                 ],
             )?;
             transaction.commit()?;
@@ -205,6 +222,29 @@ impl Store {
         after: Option<&ProjectSeatCursor>,
         limit: usize,
     ) -> Result<ProjectSeatPage, StoreError> {
+        self.project_seat_page_inner(project, after, limit, false)
+    }
+
+    /// Reads a page only when the project is active, in the same snapshot as the roster.
+    ///
+    /// # Errors
+    /// Returns `ProjectNotFound` for missing or archived projects, or a paging error.
+    pub fn active_project_seat_page(
+        &self,
+        project: ProjectId,
+        after: Option<&ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<ProjectSeatPage, StoreError> {
+        self.project_seat_page_inner(project, after, limit, true)
+    }
+
+    fn project_seat_page_inner(
+        &self,
+        project: ProjectId,
+        after: Option<&ProjectSeatCursor>,
+        limit: usize,
+        active_only: bool,
+    ) -> Result<ProjectSeatPage, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
@@ -214,7 +254,18 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_exists(&transaction, project)?;
+            if active_only {
+                let active: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                    [project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !active {
+                    return Err(StoreError::ProjectNotFound);
+                }
+            } else {
+                validate_project_exists(&transaction, project)?;
+            }
             let mut statement = transaction.prepare(
                 "SELECT id,name,role,created_at,pod_id FROM seats
                  WHERE project_id=?1

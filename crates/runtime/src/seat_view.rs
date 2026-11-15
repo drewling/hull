@@ -1,6 +1,6 @@
 use hull_core::{
     CommandId, ContentBlock, Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit,
-    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptPage,
+    SeatViewSnapshot, TaskId, Timestamp, TranscriptCursor, TranscriptJsonFragment, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 use std::collections::HashSet;
@@ -75,7 +75,7 @@ fn hook_configuration_diagnostic_key(message: &Message) -> Option<String> {
     Some(diagnostic.to_owned())
 }
 
-/// A bounded page of verified transcript content, retaining the Store snapshot boundary.
+/// A bounded page of complete messages or an explicitly unverified JSON fragment.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptContentPage {
     /// None for the project-free Hull lead.
@@ -83,6 +83,9 @@ pub struct TranscriptContentPage {
     pub run: RunId,
     pub high_water_sequence: Option<u64>,
     pub blocks: Vec<TranscriptMessageBlock>,
+    /// Unverified serialized JSON. Assemble and validate all fragments before displaying a message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment: Option<TranscriptJsonFragment>,
     pub next_cursor: Option<TranscriptCursor>,
 }
 
@@ -241,6 +244,7 @@ impl Runtime {
             project: input.project,
             candidate: input.candidate_seat,
             explicitly_selected: input.explicitly_selected_seat,
+            initial_model: self.initial_seat_model()?,
         };
         self.store_change(Some(input.project), None, move |store| {
             store.ensure_native_seat_for_start(store_input)
@@ -250,9 +254,10 @@ impl Runtime {
 
     /// Reads a bounded page of committed transcript messages without waking the run.
     ///
-    /// The first page captures a fixed high-water sequence and project event cursor. Later pages
-    /// keep that boundary, even if the run commits more transcript records meanwhile. `max_bytes`
-    /// bounds serialized reference metadata; transcript content is loaded separately.
+    /// The first page captures a fixed high-water sequence. Later pages keep that boundary even
+    /// if the run commits more records. `max_bytes` bounds the serialized page; oversized messages
+    /// use explicitly unverified JSON fragments, whose final assembly uses O(message size) memory.
+    /// Fragment pages require at least 1048 bytes of budget.
     ///
     /// # Errors
     /// Returns a Store error for invalid membership/cursor, sequence gaps, or bounds violations.
@@ -269,8 +274,8 @@ impl Runtime {
             .await
     }
 
-    /// Loads a bounded transcript message page without waking the run. Store applies `max_bytes`
-    /// before returning the page, so callers never receive a partial result.
+    /// Loads a bounded transcript page without waking the run. An oversized message is returned
+    /// as unverified JSON fragments, not a partial message; callers must assemble and validate it.
     ///
     /// # Errors
     /// Returns an error if Store rejects the page, the operation is cancelled, or the page exceeds
@@ -301,6 +306,7 @@ impl Runtime {
             run: page.run,
             high_water_sequence: page.high_water_sequence,
             blocks,
+            fragment: page.fragment,
             next_cursor: page.next_cursor,
         })
     }
@@ -326,6 +332,9 @@ impl Runtime {
                     FINAL_ASSISTANT_TRANSCRIPT_PAGE_BYTES,
                 )
                 .await?;
+            if page.fragment.is_some() {
+                return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
+            }
             for block in page.blocks {
                 if block.message.role() != Role::Assistant {
                     continue;

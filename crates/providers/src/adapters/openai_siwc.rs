@@ -54,13 +54,6 @@ impl KeychainOpenAiSiwcStore {
         })
     }
 
-    #[cfg(test)]
-    fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
-        Self {
-            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
-        }
-    }
-
     fn load_host_id(&self) -> Result<Option<String>, OAuthError> {
         Ok(self
             .keychain
@@ -107,8 +100,6 @@ struct ManagerInner {
     endpoints: Endpoints,
     host_id_lock: AsyncMutex<()>,
     lock_root: PathBuf,
-    #[cfg(test)]
-    test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
@@ -163,8 +154,6 @@ impl OpenAiSiwcSessionManager {
                 endpoints: Endpoints::production()?,
                 host_id_lock: AsyncMutex::new(()),
                 lock_root: lock_root.into(),
-                #[cfg(test)]
-                test_lock_root: None,
             }),
         })
     }
