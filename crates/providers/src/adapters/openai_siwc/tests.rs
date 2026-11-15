@@ -19,7 +19,15 @@ fn memory_store() -> KeychainOpenAiSiwcStore {
     KeychainOpenAiSiwcStore::with_store(backend)
 }
 
-fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> OpenAiSiwcSessionManager {
+impl KeychainOpenAiSiwcStore {
+    fn with_store(store: Arc<CredentialStore>) -> Self {
+        Self {
+            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
+        }
+    }
+}
+
+fn manager(store: KeychainOpenAiSiwcStore, token_endpoint: Url) -> TestSessionManager {
     manager_with_discovery(
         store,
         token_endpoint,
@@ -32,7 +40,7 @@ fn manager_with_discovery(
     store: KeychainOpenAiSiwcStore,
     token_endpoint: Url,
     discovery_endpoint: Url,
-) -> OpenAiSiwcSessionManager {
+) -> TestSessionManager {
     manager_with_jwks(
         store,
         token_endpoint,
@@ -46,22 +54,39 @@ fn manager_with_jwks(
     token_endpoint: Url,
     discovery_endpoint: Url,
     jwks_endpoint: Url,
-) -> OpenAiSiwcSessionManager {
-    let temp_dir = tempfile::Builder::new()
-        .prefix("hull-openai-siwc-test-locks-")
-        .tempdir()
-        .expect("isolated OpenAI SIWC lock root");
-    let mut manager = manager_with_jwks_at_lock_root(
+) -> TestSessionManager {
+    let lock_root = Arc::new(
+        tempfile::Builder::new()
+            .prefix("hull-openai-siwc-test-locks-")
+            .tempdir()
+            .expect("isolated OpenAI SIWC lock root"),
+    );
+    let sessions = manager_with_jwks_at_lock_root(
         store,
         token_endpoint,
         discovery_endpoint,
         jwks_endpoint,
-        temp_dir.path().to_path_buf(),
+        lock_root.path().to_path_buf(),
     );
-    Arc::get_mut(&mut manager.inner)
-        .expect("manager is uniquely owned during test construction")
-        .test_lock_root = Some(Arc::new(temp_dir));
-    manager
+    TestSessionManager {
+        sessions,
+        _lock_root: lock_root,
+    }
+}
+
+// Keep the lock directory alive for cloned managers while refresh tasks run.
+#[derive(Clone)]
+struct TestSessionManager {
+    sessions: OpenAiSiwcSessionManager,
+    _lock_root: Arc<tempfile::TempDir>,
+}
+
+impl std::ops::Deref for TestSessionManager {
+    type Target = OpenAiSiwcSessionManager;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sessions
+    }
 }
 
 fn manager_with_jwks_at_lock_root(
@@ -88,7 +113,6 @@ fn manager_with_jwks_at_lock_root(
             },
             host_id_lock: AsyncMutex::new(()),
             lock_root,
-            test_lock_root: None,
         }),
     }
 }
