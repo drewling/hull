@@ -10,7 +10,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority: inbox above a projects-first sidebar, no pods nav level, seat rows lead with task title.
 - **2026-10-23 Toolkit.** Use `gpui-pre` 0.3.9 with `gpui-kit` / `gpui-component` 0.8.0 on Rust 1.99.1. Fix defects in place; no second renderer.
 - **2026-11-11 Hull loading indicator.** Keep Hull's branded animated spinner for loading states, with a static alternative for reduced motion and increased contrast. Toolkit widgets remain the default elsewhere.
-- **2026-10-22 Icons.** Lucide (ISC); status marks are Hull's own SVGs.
+- **2026-10-22 Icons.** Lucide (ISC; some icons also carry Feather's MIT notice). Full notices ship in `crates/app/assets/seat/LICENSE` and the release's `THIRD_PARTY_NOTICES.txt`. Status marks are Hull's own SVGs.
 - **2026-10-22 Defaults.** Choose the current maintained open-source default when clear. Escalate paid, irreversible or direction-changing choices.
 
 ## Providers and auth
