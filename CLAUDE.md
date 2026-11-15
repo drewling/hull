@@ -36,7 +36,7 @@
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
-- Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline; in oversized transcript-fragment UI tests, keep huge payloads out of Markdown-visible text or bound its line count because Markdown splits every displayed line before rendering.
+- Keep mounted GPUI tests and fixture constructors within the 60-line ratchet; keep huge transcript payloads out of Markdown-visible text; after adding per-run fields, search every struct literal; size fragment-test click bounds from raw chunk capacity.
 - The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
