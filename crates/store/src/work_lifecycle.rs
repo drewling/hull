@@ -125,7 +125,6 @@ impl Store {
     )]
     pub fn complete_work_with_evidence(
         &self,
-        _command_id: CommandId,
         task: TaskId,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,

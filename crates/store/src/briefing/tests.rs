@@ -93,8 +93,43 @@ fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
         media_type: None,
     };
     store
-        .complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence])
+        .complete_work_with_evidence(task, owner, vec![evidence])
         .unwrap();
+}
+
+#[test]
+fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("completion.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Completion", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .unwrap();
+    let task = create_work(&store, project, owner);
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"done"),
+        media_type: None,
+    };
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.complete_work_with_evidence(task, SeatId::new(), vec![evidence.clone()]),
+        Err(StoreError::WrongOwner)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
+    store
+        .complete_work_with_evidence(task, owner, vec![evidence.clone()])
+        .unwrap();
+    let completed = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.complete_work_with_evidence(task, owner, vec![evidence]),
+        Err(StoreError::TaskNotActive)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), completed);
 }
 
 #[test]
@@ -124,7 +159,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
         })
         .collect();
 
-    let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
+    let result = store.complete_work_with_evidence(task, owner, evidence);
 
     assert!(matches!(result, Err(StoreError::LimitExceeded)));
     let after = store.work_snapshot(project, task, 100).unwrap();
@@ -161,7 +196,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
         })
         .collect();
 
-    let result = store.complete_work_with_evidence(CommandId::new(), task, owner, evidence);
+    let result = store.complete_work_with_evidence(task, owner, evidence);
 
     assert!(matches!(result, Err(StoreError::LimitExceeded)));
     let after = store.work_snapshot(project, task, 100).unwrap();
@@ -285,7 +320,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         })
         .unwrap();
     store
-        .complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence.clone()])
+        .complete_work_with_evidence(task, owner, vec![evidence.clone()])
         .unwrap();
 
     let briefing = store
@@ -512,7 +547,7 @@ fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
             media_type: None,
         };
         assert!(matches!(
-            store.complete_work_with_evidence(CommandId::new(), task, owner, vec![evidence],),
+            store.complete_work_with_evidence(task, owner, vec![evidence],),
             Err(StoreError::LimitExceeded)
         ));
         let state: String = connection
