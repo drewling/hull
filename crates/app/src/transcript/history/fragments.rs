@@ -59,51 +59,46 @@ impl TranscriptView {
                 .get_mut(index)
                 .and_then(|loaded| loaded.fragment_assembly.take())
         });
-        let (mut assembly, retained) = match existing {
-            Some(assembly) => {
-                let retained = loaded_index.map(|index| (index, assembly.progress().0));
-                (assembly, retained)
-            }
-            None => (
-                TranscriptFragmentAssembly::new(self.target, run, requested_cursor, &page)
-                    .ok_or(INVALID)?,
-                None,
-            ),
+        let mut assembly = match existing {
+            Some(assembly) => assembly,
+            None => TranscriptFragmentAssembly::new(self.target, run, requested_cursor, &page)
+                .ok_or(INVALID)?,
         };
+        let previous_offset = assembly.progress().0;
+        let retained_prefix = previous_offset > 0;
         let Some(final_fragment) = assembly.append(&mut page) else {
-            self.restore_fragment_assembly(retained, assembly);
+            self.restore_fragment_assembly(run, retained_prefix, assembly);
             return Err(INVALID);
         };
         if final_fragment {
-            return self.accept_final_fragment(run, page.next_cursor, retained, assembly, cx);
+            let mut rollback_state = Some((assembly, previous_offset));
+            return self.accept_final_fragment(run, page.next_cursor, &mut rollback_state, cx);
         }
-        self.accept_continuing_fragment(run, page.next_cursor, retained, assembly)
+        self.accept_continuing_fragment(run, page.next_cursor, retained_prefix, assembly)
     }
 
     fn accept_final_fragment(
         &mut self,
         run: RunId,
         next_cursor: Option<TranscriptCursor>,
-        retained: Option<(usize, u64)>,
-        mut assembly: TranscriptFragmentAssembly,
+        rollback_state: &mut Option<(TranscriptFragmentAssembly, u64)>,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        let Some(page) = assembly.finish(next_cursor) else {
-            if let Some((_, previous_offset)) = retained {
-                assembly.rollback_to(previous_offset);
-            }
-            self.restore_fragment_assembly(retained, assembly);
+        let Some((assembly, _)) = rollback_state.as_ref() else {
             return Err(INVALID);
         };
-        if !self.accept_page(run, page, cx) {
-            if let Some((_, previous_offset)) = retained {
-                assembly.rollback_to(previous_offset);
-            }
-            self.restore_fragment_assembly(retained, assembly);
+        let Some(completed_page) = assembly.finish(next_cursor) else {
+            self.restore_failed_final_fragment(run, rollback_state);
+            return Err(INVALID);
+        };
+        if !self.accept_page(run, completed_page, cx) {
+            self.restore_failed_final_fragment(run, rollback_state);
             return Err(MISMATCH);
         }
-        if let Some((index, _)) = retained
-            && let Some(loaded) = self.loaded_runs.get_mut(index)
+        if let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == run)
         {
             loaded.fragment_cursor = None;
             loaded.fragment_assembly = None;
@@ -111,15 +106,26 @@ impl TranscriptView {
         Ok(())
     }
 
+    fn restore_failed_final_fragment(
+        &mut self,
+        run: RunId,
+        rollback_state: &mut Option<(TranscriptFragmentAssembly, u64)>,
+    ) {
+        if let Some((mut assembly, previous_offset)) = rollback_state.take() {
+            assembly.rollback_to(previous_offset);
+            self.restore_fragment_assembly(run, previous_offset > 0, assembly);
+        }
+    }
+
     fn accept_continuing_fragment(
         &mut self,
         run: RunId,
         next_cursor: Option<TranscriptCursor>,
-        retained: Option<(usize, u64)>,
+        retained_prefix: bool,
         assembly: TranscriptFragmentAssembly,
     ) -> Result<(), &'static str> {
         let Some(cursor) = next_cursor else {
-            self.restore_fragment_assembly(retained, assembly);
+            self.restore_fragment_assembly(run, retained_prefix, assembly);
             return Err(INVALID);
         };
         let Some(loaded) = self
@@ -127,7 +133,7 @@ impl TranscriptView {
             .iter_mut()
             .find(|loaded| loaded.metadata.run == run)
         else {
-            self.restore_fragment_assembly(retained, assembly);
+            self.restore_fragment_assembly(run, retained_prefix, assembly);
             return Err(MISMATCH);
         };
         loaded.fragment_cursor = Some(cursor);
@@ -138,11 +144,15 @@ impl TranscriptView {
 
     fn restore_fragment_assembly(
         &mut self,
-        retained: Option<(usize, u64)>,
+        run: RunId,
+        retained_prefix: bool,
         assembly: TranscriptFragmentAssembly,
     ) {
-        if let Some((index, _)) = retained
-            && let Some(loaded) = self.loaded_runs.get_mut(index)
+        if retained_prefix
+            && let Some(loaded) = self
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == run)
         {
             loaded.fragment_assembly = Some(assembly);
         }
