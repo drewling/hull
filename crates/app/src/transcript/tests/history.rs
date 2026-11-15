@@ -1,7 +1,7 @@
 use super::super::{TranscriptHistoryLoadState, TranscriptPageLoadState};
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use hull_core::{CommandId, ProjectId, RunTarget, SeatId};
+use hull_core::{CommandId, ProjectId, RunTarget, SeatId, TranscriptCursor};
 use hull_runtime::{NewRun, Runtime, Store};
 
 #[gpui::test]
@@ -956,5 +956,575 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
         assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
             item.label() == Some("rust")
         }), "code block header must show its language");
+    });
+}
+
+struct OversizedOnlyTranscriptFixture {
+    _root: tempfile::TempDir,
+    _executor: tokio::runtime::Runtime,
+    data: RuntimeProjectData,
+    run: RunId,
+    message: Message,
+}
+
+fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
+    let (root, store, _runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    let message = oversized_mixed_message();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    OversizedOnlyTranscriptFixture {
+        _root: root,
+        _executor: executor,
+        data,
+        run,
+        message,
+    }
+}
+
+struct OversizedTranscriptFixture {
+    root: tempfile::TempDir,
+    _executor: tokio::runtime::Runtime,
+    data: RuntimeProjectData,
+    run: RunId,
+    large: Message,
+    before: MessageId,
+    after: MessageId,
+}
+
+fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
+    let (root, store, _runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    let large = oversized_mixed_message();
+    assert!(serde_json::to_vec(&large).unwrap().len() > 1_048_576);
+    let before = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "before oversized message".into(),
+        }],
+    );
+    let after = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "after oversized message".into(),
+        }],
+    );
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .append_transcript(run, AttemptId::FIRST, &before)
+        .unwrap();
+    store
+        .append_transcript(run, AttemptId::FIRST, &large)
+        .unwrap();
+    store
+        .append_transcript(run, AttemptId::FIRST, &after)
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    OversizedTranscriptFixture {
+        root,
+        _executor: executor,
+        data,
+        run,
+        large,
+        before: before.id(),
+        after: after.id(),
+    }
+}
+
+fn oversized_mixed_message() -> Message {
+    let payload = "🧪\"\\\n".repeat(200_000);
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "search",
+        serde_json::json!({"query": payload, "escaped": "\\\""}),
+    )
+    .unwrap();
+    Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![
+            ContentBlock::Text {
+                text: "visible Unicode text: café 🥐\nsecond line".into(),
+            },
+            ContentBlock::Text {
+                text: "mixed trailing block".into(),
+            },
+            ContentBlock::ToolCall(call),
+        ],
+    )
+}
+
+fn host_transcript_view<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
+    data: &RuntimeProjectData,
+) -> (
+    gpui::Entity<TranscriptView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let host = data.host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    })
+}
+
+async fn wait_for_first_transcript_page(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    first_message: MessageId,
+) {
+    window
+        .condition(view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == run && row.message().id() == first_message)
+                && view.current_cursor().is_some()
+        })
+        .await;
+}
+
+fn start_transcript_page(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    hidden_message: MessageId,
+) -> Option<hull_core::TranscriptCursor> {
+    let mut cursor = None;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            cursor = view.current_cursor();
+            assert!(cursor.is_some());
+            assert!(
+                !view
+                    .rows
+                    .iter()
+                    .any(|row| row.message().id() == hidden_message)
+            );
+            view.load_next_page(cx);
+            assert_eq!(
+                view.current_page_state(),
+                TranscriptPageLoadState::LoadingNextPage
+            );
+            assert_eq!(view.current_cursor(), cursor);
+            assert!(
+                !view
+                    .rows
+                    .iter()
+                    .any(|row| row.message().id() == hidden_message)
+            );
+        });
+    });
+    cursor
+}
+
+async fn wait_for_first_fragment_page(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    window
+        .condition(view, |view, _| {
+            view.fragment_progress().is_some() || view.error.is_some()
+        })
+        .await;
+}
+
+fn click_next_fragment_button(window: &mut gpui::VisualTestContext) {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = window
+        .debug_bounds("transcript-load-next-fragment")
+        .expect("a pending fragment exposes a load-next-chunk button");
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+}
+
+async fn load_fragmented_message_to_completion(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    message: MessageId,
+) {
+    for _ in 0..32 {
+        let (visible, offset) = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.rows
+                    .iter()
+                    .any(|row| row.run == run && row.message().id() == message),
+                view.current_cursor()
+                    .and_then(|cursor| cursor.fragment().map(|fragment| fragment.offset)),
+            )
+        });
+        if visible {
+            return;
+        }
+        assert!(offset.is_some(), "fragment continuation cursor is visible");
+        click_next_fragment_button(window);
+        window
+            .condition(view, |view, _| {
+                view.error.is_some()
+                    || view
+                        .rows
+                        .iter()
+                        .any(|row| row.run == run && row.message().id() == message)
+                    || view
+                        .current_cursor()
+                        .and_then(|cursor| cursor.fragment().map(|fragment| fragment.offset))
+                        != offset
+            })
+            .await;
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            assert!(
+                view.error.is_none(),
+                "fragment load failed: {:?}",
+                view.error
+            );
+        });
+    }
+    let state = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.current_cursor(),
+            view.fragment_progress(),
+            view.current_page_state(),
+            view.error,
+        )
+    });
+    panic!("oversized message did not complete after bounded fragment clicks: {state:?}");
+}
+
+async fn load_fragmented_message_until_error(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    message: MessageId,
+) -> TranscriptCursor {
+    for _ in 0..32 {
+        let (visible, cursor) = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.rows
+                    .iter()
+                    .any(|row| row.run == run && row.message().id() == message),
+                view.current_cursor(),
+            )
+        });
+        assert!(!visible, "malformed fragment must remain hidden");
+        let cursor = cursor.expect("pending fragment retains a retry cursor");
+        assert!(cursor.fragment().is_some());
+        click_next_fragment_button(window);
+        window
+            .condition(view, |view, _| {
+                view.error.is_some()
+                    || view
+                        .current_cursor()
+                        .and_then(|cursor| cursor.fragment().map(|fragment| fragment.offset))
+                        != cursor.fragment().map(|fragment| fragment.offset)
+            })
+            .await;
+        if window.update(|_, cx| view.read(cx).error.is_some()) {
+            return cursor;
+        }
+    }
+    panic!("malformed message did not fail after bounded fragment clicks");
+}
+
+async fn wait_for_transcript_message(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    message: MessageId,
+) {
+    window
+        .condition(view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.run == run && row.message().id() == message)
+        })
+        .await;
+}
+
+fn load_next_transcript_page(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    window.update(|_, cx| view.update(cx, |view, cx| view.load_next_page(cx)));
+}
+
+fn assert_one_transcript_message(
+    view: &TranscriptView,
+    run: RunId,
+    message: MessageId,
+    expected: &Message,
+) {
+    let rows: Vec<_> = view
+        .rows
+        .iter()
+        .filter(|row| row.run == run && row.message().id() == message)
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message(), expected);
+}
+
+fn assert_transcript_order(view: &TranscriptView, run: RunId, ids: [MessageId; 3]) {
+    let positions: Vec<_> = view
+        .rows
+        .iter()
+        .filter(|row| row.run == run)
+        .map(|row| row.message().id())
+        .collect();
+    let before = positions
+        .iter()
+        .position(|id| *id == ids[0])
+        .expect("preceding message remains visible");
+    let large = positions
+        .iter()
+        .position(|id| *id == ids[1])
+        .expect("complete oversized message is visible");
+    let after = positions
+        .iter()
+        .position(|id| *id == ids[2])
+        .expect("following message remains visible");
+    assert!(before < large && large < after);
+}
+
+#[gpui::test]
+async fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let fixture = oversized_transcript_fixture();
+    let run = fixture.run;
+    let large_id = fixture.large.id();
+    let (view, window) = host_transcript_view(test_cx, &fixture.data);
+    wait_for_first_transcript_page(window, &view, run, fixture.before).await;
+    let page_cursor = start_transcript_page(window, &view, large_id)
+        .expect("preceding page provides a continuation cursor");
+    wait_for_first_fragment_page(window, &view).await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.error.is_none(),
+            "first fragment failed: {:?}",
+            view.error
+        );
+        assert!(view.loaded_runs.iter().any(|loaded| {
+            loaded.metadata.run == run && loaded.next_cursor == Some(page_cursor)
+        }));
+        assert!(view.fragment_progress().is_some());
+        assert!(!view.rows.iter().any(|row| row.message().id() == large_id));
+        assert!(
+            view.page_label()
+                .is_some_and(|label| label.contains("memory proportional"))
+        );
+    });
+    load_fragmented_message_to_completion(window, &view, run, large_id).await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.error.is_none(),
+            "transcript page failed: {:?}",
+            view.error
+        );
+        assert_one_transcript_message(view, run, large_id, &fixture.large);
+    });
+    load_next_transcript_page(window, &view);
+    wait_for_transcript_message(window, &view, run, fixture.after).await;
+    window.update(|_, cx| {
+        assert_transcript_order(
+            view.read(cx),
+            run,
+            [fixture.before, large_id, fixture.after],
+        )
+    });
+}
+
+#[gpui::test]
+async fn initial_oversized_only_message_requires_visible_fragment_continuation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let fixture = oversized_only_transcript_fixture();
+    let run = fixture.run;
+    let message = fixture.message.id();
+    let (view, window) = host_transcript_view(test_cx, &fixture.data);
+    wait_for_first_fragment_page(window, &view).await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.error.is_none(),
+            "initial fragment failed: {:?}",
+            view.error
+        );
+        assert!(view.rows.iter().all(|row| row.message().id() != message));
+        assert!(
+            view.current_cursor()
+                .and_then(|cursor| cursor.fragment())
+                .is_some()
+        );
+        assert!(view.page_label().is_some_and(|label| {
+            label.contains("memory proportional") && label.contains("bytes")
+        }));
+    });
+    load_fragmented_message_to_completion(window, &view, run, message).await;
+    window.update(|_, cx| {
+        assert_one_transcript_message(view.read(cx), run, message, &fixture.message)
+    });
+}
+
+#[gpui::test]
+async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let fixture = oversized_transcript_fixture();
+    let run = fixture.run;
+    let large_id = fixture.large.id();
+    let before_id = fixture.before;
+    let sql = format!(
+        "UPDATE transcripts SET message_json = substr(message_json, 1, length(message_json) - 1) || 'x' WHERE message_id = '{}'; SELECT changes();",
+        large_id
+    );
+    let output = std::process::Command::new("sqlite3")
+        .arg(fixture.root.path().join("hull.sqlite"))
+        .arg(sql)
+        .output()
+        .expect("sqlite3 is available for the malformed-record fixture");
+    assert!(output.status.success(), "malformed fixture update failed");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1");
+
+    let (view, window) = host_transcript_view(test_cx, &fixture.data);
+    wait_for_first_transcript_page(window, &view, run, before_id).await;
+    assert!(start_transcript_page(window, &view, large_id).is_some());
+    wait_for_first_fragment_page(window, &view).await;
+    let retry_cursor = load_fragmented_message_until_error(window, &view, run, large_id).await;
+    assert!(
+        retry_cursor
+            .fragment()
+            .is_some_and(|fragment| fragment.offset > 0),
+        "final parse failure follows at least one valid fragment"
+    );
+    assert_failed_final_fragment_retry(window, &view, run, large_id, retry_cursor).await;
+}
+
+async fn assert_failed_final_fragment_retry(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    message: MessageId,
+    cursor: TranscriptCursor,
+) {
+    window
+        .condition(view, |view, _| {
+            view.error.is_some()
+                && view.current_cursor() == Some(cursor)
+                && view.rows.iter().all(|row| row.message().id() != message)
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == run && !loaded.page_load_state.is_loading()
+                })
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.error,
+            Some("This transcript message is incomplete or invalid and remains hidden. Retry to reload it.")
+        );
+        assert!(!view.rows.iter().any(|row| row.message().id() == message));
+        assert_eq!(
+            view.fragment_progress().map(|(offset, _)| offset),
+            cursor.fragment().map(|fragment| fragment.offset)
+        );
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.retry_load(cx)));
+    window
+        .condition(view, |view, _| view.current_page_state().is_loading())
+        .await;
+    window
+        .condition(view, |view, _| {
+            view.error.is_some()
+                && !view.current_page_state().is_loading()
+                && view.current_cursor() == Some(cursor)
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.rows.iter().any(|row| row.message().id() == message));
+        assert_eq!(
+            view.fragment_progress().map(|(offset, _)| offset),
+            cursor.fragment().map(|fragment| fragment.offset)
+        );
+    });
+}
+
+#[gpui::test]
+async fn cancelling_fragment_page_on_seat_switch_never_publishes_partial_message(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let fixture = oversized_transcript_fixture();
+    let run = fixture.run;
+    let large_id = fixture.large.id();
+    let before_id = fixture.before;
+    let data = fixture.data.host_data();
+    let (view, window) = host_transcript_view(test_cx, &fixture.data);
+    wait_for_first_transcript_page(window, &view, run, before_id).await;
+    assert!(start_transcript_page(window, &view, large_id).is_some());
+    let alternate = SeatViewTarget {
+        project: Some(fixture.data.project()),
+        seat: SeatId::new(),
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(data.clone(), alternate, "Other seat".into(), None, cx);
+            assert_eq!(view.target, alternate);
+            assert!(view.rows.is_empty());
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.target == alternate
+                && view.rows.iter().all(|row| row.message().id() != large_id)
+                && view.error.is_some()
+        })
+        .await;
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.target, alternate);
+        assert!(view.rows.is_empty());
     });
 }

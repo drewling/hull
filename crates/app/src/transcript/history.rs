@@ -1,3 +1,5 @@
+mod fragments;
+
 use super::*;
 
 impl TranscriptView {
@@ -203,6 +205,8 @@ impl TranscriptView {
                 metadata,
                 descriptor_index,
                 next_cursor: None,
+                fragment_cursor: None,
+                fragment_assembly: None,
                 page_load_state: TranscriptPageLoadState::NotLoaded,
             },
         );
@@ -388,6 +392,24 @@ impl TranscriptView {
         self.older_run_load_state == OlderRunLoadState::Loading(run)
     }
 
+    fn fail_page_load(&mut self, run: RunId, loading_next_page: bool, error: &'static str) {
+        if self.is_loading_older_run(run) {
+            self.remove_run(run);
+            self.older_run_load_state = OlderRunLoadState::Retry;
+        } else if let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == run)
+        {
+            loaded.page_load_state = if loading_next_page {
+                TranscriptPageLoadState::Loaded
+            } else {
+                TranscriptPageLoadState::NotLoaded
+            };
+        }
+        self.error = Some(error);
+    }
+
     fn load_run_page(
         &mut self,
         run: RunId,
@@ -421,23 +443,8 @@ impl TranscriptView {
                 this.load_task = None;
                 match result {
                     Ok(page) => {
-                        if !this.accept_page(run, page, cx) {
-                            this.error =
-                                Some("This transcript page no longer matches the selected seat.");
-                            if this.is_loading_older_run(run) {
-                                this.remove_run(run);
-                                this.older_run_load_state = OlderRunLoadState::Retry;
-                            } else if let Some(loaded) = this
-                                .loaded_runs
-                                .iter_mut()
-                                .find(|loaded| loaded.metadata.run == run)
-                            {
-                                loaded.page_load_state = if loading_next_page {
-                                    TranscriptPageLoadState::Loaded
-                                } else {
-                                    TranscriptPageLoadState::NotLoaded
-                                };
-                            }
+                        if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
+                            this.fail_page_load(run, loading_next_page, error);
                         }
                         if this.is_loading_older_run(run) {
                             this.older_run_load_state = OlderRunLoadState::Idle;
@@ -445,21 +452,7 @@ impl TranscriptView {
                         }
                     }
                     Err(error) => {
-                        if this.is_loading_older_run(run) {
-                            this.remove_run(run);
-                            this.older_run_load_state = OlderRunLoadState::Retry;
-                        } else if let Some(loaded) = this
-                            .loaded_runs
-                            .iter_mut()
-                            .find(|loaded| loaded.metadata.run == run)
-                        {
-                            loaded.page_load_state = if loading_next_page {
-                                TranscriptPageLoadState::Loaded
-                            } else {
-                                TranscriptPageLoadState::NotLoaded
-                            };
-                        }
-                        this.error = Some(transcript_error_copy(&error));
+                        this.fail_page_load(run, loading_next_page, transcript_error_copy(&error))
                     }
                 }
                 if this.older_run_load_state == OlderRunLoadState::Pending {
@@ -533,6 +526,8 @@ impl TranscriptView {
             .find(|loaded| loaded.metadata.run == run)
         {
             loaded.next_cursor = None;
+            loaded.fragment_cursor = None;
+            loaded.fragment_assembly = None;
             loaded.page_load_state = TranscriptPageLoadState::NotLoaded;
         } else if let Some(metadata) = self
             .run_descriptors
@@ -552,7 +547,7 @@ impl TranscriptView {
             return;
         };
         let run = loaded.metadata.run;
-        let cursor = loaded.next_cursor;
+        let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
         if cursor.is_some() {
             self.load_run_page(run, cursor, cx);
         }
@@ -650,15 +645,16 @@ impl TranscriptView {
             .find(|loaded| loaded.page_load_state.is_loading())
             .or_else(|| {
                 self.run.and_then(|run| {
-                    self.loaded_runs
-                        .iter()
-                        .find(|loaded| loaded.metadata.run == run && loaded.next_cursor.is_some())
+                    self.loaded_runs.iter().find(|loaded| {
+                        loaded.metadata.run == run
+                            && (loaded.fragment_cursor.is_some() || loaded.next_cursor.is_some())
+                    })
                 })
             })
             .or_else(|| {
                 self.loaded_runs
                     .iter()
-                    .find(|loaded| loaded.next_cursor.is_some())
+                    .find(|loaded| loaded.fragment_cursor.is_some() || loaded.next_cursor.is_some())
             })
     }
 
@@ -670,7 +666,8 @@ impl TranscriptView {
     }
 
     pub(super) fn current_cursor(&self) -> Option<TranscriptCursor> {
-        self.pageable_run().and_then(|loaded| loaded.next_cursor)
+        self.pageable_run()
+            .and_then(|loaded| loaded.fragment_cursor.or(loaded.next_cursor))
     }
 
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
@@ -681,6 +678,11 @@ impl TranscriptView {
     }
 
     pub(super) fn page_label(&self) -> Option<String> {
+        if let Some((loaded, total)) = self.fragment_progress() {
+            return Some(format!(
+                "Large message: {loaded} of {total} bytes. Final assembly uses memory proportional to message size."
+            ));
+        }
         if self.run_waiting() || self.tool_activity_active() {
             return None;
         }
