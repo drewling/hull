@@ -6,10 +6,10 @@ clippy:fn_params_excessive_bools 40
 clippy:indexing_slicing 146
 clippy:struct_excessive_bools 17
 clippy:too_many_arguments 123
-clippy:too_many_lines 312
+clippy:too_many_lines 311
 command_id_new 137
 const_max 85
-dead_pub_fn 2
+dead_pub_fn 1
 docs_md_lines 1877
 docs_unlisted_md 0
 fake_provider 13
@@ -26,7 +26,7 @@ runtime_reexports_store 1
 schema_tables 22
 schema_tables_without_goal 19
 source_revision_new 9
-store_error_variants 80
+store_error_variants 79
 store_fs_io 7
 store_json_extract 11
 test_targets 0
