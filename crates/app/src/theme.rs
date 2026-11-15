@@ -360,14 +360,11 @@ pub const ICON_SIZE_SM: f32 = 12.0;
 pub const STATUS_DOT_SIZE: f32 = 6.0;
 /// hull-spinner slots preserve the same footprint across active waiting states.
 pub const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
-pub const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 pub const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 /// The seat chat column (seat-view spec: centred, max 720).
 pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// The composer pill.
 pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
-/// Room for the wrapped incomplete-discovery notice above the palette legend.
-pub const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 /// Confirm and small form dialogs.
 pub const DIALOG_WIDTH: f32 = 420.0;
 
