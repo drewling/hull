@@ -4,8 +4,8 @@ use gpui::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::StyledExt;
-use gpui_kit::TestSupportExt as _;
 use gpui_component::tooltip::Tooltip;
+use gpui_kit::TestSupportExt as _;
 use std::rc::Rc;
 
 type RowClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
