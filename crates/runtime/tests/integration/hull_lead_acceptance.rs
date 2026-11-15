@@ -1386,11 +1386,66 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
             "{listed}"
         );
         assert!(format!("{:?}", requests[2].messages).contains("Message accepted for delivery"));
+        // Hull's own requests hold this text only inside its tool call, never as a user message.
         assert!(
-            requests
-                .iter()
-                .any(|request| format!("{:?}", request.messages).contains("Water the beds")),
-            "the worker's own turn must carry Hull's message"
+            requests.iter().any(|request| request.messages.iter().any(|message| {
+                message.role() == Role::User
+                    && message.content().iter().any(|block| {
+                        matches!(block, ContentBlock::Text { text } if text.contains("Water the beds"))
+                    })
+            })),
+            "the worker's own turn must receive Hull's message as a user message"
+        );
+    });
+}
+
+#[tokio::test]
+async fn hull_cannot_list_the_seats_of_an_archived_project() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "seats",
+            "project.list_seats",
+            serde_json::json!({"project_id": project}),
+        ),
+        text_turn("Noted"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let Garden {
+        lead,
+        runtime,
+        hull_provider,
+        ..
+    } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    runtime.archive_project(project, true).await.unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Who is on the old project".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let result = format!("{:?}", requests[1].messages);
+        assert!(result.contains("project_unavailable"), "{result}");
+        assert!(
+            !result.contains(&lead.to_string()),
+            "the archived roster must not be listed"
         );
     });
 }

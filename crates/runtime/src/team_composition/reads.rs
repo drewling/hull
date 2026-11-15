@@ -55,13 +55,37 @@ pub(crate) async fn list_seats_of_project(
             message: "pass a project_id from list_projects and, to continue, the previous next_cursor unchanged".into(),
         };
     };
-    seat_page_outcome(
-        runtime,
-        arguments.project_id,
-        arguments.cursor,
-        cancellation,
-    )
-    .await
+    // list_projects hides archived projects, so a remembered ID must not reveal their roster.
+    let project = arguments.project_id;
+    let listed = runtime
+        .store_call(move |store| project_is_listed(&store, project))
+        .await;
+    if !matches!(listed, Ok(true)) {
+        return ToolOutcome::Error {
+            code: "project_unavailable".into(),
+            message: "The target project is unavailable.".into(),
+        };
+    }
+    seat_page_outcome(runtime, project, arguments.cursor, cancellation).await
+}
+
+/// Whether `list_projects` shows this project, the same view Hull already has of its projects.
+fn project_is_listed(store: &hull_store::Store, project: ProjectId) -> Result<bool, StoreError> {
+    let mut offset = 0;
+    loop {
+        let page = store.list_projects(offset, 500)?;
+        if page
+            .projects
+            .iter()
+            .any(|item| item.id == project && item.archived_at.is_none())
+        {
+            return Ok(true);
+        }
+        match page.next_offset {
+            Some(next) => offset = next,
+            None => return Ok(false),
+        }
+    }
 }
 
 async fn seat_page_outcome(
