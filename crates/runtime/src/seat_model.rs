@@ -182,17 +182,10 @@ impl Runtime {
         expected_revision: u64,
         target: &SeatModelTarget,
     ) -> Result<bool, RuntimeError> {
-        let command_id = CommandId::new();
         let target = target.clone();
         let project = project.into();
         self.store_change(project, None, move |store| {
-            store.fail_pending_seat_model_change(
-                command_id,
-                project,
-                seat,
-                expected_revision,
-                &target,
-            )
+            store.fail_pending_seat_model_change(project, seat, expected_revision, &target)
         })
         .await
         .map(|selection| selection.is_some())

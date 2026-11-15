@@ -151,7 +151,6 @@ impl Store {
     /// Returns an error if the target is invalid or the database transaction fails.
     pub fn fail_pending_seat_model_change(
         &self,
-        _command_id: CommandId,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
