@@ -119,7 +119,6 @@ fn fixture() -> Fixture {
     );
     let imported = store
         .import_project_definition(ImportProjectDefinition {
-            command_id,
             project,
             name: "Portable project".into(),
             root: project_root.clone(),
