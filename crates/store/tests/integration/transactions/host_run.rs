@@ -259,7 +259,6 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     } = host_continuation(&store, &decision, wake);
     store
         .admit_generate(
-            CommandId::new(),
             &resumed,
             hull_store::GenerateAdmissionOptions {
                 wake: Some(&admission),
@@ -287,7 +286,6 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
     };
     assert!(matches!(
         reopened.admit_generate(
-            CommandId::new(),
             &replay,
             hull_store::GenerateAdmissionOptions {
                 wake: Some(&admission),
@@ -363,7 +361,6 @@ fn assert_host_wake_rejected(
 ) {
     assert!(matches!(
         store.admit_generate(
-            CommandId::new(),
             resumed,
             hull_store::GenerateAdmissionOptions {
                 wake: Some(admission),

@@ -214,7 +214,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
     };
     let admission = || {
         store.admit_generate(
-            CommandId::new(),
             &run,
             GenerateAdmissionOptions {
                 initial_user_turn: Some(&initial),
@@ -284,7 +283,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         .unwrap();
     assert!(matches!(
         store.admit_generate(
-            CommandId::new(),
             &other_run,
             GenerateAdmissionOptions {
                 initial_user_turn: Some(&other_initial),
