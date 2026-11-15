@@ -15,6 +15,7 @@ mod seat_stream;
 pub(crate) mod test_support;
 pub(crate) mod todo;
 mod transcript;
+pub(crate) use transcript::TranscriptFragmentAssembly;
 pub(crate) mod user_model;
 mod wake_consumer;
 pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};

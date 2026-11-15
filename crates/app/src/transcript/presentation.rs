@@ -270,7 +270,9 @@ impl TranscriptView {
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let message = self.error.unwrap_or(if self.target.project.is_none() {
+        let message = self.error.unwrap_or(if self.fragment_progress().is_some() {
+            "A large transcript message is incomplete. Use Load next chunk to continue."
+        } else if self.target.project.is_none() {
             "Start a conversation with Hull."
         } else {
             "No messages yet."

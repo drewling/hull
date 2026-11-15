@@ -35,8 +35,9 @@ impl Store {
     ///
     /// The first page freezes the run's current high-water sequence. Continuations preserve it,
     /// so later commits do not shift the page boundary.
-    /// `max_bytes` bounds serialized artifact-reference metadata; artifact bytes are loaded and
-    /// verified separately by Runtime when rendering transcript content.
+    /// `max_bytes` bounds the serialized page. Oversized messages are returned as unverified JSON
+    /// fragments; their final assembly uses memory proportional to the message. A fragment page
+    /// requires at least 1048 bytes of budget.
     ///
     /// # Errors
     /// Returns an error for invalid membership/cursor, a sequence gap, an over-limit page, or
@@ -64,10 +65,20 @@ impl Store {
         if after.is_some_and(|cursor| {
             cursor.project() != project
                 || cursor.run() != run
-                || cursor.after_sequence().is_none()
+                || (cursor.after_sequence().is_none() && cursor.fragment().is_none())
                 || cursor
                     .after_sequence()
                     .is_some_and(|sequence| sequence > cursor.high_water_sequence())
+                || cursor.fragment().is_some_and(|fragment| {
+                    fragment.sequence > cursor.high_water_sequence()
+                        || cursor
+                            .after_sequence()
+                            .map_or(fragment.sequence > 1, |sequence| {
+                                sequence.checked_add(1) != Some(fragment.sequence)
+                            })
+                        || fragment.offset == 0
+                        || fragment.offset >= fragment.total_bytes
+                })
         }) {
             return Err(StoreError::InvalidTranscriptCursor);
         }
@@ -125,18 +136,24 @@ impl Store {
                 None => (latest_sequence, None),
             };
             let Some(high_water) = high_water_sequence else {
-                transaction.commit()?;
-                return Ok(TranscriptPage {
+                let page = TranscriptPage {
                     project,
                     run,
                     high_water_sequence: None,
                     records: Vec::new(),
+                    fragment: None,
                     next_cursor: None,
-                });
+                };
+                if serde_json::to_vec(&page)?.len() > max_bytes {
+                    return Err(StoreError::LimitExceeded);
+                }
+                transaction.commit()?;
+                return Ok(page);
             };
 
             let mut statement = transaction.prepare(
-                "SELECT t.sequence,t.message_json,t.created_at
+                "SELECT t.id,t.sequence,t.message_id,octet_length(t.message_json),
+                        CASE WHEN octet_length(t.message_json)<=?5 THEN t.message_json END,t.created_at
                  FROM transcripts t
                  WHERE t.run_id=?1 AND (?2 IS NULL OR t.sequence>?2) AND t.sequence<=?3
                  ORDER BY t.sequence LIMIT ?4",
@@ -148,23 +165,24 @@ impl Store {
                     high_water,
                     i64::try_from(limit + 1)
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(max_bytes).map_err(|_| StoreError::LimitExceeded)?,
                 ],
                 |row| {
                     Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, String>(5)?,
                     ))
                 },
             )?;
             let mut records = Vec::with_capacity(limit.min(16));
             let mut serialized_bytes = 0usize;
             let mut has_more = false;
+            let mut fragment = None;
             let mut expected_sequence = after_sequence
                 .map(|sequence| sequence.checked_add(1).ok_or(StoreError::TranscriptGap))
                 .transpose()?;
             for row in rows {
-                let (sequence, message_json, committed_at) = row?;
+                let (row_id, sequence, message_id, length, message_json, committed_at) = row?;
                 if records.len() == limit {
                     has_more = true;
                     break;
@@ -178,16 +196,30 @@ impl Store {
                     }
                     None | Some(_) => {}
                 }
-                let next_size = serialized_bytes
-                    .checked_add(message_json.len())
-                    .ok_or(StoreError::LimitExceeded)?;
-                if next_size > max_bytes {
-                    if records.is_empty() {
-                        return Err(StoreError::LimitExceeded);
+                let length = usize::try_from(length).map_err(|_| StoreError::MalformedRecord)?;
+                // Reserve page/cursor metadata and per-record framing as well as the raw message.
+                let next_size = serialized_bytes.checked_add(length).and_then(|size| size.checked_add(256)).ok_or(StoreError::LimitExceeded)?;
+                let position = after.and_then(TranscriptCursor::fragment);
+                if position.is_some() || next_size > max_bytes.saturating_sub(512) {
+                    if !records.is_empty() {
+                        has_more = true;
+                        break;
                     }
-                    has_more = true;
+                    let sequence = u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?;
+                    let message = parse_id(&message_id)?;
+                    let total_bytes = u64::try_from(length).map_err(|_| StoreError::LimitExceeded)?;
+                    let position = position.unwrap_or(hull_core::TranscriptFragmentCursor {
+                        sequence, message, offset: 0, total_bytes,
+                    });
+                    if position.sequence != sequence || position.message != message || position.total_bytes != total_bytes {
+                        return Err(StoreError::InvalidTranscriptCursor);
+                    }
+                    fragment = Some(super::transcript_fragments::read_fragment(
+                        &transaction, row_id, position, crate::parse_timestamp(&committed_at)?, max_bytes,
+                    )?);
                     break;
                 }
+                let message_json = message_json.ok_or(StoreError::MalformedRecord)?;
                 serialized_bytes = next_size;
                 expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?);
                 records.push(TranscriptRecord {
@@ -207,10 +239,27 @@ impl Store {
                 })
                 .transpose()?;
             let already_at_high_water = after_sequence == Some(high_water);
-            if !has_more && last_sequence != Some(high_water) && !already_at_high_water {
+            if fragment.is_none() && !has_more && last_sequence != Some(high_water) && !already_at_high_water {
                 return Err(StoreError::TranscriptGap);
             }
-            let next_cursor = if has_more {
+            let next_cursor = if let Some(part) = &fragment {
+                let mut cursor = TranscriptCursor::new(
+                    project, run,
+                    after_sequence.map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::InvalidTranscriptCursor)).transpose()?,
+                    u64::try_from(high_water).map_err(|_| StoreError::InvalidTranscriptCursor)?,
+                );
+                if part.final_fragment {
+                    if part.sequence == u64::try_from(high_water).map_err(|_| StoreError::InvalidTranscriptCursor)? {
+                        None
+                    } else {
+                        Some(TranscriptCursor::new(project, run, Some(part.sequence), cursor.high_water_sequence()))
+                    }
+                } else {
+                    let offset = part.offset.checked_add(u64::try_from(part.json.len()).map_err(|_| StoreError::LimitExceeded)?).ok_or(StoreError::LimitExceeded)?;
+                    cursor = cursor.with_fragment(hull_core::TranscriptFragmentCursor { sequence: part.sequence, message: part.message, offset, total_bytes: part.total_bytes });
+                    Some(cursor)
+                }
+            } else if has_more {
                 Some(TranscriptCursor::new(
                     project,
                     run,
@@ -229,8 +278,7 @@ impl Store {
                 None
             };
             drop(statement);
-            transaction.commit()?;
-            Ok(TranscriptPage {
+            let page = TranscriptPage {
                 project,
                 run,
                 high_water_sequence: Some(
@@ -239,8 +287,14 @@ impl Store {
                     })?,
                 ),
                 records,
+                fragment,
                 next_cursor,
-            })
+            };
+            if serde_json::to_vec(&page)?.len() > max_bytes {
+                return Err(StoreError::LimitExceeded);
+            }
+            transaction.commit()?;
+            Ok(page)
         })
     }
 }
