@@ -27,46 +27,71 @@ impl Sidebar {
         props: &SidebarProps,
         width: f32,
         ring: bool,
-        weak: &WeakEntity<Self>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.hull_theme();
+        let weak = cx.weak_entity();
         let loading = self.loading || (props.screen_loading && !self.error);
-        let mut rows = div().w_full().flex().flex_col().child(
-            h_flex()
-                .group("projects-header")
-                .w_full()
-                .h(px(24.))
-                .mt(px(8.))
-                .px(px(SIDEBAR_GROUP_PAD_X))
-                .items_center()
-                .justify_between()
-                .text_size(px(LABEL_SIZE))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_faint)
-                .child("PROJECTS")
-                .when(!loading, |header| {
-                    let add = weak.clone();
-                    header.child(
-                        Button::new("new-project")
-                            .icon(IconName::Plus)
-                            .accessibility_label("Add project")
-                            .tooltip("Add project")
-                            .small()
-                            .ghost()
-                            .opacity(0.)
-                            .group_hover("projects-header", |style| style.opacity(1.))
-                            .focus(|style| style.opacity(1.))
-                            .disabled(props.command_busy)
-                            .on_click(move |_, _, cx| {
-                                Self::send(&add, SidebarEvent::AddProject, cx);
-                            }),
+        let empty = self.empty_project_rows(loading, &weak, cx);
+        let mut before = 1 + empty.len();
+        let mut focus = None;
+        let mut rows = div()
+            .id("sidebar-list")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
+            .flex()
+            .flex_col()
+            .child(project_header(props.command_busy, loading, &weak, cx))
+            .children(empty);
+        for project in &self.projects {
+            rows = rows.child(self.project_row(project, props, width, &weak, cx));
+            before += 1;
+            if project.archived_at.is_none() && props.selected_project == Some(project.id) {
+                let first_seat = before + usize::from(props.root_issue.is_some());
+                focus = match &props.seats {
+                    SeatList::Ready(seats) if ring => seats.get(props.rail_index),
+                    _ => None,
+                }
+                .map(|seat| {
+                    (
+                        project.id,
+                        seat.seat,
+                        first_seat + props.rail_index,
+                        self.list_scroll.bounds().size.height,
                     )
-                }),
-        );
-        if self.projects.is_empty() {
-            if loading {
-                rows = rows.children([140., 104.].map(|width| {
+                });
+                let tree = project_tree(props, ring, &weak, cx);
+                before += tree.len();
+                rows = rows.children(tree);
+            }
+        }
+        // Redraws after a wheel event must not undo the user's scroll.
+        if focus != self.scrolled_focus.replace(focus)
+            && let Some((_, _, row, _)) = focus
+        {
+            self.list_scroll.scroll_to_item(row);
+        }
+        rows = rows.children(self.project_list_tail(props, loading, &weak, cx));
+        #[cfg(test)]
+        let rows = rows.debug_selector(|| "sidebar-list".to_owned());
+        rows
+    }
+
+    fn empty_project_rows(
+        &self,
+        loading: bool,
+        weak: &WeakEntity<Self>,
+        cx: &gpui::App,
+    ) -> Vec<AnyElement> {
+        if !self.projects.is_empty() {
+            return Vec::new();
+        }
+        if loading {
+            return [140., 104.]
+                .into_iter()
+                .map(|width| {
                     div()
                         .h(px(PROJECT_LIST_ROW_HEIGHT))
                         .pl(px(34.))
@@ -76,39 +101,46 @@ impl Sidebar {
                             div()
                                 .w(px(width))
                                 .h(px(META_SIZE))
-                                .bg(theme.skeleton_fill()),
+                                .bg(cx.hull_theme().skeleton_fill()),
                         )
-                }));
-            } else if self.error {
-                rows = rows.child(self.retry_line(
-                    "Could not load projects",
-                    "retry-project-list",
-                    weak,
-                    cx,
-                ));
-            } else {
-                rows = rows.child(status_line("No projects yet", cx));
-            }
+                        .into_any_element()
+                })
+                .collect();
         }
-        for project in &self.projects {
-            rows = rows.child(self.project_row(project, props, width, weak, cx));
-            if project.archived_at.is_none() && props.selected_project == Some(project.id) {
-                rows = rows.child(project_tree(props, ring, weak, cx));
-            }
+        if self.error {
+            vec![
+                self.retry_line("Could not load projects", "retry-project-list", weak, cx)
+                    .into_any_element(),
+            ]
+        } else {
+            vec![status_line("No projects yet", cx).into_any_element()]
         }
+    }
+
+    fn project_list_tail(
+        &self,
+        props: &SidebarProps,
+        loading: bool,
+        weak: &WeakEntity<Self>,
+        cx: &gpui::App,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
         if let Some(notice) = &props.notice {
-            rows = rows.child(status_line(notice, cx));
+            rows.push(status_line(notice, cx).into_any_element());
         }
         if self.error && !self.projects.is_empty() {
-            rows = rows.child(self.retry_line(
-                "Could not load more projects",
-                "retry-project-page",
-                weak,
-                cx,
-            ));
+            rows.push(
+                self.retry_line(
+                    "Could not load more projects",
+                    "retry-project-page",
+                    weak,
+                    cx,
+                )
+                .into_any_element(),
+            );
         } else if self.next_offset.is_some() {
             let more = weak.clone();
-            rows = rows.child(
+            rows.push(
                 Button::new("load-more-projects")
                     .label(if loading {
                         "Loading more…"
@@ -121,18 +153,22 @@ impl Sidebar {
                     .on_click(move |_, _, cx| {
                         // The view or window may already be closed.
                         more.update(cx, Self::load_more).ok();
-                    }),
+                    })
+                    .into_any_element(),
             );
         }
         if props.no_seats && !self.projects.is_empty() {
-            rows = rows.child(
-                div().px(px(16.)).child(
-                    empty_state_note("No seats yet", cx)
-                        .id("sidebar-no-seats")
-                        .role(gpui::Role::Label)
-                        .aria_label("No seats yet")
-                        .test_support(),
-                ),
+            rows.push(
+                div()
+                    .px(px(spacing::MD))
+                    .child(
+                        empty_state_note("No seats yet", cx)
+                            .id("sidebar-no-seats")
+                            .role(gpui::Role::Label)
+                            .aria_label("No seats yet")
+                            .test_support(),
+                    )
+                    .into_any_element(),
             );
         }
         rows
@@ -273,16 +309,52 @@ impl Sidebar {
     }
 }
 
+fn project_header(
+    busy: bool,
+    loading: bool,
+    weak: &WeakEntity<Sidebar>,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    h_flex()
+        .group("projects-header")
+        .w_full()
+        .h(px(spacing::LG))
+        .mt(px(spacing::XS))
+        .px(px(SIDEBAR_GROUP_PAD_X))
+        .items_center()
+        .justify_between()
+        .text_size(px(LABEL_SIZE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.hull_theme().text_faint)
+        .child("PROJECTS")
+        .when(!loading, |header| {
+            let add = weak.clone();
+            header.child(
+                Button::new("new-project")
+                    .icon(IconName::Plus)
+                    .accessibility_label("Add project")
+                    .tooltip("Add project")
+                    .small()
+                    .ghost()
+                    .opacity(0.)
+                    .group_hover("projects-header", |style| style.opacity(1.))
+                    .focus(|style| style.opacity(1.))
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| Sidebar::send(&add, SidebarEvent::AddProject, cx)),
+            )
+        })
+}
+
 fn project_tree(
     props: &SidebarProps,
     ring: bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
-) -> impl IntoElement {
+) -> Vec<AnyElement> {
     let theme = cx.hull_theme();
-    let mut tree = div().w_full().flex().flex_col();
+    let mut tree = Vec::new();
     if let Some((message, _)) = props.root_issue {
-        tree = tree.child(
+        tree.push(
             h_flex()
                 .id("project-root-sidebar-status")
                 .debug_selector(|| "project-root-sidebar-status".to_owned())
@@ -299,23 +371,29 @@ fn project_tree(
                         .size(px(12.))
                         .text_color(theme.status_waiting),
                 )
-                .child(div().min_w_0().truncate().child(message)),
+                .child(div().min_w_0().truncate().child(message))
+                .into_any_element(),
         );
     }
     match &props.seats {
-        SeatList::Loading => tree.child(tree_status("Loading seats…", cx)),
-        SeatList::Unavailable => tree.child(tree_status("Seats unavailable", cx)),
+        SeatList::Loading => tree.push(tree_status("Loading seats…", cx).into_any_element()),
+        SeatList::Unavailable => tree.push(tree_status("Seats unavailable", cx).into_any_element()),
         SeatList::Ready(seats) => {
-            tree.child(div().w_full().flex().flex_col().gap(px(2.)).children(
-                seats.iter().enumerate().map(|(index, seat)| {
-                    let selected = props.selected_seat == Some(seat.seat);
-                    let focused = ring && props.rail_index == index;
-                    let handle = (focused && !props.overlay).then_some(&props.roster_focus);
-                    seat_row(seat, selected, focused, handle, weak, cx)
-                }),
-            ))
+            tree.extend(seats.iter().enumerate().map(|(index, seat)| {
+                let selected = props.selected_seat == Some(seat.seat);
+                let focused = ring && props.rail_index == index;
+                let handle = (focused && !props.overlay).then_some(&props.roster_focus);
+                let row = div()
+                    .w_full()
+                    .when(index + 1 < seats.len(), |row| row.mb(px(spacing::XXXS)))
+                    .child(seat_row(seat, selected, focused, handle, weak, cx));
+                #[cfg(test)]
+                let row = row.debug_selector(move || format!("sidebar-seat-{index}"));
+                row.into_any_element()
+            }));
         }
     }
+    tree
 }
 
 fn seat_row(

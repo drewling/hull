@@ -13,8 +13,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, Styled, Task, WeakEntity, Window, WindowAppearance, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window,
+    WindowAppearance, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
@@ -118,6 +118,8 @@ pub(crate) struct Sidebar {
     width: f32,
     props: Option<SidebarProps>,
     seat_focus_handles: Vec<FocusHandle>,
+    list_scroll: ScrollHandle,
+    scrolled_focus: std::cell::Cell<Option<(ProjectId, hull_core::SeatId, usize, Pixels)>>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -139,6 +141,8 @@ impl Sidebar {
             width: SIDEBAR_WIDTH,
             props: None,
             seat_focus_handles: Vec::new(),
+            list_scroll: ScrollHandle::new(),
+            scrolled_focus: std::cell::Cell::new(None),
         }
     }
 
@@ -260,8 +264,7 @@ impl Sidebar {
                 props.inbox,
                 cx,
             ))
-            .child(self.project_list(props, width, focus.roster, &weak, cx))
-            .child(div().flex_1());
+            .child(self.project_list(props, width, focus.roster, cx));
         let footer = div()
             .w_full()
             .flex()
@@ -274,6 +277,8 @@ impl Sidebar {
                 &weak,
                 cx,
             ));
+        #[cfg(test)]
+        let footer = footer.debug_selector(|| "sidebar-footer".to_owned());
         sidebar.child(footer).into_any_element()
     }
 
