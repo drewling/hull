@@ -122,9 +122,15 @@ async fn scan_and_fire(
             }
             let mut after = None;
             loop {
-                let page = runtime
-                    .scheduler_routines(project.id, after, ROUTINE_PAGE_SIZE)
-                    .await?;
+                let page = {
+                    let _operation = runtime.begin_public_operation()?;
+                    let project = project.id;
+                    runtime
+                        .store_call(move |store| {
+                            store.scheduler_routines(project, after, ROUTINE_PAGE_SIZE)
+                        })
+                        .await?
+                };
                 for item in page.routines {
                     let definition = item.definition;
                     if !definition.enabled {
@@ -200,6 +206,30 @@ fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn draining_started_scheduler_releases_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = crate::Runtime::new(
+            hull_store::Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            Vec::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        runtime.start_routine_scheduler().unwrap();
+        runtime.start_routine_scheduler().unwrap();
+        let weak = Arc::downgrade(&runtime.inner);
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            runtime.shutdown(crate::ShutdownMode::Drain),
+        )
+        .await
+        .expect("Drain must stop the scheduler")
+        .unwrap();
+        drop(runtime);
+        assert!(weak.upgrade().is_none());
+    }
 
     #[tokio::test]
     async fn parked_scheduler_stops_when_shutdown_cancels_it() {
