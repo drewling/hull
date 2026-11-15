@@ -238,18 +238,14 @@ fn project_list_persists_roots_and_mutations() {
         .unwrap();
 
     store.rename_project(first, "  Renamed  ").unwrap();
-    store
-        .reorder_project(CommandId::new(), third, Some(first))
-        .unwrap();
-
     store.set_project_archived(second, true).unwrap();
 
     let page = store.list_projects(0, 2).unwrap();
     assert_eq!(page.projects.len(), 2);
-    assert_eq!(page.projects[0].id, third);
-    assert_eq!(page.projects[1].id, first);
-    assert_eq!(page.projects[1].name, "Renamed");
-    assert_eq!(page.projects[1].root, root_a);
+    assert_eq!(page.projects[0].id, first);
+    assert_eq!(page.projects[0].name, "Renamed");
+    assert_eq!(page.projects[0].root, root_a);
+    assert_eq!(page.projects[1].id, third);
     assert_eq!(page.next_offset, Some(2));
     let tail = store.list_projects(2, 2).unwrap();
     assert_eq!(tail.projects.len(), 1);
@@ -258,8 +254,20 @@ fn project_list_persists_roots_and_mutations() {
     assert_eq!(tail.next_offset, None);
     drop(store);
 
+    // A previously saved custom order remains readable even without a reorder command.
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET sort_order=CASE id WHEN ?1 THEN 20 WHEN ?2 THEN 0 ELSE sort_order END WHERE id IN (?1,?2)",
+            rusqlite::params![first.to_string(), third.to_string()],
+        )
+        .unwrap();
+    drop(connection);
     let reopened = Store::open(&database).unwrap();
     let persisted = reopened.list_projects(0, 10).unwrap();
-    assert_eq!(persisted.projects[1].root, root_a);
     assert_eq!(persisted.projects[0].id, third);
+    assert_eq!(persisted.projects[1].id, first);
+    assert_eq!(persisted.projects[1].root, root_a);
+    assert_eq!(persisted.projects[2].id, second);
+    assert!(persisted.projects[2].archived_at.is_some());
 }
