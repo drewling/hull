@@ -293,15 +293,12 @@ pub const MAIN_MIN_WIDTH: f32 = 480.0;
 pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
 pub const SEAT_ROW_HEIGHT: f32 = 36.0;
 pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
-pub const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 pub const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
 pub const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
-pub const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 /// Seat symbols draw at 14px inside their 20px (list) or 24px (rail) slot, as in the FigCraft frames.
 pub const SEAT_SYMBOL_SIZE: f32 = 14.0;
 pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
-pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
