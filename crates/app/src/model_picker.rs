@@ -1,4 +1,4 @@
-//! Project-scoped model selection for seat chat.
+//! Model selection for seat chat.
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
@@ -12,7 +12,7 @@ const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models time
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
-use crate::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeModelData;
 
 mod choices;
 mod credentials;
@@ -31,7 +31,7 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
     reason = "Menu visibility, I/O progress, deferred refresh, and saved-turn feedback are independent picker states."
 )]
 pub(crate) struct ModelPicker {
-    data: RuntimeProjectData,
+    data: RuntimeModelData,
     seat: Option<SeatId>,
     generation: u64,
     selection: Option<SeatModelSelectionView>,
@@ -51,7 +51,7 @@ pub(crate) struct ModelPicker {
 }
 
 impl ModelPicker {
-    pub fn new(data: RuntimeProjectData) -> Self {
+    pub fn new(data: RuntimeModelData) -> Self {
         Self {
             data,
             seat: None,
@@ -75,7 +75,7 @@ impl ModelPicker {
 
     pub fn set_target(
         &mut self,
-        data: RuntimeProjectData,
+        data: RuntimeModelData,
         seat: Option<SeatId>,
         cx: &mut Context<Self>,
     ) {
@@ -242,6 +242,10 @@ impl ModelPicker {
         self.loading
     }
 
+    pub fn has_no_configured_model(&self) -> bool {
+        has_no_configured_model(self.data.model_route_settings().ok().as_ref())
+    }
+
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
     }
@@ -344,7 +348,7 @@ impl ModelPicker {
 }
 
 async fn save_model_choice(
-    data: RuntimeProjectData,
+    data: RuntimeModelData,
     seat: SeatId,
     revision: u64,
     target: ModelChoiceTarget,
@@ -472,7 +476,7 @@ fn unavailable_saved_model_label(
     Some(format!("{} · {}", route.provider_name, route.model))
 }
 
-pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
+pub(crate) fn create(data: RuntimeModelData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
 }
 
@@ -547,7 +551,7 @@ mod tests {
         });
         let selection = hull_runtime::SeatModelSelectionView {
             selection: hull_core::SeatModelSelection {
-                project: hull_core::ProjectId::new(),
+                project: Some(hull_core::ProjectId::new()),
                 seat: hull_core::SeatId::new(),
                 revision: 2,
                 current: SeatModelTarget::HostDefault,
@@ -598,7 +602,11 @@ mod tests {
         let request_cancellation = cancellation.child_token();
         test_cx.update(|cx| {
             let picker = cx.new(|_| {
-                let mut picker = super::ModelPicker::new(data);
+                let model_data = crate::runtime_data::RuntimeModelData::new(
+                    data.host_data(),
+                    Some(data.project()),
+                );
+                let mut picker = super::ModelPicker::new(model_data);
                 picker.discovery_cancellation = Some(cancellation.clone());
                 picker
             });

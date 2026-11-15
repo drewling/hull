@@ -124,6 +124,7 @@ fn fixture() -> Fixture {
             name: "Portable project".into(),
             root: project_root.clone(),
             project_lead_seat_id: owner,
+            initial_model: None,
             seats: vec![ImportProjectDefinitionSeat {
                 id: owner,
                 name: "Lead".into(),

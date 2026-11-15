@@ -553,7 +553,7 @@ mod tests {
                     &catalog_dir,
                     hull_core::CommandId::new(),
                     crate::CatalogModelRequest {
-                        project,
+                        project: Some(project),
                         seat,
                         expected_revision: 0,
                         source_route: RouteId::from("base"),

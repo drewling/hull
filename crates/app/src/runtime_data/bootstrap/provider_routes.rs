@@ -104,7 +104,7 @@ mod tests {
         data.host.route_settings = cached_settings;
 
         assert_eq!(
-            data.model_route_settings()
+            data.current_route_settings()
                 .expect("active route settings load"),
             HostProviderRouteSettings::default()
         );

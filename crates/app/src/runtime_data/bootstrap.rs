@@ -2,6 +2,7 @@ mod away;
 mod compact;
 mod decisions;
 mod model_routes;
+pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
 mod project_contexts;
 mod project_home;

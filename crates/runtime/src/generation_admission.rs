@@ -165,12 +165,19 @@ async fn prepare_seat_model_selection(
     input: &mut GenerateInnerInput,
     route_registry: &mut Option<crate::RouteRegistry>,
 ) -> Result<(), RuntimeError> {
-    let project = input.project().ok_or(RuntimeError::InvalidRouteSet)?;
+    let project = input.project();
     let owner = input.owner;
-    let registry = match route_registry.take() {
+    let mut registry = match route_registry.take() {
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
     };
+    if registry.host_settings.is_none() && registry.routes.contains_key(&input.route_id) {
+        registry.host_settings = Some(crate::HostProviderRouteSettings {
+            default_route: Some(input.route_id.clone()),
+            configured_routes: registry.routes.keys().cloned().collect(),
+            ..crate::HostProviderRouteSettings::default()
+        });
+    }
     let selection = runtime
         .load_pinned_seat_model(project, owner, &registry)
         .await?;

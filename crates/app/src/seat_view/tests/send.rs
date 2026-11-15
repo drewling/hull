@@ -704,7 +704,8 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let data = view.project_seat.as_ref().unwrap().0.clone();
+            let project = view.project_seat.as_ref().unwrap().0.project();
+            let data = crate::runtime_data::RuntimeModelData::new(view.data.clone(), Some(project));
             let seat = view.target.seat;
             view.model_picker
                 .as_ref()

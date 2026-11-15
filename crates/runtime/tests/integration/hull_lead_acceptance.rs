@@ -2230,7 +2230,8 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 ),
                 text_turn("Answered"),
             ]));
-            let (route, provider_id) = route("resume-away-lead");
+            // Reopening keeps Hull's pinned route; only the provider script changes.
+            let (route, provider_id) = route("hull-route");
             let responder_runtime = Runtime::new(
                 store,
                 root.path().join("artifacts"),
@@ -2256,7 +2257,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                     execution: SeatMessageExecution {
                         run: RunId::new(),
                         work: None,
-                        route: RouteId::from("resume-away-lead"),
+                        route: RouteId::from("hull-route"),
                         max_output_tokens: None,
                     },
                 })

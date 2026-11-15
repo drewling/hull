@@ -8,6 +8,42 @@ fn source(path: &str, bytes: &[u8]) -> SourceRevision {
     )
 }
 
+#[test]
+fn imported_seats_keep_initial_model_when_definition_is_reimported() {
+    let (root, store) = open_store();
+    let mut input = definition(root.path().join("workspace"));
+    input.initial_model = Some(hull_core::SeatModelRoute::new("route-a").unwrap());
+    store.import_project_definition(input.clone()).unwrap();
+    for seat in &input.seats {
+        assert_eq!(
+            store
+                .seat_model_selection(input.project, seat.id)
+                .unwrap()
+                .current,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new("route-a").unwrap()
+            )
+        );
+    }
+    input.command_id = CommandId::new();
+    input.initial_model = Some(hull_core::SeatModelRoute::new("route-b").unwrap());
+    assert_eq!(
+        store.import_project_definition(input.clone()).unwrap(),
+        ProjectDefinitionImportOutcome::Unchanged
+    );
+    for seat in &input.seats {
+        assert_eq!(
+            store
+                .seat_model_selection(input.project, seat.id)
+                .unwrap()
+                .current,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new("route-a").unwrap()
+            )
+        );
+    }
+}
+
 fn definition(root: PathBuf) -> ImportProjectDefinition {
     let lead = SeatId::new();
     let worker = SeatId::new();
@@ -18,6 +54,7 @@ fn definition(root: PathBuf) -> ImportProjectDefinition {
         name: "Portable project".to_owned(),
         root,
         project_lead_seat_id: lead,
+        initial_model: None,
         seats: vec![
             ImportProjectDefinitionSeat {
                 id: lead,
