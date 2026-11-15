@@ -30,8 +30,13 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged".into(),
         };
     };
+    // The turn that called this tool is already admitted, so read the Store directly instead of
+    // taking public admission again, which shutdown Drain would reject mid-turn.
+    let cursor = arguments.cursor;
     let page = match runtime
-        .project_seat_page(project, arguments.cursor, PROJECT_SEAT_LOOKUP_LIMIT)
+        .store_call(move |store| {
+            store.project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
+        })
         .await
     {
         Ok(page) => page,
@@ -89,7 +94,10 @@ pub(crate) async fn list_project_missions(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let snapshot = match runtime.project_mission_snapshot(project).await {
+    let snapshot = match runtime
+        .store_call(move |store| store.project_mission_snapshot(project))
+        .await
+    {
         Ok(snapshot) if snapshot.project == project => snapshot,
         Ok(_) | Err(_) => {
             return ToolOutcome::Error {
@@ -168,8 +176,9 @@ pub(crate) async fn read_project_task_result(
             message: "pass a task_id from the current project".into(),
         };
     };
+    let task = arguments.task_id;
     let record = match runtime
-        .latest_task_run_for_project_lead(run, owner, project, arguments.task_id)
+        .store_call(move |store| store.latest_task_run_for_project_lead(run, owner, project, task))
         .await
     {
         Ok(Some(record)) => record,
@@ -278,7 +287,9 @@ pub(crate) async fn read_project_seat_plan(
     };
     let target = arguments.seat_id;
     let plan = runtime
-        .seat_todo_plan_for_project_lead(run, actor, project, target)
+        .store_call(move |store| {
+            store.get_seat_todo_plan_for_project_lead(run, actor, project, target)
+        })
         .await;
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
