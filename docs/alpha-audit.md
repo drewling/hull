@@ -311,6 +311,31 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement.
 - Depends on: sidebar collapse (#3178).
 
+**P3-20 Settings redesign from the approved FigCraft Settings page**, medium, restructure, L
+- Evidence: owner approved Settings in FigCraft thread 55834574894 (Providers 64424512529/64424513912, Learned 64424512742/64424513795, Shortcuts 64424512955, interactions 64424512086, Voice 64424513168, Reset confirmation 64424514016). S1 (sidebar and one page at a time) is PR #3288, native light/dark partly observed, keyboard checks not yet possible here. S2 to S4 are not started. File access has no approved design and #3283 is held. Provisional until the FigCraft inventory handoff classifies every frame.
+- How: one PR per step. S2 Providers rows with marks and the connected example. S3 Learned with per-evidence Forget, the approved empty state, disabled Update and Reset until a profile exists, red Reset with confirmation. S4 Shortcuts (rounded groups, 19x16 and 28x16 chips, recording and conflict states) and Voice. Delete each replaced section and its copy in its PR; no change to backend behavior.
+- Accept: native light and dark captures per page and state; a non-author cold rubric of 9+ per screen; keyboard and VoiceOver checked by a person; reopening Settings keeps the page last used.
+
+**P3-21 Composer focus and glow states as approved**, medium, fix, S
+- Evidence: owner approved the states in FigCraft thread 55834574901 (Hull rest and focus 64424514072, 64424514099, 64424514126, 64424514153; seat and lead keyboard focus 24/27 and 249/252). Today every composer shows a ring on any editor focus and the Hull chat shows the thick ring natively. The glow itself matches the design within about 2 of 765 (light and dark, offscreen; native light checked); upper-edge, below-card and GPU cost stay open in #3284.
+- How: seat and lead composers get a 1px accent outline inside the 12px card only on keyboard focus; the Hull chat gets no ring and a stronger glow (design 100px at 30%, rest 40px at 12%) on focus or click. Delete `composer_focus_ring` and its gap layer.
+- Accept: native light and dark, keyboard versus pointer focus for each composer kind; focus contrast of at least 3:1 from tokens; no ring on the Hull chat.
+
+**P3-22 Hull welcome and first-run introduction**, medium, build, M
+- Evidence: the empty Hull chat says "Start a conversation with Hull." (checked natively); "What do you want to achieve today?", "Try asking" and the prompt chips exist nowhere in crates/app. The welcome frames (FigCraft 30064772623, 30064772711) are adopted; the first-run introduction (FigCraft thread 55834574911) is only proposed and NOT approved.
+- How: welcome only: Hull mark, headline, three prompt chips that fill the composer and never send, the shared composer centred. First-run introduction waits for approval and must keep Hull chat as the landing surface, require no project, stay skippable, add no settings store, and reuse the existing Connect action (P3-01, P3-02).
+- Accept: native light and dark; chips fill and focus the composer; keyboard path; Open folder stays available. Provisional until the inventory handoff.
+
+**P3-23 Composer menus: model picker and / skill list**, medium, fix, M
+- Evidence: the picker has catalog, discovery, loading, timeout and not-connected states (`model_picker`, `composer_pill/model_menu.rs`) but no "Search models" box, no Active, Pending or Offline tags and no keyboard legend in code; the / list (`seat_view/command_suggestions.rs`) is flat with source labels and has no group headings or "Manage skills". Visual parity with the frames (picker 30064771989 and siblings, skills 30064772278 and siblings) is UNKNOWN for current main.
+- How: picker per the frames with every tag taken from real state (search, Active, Pending, Offline, retry, skeleton, legend, 280px); / list grouped by source with description and a return hint. "Manage skills" and tokenized insertion are built only if GOAL or the owner confirm them as capabilities; no machinery added only to match a visual.
+- Accept: native light and dark with keyboard; selecting a skill never sends; tags never invent state.
+
+**P3-24 Transcript activity line and approved states**, medium, fix, S-M
+- Evidence: tool rows exist (`transcript/presentation/tool_calls.rs`, `transcript/activity.rs`); the approved single cycling activity line with expandable raw output (FigCraft 55834574852, 55834574875) is UNKNOWN as implemented. Compaction shows only the divider (#3277) and the runtime still compacts; the frame text 'Summary of prior work' in 60129542594 is superseded by owner direction 55834574860.
+- How: verify natively first, then restyle to the approved line and expansion. Never add a visible compaction summary.
+- Accept: native streaming, finished and expanded raw states; no compaction summary anywhere in the UI.
+
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
