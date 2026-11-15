@@ -83,15 +83,7 @@ pub async fn install_voice_model(
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let mut downloaded = 0_u64;
-    let stream = response.bytes_stream().map(|chunk| {
-        let chunk = chunk.map_err(VoiceError::from)?;
-        downloaded = downloaded.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-        if let Some(progress) = progress {
-            progress.send_replace(downloaded);
-        }
-        Ok::<_, VoiceError>(chunk)
-    });
+    let stream = with_progress(response.bytes_stream(), progress);
     write_archive_stream(
         stream,
         &mut output,
@@ -119,6 +111,23 @@ pub async fn install_voice_model(
     fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
     fs::rename(staging.path(), &destination)?;
     Ok(true)
+}
+
+/// Reports cumulative bytes as chunks arrive, so the caller can show "N of total".
+fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
+    stream: impl Stream<Item = Result<B, E>> + 'a,
+    progress: Option<&'a watch::Sender<u64>>,
+) -> impl Stream<Item = Result<B, VoiceError>> + 'a {
+    let mut downloaded = 0_u64;
+    stream.map(move |chunk| {
+        let chunk = chunk.map_err(Into::into)?;
+        downloaded =
+            downloaded.saturating_add(u64::try_from(chunk.as_ref().len()).unwrap_or(u64::MAX));
+        if let Some(progress) = progress {
+            progress.send_replace(downloaded);
+        }
+        Ok(chunk)
+    })
 }
 
 fn model_files_are_complete(directory: &Path) -> bool {
@@ -404,6 +413,19 @@ mod tests {
         .expect("extract model fixture");
         assert!(model_files_are_complete(&staging));
         assert!(!staging.join("extra.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn download_progress_is_cumulative_across_chunks() {
+        let (progress, mut seen) = watch::channel(0_u64);
+        let chunks =
+            futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 3]), Ok(vec![0_u8; 4])]);
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress)));
+
+        stream.next().await.expect("first chunk").expect("ok");
+        assert_eq!(*seen.borrow_and_update(), 3);
+        stream.next().await.expect("second chunk").expect("ok");
+        assert_eq!(*seen.borrow_and_update(), 7);
     }
 
     #[tokio::test]
