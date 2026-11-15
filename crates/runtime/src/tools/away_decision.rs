@@ -6,7 +6,7 @@ use hull_core::{
 use serde::Deserialize;
 
 use super::tool_error;
-use crate::{DecisionReadContext, Runtime};
+use crate::Runtime;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,15 +29,20 @@ pub(super) async fn answer(
             "Provide the project, decision, option, answer and basis.",
         );
     };
-    let read = match input.project_id {
-        Some(project) => match DecisionReadContext::for_local_user(vec![project]) {
-            Ok(read) => read,
-            Err(_) => return tool_error("invalid_answer", "The project is invalid."),
-        },
-        None => DecisionReadContext::for_local_user_including_host(Vec::new()),
-    };
-    let Ok(Some(record)) = runtime
-        .get_decision(&read, input.project_id, input.decision_id)
+    let project = input.project_id;
+    let decision = input.decision_id;
+    // The tool's turn is already admitted, so it must finish while shutdown drains.
+    let Ok(record) = runtime
+        .store_call(move |store| {
+            let projects: Vec<_> = project.into_iter().collect();
+            let scope = hull_store::DecisionReadScope::new(
+                Actor::User,
+                &projects,
+                project.is_none(),
+                project,
+            );
+            store.get_decision(scope, decision)
+        })
         .await
     else {
         return tool_error("unavailable", "The decision is no longer available.");
@@ -54,18 +59,18 @@ pub(super) async fn answer(
         Ok(answer) => answer,
         Err(outcome) => return outcome,
     };
-    let result = if host {
-        let decision = answer.answer.decision;
-        let source = context.decision_source(call.id());
-        let owner = context.run.owner;
-        runtime
-            .store_change(None, Some(decision), move |store| {
+    let decision = answer.answer.decision;
+    let source = context.decision_source(call.id());
+    let owner = context.run.owner;
+    let result = runtime
+        .store_change(None, Some(decision), move |store| {
+            if host {
                 store.answer_decision_from_host_run(answer, source, owner)
-            })
-            .await
-    } else {
-        runtime.answer_decision(answer).await
-    };
+            } else {
+                store.answer_decision(answer)
+            }
+        })
+        .await;
     match result {
         Ok(()) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
