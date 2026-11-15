@@ -26,7 +26,7 @@ impl Runtime {
             task_id = ?input.work.map(|(_, task)| task),
             project_id = ?input.project(),
             seat_id = %input.owner,
-            route_id = %input.route_id.as_str(),
+            route_id = ?input.route_id,
         )
     )]
     pub(super) async fn generate_inner(
