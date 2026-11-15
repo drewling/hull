@@ -243,7 +243,9 @@ impl ModelPicker {
     }
 
     pub fn has_no_configured_model(&self) -> bool {
-        has_no_configured_model(self.data.model_route_settings().ok().as_ref())
+        self.data
+            .model_route_settings()
+            .map_or(true, |settings| has_no_configured_model(Some(&settings)))
     }
 
     pub fn first_load_blocker(&self) -> Option<&'static str> {
