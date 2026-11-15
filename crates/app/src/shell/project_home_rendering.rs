@@ -1,4 +1,5 @@
 use super::ProjectLoadError::{Runtime, TaskFailed};
+use super::project_home_geometry::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;

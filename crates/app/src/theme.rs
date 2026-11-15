@@ -322,9 +322,6 @@ pub(crate) fn composer_focus_ring(focus: Rgba, page: Rgba) -> Vec<gpui::BoxShado
 /// Glow blur radius and opacity: the empty Hull chat, then every other composer.
 pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
-pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
-pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
-pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
 pub const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 pub const INBOX_LIST_WIDTH: f32 = 350.0;

@@ -19,8 +19,7 @@ use crate::{
     palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
-        LABEL_SIZE, META_SIZE, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
-        PROJECT_HOME_SECTION_GAP, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
+        LABEL_SIZE, META_SIZE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
         spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
@@ -61,6 +60,7 @@ mod project_acceptance;
 mod project_active_work_rendering;
 mod project_completed_work_rendering;
 mod project_events;
+mod project_home_geometry;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_management;
