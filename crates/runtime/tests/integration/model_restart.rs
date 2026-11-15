@@ -333,6 +333,339 @@ fn catalog_request(
     }
 }
 
+fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+    sentinel_runtime_with_store(
+        root,
+        Store::open(root.join("store.sqlite")).unwrap(),
+        provider,
+    )
+}
+
+fn sentinel_runtime_with_store(
+    root: &std::path::Path,
+    store: Store,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let provider_id = ProviderId::from("scripted");
+    Runtime::new(
+        store,
+        root.join("artifacts"),
+        vec![Route::new(
+            RouteId::from("seat-model-selection"),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sentinel_named_route_does_not_become_a_missing_host_default() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let runtime = sentinel_runtime(root.path(), provider.clone());
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let view = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert!(matches!(
+        view.current_route,
+        hull_runtime::SeatModelRouteStatus::Unavailable {
+            reason: hull_runtime::SeatModelUnavailableReason::HostRouteSettingsUnavailable
+        }
+    ));
+    let before = view.selection;
+    assert_eq!(before.current, SeatModelTarget::HostDefault);
+    let result =
+        generate_catalog_turn(&runtime, (project, seat, task), RunId::new(), "hello").await;
+    let count = provider.request_count();
+    let after = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert!(
+        matches!(
+            result,
+            Err(hull_runtime::RuntimeError::SeatModelRouteUnavailable)
+        ),
+        "sentinel must not supply a missing default: result={result:?}, requests={count}, current={:?}",
+        after.current
+    );
+    assert_eq!(count, 0);
+    assert_eq!(after, before);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let runtime = sentinel_runtime(root.path(), provider);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("seat-model-selection")),
+            configured_routes: vec![RouteId::from("seat-model-selection")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let saved = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert_sentinel_selection(&runtime, project, seat).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let reopened = sentinel_runtime(root.path(), provider.clone());
+    reopened.pin_project_roots().await.unwrap();
+    let view = reopened.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(view.selection, saved);
+    assert!(
+        matches!(view.current_route, hull_runtime::SeatModelRouteStatus::Configured { ref route_id, .. } if route_id.as_str() == "seat-model-selection")
+    );
+    generate_catalog_turn(&reopened, (project, seat, task), RunId::new(), "hello")
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(
+        reopened
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection,
+        saved
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let runtime = sentinel_runtime(root.path(), provider.clone());
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("seat-model-selection")),
+            configured_routes: vec![RouteId::from("seat-model-selection")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    assert_sentinel_selection(&runtime, project, seat).await;
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            provider_config_unavailable: true,
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let view = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert!(matches!(
+        view.current_route,
+        hull_runtime::SeatModelRouteStatus::Unavailable {
+            reason: hull_runtime::SeatModelUnavailableReason::ProviderConfigurationUnavailable
+        }
+    ));
+    assert!(matches!(
+        generate_catalog_turn(&runtime, (project, seat, task), RunId::new(), "hello").await,
+        Err(hull_runtime::RuntimeError::ProviderConfigurationUnavailable)
+    ));
+    assert_eq!(provider.request_count(), 0);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn sentinel_message(
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+) -> DeliverSeatMessageInput {
+    DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: Some((Scope::of_project(project), task)),
+            route: RouteId::from("seat-model-selection"),
+            max_output_tokens: None,
+        },
+    }
+}
+
+async fn assert_sentinel_selection(runtime: &Runtime, project: ProjectId, seat: SeatId) {
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("seat-model-selection").unwrap())
+    );
+}
+
+async fn wait_for_sentinel_gate(started: &Notify) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn explicit_sentinel_route_survives_queued_seat_delivery() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = sentinel_runtime(root.path(), provider.clone());
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Queue".into(), seat)
+        .await
+        .unwrap();
+    let first_run = RunId::new();
+    let sender = runtime.clone();
+    let first = tokio::spawn(async move {
+        sender
+            .send_to_seat(sentinel_message(project, seat, task, first_run))
+            .await
+    });
+    wait_for_sentinel_gate(&started).await;
+    let second_run = RunId::new();
+    let queued = runtime
+        .send_to_seat(sentinel_message(project, seat, task, second_run))
+        .await
+        .unwrap();
+    let SeatMessageDelivery::Queued {
+        started: admitted,
+        completion,
+        ..
+    } = queued
+    else {
+        panic!("second message must be queued");
+    };
+    release.notify_one();
+    assert!(matches!(
+        first.await.unwrap().unwrap(),
+        SeatMessageDelivery::Submitted { .. }
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), admitted)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    wait_for_sentinel_gate(&started).await;
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), completion)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 2);
+    assert_sentinel_selection(&runtime, project, seat).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn pending_project_message_does_not_treat_placeholder_as_a_default() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let runtime = sentinel_runtime_with_store(root.path(), store.clone(), provider.clone());
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Pending".into(), seat)
+        .await
+        .unwrap();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat,
+        work: Some((project, task)),
+        from_seat: runtime.hull_seat_id(),
+        text: "Please continue".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+    };
+    store.insert_pending_message(&pending, None, None).unwrap();
+    let mut changes = runtime.subscribe_changes();
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let hull_runtime::RuntimeChange::Run(change) = changes.recv().await.unwrap()
+                && change.project == Some(project)
+                && change.owner == seat
+            {
+                assert!(change.state.is_none());
+                break;
+            }
+        }
+    })
+    .await
+    .expect("the pending delivery attempt must finish");
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending]
+    );
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        SeatModelTarget::HostDefault
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn signed_out_base_cannot_create_catalog_route() {
     let root = tempfile::tempdir().unwrap();

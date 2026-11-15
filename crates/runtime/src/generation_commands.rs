@@ -1,7 +1,7 @@
 use super::{Runtime, RuntimeError, ToolDispatchMode};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
-use hull_providers::{ProviderEffort, RouteId};
+use hull_providers::ProviderEffort;
 
 struct FinalizationNotification {
     sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
@@ -46,7 +46,7 @@ impl Runtime {
             run,
             work: Some((scope, task)),
             owner,
-            route_id: RouteId::from("seat-model-selection"),
+            route_id: None,
             messages,
             max_output_tokens,
             effort,
@@ -82,7 +82,7 @@ impl Runtime {
             run: execution.run,
             work: Some(work),
             owner,
-            route_id: execution.route,
+            route_id: Some(execution.route),
             messages,
             max_output_tokens: execution.max_output_tokens,
             effort,
@@ -166,12 +166,19 @@ impl Runtime {
         pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
+        // Project pending deliveries are constructed internally without a caller-supplied route.
+        // Their execution placeholder must not become a fallback when a real route shares its name.
+        let route_id = if pending_message.is_some() && execution.work.is_some() {
+            None
+        } else {
+            Some(execution.route)
+        };
         self.generate_operation(generation_payload::GenerateInnerInput {
             command_id: input.command_id,
             run: execution.run,
             work: execution.work,
             owner: input.seat,
-            route_id: execution.route,
+            route_id,
             messages: vec![input.message],
             max_output_tokens: execution.max_output_tokens,
             effort: None,
