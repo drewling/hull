@@ -61,6 +61,10 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The admitted question and pressured Away return are one mounted scenario."
+)]
 async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -100,7 +104,27 @@ async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui
         .await;
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Ask me a question");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
     window.simulate_keystrokes("enter");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Stop response"))
+        },
+    )
+    .await;
     release.send(()).unwrap();
     server.join().unwrap();
     window
