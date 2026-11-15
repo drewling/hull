@@ -18,9 +18,10 @@ use gpui_component::IndexPath;
 use gpui_component::list::{List, ListEvent, ListState};
 
 use crate::runtime_data::RuntimeProjectData;
-use crate::theme::{
-    ActiveHullTheme as _, PALETTE_NOTICE_RESERVE_HEIGHT, SURFACE_RADIUS, effective_appearance,
-};
+use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS, effective_appearance};
+
+/// Room for the wrapped incomplete-discovery notice above the palette legend.
+const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
 
 pub(crate) enum PaletteEvent {
     /// Escape, or a click outside the panel.
