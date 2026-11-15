@@ -2,8 +2,8 @@
 
 use super::{
     Actor, DecisionHistoryPage, DecisionId, DecisionInboxFilter, DecisionInboxPage,
-    DecisionReadContext, ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId,
+    DecisionReadContext, ProjectId, ProjectListPage, ProjectMissionSnapshot, ProjectRoster, RunId,
+    Runtime, RuntimeError, SeatId, StoreError, TaskId,
 };
 use std::path::PathBuf;
 
@@ -80,24 +80,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads the latest run for a task after validating the caller's active project run.
-    ///
-    /// # Errors
-    /// Returns a Store error if the run owner or project is invalid, or the projection cannot be read.
-    pub async fn latest_task_run_for_project_lead(
-        &self,
-        run: RunId,
-        owner: SeatId,
-        project: ProjectId,
-        task: TaskId,
-    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| {
-            store.latest_task_run_for_project_lead(run, owner, project, task)
-        })
-        .await
-    }
-
     /// Returns the most recently inserted run for a seat in a project.
     ///
     /// This is a targeted lookup for consumers that need one run, not a replacement for the
@@ -159,22 +141,6 @@ impl Runtime {
         limit: usize,
     ) -> Result<ProjectRoster, RuntimeError> {
         self.store_call(move |store| store.project_roster(project, limit))
-            .await
-    }
-
-    /// Reads one bounded page from the project's initial seat set.
-    ///
-    /// # Errors
-    /// Returns a Store error if the project, limit, or continuation cursor is invalid, and a
-    /// Runtime error if shutdown or Store worker admission prevents the read.
-    pub async fn project_seat_page(
-        &self,
-        project: ProjectId,
-        after: Option<ProjectSeatCursor>,
-        limit: usize,
-    ) -> Result<ProjectSeatPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.project_seat_page(project, after.as_ref(), limit))
             .await
     }
 
