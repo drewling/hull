@@ -184,9 +184,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
 - Merges: RT-06, RT-16, ARCH-13.
-- Evidence: ActiveRun (`lib.rs:320-333`) has 6 atomics, a Notify and a Mutex plus an AsyncMutex. `cancel()` is about 70 lines of lock juggling (`runtime_lifecycle.rs:191-330`). There are RunReservation, CancelWaiterGuard, an admission_gate, `begin_public_operation` at 92 sites, and Weak-map gates for project context registration and writes. StoreWorkerPool puts a semaphore of 4 in front of one `Mutex<Connection>` (`store_workers.rs:9-60`, `call`/`call_inner` pass-through).
+- Evidence: `begin_public_operation` guards 86 public Runtime methods. `project_context_registration_gates` is a Weak map of per-project async locks, and its test-only contention hook (`host_config/project_context.rs`) is what makes the duplicate-MCP-child test deterministic. `QueuedSeatMessages` keeps a per-seat worker flag.
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, reservations, gates, `fallback_shutdown_regression.rs` and the cfg(test) hooks. About -800 LOC.
-- Boundary: main has a Store-worker `TaskTracker`; it does not establish the proposed one-token-per-run and shutdown ownership shape.
+- Boundary: delivered are `ActiveRun { cancellation, owner, project, done }`, a `cancel()` that cancels and awaits `done`, one `TaskTracker` holding admitted public operations and detached turns that shutdown closes and waits on, and one `CancellationToken` that stops the scheduler and its profile rewrite. RunReservation, CancelWaiterGuard, the admission gate, StoreWorkerPool and `fallback_shutdown_regression.rs` are gone. Open: the 86 per-method admissions (removing them would let new reads run during Drain instead of being rejected, a product decision) and the registration gate.
 - Depends on: none.
 
 **P2-18 Remove file undo and mutation snapshot behavior**, high, rewrite, M
