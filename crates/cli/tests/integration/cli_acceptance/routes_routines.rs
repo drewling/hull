@@ -98,11 +98,19 @@ fn hull_command(data: &Path, home: &Path) -> Command {
         .env("HOME", home)
         .env("SHELL", "/bin/sh")
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HULL_DATA_DIR", data)
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("OPENROUTER_API_KEY")
-        .env(API_KEY_ENV, "local-test-only");
+        .env("HULL_DATA_DIR", data);
+    for variable in [
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GROQ_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "TOGETHER_API_KEY",
+        "GEMINI_API_KEY",
+    ] {
+        command.env_remove(variable);
+    }
+    command.env(API_KEY_ENV, "local-test-only");
     command
 }
 
