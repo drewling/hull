@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentHash, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId, SliceId,
-    SourceRevision,
+    ContentHash, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId, SliceId, SourceRevision,
 };
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -326,7 +325,6 @@ fn store_import_input(
         })
         .collect::<Result<Vec<_>, ProjectDefinitionError>>()?;
     Ok(ImportProjectDefinition {
-        command_id: CommandId::new(),
         project: manifest.project.id,
         name: manifest.project.name,
         root,

@@ -1,6 +1,6 @@
 use super::{
-    CommandId, ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store,
-    StoreError, Timestamp, normalize_project_name, parse_id,
+    ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store, StoreError,
+    Timestamp, normalize_project_name, parse_id,
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ImportProjectDefinition {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub name: String,
     /// Canonical local root. This is local Store metadata, not part of the shared manifest.
