@@ -6,8 +6,7 @@ use rusqlite::OptionalExtension;
 
 impl Store {
     /// Reuses the first project seat without an active run, or creates a native assistant.
-    /// Explicit selection is restricted to the requested seat. The request command ID identifies
-    /// the seat-created event when a native assistant is provisioned.
+    /// Explicit selection is restricted to the requested seat.
     ///
     /// # Errors
     /// Returns an error for an archived project, an explicit seat that is missing or already
@@ -51,7 +50,6 @@ impl Store {
                     &transaction,
                     input.project,
                     input.candidate,
-                    input.command_id,
                     input.initial_model,
                 )?
             };
@@ -159,14 +157,13 @@ mod tests {
             .busy_handler(Some(pause_on_first_busy))
             .unwrap();
 
-        let command_id = CommandId::new();
         let candidate = SeatId::new();
+        let model = hull_core::SeatModelRoute::new("candidate-route").unwrap();
         let input = EnsureNativeSeatInput {
-            command_id,
             project,
             candidate,
             explicitly_selected: None,
-            initial_model: None,
+            initial_model: Some(model.clone()),
         };
         let start_store = store.clone();
         let start = thread::spawn(move || start_store.ensure_native_seat_for_start(input));
@@ -176,8 +173,16 @@ mod tests {
         let reached_busy_handler = entered_rx.recv_timeout(Duration::from_secs(5)).is_ok();
         let commit = transaction.commit();
         let _test_result = resume_tx.send(());
-        start.join().unwrap().unwrap();
+        let selected = start.join().unwrap().unwrap();
         commit.unwrap();
+        assert_eq!(selected, candidate);
+        assert_eq!(
+            store
+                .seat_model_selection(project, candidate)
+                .unwrap()
+                .current,
+            hull_core::SeatModelTarget::Explicit(model)
+        );
         assert!(
             reached_busy_handler,
             "Store did not reach SQLite writer contention"
