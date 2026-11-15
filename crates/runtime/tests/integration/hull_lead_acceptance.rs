@@ -1353,26 +1353,7 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
         .await
         .unwrap();
     let mut admitted = runtime.subscribe_run_admitted();
-    runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Get the beds watered".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: RouteId::from("hull-route"),
-                max_output_tokens: None,
-            },
-        })
-        .await
-        .unwrap();
+    tell_hull(&runtime, "Get the beds watered").await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while admitted.recv().await.unwrap().owner != worker {}
     })
@@ -1419,6 +1400,20 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
         ..
     } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
     runtime.archive_project(project, true).await.unwrap();
+    tell_hull(&runtime, "Who is on the old project").await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let result = format!("{:?}", requests[1].messages);
+        assert!(result.contains("project_unavailable"), "{result}");
+        assert!(
+            !result.contains(&lead.to_string()),
+            "the archived roster must not be listed"
+        );
+    });
+}
+
+/// Sends one user message to the Hull chat and waits for its turn to finish.
+async fn tell_hull(runtime: &Runtime, text: &str) {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
@@ -1426,9 +1421,7 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
             message: Message::new(
                 MessageId::new(),
                 Role::User,
-                vec![ContentBlock::Text {
-                    text: "Who is on the old project".into(),
-                }],
+                vec![ContentBlock::Text { text: text.into() }],
             ),
             execution: SeatMessageExecution {
                 run: RunId::new(),
@@ -1439,15 +1432,6 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
         })
         .await
         .unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    hull_provider.requests(|requests| {
-        let result = format!("{:?}", requests[1].messages);
-        assert!(result.contains("project_unavailable"), "{result}");
-        assert!(
-            !result.contains(&lead.to_string()),
-            "the archived roster must not be listed"
-        );
-    });
 }
 
 #[tokio::test]
