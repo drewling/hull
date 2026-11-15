@@ -62,13 +62,6 @@ impl KeychainAnthropicOAuthStore {
             keychain: KeychainService::open(KEYCHAIN_SERVICE)?,
         })
     }
-
-    #[cfg(test)]
-    fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
-        Self {
-            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
-        }
-    }
 }
 
 impl OAuthStore for KeychainAnthropicOAuthStore {
@@ -113,8 +106,6 @@ pub struct AnthropicOAuthSessionManager {
     store: Arc<dyn OAuthStore>,
     endpoints: Endpoints,
     lock_root: PathBuf,
-    #[cfg(test)]
-    test_lock_root: Option<Arc<tempfile::TempDir>>,
 }
 
 impl fmt::Debug for AnthropicOAuthSessionManager {
@@ -155,38 +146,7 @@ impl AnthropicOAuthSessionManager {
             store,
             endpoints: Endpoints::production()?,
             lock_root: lock_root.into(),
-            #[cfg(test)]
-            test_lock_root: None,
         })
-    }
-
-    #[cfg(test)]
-    fn with_parts(client: Client, store: Arc<dyn OAuthStore>, endpoints: Endpoints) -> Self {
-        let temp_dir = tempfile::Builder::new()
-            .prefix("hull-anthropic-oauth-test-locks-")
-            .tempdir()
-            .expect("isolated Anthropic OAuth lock root");
-        let mut manager =
-            Self::with_parts_and_lock_root(client, store, endpoints, temp_dir.path().to_path_buf());
-        manager.test_lock_root = Some(Arc::new(temp_dir));
-        manager
-    }
-
-    #[cfg(test)]
-    fn with_parts_and_lock_root(
-        client: Client,
-        store: Arc<dyn OAuthStore>,
-        endpoints: Endpoints,
-        lock_root: PathBuf,
-    ) -> Self {
-        Self {
-            client,
-            store,
-            endpoints,
-            lock_root,
-            #[cfg(test)]
-            test_lock_root: None,
-        }
     }
 
     /// Starts a PKCE authorization flow and binds a localhost callback listener.
