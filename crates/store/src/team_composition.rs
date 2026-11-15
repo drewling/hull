@@ -74,8 +74,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid or duplicate pod name/ID, a missing project, conflicting
-    /// command, or persistence failure.
+    /// Returns an error for an invalid or duplicate pod name/ID, a missing project, or
+    /// persistence failure.
     pub fn create_pod(&self, input: CreatePodInput) -> Result<(), StoreError> {
         self.create_pod_inner(input, None)
     }
