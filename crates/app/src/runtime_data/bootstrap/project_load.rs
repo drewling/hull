@@ -104,6 +104,7 @@ pub struct ProjectLoadOutcome {
 #[derive(Debug)]
 pub enum ProjectCommandError {
     ExecutorStopped,
+    RoutineNotFound,
     Runtime(RuntimeError),
 }
 
@@ -111,6 +112,9 @@ impl std::fmt::Display for ProjectCommandError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ExecutorStopped => formatter.write_str("project command executor stopped"),
+            Self::RoutineNotFound => {
+                formatter.write_str("project command failed: routine does not exist")
+            }
             Self::Runtime(error) => write!(formatter, "project command failed: {error}"),
         }
     }
@@ -120,7 +124,7 @@ impl std::error::Error for ProjectCommandError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Runtime(error) => Some(error),
-            Self::ExecutorStopped => None,
+            Self::ExecutorStopped | Self::RoutineNotFound => None,
         }
     }
 }

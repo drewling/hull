@@ -1,7 +1,6 @@
 //! Keyboard routing for the native inbox.
 
-use super::{DecisionsView, detail};
-use crate::theme::INBOX_DETAIL_BREAKPOINT;
+use super::{DecisionsView, INBOX_DETAIL_BREAKPOINT, detail};
 use gpui::{Context, Focusable, Window, px};
 
 impl DecisionsView {

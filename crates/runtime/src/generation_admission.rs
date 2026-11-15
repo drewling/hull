@@ -133,7 +133,10 @@ pub(super) async fn prepare(
 
     let routes = runtime
         .prepare_generation_routes(RoutePreparationInput {
-            route_id: &input.route_id,
+            route_id: input
+                .route_id
+                .as_ref()
+                .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
             tool_dispatch: input.tool_dispatch,
             route_registry: route_registry.as_ref(),
         })
@@ -171,9 +174,14 @@ async fn prepare_seat_model_selection(
         Some(registry) => registry,
         None => runtime.route_registry_snapshot()?,
     };
-    if registry.host_settings.is_none() && registry.routes.contains_key(&input.route_id) {
+    if registry.host_settings.is_none()
+        && let Some(route) = input
+            .route_id
+            .as_ref()
+            .filter(|route| registry.routes.contains_key(*route))
+    {
         registry.host_settings = Some(crate::HostProviderRouteSettings {
-            default_route: Some(input.route_id.clone()),
+            default_route: Some(route.clone()),
             configured_routes: registry.routes.keys().cloned().collect(),
             ..crate::HostProviderRouteSettings::default()
         });
@@ -193,7 +201,7 @@ async fn prepare_seat_model_selection(
         }
         Err(error) => return Err(error),
     };
-    input.route_id = hull_providers::RouteId::from(route.route_id.as_str());
+    input.route_id = Some(hull_providers::RouteId::from(route.route_id.as_str()));
     input.seat_model_admission = Some(hull_store::SeatModelAdmission {
         expected_revision: selection.revision,
         route,
@@ -214,7 +222,12 @@ fn apply_selected_route_request_defaults(
     if let Some((_, defaults)) = settings
         .request_defaults
         .iter()
-        .find(|(configured_route, _)| configured_route.as_str() == input.route_id.as_str())
+        .find(|(configured_route, _)| {
+            input
+                .route_id
+                .as_ref()
+                .is_some_and(|route| configured_route == route)
+        })
     {
         input.effort = input.effort.or(defaults.effort);
         input.max_output_tokens = input.max_output_tokens.or(defaults.max_output_tokens);
