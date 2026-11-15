@@ -118,20 +118,36 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
     active.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let reopened = open_runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![vec![Ok(
-            ProviderEvent::Completed,
-        )]])),
+    let resumed_provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let reopened = open_runtime(root.path(), resumed_provider.clone());
+    let saved = reopened
+        .seat_model_selection(None, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert_eq!(saved.pending, Some(target.clone()));
+    assert!(
+        reopened
+            .send_to_seat(host_model_message(seat, first))
+            .await
+            .is_err(),
+        "an existing run ID must reject admission"
     );
     assert_eq!(
         reopened
             .seat_model_selection(None, seat)
             .await
             .unwrap()
-            .selection
-            .pending,
-        Some(target.clone())
+            .selection,
+        saved,
+        "failed admission must roll back the pending selection"
+    );
+    assert_eq!(
+        resumed_provider.request_count(),
+        0,
+        "a rejected admission must not call the provider"
     );
     let next = RunId::new();
     reopened
