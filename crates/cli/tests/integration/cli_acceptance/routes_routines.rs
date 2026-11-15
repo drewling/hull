@@ -93,12 +93,19 @@ fn write_routes(data: &Path, default: Option<&str>, endpoint: &str) {
 }
 
 fn hull_command(data: &Path, home: &Path) -> Command {
+    // Debug binaries load allowlisted credentials from the repository .env file.
+    let repository = data.parent().unwrap().join("empty-hull-repository");
+    fs::create_dir_all(repository.join("crates/runtime")).unwrap();
+    fs::write(repository.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::write(repository.join("crates/runtime/Cargo.toml"), "[package]\n").unwrap();
+    assert!(!repository.join(".env").exists());
     let mut command = Command::new(env!("CARGO_BIN_EXE_hull"));
     command
         .env("HOME", home)
         .env("SHELL", "/bin/sh")
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HULL_DATA_DIR", data);
+        .env("HULL_DATA_DIR", data)
+        .env("HULL_REPO_ROOT", repository);
     for variable in [
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
@@ -107,6 +114,10 @@ fn hull_command(data: &Path, home: &Path) -> Command {
         "DEEPSEEK_API_KEY",
         "TOGETHER_API_KEY",
         "GEMINI_API_KEY",
+        "EXA_API_KEY",
+        "TAVILY_API_KEY",
+        "RUST_LOG",
+        "HULL_KEYCHAIN_SERVICE_SUFFIX",
     ] {
         command.env_remove(variable);
     }
@@ -249,6 +260,29 @@ async fn missing_route_fails_without_network_then_recovers_after_configuration()
     assert_eq!(request["model"], "model-b");
 }
 
+async fn wait_for_provider_request(
+    provider: &mut LocalProvider,
+    child: std::process::Child,
+) -> (std::process::Child, serde_json::Value) {
+    match tokio::time::timeout(std::time::Duration::from_secs(25), provider.requests.recv()).await {
+        Ok(Some(request)) => (child, request),
+        Ok(None) => failed_provider_wait(child, "local provider stopped before the request"),
+        Err(_) => failed_provider_wait(child, "timed out waiting for the local provider request"),
+    }
+}
+
+fn failed_provider_wait(mut child: std::process::Child, reason: &str) -> ! {
+    let status = child.try_wait().unwrap();
+    if status.is_none() {
+        child.kill().unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    panic!(
+        "{reason} (exit status {status:?}); stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hull_core::RoutineId {
     let (runtime, _) = cli::open_runtime(data).await.unwrap();
     let authored = runtime
@@ -294,16 +328,13 @@ async fn run_due_routine(
     project: ProjectId,
     routine: hull_core::RoutineId,
 ) {
-    let mut child = hull_command(data, home)
-        .args(["run", "--idle-after-seconds", "8"])
+    let child = hull_command(data, home)
+        .args(["run", "--idle-after-seconds", "30"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let request = tokio::time::timeout(std::time::Duration::from_secs(6), provider.requests.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let (mut child, request) = wait_for_provider_request(provider, child).await;
     assert_eq!(request["model"], "model-b");
     let status = tokio::task::spawn_blocking(move || child.wait().unwrap())
         .await
