@@ -140,7 +140,6 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
         .unwrap();
     store
         .create_mission(CreateMissionInput {
-            command_id: CommandId::new(),
             project,
             mission,
             name: "Mission".to_owned(),
@@ -150,7 +149,6 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
         .unwrap();
     store
         .create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
             parent: Scope::new(project, Some(mission), None).unwrap(),
             slice,
             name: "Slice".to_owned(),

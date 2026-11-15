@@ -80,7 +80,6 @@ pub struct ProjectSeatPage {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateMissionInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub mission: MissionId,
     pub name: String,
@@ -90,7 +89,6 @@ pub struct CreateMissionInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateSliceInput {
-    pub command_id: CommandId,
     pub parent: Scope,
     pub slice: SliceId,
     pub name: String,

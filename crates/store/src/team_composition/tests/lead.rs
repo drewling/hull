@@ -45,7 +45,6 @@ fn lead_slice_input(
     name: &str,
 ) -> CreateSliceInput {
     CreateSliceInput {
-        command_id: CommandId::new(),
         parent: Scope::new(project, Some(mission), None).unwrap(),
         slice: hull_core::SliceId::new(),
         name: name.to_owned(),
@@ -144,7 +143,6 @@ fn lead_mission_creation_persists_after_store_reopen() {
     create_lead_project(&store, directory.path(), project, lead);
     let authority = lead_run_authority(&store, project, lead);
     let mission_input = CreateMissionInput {
-        command_id: CommandId::new(),
         project,
         mission: hull_core::MissionId::new(),
         name: "Lead mission".to_owned(),
@@ -154,6 +152,10 @@ fn lead_mission_creation_persists_after_store_reopen() {
     store
         .create_mission_for_lead(mission_input.clone(), authority.run, lead)
         .unwrap();
+    assert!(matches!(
+        store.create_mission_for_lead(mission_input.clone(), authority.run, lead),
+        Err(StoreError::Sqlite(_))
+    ));
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -209,6 +211,10 @@ fn slice_creation_checks_run_owner_and_persists() {
         .create_slice_for_lead(input.clone(), authority.run, lead)
         .unwrap();
     assert!(matches!(
+        store.create_slice_for_lead(input.clone(), authority.run, lead),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert!(matches!(
         store.create_slice_for_lead(
             lead_slice_input(other_project, other_mission, "Foreign slice"),
             authority.run,
@@ -224,6 +230,7 @@ fn slice_creation_checks_run_owner_and_persists() {
         .iter()
         .find(|mission_record| mission_record.id == mission)
         .expect("lead mission must remain after Store reopen");
+    assert_eq!(mission_record.slices.len(), 1);
     assert!(
         mission_record
             .slices
@@ -253,7 +260,6 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let other_mission = hull_core::MissionId::new();
     store
         .create_mission(hull_core::CreateMissionInput {
-            command_id: CommandId::new(),
             project: other_project,
             mission: other_mission,
             name: "Other mission".to_owned(),
@@ -267,7 +273,6 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     assert!(matches!(
         store.create_slice_for_lead(
             CreateSliceInput {
-                command_id: CommandId::new(),
                 parent: Scope::new(project, Some(other_mission), None).unwrap(),
                 slice: hull_core::SliceId::new(),
                 name: "Foreign mission slice".to_owned(),

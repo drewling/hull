@@ -43,7 +43,6 @@ fn create_test_mission(
 ) {
     store
         .create_mission(CreateMissionInput {
-            command_id: CommandId::new(),
             project,
             mission,
             name: name.to_owned(),
