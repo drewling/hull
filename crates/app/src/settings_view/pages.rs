@@ -148,7 +148,12 @@ impl SettingsView {
             .h(px(SIDEBAR_NAV_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
             .text_size(px(BODY_SIZE))
-            .accessibility_label(page.label())
+            .accessibility_label(if self.page == page {
+                // Native accessibility adapters do not expose "selected" on a button, so say it.
+                format!("{}, current page", page.label())
+            } else {
+                page.label().to_owned()
+            })
             .child(
                 page.icon()
                     .size(px(SIDEBAR_NAV_ICON_SIZE))

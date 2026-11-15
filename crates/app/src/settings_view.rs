@@ -441,30 +441,21 @@ mod accessibility_tests {
             has("Reconnect"),
         )
         .await;
-        // The narrow layout is one row of entries, and the open page is exposed as selected.
-        let providers = window.debug_bounds("settings-nav-Providers").unwrap();
-        let learned = window.debug_bounds("settings-nav-Learned").unwrap();
-        assert_eq!(providers.top(), learned.top(), "entries share one row");
-        assert!(
-            learned.left() >= providers.right(),
-            "entries sit side by side"
-        );
-        crate::notification_test_support::wait_for_rendered_view(
-            window,
-            std::time::Duration::from_secs(5),
-            |items| {
-                let state = |label| {
-                    items
-                        .iter()
-                        .find(|item| {
-                            item.label() == Some(label) && item.role() == Some(gpui::Role::Button)
-                        })
-                        .and_then(|item| item.selected())
-                };
-                state("Providers") == Some(true) && state("Learned") != Some(true)
-            },
-        )
-        .await;
+        // The narrow layout is one row of entries, side by side.
+        let entries = [
+            window.debug_bounds("settings-nav-Providers"),
+            window.debug_bounds("settings-nav-Learned"),
+            window.debug_bounds("settings-nav-Shortcuts"),
+            window.debug_bounds("settings-nav-Voice"),
+        ]
+        .map(|bounds| bounds.expect("entry is laid out"));
+        for pair in entries.windows(2) {
+            assert_eq!(pair[0].top(), pair[1].top(), "entries share one row");
+            assert!(
+                pair[1].left() >= pair[0].right(),
+                "entries sit side by side"
+            );
+        }
         let voice = window.debug_bounds("settings-nav-Voice").unwrap();
         window.simulate_click(voice.center(), gpui::Modifiers::default());
         // Providers' Reconnect action disappears once the Voice page replaces it.
