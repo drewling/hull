@@ -190,12 +190,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Boundary: delivered are `ActiveRun { cancellation, owner, project, done }`, a `cancel()` that cancels and awaits `done`, one `TaskTracker` holding admitted public operations and detached turns that shutdown closes and waits on, and one `CancellationToken` that stops the scheduler and its profile rewrite. RunReservation, CancelWaiterGuard, the admission gate, StoreWorkerPool and `fallback_shutdown_regression.rs` are gone. Open: the 86 per-method admissions (removing them would let new reads run during Drain instead of being rejected, a product decision) and the registration gate.
 - Depends on: none.
 
-**P2-18 Remove file undo and mutation snapshot behavior**, high, rewrite, M
-- Merges: RT-11, STORE-15.
-- Evidence: Undo persisted before/after BLOB snapshots in `project_mutation_*`, pruned retained rows, exposed Runtime and CLI restore operations, and blocked further tool dispatch while pending rows existed. The snapshot tables and indexes are part of schema 92 and may contain historical user data.
-- How: Delete undo APIs, UI/CLI entry points, snapshot reads/writes, retention and pending gates. Ordinary file tools remain Runtime-owned with atomic replacement and hash conflict checks; portable instruction updates retain their Store CAS and compensation. Keep the exact schema-92 snapshot table/index definitions and existing rows inert in both existing and fresh schema-92 databases. Remove those definitions only during the next independently required schema bump with the existing backup and notice flow; do not reset solely for cleanup.
-- Accept: No file undo API, command, snapshot access, retention or pending gate. Opening an existing schema-92 database preserves snapshot bytes and state, and a fresh schema-92 database has the same table/index definitions.
-
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
 - Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
