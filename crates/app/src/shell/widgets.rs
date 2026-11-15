@@ -1,4 +1,3 @@
-use super::project_home_geometry::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{page_title, section_heading};
 use crate::format::truncate_seat_name;
@@ -6,6 +5,9 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
 use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
+
+pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
+pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
