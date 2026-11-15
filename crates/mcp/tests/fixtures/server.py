@@ -55,6 +55,12 @@ def dispatch(message):
     if method == "tools/call":
         with open(os.environ["MCP_CALL_LOG"], "a", encoding="utf-8") as log:
             log.write(json.dumps(params) + "\n")
+        # Keep the outcome unknown until the test disconnects or cancels the request.
+        gate = os.environ.get("MCP_CALL_GATE")
+        if gate:
+            host, port = gate.rsplit(":", 1)
+            with socket.create_connection((host, int(port)), timeout=60) as barrier:
+                barrier.recv(1)
         text = (params.get("arguments") or {}).get("text", "ok")
         if text == "stall":
             time.sleep(0.5)
