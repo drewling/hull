@@ -438,7 +438,6 @@ fn seed_sidebar_fixture(
     let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
     for (pod, name) in pods {
         store.create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project,
             pod,
             name: name.into(),
@@ -455,7 +454,6 @@ fn seed_sidebar_fixture(
             .find_map(|(seat_name, seat)| (*seat_name == name).then_some(*seat))
             .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
         store.set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod,

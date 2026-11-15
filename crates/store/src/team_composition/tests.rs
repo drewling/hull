@@ -25,7 +25,6 @@ fn create_test_pod(store: &Store, project: ProjectId, seat: SeatId, name: &str) 
     let pod = PodId::new();
     store
         .create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project,
             pod,
             name: name.to_owned(),
@@ -97,7 +96,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     let second_pod = PodId::new();
     let foreign_pod = PodId::new();
     let create_first = CreatePodInput {
-        command_id: CommandId::new(),
         project,
         pod: first_pod,
         name: "Core".to_owned(),
@@ -110,7 +108,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     ));
     assert!(matches!(
         store.create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project,
             pod: PodId::new(),
             name: "Foreign actor attempt".to_owned(),
@@ -120,7 +117,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     ));
     store
         .create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project,
             pod: second_pod,
             name: "Review".to_owned(),
@@ -129,7 +125,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
         .unwrap();
     store
         .create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project: other_project,
             pod: foreign_pod,
             name: "Foreign".to_owned(),
@@ -137,9 +132,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         })
         .unwrap();
 
-    let assign_command = CommandId::new();
     let assignment = SetSeatPodInput {
-        command_id: assign_command,
         project,
         seat,
         pod: Some(first_pod),
@@ -147,12 +140,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
     };
     store.set_seat_pod(assignment).unwrap();
     let roster_before = store.project_roster(project, 10).unwrap();
-    store
-        .set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
-            ..assignment
-        })
-        .unwrap();
+    store.set_seat_pod(assignment).unwrap();
     assert_eq!(store.project_roster(project, 10).unwrap(), roster_before);
     assert_eq!(
         store.project_roster(project, 10).unwrap().seats[0].pod,
@@ -160,7 +148,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     );
     store
         .set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod: Some(second_pod),
@@ -173,16 +160,15 @@ fn pod_membership_commands_persist_project_local_assignments() {
     );
     store
         .set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod: None,
             actor: Actor::Seat(seat),
         })
         .unwrap();
+    let before_refusals = store.project_roster(project, 10).unwrap();
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod: Some(foreign_pod),
@@ -192,7 +178,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     ));
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat: other_seat,
             pod: Some(first_pod),
@@ -202,7 +187,6 @@ fn pod_membership_commands_persist_project_local_assignments() {
     ));
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod: Some(first_pod),
@@ -210,6 +194,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
         }),
         Err(StoreError::SeatNotFound)
     ));
+    assert_eq!(store.project_roster(project, 10).unwrap(), before_refusals);
 
     drop(store);
     let reopened = Store::open(&database).unwrap();
@@ -241,24 +226,16 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let _duplicate_name_pod = create_test_pod(&store, project, seat, "Review");
     let foreign_pod = create_test_pod(&store, other_project, other_seat, "Foreign");
 
-    let command_id = CommandId::new();
     let rename = RenamePodInput {
-        command_id,
         project,
         pod,
         name: "Platform".to_owned(),
         actor: Actor::Seat(seat),
     };
     store.rename_pod(rename.clone()).unwrap();
-    store
-        .rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
-            ..rename.clone()
-        })
-        .unwrap();
+    store.rename_pod(rename.clone()).unwrap();
     assert!(matches!(
         store.rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
             name: "Review".to_owned(),
             ..rename.clone()
         }),
@@ -266,7 +243,6 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     ));
     assert!(matches!(
         store.rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
             name: "  \n".to_owned(),
             ..rename.clone()
         }),
@@ -274,7 +250,6 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     ));
     assert!(matches!(
         store.rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
             project,
             pod: foreign_pod,
             name: "Moved across projects".to_owned(),
@@ -284,19 +259,13 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     ));
     assert!(matches!(
         store.rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(other_seat),
             ..rename.clone()
         }),
         Err(StoreError::SeatNotFound)
     ));
 
-    store
-        .rename_pod(RenamePodInput {
-            command_id: CommandId::new(),
-            ..rename
-        })
-        .unwrap();
+    store.rename_pod(rename).unwrap();
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(
         roster
