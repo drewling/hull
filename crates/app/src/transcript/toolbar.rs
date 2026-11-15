@@ -8,7 +8,7 @@ use gpui_component::{
 };
 
 use super::{TranscriptPageLoadState, TranscriptView};
-use crate::theme::TRANSCRIPT_STATUS_ROW_HEIGHT;
+const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 
 impl TranscriptView {
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
