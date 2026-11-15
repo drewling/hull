@@ -55,15 +55,20 @@ use crate::{
         RuntimeProjectData,
     },
     theme::{
-        BODY_SIZE, INBOX_ANSWER_INPUT_HEIGHT, INBOX_DECISION_ROW_HEIGHT, INBOX_DETAIL_BREAKPOINT,
-        INBOX_LIST_MIN_WIDTH, INBOX_LIST_WIDTH, INBOX_SKELETON_LINE_HEIGHT,
-        INBOX_SKELETON_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
-        spacing,
+        BODY_SIZE, INBOX_DECISION_ROW_HEIGHT, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE,
+        TITLE_SIZE, spacing,
     },
 };
 
 actions!(hull_inbox, [ShowInbox]);
 const INBOX_FILTER_ORDER: [&str; 2] = ["Waiting on you", "Answered"];
+const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
+const INBOX_LIST_WIDTH: f32 = 350.0;
+const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
+const INBOX_REVIEW_LINK_KIND_WIDTH: f32 = 88.0;
+const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
+const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
+const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 
 fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
     gpui::InteractiveElement::interactivity(&mut button).tooltip(move |window, cx| {
