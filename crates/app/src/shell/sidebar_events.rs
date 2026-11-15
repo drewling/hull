@@ -105,8 +105,6 @@ impl AppShell {
     }
 
     pub(super) fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
-        self.inbox_count_epoch = self.inbox_count_epoch.wrapping_add(1);
-        let epoch = self.inbox_count_epoch;
         drop(self.inbox_count_task.take());
         self.inbox_count = InboxCountState::Loading;
         let Some(data) = self.host_runtime_data() else {
@@ -127,9 +125,6 @@ impl AppShell {
             };
             // The view or window may already be closed.
             this.update(cx, |shell, cx| {
-                if shell.inbox_count_epoch != epoch {
-                    return;
-                }
                 drop(shell.inbox_count_task.take());
                 shell.inbox_count = match result {
                     Some(Ok(count)) => InboxCountState::Ready(count),
