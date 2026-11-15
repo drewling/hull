@@ -282,7 +282,6 @@ pub const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
-pub const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
@@ -331,7 +330,6 @@ pub const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 pub const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 pub const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
-pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
