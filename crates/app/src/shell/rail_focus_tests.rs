@@ -18,48 +18,102 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
 }
 
 fn prepare_rail(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext, width: f32) {
+    prepare_sidebar(shell, window, width >= 960., 0, None);
+}
+
+/// The fixture seats plus `extra` copies of the first one, each with a fresh id.
+fn with_extra_seats(mut seats: Vec<hull_core::SeatView>, extra: usize) -> Vec<hull_core::SeatView> {
+    let template = seats.first().cloned().expect("fixture has a seat");
+    seats.extend((0..extra).map(|_| hull_core::SeatView {
+        seat: hull_core::SeatId::new(),
+        ..template.clone()
+    }));
+    seats
+}
+
+fn sidebar_props(
+    roster_focus: FocusHandle,
+    seats: Vec<hull_core::SeatView>,
+    selected_project: Option<hull_core::ProjectId>,
+    collapsed: bool,
+    focused_seat: Option<usize>,
+) -> SidebarProps {
+    SidebarProps {
+        project_name: "Atlas".to_owned(),
+        selected_project,
+        active: Active::HullChat,
+        selected_seat: None,
+        rail_index: focused_seat.unwrap_or(0),
+        keyboard_navigation: focused_seat.is_some(),
+        narrow_detail_focus: false,
+        overlay: false,
+        collapsed,
+        wide_focus: if focused_seat.is_some() {
+            WideFocus::Roster
+        } else {
+            WideFocus::Other
+        },
+        roster_focus,
+        seats: SeatList::Ready(seats),
+        no_seats: false,
+        screen_loading: false,
+        root_issue: None,
+        needs_you: None,
+        inbox: InboxCountState::Ready(0),
+        chat_unread: false,
+        away: AwayFooterState {
+            status: AwayFooterStatus::Present,
+            busy: false,
+            briefing: AwayBriefingState::Hidden,
+        },
+        command_busy: false,
+        notice: None,
+        appearance: None,
+        increase_contrast: false,
+        switcher_active: false,
+    }
+}
+
+/// Mounts the sidebar collapsed or expanded, with `extra_seats` more seats than the fixture has.
+/// `focused_seat` puts keyboard focus on that seat of the expanded roster.
+fn prepare_sidebar(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    collapsed: bool,
+    extra_seats: usize,
+    focused_seat: Option<usize>,
+) {
     window.update(|window, cx| {
         let app_shell = shell.read(cx);
         let roster_focus = app_shell.overlay_focus_handle.clone();
-        let seats = app_shell.snapshot.seats.clone();
-        let props = SidebarProps {
-            project_name: "Atlas".to_owned(),
-            selected_project: None,
-            active: Active::HullChat,
-            selected_seat: None,
-            rail_index: 0,
-            keyboard_navigation: false,
-            narrow_detail_focus: false,
-            overlay: false,
-            collapsed: width >= 960.,
-            wide_focus: WideFocus::Other,
+        let seats = with_extra_seats(app_shell.snapshot.seats.clone(), extra_seats);
+        let template = seats.first().cloned().expect("fixture has a seat");
+        let selected_project = (extra_seats > 0).then_some(template.project);
+        let props = sidebar_props(
             roster_focus,
-            seats: SeatList::Ready(seats),
-            no_seats: false,
-            screen_loading: false,
-            root_issue: None,
-            needs_you: None,
-            inbox: InboxCountState::Ready(0),
-            chat_unread: false,
-            away: AwayFooterState {
-                status: AwayFooterStatus::Present,
-                busy: false,
-                briefing: AwayBriefingState::Hidden,
-            },
-            command_busy: false,
-            notice: None,
-            appearance: None,
-            increase_contrast: false,
-            switcher_active: false,
-        };
+            seats,
+            selected_project,
+            collapsed,
+            focused_seat,
+        );
         shell.update(cx, |shell, cx| {
             shell.destination = AppDestination::HullConversation;
-            shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Hidden;
+            shell.ui.roster.wide_sidebar_visibility = if collapsed {
+                WideSidebarVisibility::Hidden
+            } else {
+                WideSidebarVisibility::Visible
+            };
             shell.ui.roster.sidebar_overlay = false;
             shell.main_content_focus.clone().focus(window, cx);
         });
         let sidebar = shell.read(cx).sidebar.clone();
-        sidebar.update(cx, |sidebar, _cx| sidebar.set_props(props));
+        sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_props(props);
+            if extra_seats > 0 {
+                // The long-roster tests need the expanded list to render again with the new props.
+                cx.notify();
+            }
+        });
         window.draw(cx).clear(cx);
     });
 }
@@ -460,4 +514,259 @@ fn hull_chat_nonseat_rail_focus_does_not_roam_seats(cx: &mut gpui::TestAppContex
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(window.update(|window, _| chat_focus.is_focused(window)));
     assert_eq!(window.update(|_, cx| shell.read(cx).rail_index), 0);
+}
+
+/// A 1280x600 window whose expanded sidebar lists one project, selected, with 40 more seats.
+fn long_roster_window(
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(600.)));
+    // The expanded list shows a project's seats only for a listed, selected project.
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let item = hull_core::ProjectListItem {
+                id: shell.snapshot.seats[0].project,
+                name: "Atlas".into(),
+                root: std::env::temp_dir(),
+                created_at: hull_core::Timestamp::now(),
+                order: 0,
+                archived_at: None,
+            };
+            let sidebar = cx.new(|_| Sidebar::new(vec![item]));
+            cx.subscribe_in(&sidebar, window, AppShell::on_sidebar_event)
+                .detach();
+            shell.sidebar = sidebar;
+        });
+    });
+    prepare_sidebar(&shell, window, false, 40, None);
+    (shell, window)
+}
+
+#[gpui::test]
+fn a_long_roster_scrolls_and_keeps_footer_inside_the_window(cx: &mut gpui::TestAppContext) {
+    let (_shell, window) = long_roster_window(cx);
+    let footer = window
+        .debug_bounds("sidebar-footer")
+        .expect("expanded footer is laid out");
+    assert!(
+        footer.bottom() <= px(600.),
+        "Away and Settings were pushed below the window: {footer:?}"
+    );
+    let first_seat = window
+        .debug_bounds("sidebar-seat-label")
+        .expect("first seat");
+    window.update(|window, cx| {
+        let wheel = gpui::ScrollWheelEvent {
+            position: gpui::point(px(100.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-400.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(wheel), cx);
+        window.draw(cx).clear(cx);
+    });
+    let scrolled = window
+        .debug_bounds("sidebar-seat-label")
+        .expect("seat label");
+    assert!(
+        scrolled.top() < first_seat.top(),
+        "the wheel must move the seat list: {first_seat:?} then {scrolled:?}"
+    );
+    assert!(
+        window
+            .debug_bounds("sidebar-footer")
+            .expect("Away and Settings footer")
+            .bottom()
+            <= px(600.)
+    );
+}
+
+/// Whether a seat row is fully inside the scrolling list, not clipped by its top or bottom edge.
+fn seat_visible(window: &mut gpui::VisualTestContext, seat: usize) -> bool {
+    // The selector lookup wants a 'static name; leaking a few short test strings is harmless.
+    let selector: &'static str = Box::leak(format!("sidebar-seat-{seat}").into_boxed_str());
+    let row = window.debug_bounds(selector).expect("seat row is laid out");
+    let list = window.debug_bounds("sidebar-list").expect("scrolling list");
+    row.top() >= list.top() && row.bottom() <= list.bottom()
+}
+
+fn wheel_to_top(window: &mut gpui::VisualTestContext) {
+    window.update(|window, cx| {
+        let wheel = gpui::ScrollWheelEvent {
+            position: gpui::point(px(100.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(5000.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(wheel), cx);
+    });
+    draw(window);
+}
+
+fn draw(window: &mut gpui::VisualTestContext) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui::test]
+fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, window) = long_roster_window(cx);
+    assert!(
+        !seat_visible(window, 30),
+        "seat 30 starts below the viewport"
+    );
+    prepare_sidebar(&shell, window, false, 40, Some(30));
+    draw(window);
+    assert!(
+        seat_visible(window, 30),
+        "focused seat 30 must be scrolled into view"
+    );
+
+    // Wheel the list back to the top while seat 30 keeps keyboard focus, then redraw the sidebar.
+    wheel_to_top(window);
+    window.update(|_, cx| {
+        shell
+            .read(cx)
+            .sidebar
+            .clone()
+            .update(cx, |_, cx| cx.notify())
+    });
+    draw(window);
+    assert!(
+        !seat_visible(window, 30),
+        "a redraw must not snap the list back to the focused seat"
+    );
+
+    // Moving focus up scrolls to the new seat again.
+    prepare_sidebar(&shell, window, false, 40, Some(0));
+    draw(window);
+    assert!(seat_visible(window, 0));
+}
+
+#[gpui::test]
+fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (shell, window) = long_roster_window(cx);
+    prepare_sidebar(&shell, window, false, 40, Some(30));
+    draw(window);
+    wheel_to_top(window);
+    assert!(
+        !seat_visible(window, 30),
+        "setup: the wheel moved seat 30 out of view"
+    );
+    // prepare_sidebar mints fresh seat ids, so this is a different roster at the same index.
+    prepare_sidebar(&shell, window, false, 40, Some(30));
+    draw(window);
+    assert!(
+        seat_visible(window, 30),
+        "a new roster's focused seat must be scrolled into view"
+    );
+}
+
+#[gpui::test]
+fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window) = long_roster_window(cx);
+    let props = window.update(|_, cx| {
+        let app = shell.read(cx);
+        let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
+        let project = seats[0].project;
+        sidebar_props(
+            app.overlay_focus_handle.clone(),
+            seats,
+            Some(project),
+            false,
+            Some(30),
+        )
+    });
+    let apply = |window: &mut gpui::VisualTestContext, props: SidebarProps| {
+        window.update(|_, cx| {
+            let sidebar = shell.read(cx).sidebar.clone();
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_props(props);
+                cx.notify();
+            });
+        });
+        draw(window);
+    };
+    apply(window, props.clone());
+    assert!(
+        seat_visible(window, 30),
+        "setup: focused seat 30 is in view"
+    );
+    // A root-issue row appears above the seats, so the same focused seat moves down by one row.
+    let mut shifted = props;
+    shifted.root_issue = Some(("Project folder is missing", "Choose a folder"));
+    apply(window, shifted);
+    assert!(
+        seat_visible(window, 30),
+        "the focused seat must stay in view when a row is inserted above it"
+    );
+}
+
+#[gpui::test]
+fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window) = long_roster_window(cx);
+    let props = window.update(|_, cx| {
+        let app = shell.read(cx);
+        let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
+        let project = seats[0].project;
+        let mut props = sidebar_props(
+            app.overlay_focus_handle.clone(),
+            seats,
+            Some(project),
+            false,
+            Some(30),
+        );
+        props.root_issue = Some(("Project folder is missing", "Choose a folder"));
+        props
+    });
+    let apply = |window: &mut gpui::VisualTestContext, props: SidebarProps| {
+        window.update(|_, cx| {
+            let sidebar = shell.read(cx).sidebar.clone();
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_props(props);
+                cx.notify();
+            });
+        });
+        draw(window);
+    };
+    apply(window, props.clone());
+    assert!(
+        seat_visible(window, 30),
+        "setup: focused seat 30 is in view"
+    );
+    let mut fixed = props;
+    fixed.root_issue = None;
+    apply(window, fixed);
+    assert!(
+        seat_visible(window, 30),
+        "the focused seat must stay in view when a row above it goes away"
+    );
+}
+
+#[gpui::test]
+fn a_shorter_window_keeps_the_focused_seat_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window) = long_roster_window(cx);
+    prepare_sidebar(&shell, window, false, 40, Some(30));
+    draw(window);
+    assert!(
+        seat_visible(window, 30),
+        "setup: focused seat 30 is in view"
+    );
+    // A plain resize and one draw: no extra sidebar notification and no second frame.
+    window.simulate_resize(size(px(1280.), px(450.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        seat_visible(window, 30),
+        "the focused seat must stay in view when the window gets shorter"
+    );
 }
