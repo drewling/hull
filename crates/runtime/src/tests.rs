@@ -644,3 +644,64 @@ async fn generate_command(
         )
         .await
 }
+
+#[test]
+fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
+    for (direct, wrapped, expected) in [
+        (
+            StoreError::OwnerBusy,
+            StoreError::caused(
+                StoreError::OwnerBusy,
+                std::io::Error::other("wrapped owner busy"),
+            ),
+            RuntimeStoreErrorKind::OwnerBusy,
+        ),
+        (
+            StoreError::WakeNotEligible,
+            StoreError::caused(
+                StoreError::WakeNotEligible,
+                std::io::Error::other("wrapped wake state"),
+            ),
+            RuntimeStoreErrorKind::WakeNotEligible,
+        ),
+        (
+            StoreError::WorkBlocked,
+            StoreError::caused(
+                StoreError::WorkBlocked,
+                std::io::Error::other("wrapped blocked work"),
+            ),
+            RuntimeStoreErrorKind::WorkBlocked,
+        ),
+    ] {
+        assert_eq!(
+            RuntimeError::Store(direct).store_error_kind(),
+            Some(expected)
+        );
+        assert_eq!(
+            RuntimeError::Store(wrapped).store_error_kind(),
+            Some(RuntimeStoreErrorKind::Other)
+        );
+    }
+
+    let direct_filesystem = RuntimeError::Store(StoreError::Io(std::io::Error::other("direct")));
+    let wrapped_filesystem = RuntimeError::Store(StoreError::caused(
+        StoreError::Io(std::io::Error::other("context")),
+        std::io::Error::other("outer source"),
+    ));
+    assert_eq!(
+        direct_filesystem.store_error_kind(),
+        Some(RuntimeStoreErrorKind::Filesystem)
+    );
+    assert_eq!(
+        wrapped_filesystem.store_error_kind(),
+        Some(RuntimeStoreErrorKind::Filesystem)
+    );
+    assert!(RuntimeError::Store(StoreError::ProjectArchived).is_project_archived());
+    assert!(
+        !RuntimeError::Store(StoreError::caused(
+            StoreError::ProjectArchived,
+            std::io::Error::other("wrapped archived project"),
+        ))
+        .is_project_archived()
+    );
+}
