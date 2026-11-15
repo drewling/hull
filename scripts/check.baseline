@@ -1,13 +1,13 @@
 app_env_read 16
 app_key_down 26
-app_store_types 19
+app_store_types 11
 clippy:disallowed_methods 22
-clippy:fn_params_excessive_bools 40
+clippy:fn_params_excessive_bools 39
 clippy:indexing_slicing 146
 clippy:struct_excessive_bools 17
 clippy:too_many_arguments 123
 clippy:too_many_lines 309
-command_id_new 135
+command_id_new 130
 const_max 85
 dead_pub_fn 1
 docs_md_lines 1891
