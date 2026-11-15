@@ -30,21 +30,79 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged".into(),
         };
     };
+    seat_page_outcome(runtime, project, arguments.cursor, cancellation, false).await
+}
+
+/// Hull has no project of its own, so it names the project; the page and its cursor are the same.
+pub(crate) async fn list_seats_of_project(
+    runtime: &Runtime,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        project_id: ProjectId,
+        cursor: Option<ProjectSeatCursor>,
+    }
+
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "pass a project_id from list_projects and, to continue, the previous next_cursor unchanged".into(),
+        };
+    };
+    // Active-project visibility and roster contents must come from the same Store snapshot.
+    seat_page_outcome(
+        runtime,
+        arguments.project_id,
+        arguments.cursor,
+        cancellation,
+        true,
+    )
+    .await
+}
+
+async fn seat_page_outcome(
+    runtime: &Runtime,
+    project: ProjectId,
+    cursor: Option<ProjectSeatCursor>,
+    cancellation: CancellationToken,
+    active_only: bool,
+) -> ToolOutcome {
+    // The turn that called this tool is already admitted, so read the Store directly instead of
+    // taking public admission again, which shutdown Drain would reject mid-turn.
     let page = match runtime
-        .project_seat_page(project, arguments.cursor, PROJECT_SEAT_LOOKUP_LIMIT)
+        .store_call(move |store| {
+            if active_only {
+                store.active_project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
+            } else {
+                store.project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
+            }
+        })
         .await
     {
         Ok(page) => page,
-        Err(RuntimeError::Store(StoreError::InvalidProjectRosterCursor)) => {
-            return ToolOutcome::Error {
-                code: "invalid_project_roster_cursor".into(),
-                message: "pass the previous project.list_seats next_cursor unchanged".into(),
+        Err(error) => {
+            let (code, message) = match error {
+                RuntimeError::Store(StoreError::ProjectNotFound) if active_only => {
+                    ("project_unavailable", "The target project is unavailable.")
+                }
+                RuntimeError::Store(StoreError::InvalidProjectRosterCursor) => (
+                    "invalid_project_roster_cursor",
+                    "pass the previous project.list_seats next_cursor unchanged",
+                ),
+                _ => (
+                    "project_roster_unavailable",
+                    "the current project roster is unavailable",
+                ),
             };
-        }
-        Err(_) => {
             return ToolOutcome::Error {
-                code: "project_roster_unavailable".into(),
-                message: "the current project roster is unavailable".into(),
+                code: code.into(),
+                message: message.into(),
             };
         }
     };
@@ -70,14 +128,10 @@ pub(crate) async fn list_project_seats(
         "truncated": truncated,
         "next_cursor": page.next_cursor
     });
-    match serde_json::to_string(&result) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
-        Err(_) => ToolOutcome::Error {
-            code: "project_roster_unavailable".into(),
-            message: "the current project roster could not be encoded".into(),
-        },
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: result.to_string(),
+        }],
     }
 }
 
@@ -89,7 +143,10 @@ pub(crate) async fn list_project_missions(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let snapshot = match runtime.project_mission_snapshot(project).await {
+    let snapshot = match runtime
+        .store_call(move |store| store.project_mission_snapshot(project))
+        .await
+    {
         Ok(snapshot) if snapshot.project == project => snapshot,
         Ok(_) | Err(_) => {
             return ToolOutcome::Error {
@@ -168,8 +225,9 @@ pub(crate) async fn read_project_task_result(
             message: "pass a task_id from the current project".into(),
         };
     };
+    let task = arguments.task_id;
     let record = match runtime
-        .latest_task_run_for_project_lead(run, owner, project, arguments.task_id)
+        .store_call(move |store| store.latest_task_run_for_project_lead(run, owner, project, task))
         .await
     {
         Ok(Some(record)) => record,
@@ -278,7 +336,9 @@ pub(crate) async fn read_project_seat_plan(
     };
     let target = arguments.seat_id;
     let plan = runtime
-        .seat_todo_plan_for_project_lead(run, actor, project, target)
+        .store_call(move |store| {
+            store.get_seat_todo_plan_for_project_lead(run, actor, project, target)
+        })
         .await;
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;

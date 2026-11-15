@@ -170,15 +170,6 @@ pub(super) async fn split_for_compaction(
     )))
 }
 
-#[cfg(test)]
-pub(super) fn split_at_complete_tool_groups(
-    messages: &[Message],
-    split: usize,
-) -> (Vec<Message>, Vec<Message>) {
-    let split = include_complete_tool_groups(messages, split.min(messages.len()));
-    (messages[..split].to_vec(), messages[split..].to_vec())
-}
-
 pub(super) fn complete_projection(
     protected_context: &[Message],
     history: &[Message],

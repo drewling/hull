@@ -80,7 +80,6 @@ pub struct ProjectSeatPage {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateMissionInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub mission: MissionId,
     pub name: String,
@@ -90,7 +89,6 @@ pub struct CreateMissionInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateSliceInput {
-    pub command_id: CommandId,
     pub parent: Scope,
     pub slice: SliceId,
     pub name: String,
@@ -109,7 +107,6 @@ pub struct CreateSeatInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreatePodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub pod: PodId,
     pub name: String,
@@ -118,7 +115,6 @@ pub struct CreatePodInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RenamePodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub pod: PodId,
     pub name: String,
@@ -136,7 +132,6 @@ pub struct RenameSeatInput {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatPodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub pod: Option<PodId>,

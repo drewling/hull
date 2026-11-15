@@ -156,8 +156,6 @@ pub enum StoreError {
     InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
-    #[error("reorder target must be a different active project")]
-    InvalidProjectOrderTarget,
     #[error("seat already exists")]
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]

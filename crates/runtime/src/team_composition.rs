@@ -14,8 +14,8 @@ const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
 pub(super) use reads::{
-    list_project_active_work, list_project_missions, list_project_seats, read_project_seat_plan,
-    read_project_task_result,
+    list_project_active_work, list_project_missions, list_project_seats, list_seats_of_project,
+    read_project_seat_plan, read_project_task_result,
 };
 
 #[derive(Deserialize)]
@@ -91,7 +91,6 @@ pub(super) async fn create_mission(
     }
     let mission = MissionId::from_uuid(call.id().as_uuid());
     let input = CreateMissionInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         mission,
         name: arguments.name,
@@ -141,7 +140,6 @@ pub(super) async fn create_slice(
     };
     let slice = SliceId::from_uuid(call.id().as_uuid());
     let input = CreateSliceInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         parent,
         slice,
         name: arguments.name,
@@ -243,7 +241,6 @@ pub(super) async fn create_seat(
 
     if let Some(pod) = arguments.pod {
         let assignment = SetSeatPodInput {
-            command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-pod")),
             project,
             seat,
             pod: Some(pod),
@@ -440,7 +437,6 @@ pub(super) async fn create_pod(
             message: "pod creation was admitted but did not start".into(),
         };
     }
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     let pod = PodId::from_uuid(call.id().as_uuid());
     let Some(name) = call
         .arguments()
@@ -454,7 +450,6 @@ pub(super) async fn create_pod(
         .store_change(Some(project), None, move |store| {
             store.create_pod_for_lead(
                 CreatePodInput {
-                    command_id,
                     project,
                     pod,
                     name,
@@ -490,7 +485,6 @@ pub(super) async fn set_seat_pod(
     else {
         return invalid_arguments();
     };
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     let assignment = arguments
         .pod
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
@@ -498,7 +492,6 @@ pub(super) async fn set_seat_pod(
         .store_change(Some(project), None, move |store| {
             store.set_seat_pod_for_lead(
                 SetSeatPodInput {
-                    command_id,
                     project,
                     seat: arguments.seat,
                     pod: arguments.pod,
@@ -534,13 +527,11 @@ pub(super) async fn rename_pod(
     else {
         return invalid_arguments();
     };
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     let pod = arguments.pod;
     match runtime
         .store_change(Some(project), None, move |store| {
             store.rename_pod_for_lead(
                 RenamePodInput {
-                    command_id,
                     project,
                     pod,
                     name: arguments.name,

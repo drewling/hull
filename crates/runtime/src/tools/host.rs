@@ -45,6 +45,30 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
                 "additionalProperties": false
             }),
         ),
+        schema(
+            "project.list_seats",
+            serde_json::json!({
+                "type": "object",
+                "description": "List the seats of one project with their IDs, names and roles, so you can address a specific seat with send_message. Pass the project_id from list_projects.",
+                "properties": {
+                    "project_id": {"type": "string"},
+                    "cursor": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "project": {"type": "string"},
+                            "high_water": {"type": "integer"},
+                            "created_at": {"type": "string"},
+                            "seat": {"type": "string"}
+                        },
+                        "required": ["project", "high_water", "created_at", "seat"],
+                        "additionalProperties": false,
+                        "description": "Pass the previous page's next_cursor unchanged. Omit or pass null for the first page."
+                    }
+                },
+                "required": ["project_id"],
+                "additionalProperties": false
+            }),
+        ),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
     ]
@@ -145,6 +169,9 @@ async fn execute(
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "project.list_dir" => {
             crate::project_list_dir::targeted(runtime, context, call, cancellation).await
+        }
+        "project.list_seats" => {
+            crate::team_composition::list_seats_of_project(runtime, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "project.ask_user" => {

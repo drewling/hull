@@ -172,7 +172,6 @@ fn task_input_creation_persists_the_exact_artifact() {
     let owner = SeatId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
-    let command = CommandId::new();
     let input = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
             .unwrap(),
@@ -182,7 +181,6 @@ fn task_input_creation_persists_the_exact_artifact() {
 
     store
         .create_task_with_input(CreateTaskWithInput {
-            command_id: command,
             project,
             task,
             title: "First line".into(),
@@ -193,6 +191,25 @@ fn task_input_creation_persists_the_exact_artifact() {
     assert_eq!(
         store.task_execution_input(project, task).unwrap(),
         Some(input.clone())
+    );
+    let different_input = ArtifactRef {
+        content_hash: ContentHash::sha256(b"different prompt bytes"),
+        ..input.clone()
+    };
+    assert!(
+        store
+            .create_task_with_input(CreateTaskWithInput {
+                project,
+                task,
+                title: "Different request".into(),
+                owner,
+                input: different_input,
+            })
+            .is_err()
+    );
+    assert_eq!(
+        store.task_execution_input(project, task).unwrap(),
+        Some(input)
     );
 
     drop(store);
@@ -229,7 +246,6 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
     assert!(
         store
             .create_task_with_input(CreateTaskWithInput {
-                command_id: CommandId::new(),
                 project,
                 task,
                 title: "Should roll back".into(),

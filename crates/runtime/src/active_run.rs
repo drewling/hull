@@ -29,6 +29,5 @@ impl Drop for ActiveRunGuard {
             self.inner
                 .notify_queued_seat_messages((active.project, active.owner));
         }
-        self.inner.changed.notify_waiters();
     }
 }
