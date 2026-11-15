@@ -18,7 +18,7 @@ use keyboard::{
     named_inbox_key_action,
 };
 #[cfg(test)]
-use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
+use keyboard::{inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -60,7 +60,7 @@ use crate::{
     },
 };
 
-actions!(hull_inbox, [ShowInbox]);
+actions!(hull_inbox, [ShowInbox, CloseInboxDetail]);
 const INBOX_FILTER_ORDER: [&str; 2] = ["Waiting on you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 350.0;
