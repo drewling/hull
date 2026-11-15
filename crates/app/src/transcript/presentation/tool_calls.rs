@@ -218,36 +218,40 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
     let Some(result) = result else {
         return "Still waiting for the tool result.".to_owned();
     };
-    if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
-        let details = format!("{}\n{}", inbox_question.summary, inbox_question.details);
-        let redacted = redact_embedded_urls(&details);
-        return bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS);
-    }
-    let details = match result.outcome() {
-        hull_core::ToolOutcome::Success { content } => {
-            if let Some(research_result) = research_result_from_content(content) {
-                research_result.copy_text()
-            } else {
-                let mut parts = Vec::new();
-                append_content(&mut parts, content);
-                if parts.is_empty() {
-                    "Completed without output".to_owned()
+    let details = if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
+        format!("{}\n{}", inbox_question.summary, inbox_question.details)
+    } else {
+        match result.outcome() {
+            hull_core::ToolOutcome::Success { content } => {
+                if let Some(research_result) = research_result_from_content(content) {
+                    research_result.copy_text()
                 } else {
-                    parts.join("\n")
+                    let mut parts = Vec::new();
+                    append_content(&mut parts, content);
+                    if parts.is_empty() {
+                        "Completed without output".to_owned()
+                    } else {
+                        parts.join("\n")
+                    }
                 }
             }
-        }
-        hull_core::ToolOutcome::Error { code, message } => {
-            if let Some(summary) = super::pre_tool_use_error_summary(code, message) {
-                format!("Error: {summary}")
-            } else {
-                format!("Error: {}", visible_tool_error(code, message))
+            hull_core::ToolOutcome::Error { code, message } => {
+                if let Some(summary) = super::pre_tool_use_error_summary(code, message) {
+                    format!("Error: {summary}")
+                } else {
+                    format!("Error: {}", visible_tool_error(code, message))
+                }
             }
+            hull_core::ToolOutcome::Denied { reason } => format!("Tool denied: {reason}"),
+            hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
         }
-        hull_core::ToolOutcome::Denied { reason } => format!("Tool denied: {reason}"),
-        hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
     };
-    let redacted = redact_embedded_urls(&details);
+    let clean = details
+        .split('\n')
+        .map(super::without_control_and_bidi)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let redacted = redact_embedded_urls(&clean);
     bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
