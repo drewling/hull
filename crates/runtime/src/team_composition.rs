@@ -91,7 +91,6 @@ pub(super) async fn create_mission(
     }
     let mission = MissionId::from_uuid(call.id().as_uuid());
     let input = CreateMissionInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         mission,
         name: arguments.name,
@@ -141,7 +140,6 @@ pub(super) async fn create_slice(
     };
     let slice = SliceId::from_uuid(call.id().as_uuid());
     let input = CreateSliceInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         parent,
         slice,
         name: arguments.name,

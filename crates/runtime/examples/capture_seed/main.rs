@@ -465,7 +465,6 @@ fn seed_sidebar_fixture(
 
     let mission = MissionId::new();
     store.create_mission(CreateMissionInput {
-        command_id: CommandId::new(),
         project,
         mission,
         name: "Hull v1 sidebar".into(),
@@ -476,7 +475,6 @@ fn seed_sidebar_fixture(
     for name in ["Project tree", "Needs You and seats"] {
         let slice = SliceId::new();
         store.create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
             parent: Scope::new(project, Some(mission), None)?,
             slice,
             name: name.into(),
@@ -487,7 +485,6 @@ fn seed_sidebar_fixture(
     }
     let second_mission = MissionId::new();
     store.create_mission(CreateMissionInput {
-        command_id: CommandId::new(),
         project,
         mission: second_mission,
         name: "User model".into(),
@@ -495,7 +492,6 @@ fn seed_sidebar_fixture(
         done_condition: None,
     })?;
     store.create_slice(CreateSliceInput {
-        command_id: CommandId::new(),
         parent: Scope::new(project, Some(second_mission), None)?,
         slice: SliceId::new(),
         name: "Review evidence".into(),
