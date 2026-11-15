@@ -9,7 +9,8 @@ pub(super) struct GenerateInnerInput {
     /// None for the Hull lead, which runs with no project and no task.
     pub(super) work: Option<(Scope, TaskId)>,
     pub(super) owner: SeatId,
-    pub(super) route_id: RouteId,
+    /// A supplied or resolved route; absent before saved-selection resolution without a fallback.
+    pub(super) route_id: Option<RouteId>,
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
