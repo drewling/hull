@@ -62,7 +62,6 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
     );
     store
         .complete_work_with_evidence(
-            CommandId::new(),
             ids[2],
             seat,
             vec![hull_core::ArtifactRef {

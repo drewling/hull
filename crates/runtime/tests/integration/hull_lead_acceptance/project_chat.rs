@@ -41,13 +41,7 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
         .unwrap();
     garden
         .runtime
-        .complete_work_with_evidence(
-            CommandId::new(),
-            garden.project,
-            task,
-            garden.lead,
-            vec![evidence],
-        )
+        .complete_work_with_evidence(garden.project, task, garden.lead, vec![evidence])
         .await
         .unwrap();
     assert!(

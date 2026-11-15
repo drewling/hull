@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::WorkSnapshot;
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
+    ArtifactRef, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
 use hull_store::{MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
 use std::{
@@ -164,25 +164,19 @@ impl Runtime {
     /// Returns an error if the evidence or task is invalid.
     pub async fn complete_work_with_evidence(
         &self,
-        command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.complete_work_with_evidence_inner(command_id, project_hint, task, owner, evidence)
+        self.complete_work_with_evidence_inner(project_hint, task, owner, evidence)
             .await?;
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The helper binds evidence to the task and its project lookup hint."
-    )]
     pub(super) async fn complete_work_with_evidence_inner(
         &self,
-        command_id: CommandId,
         project_hint: ProjectId,
         task: TaskId,
         owner: SeatId,
@@ -194,7 +188,7 @@ impl Runtime {
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
         self.store_change(None, None, move |store| {
-            store.complete_work_with_evidence(command_id, task, owner, evidence)
+            store.complete_work_with_evidence(task, owner, evidence)
         })
         .await
     }
