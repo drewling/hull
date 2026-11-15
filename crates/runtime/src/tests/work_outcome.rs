@@ -446,7 +446,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         .await
         .unwrap();
     runtime
-        .complete_work_with_evidence(CommandId::new(), project, task, worker, vec![evidence])
+        .complete_work_with_evidence(project, task, worker, vec![evidence])
         .await
         .unwrap();
     accept_completed_task(&runtime, project, task, lead).await;

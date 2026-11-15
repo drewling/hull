@@ -334,7 +334,6 @@ async fn complete_created_work(
         .await?;
     runtime
         .complete_work_with_evidence(
-            hull_core::CommandId::new(),
             project,
             task,
             seat,
