@@ -406,14 +406,6 @@ pub(crate) fn prepare_test_app_context(cx: &mut gpui::TestAppContext) {
     cx.update(init_test_app);
 }
 
-pub const TITLEBAR_HEIGHT: f32 = 38.0;
-pub const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
-pub const TITLEBAR_TOP_PAD: f32 = 4.0;
-pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
-pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
-pub const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
-pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
-
 #[cfg(test)]
 mod tests {
     use super::Theme;
