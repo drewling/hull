@@ -1,7 +1,15 @@
 use super::*;
 
-#[tokio::test]
-async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_page() {
+struct TranscriptFixture {
+    _directory: TempDir,
+    database: std::path::PathBuf,
+    project: ProjectId,
+    run: RunId,
+    store: Store,
+    runtime: Runtime,
+}
+
+async fn transcript_fixture(title: &str) -> TranscriptFixture {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
@@ -17,7 +25,7 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
     create_project_and_seat(&runtime, project, seat).await;
     let task = TaskId::new();
     store
-        .create_task(CommandId::new(), project, task, "Large transcript", seat)
+        .create_task(CommandId::new(), project, task, title, seat)
         .unwrap();
     let run = RunId::new();
     store
@@ -29,7 +37,18 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
             model: "model".into(),
         })
         .unwrap();
-    let expected = Message::new(
+    TranscriptFixture {
+        _directory: directory,
+        database,
+        project,
+        run,
+        store,
+        runtime,
+    }
+}
+
+fn mixed_transcript_message() -> Message {
+    Message::new(
         MessageId::new(),
         Role::Assistant,
         vec![
@@ -60,7 +79,65 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
                 },
             )),
         ],
+    )
+}
+
+async fn check_fragment_scope_and_append(
+    runtime: &Runtime,
+    store: &Store,
+    project: ProjectId,
+    run: RunId,
+    continuation: hull_core::TranscriptCursor,
+) {
+    let mut invalid = continuation.fragment().unwrap();
+    invalid.message = MessageId::new();
+    assert!(matches!(
+        runtime
+            .transcript_page(
+                Some(project),
+                run,
+                Some(continuation.with_fragment(invalid)),
+                1,
+                65_536
+            )
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::InvalidTranscriptCursor
+        ))
+    ));
+    assert!(
+        runtime
+            .transcript_page(Some(ProjectId::new()), run, Some(continuation), 1, 65_536)
+            .await
+            .is_err()
     );
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "newer".into(),
+                }],
+            ),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_page() {
+    let fixture = transcript_fixture("Large transcript").await;
+    let TranscriptFixture {
+        runtime,
+        store,
+        project,
+        run,
+        _directory,
+        ..
+    } = fixture;
+    let expected = mixed_transcript_message();
     store
         .append_transcript(run, AttemptId::FIRST, &expected)
         .unwrap();
@@ -97,41 +174,7 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
         cursor = page.next_cursor;
         if !appended {
             let continuation = cursor.expect("the first fragment has a continuation");
-            let mut invalid = continuation.fragment().unwrap();
-            invalid.message = MessageId::new();
-            assert!(matches!(
-                runtime
-                    .transcript_page(
-                        Some(project),
-                        run,
-                        Some(continuation.with_fragment(invalid)),
-                        1,
-                        65_536
-                    )
-                    .await,
-                Err(hull_runtime::RuntimeError::Store(
-                    hull_store::StoreError::InvalidTranscriptCursor
-                ))
-            ));
-            assert!(
-                runtime
-                    .transcript_page(Some(ProjectId::new()), run, Some(continuation), 1, 65_536)
-                    .await
-                    .is_err()
-            );
-            store
-                .append_transcript(
-                    run,
-                    AttemptId::FIRST,
-                    &Message::new(
-                        MessageId::new(),
-                        Role::User,
-                        vec![ContentBlock::Text {
-                            text: "newer".into(),
-                        }],
-                    ),
-                )
-                .unwrap();
+            check_fragment_scope_and_append(&runtime, &store, project, run, continuation).await;
             appended = true;
         }
         assert_eq!(page.high_water_sequence, Some(0));
@@ -197,33 +240,15 @@ async fn complete_record_page_includes_framing_in_its_serialized_budget() {
 
 #[tokio::test]
 async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let store = Store::open(&database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    create_project_and_seat(&runtime, project, seat).await;
-    let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, "Corrupt transcript", seat)
-        .unwrap();
-    let run = RunId::new();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
+    let fixture = transcript_fixture("Corrupt transcript").await;
+    let TranscriptFixture {
+        runtime,
+        store,
+        project,
+        run,
+        database,
+        _directory,
+    } = fixture;
     store
         .append_transcript(
             run,
