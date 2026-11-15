@@ -105,7 +105,9 @@ fn hull_command(data: &Path, home: &Path) -> Command {
         .env("SHELL", "/bin/sh")
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HULL_DATA_DIR", data)
-        .env("HULL_REPO_ROOT", repository);
+        .env("HULL_REPO_ROOT", repository)
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost");
     for variable in [
         "OPENAI_API_KEY",
         "ANTHROPIC_API_KEY",
