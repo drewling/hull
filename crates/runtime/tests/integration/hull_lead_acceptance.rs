@@ -1411,6 +1411,16 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
             "project.list_active_work",
             serde_json::json!({"project_id":archived}),
         ),
+        tool_turn(
+            "invalid-limit",
+            "project.list_active_work",
+            serde_json::json!({"project_id":project,"limit":0}),
+        ),
+        tool_turn(
+            "invalid-cursor",
+            "project.list_active_work",
+            serde_json::json!({"project_id":project,"cursor":{"project":project,"after":"not-a-uuid"}}),
+        ),
         text_turn("Done"),
     ]));
     let Garden {
@@ -1508,7 +1518,109 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         assert!(second["next_cursor"].is_null());
         assert!(matches!(outcome(3), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_active_work_cursor"));
         assert!(matches!(outcome(4), hull_core::ToolOutcome::Error { code, .. } if code == "project_unavailable"));
+        assert!(matches!(outcome(5), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments"));
+        assert!(matches!(outcome(6), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_arguments"));
     });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Mutate active work between two provider-gated live keyset pages."
+)]
+async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_items() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let task = |value| hull_core::TaskId::from_uuid(uuid::Uuid::from_u128(value));
+    let (first, last, earlier, middle) = (task(2), task(4), task(1), task(3));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("first", "project.list_active_work", serde_json::json!({"project_id":project,"limit":1})),
+        tool_turn("second", "project.list_active_work", serde_json::json!({"project_id":project,"limit":2,"cursor":{"project":project,"after":first}})),
+        text_turn("Done"),
+    ]).with_gate(started.clone(), release.clone()));
+    let Garden {
+        lead,
+        runtime,
+        hull_provider,
+        ..
+    } = garden_with_project(
+        project,
+        root.path(),
+        provider,
+        Arc::new(ScriptedProvider::new(vec![])),
+    )
+    .await;
+    for (id, name) in [(first, "First"), (last, "Last")] {
+        runtime
+            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .await
+            .unwrap();
+    }
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move { tell_hull(&running, "Inspect work").await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    hull_provider.requests(|requests| {
+        assert!(format!("{:?}", requests[1].messages).contains(&first.to_string()))
+    });
+    for (id, name) in [
+        (earlier, "Inserted before cursor"),
+        (middle, "Inserted after cursor"),
+    ] {
+        runtime
+            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .await
+            .unwrap();
+    }
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    hull_provider.requests(|requests| {
+        let value = requests[2]
+            .messages
+            .iter()
+            .rev()
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Success { content } => {
+                        content.iter().find_map(|item| match item {
+                            ContentBlock::Text { text } => {
+                                serde_json::from_str::<serde_json::Value>(text).ok()
+                            }
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let ids: Vec<_> = value["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["task"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [middle.to_string(), last.to_string()]);
+        assert!(!ids.contains(&first.to_string().as_str()));
+        assert!(
+            !ids.contains(&earlier.to_string().as_str()),
+            "new entries before the cursor require restarting from the first page"
+        );
+        assert!(value["notice"].as_str().unwrap().contains("live reads"));
+    });
+    release.notify_one();
+    turn.await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
