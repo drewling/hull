@@ -44,7 +44,7 @@ pub struct SeatModelSelectionView {
 /// A catalog candidate and the exact configuration and seat revision on which it was offered.
 #[derive(Clone, Debug)]
 pub struct CatalogModelRequest {
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub seat: SeatId,
     pub expected_revision: u64,
     pub source_route: RouteId,
@@ -59,6 +59,25 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
+    pub(crate) fn initial_seat_model(&self) -> Result<Option<SeatModelRoute>, RuntimeError> {
+        Ok(initial_model(&self.route_registry_snapshot()?))
+    }
+
+    pub(crate) async fn load_pinned_seat_model(
+        &self,
+        project: impl Into<Option<ProjectId>>,
+        seat: SeatId,
+        registry: &RouteRegistry,
+    ) -> Result<SeatModelSelection, RuntimeError> {
+        let project = project.into();
+        let route = initial_model(registry);
+        self.store_call(move |store| match route {
+            Some(route) => store.pin_default_seat_model(project, seat, &route),
+            None => store.seat_model_selection(project, seat),
+        })
+        .await
+    }
+
     /// Lists model identifiers offered by one configured provider route.
     ///
     /// # Errors
@@ -138,13 +157,13 @@ impl Runtime {
             )
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             runtime
-                .refresh_host_provider_routes_locked(&data_dir)
+                .refresh_host_provider_routes_admitted(&data_dir)
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             Ok::<_, RuntimeError>(route)
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        self.request_seat_model_change(
+        self.request_seat_model_change_admitted(
             command_id,
             request.project,
             request.seat,
@@ -158,14 +177,15 @@ impl Runtime {
 
     pub(crate) async fn fail_unavailable_pending_selection(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
     ) -> Result<bool, RuntimeError> {
         let command_id = CommandId::new();
         let target = target.clone();
-        self.store_change(Some(project), None, move |store| {
+        let project = project.into();
+        self.store_change(project, None, move |store| {
             store.fail_pending_seat_model_change(
                 command_id,
                 project,
@@ -185,14 +205,15 @@ impl Runtime {
     /// Returns an error if Store access fails, the seat does not exist, or Runtime is shutting down.
     pub async fn seat_model_selection(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let selection = self
-            .store_call(move |store| store.seat_model_selection(project, seat))
-            .await?;
+        let project = project.into();
         let registry = self.route_registry_snapshot()?;
+        let selection = self
+            .load_pinned_seat_model(project, seat, &registry)
+            .await?;
         let route_settings = registry.host_settings.clone();
         let current_route = resolve_target_status(&registry, &selection.current);
         let pending_route = selection
@@ -207,8 +228,7 @@ impl Runtime {
         })
     }
 
-    /// Saves a configured route or a reset to the host default using last-request-wins semantics.
-    /// Explicit route targets must name a currently configured route.
+    /// Saves a configured route using last-request-wins semantics.
     ///
     /// # Errors
     /// Returns an error if authorization fails, the expected revision is stale, the target is
@@ -216,17 +236,41 @@ impl Runtime {
     pub async fn request_seat_model_change(
         &self,
         command_id: CommandId,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
-        if matches!(target, SeatModelTarget::Explicit(_)) {
-            let registry = self.route_registry_snapshot()?;
-            resolve_target_route(&registry, &target)?;
+        let project = project.into();
+        self.request_seat_model_change_admitted(
+            command_id,
+            project,
+            seat,
+            expected_revision,
+            target,
+        )
+        .await
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The admitted and public paths share the same complete selection request."
+    )]
+    async fn request_seat_model_change_admitted(
+        &self,
+        command_id: CommandId,
+        project: Option<ProjectId>,
+        seat: SeatId,
+        expected_revision: u64,
+        target: SeatModelTarget,
+    ) -> Result<SeatModelSelection, RuntimeError> {
+        if matches!(target, SeatModelTarget::HostDefault) {
+            return Err(RuntimeError::SeatModelRouteUnavailable);
         }
-        self.store_change(Some(project), None, {
+        let registry = self.route_registry_snapshot()?;
+        resolve_target_route(&registry, &target)?;
+        self.store_change(project, None, {
             let target = target.clone();
             move |store| {
                 store.request_seat_model_change(
@@ -279,6 +323,15 @@ fn revalidate_catalog_source(
     new.route_source
         .clone()
         .ok_or(RuntimeError::SeatModelRouteUnavailable)
+}
+
+fn initial_model(registry: &RouteRegistry) -> Option<SeatModelRoute> {
+    registry
+        .host_settings
+        .as_ref()
+        .and_then(|settings| settings.default_route.as_ref())
+        .filter(|route| registry.routes.contains_key(*route))
+        .and_then(|route| SeatModelRoute::new(route.as_str()).ok())
 }
 
 pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {

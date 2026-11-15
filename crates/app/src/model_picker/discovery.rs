@@ -6,10 +6,10 @@ use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
 use super::{MODEL_DISCOVERY_CHECKING, ModelPicker};
-use crate::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeModelData;
 
 struct ReloadRequest {
-    data: RuntimeProjectData,
+    data: RuntimeModelData,
     seat: SeatId,
     generation: u64,
     inspect_credentials: bool,
@@ -139,7 +139,7 @@ async fn run_reload(
 }
 
 async fn load_selection(
-    data: &RuntimeProjectData,
+    data: &RuntimeModelData,
     seat: SeatId,
     cx: &mut AsyncApp,
 ) -> Result<SeatModelSelectionView, String> {

@@ -2,9 +2,75 @@ use hull_core::{CommandId, SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
-use super::{ReadAdmission, RuntimeProjectData};
+use super::{ReadAdmission, RuntimeHostData};
 
-impl RuntimeProjectData {
+#[derive(Clone)]
+pub(crate) struct RuntimeModelData {
+    host: RuntimeHostData,
+    project: Option<hull_core::ProjectId>,
+}
+
+impl std::ops::Deref for RuntimeModelData {
+    type Target = RuntimeHostData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
+impl RuntimeModelData {
+    pub(crate) fn new(host: RuntimeHostData, project: Option<hull_core::ProjectId>) -> Self {
+        Self { host, project }
+    }
+
+    pub(crate) fn project(&self) -> Option<hull_core::ProjectId> {
+        self.project
+    }
+
+    pub(super) async fn resolve_seat_route(
+        &self,
+        seat: SeatId,
+    ) -> Result<super::provider_routes::ResolvedStartRoute, String> {
+        let guard = self.tracker.begin_operation().ok_or_else(|| {
+            "Couldn't confirm the message. Check the transcript before sending again.".to_owned()
+        })?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let view = self
+            .executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime.seat_model_selection(project, seat).await
+            })
+            .await
+            .map_err(|_| {
+                "Couldn't confirm the message. Check the transcript before sending again."
+                    .to_owned()
+            })?
+            .map_err(|error| match error {
+                hull_runtime::RuntimeError::ShuttingDown => {
+                    "Couldn't confirm the message. Check the transcript before sending again."
+                        .to_owned()
+                }
+                error => error.to_string(),
+            })?;
+        let pending = view.selection.pending.is_some()
+            && view.selection.outcome != Some(hull_core::SeatModelSelectionOutcome::Failed);
+        let status = if pending {
+            view.pending_route.as_ref().unwrap_or(&view.current_route)
+        } else {
+            &view.current_route
+        };
+        let hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } = status else {
+            return Err("The selected model is unavailable. Check provider settings.".to_owned());
+        };
+        let settings = view
+            .route_settings
+            .as_ref()
+            .ok_or_else(|| "Provider settings are unavailable.".to_owned())?;
+        RuntimeHostData::resolve_route_with_settings(settings, route_id)
+    }
+
     pub(crate) async fn discover_route_models(
         &self,
         route: hull_runtime::RouteId,

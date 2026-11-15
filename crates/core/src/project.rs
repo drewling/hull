@@ -102,6 +102,7 @@ pub struct CreateSeatInput {
     pub name: String,
     pub role: String,
     pub actor: Actor,
+    pub initial_model: Option<crate::SeatModelRoute>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

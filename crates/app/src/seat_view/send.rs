@@ -32,11 +32,7 @@ impl SeatView {
                 return;
             }
         }
-        if self
-            .provider_recovery
-            .as_ref()
-            .is_some_and(|recovery| recovery.blocks_send)
-        {
+        if self.provider_recovery_blocks_send_now(cx) {
             return;
         }
         let run = RunId::new();

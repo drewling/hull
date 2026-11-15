@@ -35,7 +35,7 @@ fn create_lead_project(
         .create_project(CommandId::new(), project, "Lead authority test", &root)
         .unwrap();
     store
-        .ensure_project_lead(CommandId::new(), project, lead)
+        .ensure_project_lead(CommandId::new(), project, lead, None)
         .unwrap();
 }
 
@@ -98,6 +98,7 @@ fn seat_creation_requires_a_live_project_member_run() {
         name: "New seat".into(),
         role: "worker".into(),
         actor: Actor::Seat(worker),
+        initial_model: None,
     };
     assert!(
         store

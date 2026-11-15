@@ -25,7 +25,6 @@ pub(in crate::runtime_data::bootstrap) fn without_data_dir(
     }
     ProjectRuntimeContexts {
         data_dir: None,
-        startup_project,
         route_settings,
         root_runtime: runtime,
         contexts: RwLock::new(contexts),
