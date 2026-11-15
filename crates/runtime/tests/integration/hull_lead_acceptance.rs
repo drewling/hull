@@ -1396,10 +1396,31 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
     let Garden {
         lead,
         runtime,
+        store,
         hull_provider,
         ..
     } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    assert!(
+        store
+            .active_project_seat_page(project, None, 1)
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.id == lead)
+    );
     runtime.archive_project(project, true).await.unwrap();
+    assert!(matches!(
+        store.active_project_seat_page(project, None, 1),
+        Err(hull_store::StoreError::ProjectNotFound)
+    ));
+    assert!(
+        store
+            .project_seat_page(project, None, 1)
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.id == lead)
+    );
     tell_hull(&runtime, "Who is on the old project").await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     hull_provider.requests(|requests| {
