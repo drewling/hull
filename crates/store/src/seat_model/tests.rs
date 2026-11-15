@@ -281,6 +281,13 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     let pending = store
         .request_seat_model_change(CommandId::new(), project, seat, 1, pending_target.clone())
         .unwrap();
+    assert_eq!(
+        store
+            .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
+            .unwrap(),
+        None
+    );
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
     store
         .with_connection(|connection| {
             connection.execute(
@@ -291,14 +298,15 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
         })
         .unwrap();
     assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
+    assert_eq!(
+        store
+            .fail_pending_seat_model_change(project, seat, pending.revision, &current_target)
+            .unwrap(),
+        None
+    );
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
     let failed = store
-        .fail_pending_seat_model_change(
-            CommandId::new(),
-            project,
-            seat,
-            pending.revision,
-            &pending_target,
-        )
+        .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
         .unwrap()
         .unwrap();
     assert_eq!(failed.revision, pending.revision + 1);
@@ -313,13 +321,7 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     );
     assert_eq!(
         reopened
-            .fail_pending_seat_model_change(
-                CommandId::new(),
-                project,
-                seat,
-                pending.revision,
-                &pending_target,
-            )
+            .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
             .unwrap(),
         None
     );
