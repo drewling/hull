@@ -1381,6 +1381,137 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise scoped paging, recorded run state and archived-project denial through Hull tools."
+)]
+async fn hull_pages_active_work_without_exposing_archived_projects() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, archived) = (ProjectId::new(), ProjectId::new());
+    let mut tasks = [hull_core::TaskId::new(), hull_core::TaskId::new()];
+    tasks.sort();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "first",
+            "project.list_active_work",
+            serde_json::json!({"project_id":project,"limit":1}),
+        ),
+        tool_turn(
+            "second",
+            "project.list_active_work",
+            serde_json::json!({"project_id":project,"limit":1,"cursor":{"project":project,"after":tasks[0]}}),
+        ),
+        tool_turn(
+            "cross-cursor",
+            "project.list_active_work",
+            serde_json::json!({"project_id":project,"cursor":{"project":archived,"after":tasks[0]}}),
+        ),
+        tool_turn(
+            "archived",
+            "project.list_active_work",
+            serde_json::json!({"project_id":archived}),
+        ),
+        text_turn("Done"),
+    ]));
+    let Garden {
+        lead,
+        runtime,
+        store,
+        hull_provider,
+        ..
+    } = garden_with_project(
+        project,
+        root.path(),
+        provider,
+        Arc::new(ScriptedProvider::new(vec![])),
+    )
+    .await;
+    for (task, title) in [
+        (tasks[0], "A".repeat(300)),
+        (tasks[1], "Second task".into()),
+    ] {
+        runtime
+            .create_task(CommandId::new(), project, task, title, lead)
+            .await
+            .unwrap();
+    }
+    store
+        .begin_run(&hull_store::NewRun {
+            id: RunId::new(),
+            target: hull_core::RunTarget::Project {
+                project,
+                task: tasks[0],
+            },
+            seat: lead,
+            route_id: "lead-route".into(),
+            model: "scripted".into(),
+        })
+        .unwrap();
+    let archived_root = root.path().join("archived");
+    std::fs::create_dir(&archived_root).unwrap();
+    runtime
+        .create_project(CommandId::new(), archived, "Archived".into(), archived_root)
+        .await
+        .unwrap();
+    let archived_seat = SeatId::new();
+    let archived_task = hull_core::TaskId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            archived,
+            archived_seat,
+            "Other".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(
+            CommandId::new(),
+            archived,
+            archived_task,
+            "Private work".into(),
+            archived_seat,
+        )
+        .await
+        .unwrap();
+    runtime.archive_project(archived, true).await.unwrap();
+    assert!(matches!(
+        store.active_project_work_page(archived, None, 1),
+        Err(hull_store::StoreError::ProjectNotFound)
+    ));
+    tell_hull(&runtime, "Inspect work").await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let outcome = |index: usize| requests[index].messages.iter().rev().flat_map(Message::content).find_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome().clone()), _ => None,
+        }).unwrap();
+        let json = |outcome| match outcome {
+            hull_core::ToolOutcome::Success { content } => match &content[0] {
+                ContentBlock::Text { text } => serde_json::from_str::<serde_json::Value>(text).unwrap(),
+                other => panic!("expected text, got {other:?}"),
+            },
+            other => panic!("expected success, got {other:?}"),
+        };
+        let first = json(outcome(1));
+        assert_eq!(first["items"][0]["task"], tasks[0].to_string());
+        assert_eq!(first["items"][0]["owner"], lead.to_string());
+        assert_eq!(first["items"][0]["recorded_running"], true);
+        assert_eq!(first["items"][0]["state"], "pending");
+        assert!(!first.to_string().contains(&archived_task.to_string()));
+        assert_eq!(first["items"][0]["title_truncated"], true);
+        assert_eq!(first["items"][0]["title"].as_str().unwrap().chars().count(), 256);
+        assert_eq!(first["next_cursor"]["after"], tasks[0].to_string());
+        let second = json(outcome(2));
+        assert_eq!(second["items"][0]["task"], tasks[1].to_string());
+        assert_eq!(second["items"][0]["recorded_running"], false);
+        assert!(second["next_cursor"].is_null());
+        assert!(matches!(outcome(3), hull_core::ToolOutcome::Error { code, .. } if code == "invalid_active_work_cursor"));
+        assert!(matches!(outcome(4), hull_core::ToolOutcome::Error { code, .. } if code == "project_unavailable"));
+    });
+}
+
+#[tokio::test]
 async fn hull_cannot_list_the_seats_of_an_archived_project() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -2021,6 +2152,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                     "answer_decision",
                     "list_projects",
                     "project.ask_user",
+                    "project.list_active_work",
                     "project.list_dir",
                     "project.list_seats",
                     "send_message"

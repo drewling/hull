@@ -2,6 +2,62 @@ use super::{ProjectId, Store, StoreError, TaskId, parse_id};
 use rusqlite::params;
 
 impl Store {
+    /// Reads one live keyset page of active work for an unarchived project.
+    ///
+    /// The project visibility check and task rows share one snapshot. Pages are separate reads;
+    /// concurrent changes can affect later pages. Titles are limited to 256 characters and marked.
+    ///
+    /// # Errors
+    /// Returns an error for an unavailable project, invalid limit, or malformed data.
+    pub fn active_project_work_page(
+        &self,
+        project: ProjectId,
+        after: Option<TaskId>,
+        limit: usize,
+    ) -> Result<hull_core::ProjectActiveWorkListPage, StoreError> {
+        if limit == 0 || limit > 100 {
+            return Err(StoreError::LimitExceeded);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            let visible: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !visible {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let mut statement = transaction.prepare(
+                "SELECT t.id,substr(t.title,1,256),length(t.title)>256,t.owner,t.state,
+                   EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
+                 FROM tasks t WHERE t.project_id=?1 AND t.id>COALESCE(?2,'')
+                   AND ((t.owner IS NOT NULL AND t.state='pending') OR recorded_running)
+                 ORDER BY t.id LIMIT ?3",
+            )?;
+            let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),
+                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?,
+                    row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?))
+            })?;
+            let mut items = Vec::new();
+            for row in rows {
+                let (id, title, title_truncated, owner, state, recorded_running) = row?;
+                items.push(hull_core::ProjectActiveWorkListItem {
+                    task: parse_id(&id)?, title, title_truncated,
+                    owner: owner.map(|value| parse_id(&value)).transpose()?,
+                    state: super::parse_task_state(&state)?, recorded_running,
+                });
+            }
+            drop(statement);
+            let has_more = items.len() > limit;
+            items.truncate(limit);
+            let next_after = if has_more { items.last().map(|item| item.task) } else { None };
+            transaction.commit()?;
+            Ok(hull_core::ProjectActiveWorkListPage { project, items, next_after })
+        })
+    }
+
     /// Reads a bounded live keyset page of authoritative project tasks and a total count.
     ///
     /// Pages reflect separate transactions; concurrent changes can change later pages.
