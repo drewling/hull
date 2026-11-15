@@ -256,6 +256,7 @@ impl Runtime {
     /// The first page captures a fixed high-water sequence. Later pages keep that boundary even
     /// if the run commits more records. `max_bytes` bounds the serialized page; oversized messages
     /// use explicitly unverified JSON fragments, whose final assembly uses O(message size) memory.
+    /// Fragment pages require at least 1048 bytes of budget.
     ///
     /// # Errors
     /// Returns a Store error for invalid membership/cursor, sequence gaps, or bounds violations.
