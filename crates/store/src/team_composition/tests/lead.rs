@@ -196,15 +196,10 @@ fn slice_creation_checks_run_owner_and_persists() {
     create_test_mission(&store, project, mission, "Lead mission");
     create_test_mission(&store, other_project, other_mission, "Other mission");
     let authority = lead_run_authority(&store, project, lead);
+    let stale = lead_slice_input(project, mission, "Stale run slice");
     assert!(matches!(
-        store
-            .create_slice_for_lead(
-                lead_slice_input(project, mission, "Stale run slice"),
-                RunId::new(),
-                lead,
-            )
-            .unwrap_err(),
-        StoreError::RunNotFound
+        store.create_slice_for_lead(stale, RunId::new(), lead),
+        Err(StoreError::RunNotFound)
     ));
     let input = lead_slice_input(project, mission, "Lead slice");
     store
