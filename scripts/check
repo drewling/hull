@@ -4,7 +4,8 @@
 #   scripts/check                 full run (includes an extra clippy pass)
 #   scripts/check --fast          skip the clippy ratchet (local use)
 #   scripts/check --update        rewrite the baseline from the tree; commit it (counts only go down)
-# Static footprint_* baselines survive --update. The app-binary cap is the merged-head measurement +2% (ceil to one byte); added-seat RSS allows 20% growth.
+# Static footprint_* baselines survive --update. The app-binary cap is a retained historical 2% allowance
+# over a reported 95,070,064-byte sample, not current commit/artifact evidence; added-seat RSS allows 20% growth over its retained baseline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=scripts/check.baseline
