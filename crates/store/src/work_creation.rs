@@ -46,8 +46,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the replay payload conflicts, the project is missing, or persistence
-    /// fails.
+    /// Returns an error if the project is missing, the mission ID already exists, or persistence fails.
     pub fn create_mission(&self, input: CreateMissionInput) -> Result<(), StoreError> {
         self.create_mission_inner(input, None)
     }
@@ -102,8 +101,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the replay payload conflicts, the parent mission is invalid, or
-    /// persistence fails.
+    /// Returns an error if the parent mission is invalid, the slice ID already exists, or persistence fails.
     pub fn create_slice(&self, input: CreateSliceInput) -> Result<(), StoreError> {
         self.create_slice_inner(input, None)
     }
