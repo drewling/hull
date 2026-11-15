@@ -1,20 +1,14 @@
 use super::*;
 use hull_core::{AttemptId, MessageId, RunId, RunState, RunTarget, TaskId, TranscriptCursor};
 
-#[tokio::test]
-async fn cli_transcript_exposes_resumable_unverified_fragments() {
-    let directory = TempDir::new().unwrap();
-    let artifacts = directory.path().join("artifacts");
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![]).unwrap();
+async fn completed_large_message(
+    runtime: &Runtime,
+    store: &Store,
+    root: &Path,
+) -> (ProjectId, SeatId, Message) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Work".into(),
-            directory.path().into(),
-        )
+        .create_project(CommandId::new(), project, "Work".into(), root.into())
         .await
         .unwrap();
     runtime
@@ -52,6 +46,17 @@ async fn cli_transcript_exposes_resumable_unverified_fragments() {
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
+    (project, seat, expected)
+}
+
+#[tokio::test]
+async fn cli_transcript_exposes_resumable_unverified_fragments() {
+    let directory = TempDir::new().unwrap();
+    let artifacts = directory.path().join("artifacts");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![]).unwrap();
+    let (project, seat, expected) =
+        completed_large_message(&runtime, &store, directory.path()).await;
     let mut cursor: Option<TranscriptCursor> = None;
     let mut json = String::new();
     loop {
