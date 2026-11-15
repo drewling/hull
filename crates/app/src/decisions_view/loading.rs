@@ -506,8 +506,25 @@ impl DecisionsView {
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
-                .load_decision_history(projects, project, id, None)
+                .load_decision_history(projects.clone(), project, id, None)
                 .await;
+            let automatic = if history.as_ref().is_ok_and(|page| {
+                page.items
+                    .iter()
+                    .any(|activity| activity.kind == hull_core::DecisionActivityKind::Answered)
+            }) {
+                data.load_decision_snapshot(projects, project, id)
+                    .await
+                    .inspect_err(|_| tracing::warn!("could not load answer attribution"))
+                    .ok()
+                    .flatten()
+                    .and_then(|record| record.answer)
+                    .is_some_and(|answer| {
+                        matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
+                    })
+            } else {
+                false
+            };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.state.selected != Some(id) || this.history_for != Some(id) {
@@ -528,7 +545,12 @@ impl DecisionsView {
                                         "Question passed along".to_owned()
                                     }
                                     hull_core::DecisionActivityKind::Answered => format!(
-                                        "Answered · {}",
+                                        "{} · {}",
+                                        if automatic {
+                                            "Answered by Hull while you were away"
+                                        } else {
+                                            "Answered"
+                                        },
                                         activity.answer_label.as_deref().unwrap_or("Answer")
                                     ),
                                     hull_core::DecisionActivityKind::Cancelled => {
