@@ -349,14 +349,11 @@ pub(crate) fn resolve_target_route(
     registry: &RouteRegistry,
     target: &SeatModelTarget,
 ) -> Result<SeatModelRoute, RuntimeError> {
-    let settings = registry
-        .host_settings
-        .as_ref()
-        .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
     let route_id = match target {
-        SeatModelTarget::HostDefault => settings
-            .default_route
+        SeatModelTarget::HostDefault => registry
+            .host_settings
             .as_ref()
+            .and_then(|settings| settings.default_route.as_ref())
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
         SeatModelTarget::Explicit(route) => {
             let Some(configured_route) =
@@ -385,17 +382,23 @@ pub(crate) fn resolve_target_status(
     registry: &RouteRegistry,
     target: &SeatModelTarget,
 ) -> SeatModelRouteStatus {
-    let Some(settings) = registry.host_settings.as_ref() else {
-        return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
-    };
-    if settings.provider_config_unavailable {
+    if registry
+        .host_settings
+        .as_ref()
+        .is_some_and(|settings| settings.provider_config_unavailable)
+    {
         return unavailable(SeatModelUnavailableReason::ProviderConfigurationUnavailable);
     }
     let route_id = match target {
-        SeatModelTarget::HostDefault => match settings.default_route.as_ref() {
-            Some(route) => route.clone(),
-            None => return unavailable(SeatModelUnavailableReason::NoHostDefault),
-        },
+        SeatModelTarget::HostDefault => {
+            let Some(settings) = registry.host_settings.as_ref() else {
+                return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
+            };
+            match settings.default_route.as_ref() {
+                Some(route) => route.clone(),
+                None => return unavailable(SeatModelUnavailableReason::NoHostDefault),
+            }
+        }
         SeatModelTarget::Explicit(route) => RouteId::from(route.route_id.as_str()),
     };
     let Some(route) = registry.routes.get(&route_id) else {
