@@ -1414,7 +1414,7 @@ async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
     let large_id = fixture.large.id();
     let before_id = fixture.before;
     let sql = format!(
-        "UPDATE transcripts SET message_json = 'x' || substr(message_json, 2) WHERE message_id = '{}'; SELECT changes();",
+        "UPDATE transcripts SET message_json = substr(message_json, 1, length(message_json) - 1) || 'x' WHERE message_id = '{}'; SELECT changes();",
         large_id
     );
     let output = std::process::Command::new("sqlite3")
@@ -1430,6 +1430,12 @@ async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
     assert!(start_transcript_page(window, &view, large_id).is_some());
     wait_for_first_fragment_page(window, &view).await;
     let retry_cursor = load_fragmented_message_until_error(window, &view, run, large_id).await;
+    assert!(
+        retry_cursor
+            .fragment()
+            .is_some_and(|fragment| fragment.offset > 0),
+        "final parse failure follows at least one valid fragment"
+    );
     window
         .condition(&view, |view, _| {
             view.error.is_some()
