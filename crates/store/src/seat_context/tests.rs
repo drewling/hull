@@ -51,7 +51,6 @@ fn source_fixture_base() -> SourceFixtureBase {
     };
     store
         .create_task_with_input(CreateTaskWithInput {
-            command_id: CommandId::new(),
             project,
             task,
             title: "Queue-less chat".to_owned(),

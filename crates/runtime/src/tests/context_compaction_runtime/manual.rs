@@ -63,7 +63,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .unwrap();
     runtime
         .create_task_with_input(
-            CommandId::new(),
             project,
             task,
             "finish the migration plan".into(),

@@ -70,7 +70,6 @@ pub(super) async fn send(
         .iter()
         .find(|seat| seat.seat == seat_id)
         .ok_or_else(|| CliError("seat was not found in this project".into()))?;
-    let command = CommandId::new();
     let explicit_route_override = route_id.is_some();
     let operation_name = if compact.is_some() { "compact" } else { "send" };
     let route_config = if explicit_route_override || compact.is_some() {
@@ -143,7 +142,7 @@ pub(super) async fn send(
         return super::compact::dispatch(
             runtime,
             hull_runtime::CompactContextInput {
-                command_id: command,
+                command_id: CommandId::new(),
                 project,
                 seat: seat_id,
                 route,
@@ -163,7 +162,6 @@ pub(super) async fn send(
         .await?;
     if let Err(error) = runtime
         .create_task_with_input(
-            command,
             project,
             task,
             text.lines()
