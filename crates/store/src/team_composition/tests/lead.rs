@@ -66,7 +66,6 @@ fn non_designated_member_can_create_a_pod() {
     store
         .create_pod_for_lead(
             CreatePodInput {
-                command_id: CommandId::new(),
                 project,
                 pod: PodId::new(),
                 name: "Late pod".to_owned(),

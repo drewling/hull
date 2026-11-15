@@ -106,7 +106,6 @@ pub struct CreateSeatInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreatePodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub pod: PodId,
     pub name: String,
@@ -115,7 +114,6 @@ pub struct CreatePodInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RenamePodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub pod: PodId,
     pub name: String,
@@ -133,7 +131,6 @@ pub struct RenameSeatInput {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetSeatPodInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub pod: Option<PodId>,
