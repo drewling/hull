@@ -4,7 +4,7 @@ use hull_core::{
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
 use std::sync::Arc;
@@ -12,21 +12,68 @@ use tempfile::TempDir;
 
 #[tokio::test]
 async fn admitted_active_work_tool_finishes_during_drain() {
-    let root = TempDir::new().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
+    assert_tools_finish_during_drain(
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        |_, _| {
+            vec![(
                 "active-work",
                 "project.list_active_work",
                 serde_json::json!({}),
-            ),
-            text_turn("finished"),
-        ])
-        .with_gate(started.clone(), release.clone()),
+            )]
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn admitted_team_read_tools_finish_during_drain() {
+    assert_tools_finish_during_drain(
+        |project| {
+            vec![
+                ToolRegistration::project_list_seats(project),
+                ToolRegistration::project_list_missions(project),
+                ToolRegistration::project_read_seat_plan(project),
+                ToolRegistration::project_read_task_result(project),
+            ]
+        },
+        |seat, task| {
+            vec![
+                ("seats", "project.list_seats", serde_json::json!({})),
+                ("missions", "project.list_missions", serde_json::json!({})),
+                (
+                    "plan",
+                    "project.read_seat_plan",
+                    serde_json::json!({"seat_id": seat}),
+                ),
+                (
+                    "result",
+                    "project.read_task_result",
+                    serde_json::json!({"task_id": task}),
+                ),
+            ]
+        },
+    )
+    .await;
+}
+
+/// Holds one model response that calls `calls`, starts Drain, then releases it: every tool call in
+/// the already-admitted turn must still succeed, while a new public read is rejected.
+async fn assert_tools_finish_during_drain(
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    calls: impl FnOnce(SeatId, TaskId) -> Vec<(&'static str, &'static str, serde_json::Value)>,
+) {
+    let root = TempDir::new().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let calls = calls(seat, task);
+    let expected = calls.len();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![tool_calls_turn(&calls), text_turn("finished")])
+            .with_gate(started.clone(), release.clone()),
     );
-    let (runtime, project, seat, task, route) = active_work_fixture(&root, provider.clone()).await;
+    let (runtime, project, route) =
+        drain_fixture(&root, provider.clone(), tools, (seat, task)).await;
     let run = RunId::new();
     let running = runtime.clone();
     let turn = tokio::spawn(async move {
@@ -44,7 +91,7 @@ async fn admitted_active_work_tool_finishes_during_drain() {
                     MessageId::new(),
                     Role::User,
                     vec![ContentBlock::Text {
-                        text: "Inspect work".into(),
+                        text: "Inspect the team".into(),
                     }],
                 )],
                 None,
@@ -58,25 +105,39 @@ async fn admitted_active_work_tool_finishes_during_drain() {
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     assert!(matches!(
-        runtime.project_active_work_snapshot(project).await,
+        runtime.work_snapshot(project, task, 100).await,
         Err(hull_runtime::RuntimeError::ShuttingDown)
     ));
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|item|
-        matches!(item, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))),
-        "the admitted tool must return its active-work snapshot"));
+    let succeeded = provider.requests(|requests| {
+        requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter(|item| {
+                matches!(item, ContentBlock::ToolResult(result)
+                    if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
+            })
+            .count()
+    });
+    assert_eq!(
+        succeeded, expected,
+        "every admitted tool call must succeed during Drain"
+    );
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
 }
 
-async fn active_work_fixture(
+async fn drain_fixture(
     root: &TempDir,
     provider: Arc<ScriptedProvider>,
-) -> (Runtime, ProjectId, SeatId, TaskId, RouteId) {
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+) -> (Runtime, ProjectId, RouteId) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
     let project = ProjectId::new();
@@ -93,14 +154,12 @@ async fn active_work_fixture(
         vec![ProviderRegistration {
             id: provider_id,
             name: "scripted".into(),
-            adapter: provider.clone(),
+            adapter: provider,
         }],
-        vec![ToolRegistration::project_list_active_work(project)],
+        tools(project),
         None,
     )
     .unwrap();
-    let seat = SeatId::new();
-    let task = TaskId::new();
     runtime
         .create_project(CommandId::new(), project, "Team".into(), root.path().into())
         .await
@@ -119,7 +178,7 @@ async fn active_work_fixture(
         .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
         .await
         .unwrap();
-    (runtime, project, seat, task, route)
+    (runtime, project, route)
 }
 
 #[tokio::test]
