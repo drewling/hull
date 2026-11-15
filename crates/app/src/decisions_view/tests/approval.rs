@@ -14,7 +14,14 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::default());
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            crate::decisions_view::CloseInboxDetail,
+            Some("Inbox && detail_open == true && !Input"),
+        )]);
+    });
 
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
@@ -140,16 +147,41 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     });
 
-    window.simulate_keystrokes("enter");
-    let cancel_enter = window.update(|_, cx| {
+    let escape = gpui::Keystroke::parse("escape").expect("Escape parses");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: escape.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    let cancel_escape = window.update(|_, cx| {
         let view = view.read(cx);
         (
             view.confirmation.is_none(),
             view.state.answer_in_flight,
             view.state.pending_answer.is_none(),
+            view.detail_open,
         )
     });
-    assert_eq!(cancel_enter, (true, false, true));
+    assert_eq!(cancel_escape, (true, false, true, true));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: escape.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(window.update(|_, cx| view.read(cx).detail_open));
+    assert!(window.update(|_, cx| view.read(cx).escape_key_down));
+    window.update(|window, cx| window.blur(cx));
+    assert!(!window.update(|_, cx| view.read(cx).escape_key_down));
+    window.simulate_event(gpui::KeyUpEvent { keystroke: escape });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.row_focus_handle.focus(window, cx));
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
 
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
@@ -265,7 +297,14 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
 )]
 fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::default());
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            crate::decisions_view::CloseInboxDetail,
+            Some("Inbox && detail_open == true && !Input"),
+        )]);
+    });
     let root = tempfile::tempdir().expect("test data directory");
     let project = hull_core::ProjectId::new();
     let runtime = hull_runtime::Runtime::new(
@@ -328,6 +367,28 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
                 .iter()
                 .any(|snapshot| snapshot.label() == Some("‹ Questions"))
         );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        let (detail_open, editor_focused, focus_handle) = {
+            let view = view.read(cx);
+            (
+                view.detail_open,
+                view.editor.read(cx).focus_handle(cx).is_focused(window),
+                view.focus_handle.clone(),
+            )
+        };
+        assert!(
+            detail_open,
+            "the editor keeps its plain Escape pass-through"
+        );
+        assert!(editor_focused);
+        focus_handle.focus(window, cx);
     });
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {

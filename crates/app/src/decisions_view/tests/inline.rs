@@ -13,7 +13,14 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.update(|cx| {
+        cx.set_global(crate::keymap::KeymapState::default());
+        cx.bind_keys([gpui::KeyBinding::new(
+            "escape",
+            crate::decisions_view::CloseInboxDetail,
+            Some("Inbox && detail_open == true && !Input"),
+        )]);
+    });
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("answers.sqlite")).unwrap();
     let runtime =
@@ -70,6 +77,15 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_keystrokes("escape");
+    assert!(window.update(|window, cx| { view.read(cx).choice_focus_handle.is_focused(window) }));
+    window.update(|window, cx| {
         view.read(cx)
             .editor
             .read(cx)

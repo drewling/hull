@@ -226,22 +226,45 @@ impl Render for DecisionsView {
         if let Some(toast_view) = self.render_toast(cx) {
             root = root.child(toast_view);
         }
-        root.key_context("Inbox")
-            .track_focus(&self.focus_handle)
-            .capture_key_down(cx.listener(|this, event, window, cx| {
-                if this.handle_inbox_key(event, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_key_up(cx.listener(|this, event, _, cx| {
-                if this
-                    .dictation
-                    .update(cx, |dictation, cx| dictation.key_up(event, cx))
-                {
-                    cx.stop_propagation();
-                }
-            }))
-            .into_any_element()
+        root.key_context(if self.detail_open {
+            if self.confirmation.is_some() || self.dictation.read(cx).is_active(cx) {
+                "Inbox detail_open = true Input"
+            } else {
+                "Inbox detail_open = true"
+            }
+        } else {
+            "Inbox"
+        })
+        .track_focus(&self.focus_handle)
+        .on_action(cx.listener(|this, _: &CloseInboxDetail, window, cx| {
+            // GPUI dispatches this action before raw handlers can change context during a held Escape.
+            if this.escape_key_down || !this.detail_open || this.inline {
+                return;
+            }
+            this.close_detail(window, cx);
+            if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
+                this.focus_visible_row(window, cx);
+            }
+            window.prevent_default();
+            cx.notify();
+        }))
+        .capture_key_down(cx.listener(|this, event, window, cx| {
+            if this.handle_inbox_key(event, window, cx) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+            if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                this.escape_key_down = false;
+            }
+            if this
+                .dictation
+                .update(cx, |dictation, cx| dictation.key_up(event, cx))
+            {
+                cx.stop_propagation();
+            }
+        }))
+        .into_any_element()
     }
 }
 
