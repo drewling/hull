@@ -302,13 +302,7 @@ pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
-pub const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
-// The button's text side bearing contributes 1 px to the measured visual gap.
-pub const SIDEBAR_HEADER_GAP: f32 = 7.0;
-pub const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
-pub const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
-pub const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
