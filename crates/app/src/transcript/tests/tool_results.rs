@@ -111,6 +111,38 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 }
 
 #[test]
+fn expanded_tool_details_remove_control_and_bidi_without_losing_lines() {
+    let unsafe_text =
+        "first\u{202e}line\u{0000}\nsecond ht\u{202e}tps://private.example/path?token=hidden";
+    let outcomes = [
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: unsafe_text.to_owned(),
+            }],
+        },
+        ToolOutcome::Error {
+            code: "fixture_error".into(),
+            message: unsafe_text.into(),
+        },
+        ToolOutcome::Denied {
+            reason: unsafe_text.into(),
+        },
+    ];
+    for outcome in outcomes {
+        let result = ToolResult::new(ToolCallId::new(), outcome);
+        let details = tool_result_details_text(Some(&result));
+        assert!(
+            details.contains("firstline\nsecond [URL redacted]"),
+            "{details:?}"
+        );
+        assert!(!details.contains('\u{202e}'));
+        assert!(!details.contains('\0'));
+        assert!(!details.contains("private.example"));
+        assert!(!details.contains("token=hidden"));
+    }
+}
+
+#[test]
 fn paired_tool_results_collapse_only_within_their_run() {
     let run = RunId::new();
     let other_run = RunId::new();
