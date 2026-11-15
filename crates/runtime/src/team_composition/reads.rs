@@ -135,6 +135,86 @@ async fn seat_page_outcome(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActiveWorkCursor {
+    project: ProjectId,
+    after: TaskId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActiveWorkArguments {
+    project_id: ProjectId,
+    limit: Option<usize>,
+    cursor: Option<ActiveWorkCursor>,
+}
+
+/// Hull can inspect a named project's persisted work without claiming a live seat state.
+pub(crate) async fn list_active_work_of_project(
+    runtime: &Runtime,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<ActiveWorkArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "Pass a project ID and the previous next_cursor unchanged.".into(),
+        };
+    };
+    let project = arguments.project_id;
+    if arguments
+        .cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.project != project)
+    {
+        return ToolOutcome::Error {
+            code: "invalid_active_work_cursor".into(),
+            message: "Pass the previous next_cursor for this project unchanged.".into(),
+        };
+    }
+    let after = arguments.cursor.map(|cursor| cursor.after);
+    let limit = arguments.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "Page size must be between 1 and 100.".into(),
+        };
+    }
+    let page = match runtime
+        .store_call(move |store| store.active_project_work_page(project, after, limit))
+        .await
+    {
+        Ok(page) => page,
+        Err(_) => {
+            return ToolOutcome::Error {
+                code: "project_unavailable".into(),
+                message: "The target project or active work is unavailable.".into(),
+            };
+        }
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let next_cursor = page
+        .next_after
+        .map(|after| serde_json::json!({"project": project, "after": after}));
+    let result = serde_json::json!({
+        "items": page.items,
+        "next_cursor": next_cursor,
+        "notice": "Recorded running is persisted run state, not proof of live execution. Pages are live reads; new items before the cursor require restarting from the first page. Titles may be truncated."
+    });
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: result.to_string(),
+        }],
+    }
+}
+
 pub(crate) async fn list_project_missions(
     runtime: &Runtime,
     project: ProjectId,
