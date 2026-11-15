@@ -172,6 +172,10 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The Away answer and its selected-route continuation form one scenario."
+)]
 async fn zero_project_away_answers_host_question_and_continues_once() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = ask_while_present(root.path()).await;

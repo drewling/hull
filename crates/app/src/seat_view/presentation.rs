@@ -508,7 +508,7 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-    fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         self.model_picker
             .as_ref()
             .is_none_or(|picker| super::provider_recovery::ready(&self.data, picker.read(cx)))

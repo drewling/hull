@@ -248,6 +248,29 @@ impl ModelPicker {
             .map_or(true, |settings| has_no_configured_model(Some(&settings)))
     }
 
+    pub fn selected_route_ready(&self) -> bool {
+        let Some(view) = self.selection.as_ref() else {
+            return false;
+        };
+        let pending = view.selection.pending.is_some()
+            && view.selection.outcome != Some(SeatModelSelectionOutcome::Failed);
+        let status = if pending {
+            view.pending_route.as_ref().unwrap_or(&view.current_route)
+        } else {
+            &view.current_route
+        };
+        let SeatModelRouteStatus::Configured { route_id, .. } = status else {
+            return false;
+        };
+        view.route_settings.as_ref().is_some_and(|settings| {
+            !settings.provider_config_unavailable
+                && settings
+                    .route_summaries
+                    .iter()
+                    .any(|summary| &summary.id == route_id && summary.has_credential_metadata)
+        })
+    }
+
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
     }

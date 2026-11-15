@@ -253,6 +253,10 @@ impl Runtime {
         .await
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The admitted and public paths share the same complete selection request."
+    )]
     async fn request_seat_model_change_admitted(
         &self,
         command_id: CommandId,
