@@ -65,6 +65,9 @@ fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext
     window.run_until_parked();
     assert!(window.update(|_, cx| view.read(cx).dictation.read(cx).is_active(cx)));
     window.simulate_keystrokes("escape");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("escape").expect("Escape parses"),
+    });
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(
