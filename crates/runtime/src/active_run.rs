@@ -13,18 +13,16 @@ pub(super) struct ActiveRun {
 pub(super) struct ActiveRunGuard {
     pub(super) inner: Arc<RuntimeInner>,
     pub(super) run: RunId,
-    pub(super) active: Arc<ActiveRun>,
 }
 
 impl Drop for ActiveRunGuard {
     fn drop(&mut self) {
-        let removed = self.inner.active.lock().ok().and_then(|mut active| {
-            active
-                .get(&self.run)
-                .is_some_and(|entry| Arc::ptr_eq(entry, &self.active))
-                .then(|| active.remove(&self.run))
-                .flatten()
-        });
+        let removed = self
+            .inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|mut active| active.remove(&self.run));
         if let Some(active) = removed {
             self.inner
                 .notify_queued_seat_messages((active.project, active.owner));
