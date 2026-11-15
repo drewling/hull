@@ -1,4 +1,4 @@
-use crate::{Message, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals};
+use crate::{Message, MessageId, PodId, ProjectId, RunId, SeatId, TaskId, Timestamp, UsageTotals};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +87,17 @@ pub struct TranscriptCursor {
     run: RunId,
     after_sequence: Option<u64>,
     high_water_sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fragment: Option<TranscriptFragmentCursor>,
+}
+
+/// Position within one immutable serialized transcript message.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptFragmentCursor {
+    pub sequence: u64,
+    pub message: MessageId,
+    pub offset: u64,
+    pub total_bytes: u64,
 }
 
 impl TranscriptCursor {
@@ -102,7 +113,19 @@ impl TranscriptCursor {
             run,
             after_sequence,
             high_water_sequence,
+            fragment: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_fragment(mut self, fragment: TranscriptFragmentCursor) -> Self {
+        self.fragment = Some(fragment);
+        self
+    }
+
+    #[must_use]
+    pub const fn fragment(self) -> Option<TranscriptFragmentCursor> {
+        self.fragment
     }
 
     #[must_use]
@@ -136,6 +159,19 @@ pub struct TranscriptRecord {
     pub committed_at: Option<Timestamp>,
 }
 
+/// Unverified UTF-8 bytes from a serialized message, not a partial `Message`.
+/// Consecutive fragments must be concatenated and decoded only after the final fragment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptJsonFragment {
+    pub sequence: u64,
+    pub message: MessageId,
+    pub offset: u64,
+    pub total_bytes: u64,
+    pub json: String,
+    pub final_fragment: bool,
+    pub committed_at: Option<Timestamp>,
+}
+
 /// One bounded page of durable transcript messages.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TranscriptPage {
@@ -144,5 +180,7 @@ pub struct TranscriptPage {
     pub run: RunId,
     pub high_water_sequence: Option<u64>,
     pub records: Vec<crate::TranscriptRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment: Option<TranscriptJsonFragment>,
     pub next_cursor: Option<TranscriptCursor>,
 }
