@@ -15,6 +15,9 @@ impl DecisionsView {
         if key == "escape"
             && !event.is_held
             && event.keystroke.modifiers == gpui::Modifiers::default()
+            && (self.confirmation.is_some()
+                || self.dictation.read(cx).is_active(cx)
+                || self.dictation.read(cx).hold_pending())
         {
             self.escape_key_down = true;
         }

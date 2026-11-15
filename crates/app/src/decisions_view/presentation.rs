@@ -237,6 +237,7 @@ impl Render for DecisionsView {
         })
         .track_focus(&self.focus_handle)
         .on_action(cx.listener(|this, _: &CloseInboxDetail, window, cx| {
+            // GPUI dispatches this action before raw handlers can change context during a held Escape.
             if this.escape_key_down || !this.detail_open || this.inline {
                 return;
             }
