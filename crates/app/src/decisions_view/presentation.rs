@@ -237,7 +237,7 @@ impl Render for DecisionsView {
         })
         .track_focus(&self.focus_handle)
         .on_action(cx.listener(|this, _: &CloseInboxDetail, window, cx| {
-            if !this.detail_open || this.inline {
+            if this.escape_key_down || !this.detail_open || this.inline {
                 return;
             }
             this.close_detail(window, cx);
@@ -252,7 +252,10 @@ impl Render for DecisionsView {
                 cx.stop_propagation();
             }
         }))
-        .on_key_up(cx.listener(|this, event, _, cx| {
+        .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+            if event.keystroke.key.eq_ignore_ascii_case("escape") {
+                this.escape_key_down = false;
+            }
             if this
                 .dictation
                 .update(cx, |dictation, cx| dictation.key_up(event, cx))
