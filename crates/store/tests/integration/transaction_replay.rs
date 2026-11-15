@@ -368,7 +368,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
         )
         .unwrap();
 
-    let command = CommandId::new();
     let run = RunId::new();
     let initial_user_turn = hull_core::Message::new(
         hull_core::MessageId::new(),
@@ -379,7 +378,6 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     );
     store
         .admit_generate(
-            command,
             &hull_store::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Project { project, task },

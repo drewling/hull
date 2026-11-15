@@ -240,11 +240,7 @@ fn blocker_gates_run_admission() {
     ));
 
     let blocked_before_admission = store.work_snapshot(project, task, 10).unwrap();
-    let generated = store.admit_generate(
-        CommandId::new(),
-        &new_run,
-        hull_store::GenerateAdmissionOptions::default(),
-    );
+    let generated = store.admit_generate(&new_run, hull_store::GenerateAdmissionOptions::default());
     assert!(matches!(generated, Err(StoreError::WorkBlocked)));
     assert_eq!(
         store.work_snapshot(project, task, 10).unwrap(),

@@ -4,7 +4,6 @@ use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
 
 pub(super) struct GenerateInnerInput {
-    pub(super) command_id: hull_core::CommandId,
     pub(super) run: RunId,
     /// None for the Hull lead, which runs with no project and no task.
     pub(super) work: Option<(Scope, TaskId)>,

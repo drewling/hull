@@ -323,7 +323,6 @@ fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionA
     assert_eq!(pending_before, vec![fixture.wake.clone()]);
     assert!(matches!(
         fixture.store.admit_generate(
-            CommandId::new(),
             &attempt.run,
             GenerateAdmissionOptions {
                 wake: Some(&attempt.admission),
@@ -594,7 +593,6 @@ fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
     };
     assert!(matches!(
         store.admit_generate(
-            CommandId::new(),
             &replay,
             GenerateAdmissionOptions {
                 wake: Some(&admission),
@@ -648,7 +646,6 @@ fn assert_stopped_wake_cannot_retry_or_replay(fixture: &ProjectChatFixture, stop
     let replay = valid_attempt(fixture);
     assert!(matches!(
         fixture.store.admit_generate(
-            CommandId::new(),
             &replay.run,
             GenerateAdmissionOptions {
                 wake: Some(&replay.admission),
@@ -668,7 +665,6 @@ fn project_chat_wake_is_admitted_once_and_replay_after_reopen_is_rejected() {
     fixture
         .store
         .admit_generate(
-            CommandId::new(),
             &attempt.run,
             GenerateAdmissionOptions {
                 wake: Some(&attempt.admission),

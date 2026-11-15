@@ -67,7 +67,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         store
             .admit_generate(
-                CommandId::new(),
                 &missing_turn,
                 GenerateAdmissionOptions {
                     pending_message: Some(&pending),
@@ -79,6 +78,63 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         store
             .run_record(Some(project), missing_turn.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+
+    let wrong_owner = NewRun {
+        seat: sender,
+        ..make_run()
+    };
+    assert!(matches!(
+        store.admit_generate(
+            &wrong_owner,
+            GenerateAdmissionOptions {
+                initial_user_turn: Some(&initial),
+                pending_message: Some(&pending),
+                ..Default::default()
+            },
+        ),
+        Err(hull_store::StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .run_record(Some(project), wrong_owner.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.pending_messages(Some(project)).unwrap(),
+        vec![pending.clone()]
+    );
+
+    let stale_run = make_run();
+    let route = hull_core::SeatModelRoute::new("route").unwrap();
+    let stale_selection = hull_store::SeatModelAdmission {
+        expected_revision: 1,
+        route: route.clone(),
+        target: hull_core::SeatModelTarget::Explicit(route),
+        apply_pending: false,
+    };
+    assert!(matches!(
+        store.admit_generate(
+            &stale_run,
+            GenerateAdmissionOptions {
+                selection: Some(&stale_selection),
+                initial_user_turn: Some(&initial),
+                pending_message: Some(&pending),
+                ..Default::default()
+            },
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    assert!(
+        store
+            .run_record(Some(project), stale_run.id)
             .unwrap()
             .is_none()
     );
@@ -109,7 +165,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         assert!(
             store
                 .admit_generate(
-                    CommandId::new(),
                     &rejected,
                     GenerateAdmissionOptions {
                         initial_user_turn: Some(&wrong_turn),
@@ -146,7 +201,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         assert!(
             store
                 .admit_generate(
-                    CommandId::new(),
                     &rejected,
                     GenerateAdmissionOptions {
                         initial_user_turn: Some(&wrong_turn),
@@ -181,7 +235,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         store
             .admit_generate(
-                CommandId::new(),
                 &stale_label,
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
@@ -217,7 +270,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         store
             .admit_generate(
-                CommandId::new(),
                 &rejected,
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
@@ -257,7 +309,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         store
             .admit_generate(
-                CommandId::new(),
                 &conflicting_run,
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
@@ -286,7 +337,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
                 scope.spawn(move || {
                     barrier.wait();
                     store.admit_generate(
-                        CommandId::new(),
                         run,
                         GenerateAdmissionOptions {
                             initial_user_turn: Some(initial),
@@ -345,7 +395,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     assert!(
         reopened
             .admit_generate(
-                CommandId::new(),
                 &replay,
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(&initial),
@@ -375,7 +424,6 @@ fn assert_forged_display_is_not_admitted(
     assert!(
         store
             .admit_generate(
-                CommandId::new(),
                 run,
                 GenerateAdmissionOptions {
                     initial_user_turn: Some(&forged_initial),
@@ -432,7 +480,6 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
     assert_forged_display_is_not_admitted(&store, &pending, &run, &initial);
     store
         .admit_generate(
-            CommandId::new(),
             &run,
             GenerateAdmissionOptions {
                 initial_user_turn: Some(&initial),

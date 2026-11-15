@@ -209,7 +209,6 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
                     target: SeatModelTarget::HostDefault,
                     apply_pending: true,
                 },
-                CommandId::new(),
             )?;
             transaction.commit()?;
             Ok(())
