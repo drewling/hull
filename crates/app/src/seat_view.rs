@@ -350,8 +350,10 @@ impl SeatView {
         let composer_focus = editor.read(cx).focus_handle(cx);
         composer_focus.focus(window, cx);
         let provider_recovery = provider_recovery::load(&data);
-        let model_picker = project_seat.as_ref().map(|(project, _)| {
-            let picker = crate::model_picker::create(project.clone(), cx);
+        let model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
+            let model_data =
+                crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
+            let picker = crate::model_picker::create(model_data, cx);
             picker.update(cx, |picker, _| picker.set_include_catalog(true));
             cx.observe(&picker, |_, _, cx| cx.notify()).detach();
             picker
@@ -359,7 +361,7 @@ impl SeatView {
         let dictation = cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx));
         let composer = cx.new(|cx| {
             Composer::new(
-                composer_config(project_seat.is_some()),
+                composer_config(target.project.is_none() || project_seat.is_some()),
                 editor.clone(),
                 Some(dictation),
                 cx,
@@ -508,8 +510,10 @@ impl SeatView {
                     )
                 })
             });
-            self.model_picker = project_seat.as_ref().map(|(project, _)| {
-                let picker = crate::model_picker::create(project.clone(), cx);
+            self.model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
+                let model_data =
+                    crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
+                let picker = crate::model_picker::create(model_data, cx);
                 picker.update(cx, |picker, _| picker.set_include_catalog(true));
                 cx.observe(&picker, |_, _, cx| cx.notify()).detach();
                 picker
@@ -517,7 +521,7 @@ impl SeatView {
             let dictation = self.dictation(cx);
             let composer = cx.new(|cx| {
                 Composer::new(
-                    composer_config(project_seat.is_some()),
+                    composer_config(target.project.is_none() || project_seat.is_some()),
                     self.editor.clone(),
                     dictation,
                     cx,

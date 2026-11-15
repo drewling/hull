@@ -550,7 +550,7 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     clippy::too_many_lines,
     reason = "Exercises scheduling draft persistence through the mounted composer and remount."
 )]
-fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
+async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -594,6 +594,10 @@ fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
         first.update(cx, |view, cx| view.set_project_lead(Some(true), cx));
         window.draw(cx).clear(cx);
     });
+    let picker = window.update(|_, cx| first.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
     let schedule = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -603,6 +607,7 @@ fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
             .bounds()
     });
     window.simulate_click(schedule.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(first.read(cx).schedule_selected));
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
     let saved = crate::voice_preferences::load_seat_composer_draft(

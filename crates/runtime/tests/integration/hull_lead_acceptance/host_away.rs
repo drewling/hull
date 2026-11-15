@@ -7,11 +7,27 @@ use hull_runtime::{
 };
 
 fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let runtime = host_question_runtime(root, provider, "host-away");
+    let (route, provider_id) = route("host-away");
+    let mut alternate = route.clone();
+    alternate.id = RouteId::from("host-away-alternate");
+    let runtime = Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route, alternate],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("host-away")),
-            configured_routes: vec![RouteId::from("host-away")],
+            configured_routes: vec![
+                RouteId::from("host-away"),
+                RouteId::from("host-away-alternate"),
+            ],
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -62,6 +78,104 @@ async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapsho
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a waiting host question through Drain, restart, and continuation."
+)]
+async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    // This helper asserts Away off leaves the question waiting without triage.
+    let snapshot = ask_while_present(root.path()).await;
+    let decision = snapshot.request.id;
+    let option = snapshot.request.response_options[0].id;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": null, "decision_id": decision, "option_id": option,
+                    "answer": "North", "basis": "Matches the user's choice"
+                }),
+            ),
+            text_turn("Answered"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = configured(root.path(), provider.clone());
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    assert!(matches!(
+        runtime.get_decision(&context, None, decision).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("The decision was recorded"))))))));
+    release.notify_one();
+    shutdown.await.unwrap();
+    let continuing = Arc::new(ScriptedProvider::new(vec![text_turn("Continuing north")]));
+    let reopened = configured(root.path(), continuing.clone());
+    let record = reopened
+        .get_decision(&context, None, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.snapshot.request.state, DecisionState::Answered);
+    assert!(matches!(
+        record.answer.unwrap().origin,
+        AnswerOrigin::Automatic { .. }
+    ));
+    let wakes = reopened
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    dispatch_once(
+        &reopened,
+        WakeDispatchInput {
+            project: None,
+            wake: wakes[0].clone(),
+            generate_command_id: CommandId::new(),
+            route: Some(RouteId::from("host-away")),
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await;
+    assert_eq!(continuing.request_count(), 1);
+    continuing
+        .requests(|requests| assert!(format!("{:?}", requests[0].messages).contains("North")));
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The Away answer and its selected-route continuation form one scenario."
+)]
 async fn zero_project_away_answers_host_question_and_continues_once() {
     let root = tempfile::tempdir().unwrap();
     let snapshot = ask_while_present(root.path()).await;
@@ -99,6 +213,25 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .unwrap()
         .wakes;
     assert_eq!(wakes.len(), 1);
+    let seat = runtime.hull_seat_id();
+    let current = runtime
+        .seat_model_selection(None, seat)
+        .await
+        .unwrap()
+        .selection;
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            current.revision,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new("host-away-alternate").unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let existing = runtime.seat_transcript_runs(None, seat).await.unwrap();
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
@@ -108,6 +241,20 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         max_output_tokens: None,
     };
     dispatch_once(&runtime, input).await;
+    let after = runtime.seat_transcript_runs(None, seat).await.unwrap();
+    let continuation = after
+        .iter()
+        .find(|run| !existing.iter().any(|old| old.run == run.run))
+        .unwrap();
+    assert_eq!(
+        runtime
+            .run_record(None, continuation.run)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "host-away-alternate"
+    );
     assert_eq!(provider.request_count(), 3);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

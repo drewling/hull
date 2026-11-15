@@ -1,6 +1,6 @@
 use super::{
     CompactionLimits, CountRequest, SplitRequest, count_request_input, covered_summary_projection,
-    prune_old_tool_outputs, split_at_complete_tool_groups, split_for_compaction,
+    include_complete_tool_groups, prune_old_tool_outputs, split_for_compaction,
 };
 use crate::{ContextSourceCause, RuntimeError};
 use futures_util::stream;
@@ -199,7 +199,8 @@ fn projection_keeps_native_tool_call_and_result_in_the_same_suffix() {
             vec![ContentBlock::ToolResult(result)],
         ),
     ];
-    let (older, recent) = split_at_complete_tool_groups(&messages, 1);
+    let split = include_complete_tool_groups(&messages, 1);
+    let (older, recent) = messages.split_at(split);
     assert_eq!(older.len(), 1);
     assert_eq!(recent.len(), 2);
     assert_eq!(recent[0].role(), Role::Assistant);

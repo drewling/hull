@@ -211,7 +211,8 @@ impl Runtime {
                 Err(ProjectDefinitionError::NoDefinition) => return Ok(None),
                 Err(error) => return Err(error.into()),
             };
-        let input = store_import_input(validated)?;
+        let mut input = store_import_input(validated)?;
+        input.initial_model = self.initial_seat_model()?;
         let project = input.project;
         let name = input.name.clone();
         let bound = std::sync::Arc::new(bound);
@@ -330,6 +331,7 @@ fn store_import_input(
         name: manifest.project.name,
         root,
         project_lead_seat_id: manifest.project_lead_seat_id,
+        initial_model: None,
         seats,
         pods,
         missions,

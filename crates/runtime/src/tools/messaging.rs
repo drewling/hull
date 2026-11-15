@@ -188,7 +188,11 @@ impl Runtime {
             match project {
                 _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, self.hull_seat_id())),
                 Some(project) => {
-                    let seats = self.seat_view_snapshot(project, 500).await?.seats;
+                    // This tool runs in an admitted turn, including while shutdown drains it.
+                    let seats = self
+                        .store_call(move |store| store.seat_view_snapshot(project, 500))
+                        .await?
+                        .seats;
                     let mut matches = seats
                         .iter()
                         .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));

@@ -81,6 +81,94 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
     assert_persisted_cancellation(root.path(), project, own_routine, foreign_routine);
 }
 
+#[tokio::test]
+async fn admitted_routine_tools_finish_during_drain() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task, own_routine) = (
+        ProjectId::new(),
+        SeatId::new(),
+        TaskId::new(),
+        RoutineId::new(),
+    );
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_calls_turn(&[
+                ("list", "project.list_own_routines", serde_json::json!({})),
+                (
+                    "cancel",
+                    "project.cancel_own_routine",
+                    serde_json::json!({ "routine_id": own_routine.to_string() }),
+                ),
+                (
+                    "create",
+                    "project.create_own_routine",
+                    serde_json::json!({
+                        "title": "Check later",
+                        "instruction": "Look at the board.",
+                        "at": "2099-02-01T00:00:00Z",
+                    }),
+                ),
+            ]),
+            text_turn("done"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = test_runtime_with_tools(
+        root.path(),
+        provider.clone(),
+        vec![
+            ToolRegistration::project_list_own_routines(project),
+            ToolRegistration::project_cancel_own_routine(project),
+            ToolRegistration::project_create_own_routine(project),
+        ],
+    );
+    create_project_and_task(&runtime, project, seat, task).await;
+    let definition = routine_definition(project, seat, own_routine, "My routine");
+    runtime
+        .store_call(move |store| {
+            store.create_routine(CreateRoutineInput {
+                command_id: CommandId::new(),
+                scheduled_at: Timestamp::now(),
+                definition,
+            })
+        })
+        .await
+        .unwrap();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        generate_command(
+            &running,
+            CommandId::new(),
+            RunId::new(),
+            task,
+            Scope::new(project, None, None).unwrap(),
+            seat,
+            MessageId::new(),
+            "Tidy my routines",
+            Some(32),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let results = provider.requests(|requests| tool_results(&requests[1]));
+    let outcomes: Vec<&str> = results.iter().map(|(code, _)| code.as_str()).collect();
+    assert_eq!(outcomes, ["success", "success", "success"], "{results:?}");
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+}
+
 fn assert_tool_results(provider: &ScriptedProvider, foreign_routine: RoutineId) {
     let results = provider.requests(|requests| tool_results(&requests[3]));
     assert_eq!(results.len(), 3);

@@ -40,11 +40,13 @@ use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{
-    BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, ROUTINE_NEXT_RUN_WIDTH,
-    ROUTINE_SEAT_MAX_WIDTH, ROUTINE_TITLE_MAX_WIDTH, STATUS_DOT_SIZE, SURFACE_RADIUS, TITLE_SIZE,
-    spacing,
+    BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS,
+    TITLE_SIZE, spacing,
 };
 
+const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
+const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
+const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
 const ROUTINES_WINDOW_SIDE_GUTTER: f32 = 48.;

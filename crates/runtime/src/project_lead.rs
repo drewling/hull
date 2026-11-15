@@ -31,9 +31,11 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let command = CommandId::new();
         let seat = SeatId::new();
+        let initial_model = self.initial_seat_model()?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let provision = store.ensure_project_lead(command, project, seat)?;
+            let provision =
+                store.ensure_project_lead(command, project, seat, initial_model.as_ref())?;
             if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),
@@ -60,9 +62,11 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let command = CommandId::new();
         let seat = SeatId::new();
+        let initial_model = self.initial_seat_model()?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let provision = store.restore_project_lead(command, project, seat)?;
+            let provision =
+                store.restore_project_lead(command, project, seat, initial_model.as_ref())?;
             if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),

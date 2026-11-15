@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
-    EditRoutineInput, RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
 use hull_core::{
@@ -271,21 +271,6 @@ impl Runtime {
             .await
     }
 
-    /// Reads one bounded, immutable-ID page for the scheduler.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime is shutting down, the project is missing, or the page is invalid.
-    pub async fn scheduler_routines(
-        &self,
-        project: ProjectId,
-        after: Option<RoutineId>,
-        limit: usize,
-    ) -> Result<RoutineSchedulerPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.scheduler_routines(project, after, limit))
-            .await
-    }
-
     /// Freezes one due routine occurrence candidate for exact retry.
     ///
     /// The returned input owns its command, occurrence, task, and wake identifiers.
@@ -365,10 +350,12 @@ impl Runtime {
         project: ProjectId,
         instruction: String,
     ) -> Result<ArtifactRef, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.author_routine_input_with_message_id(project, instruction, MessageId::new())
             .await
     }
 
+    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
     pub(crate) async fn author_routine_input_for_tool(
         &self,
         project: ProjectId,
@@ -385,7 +372,6 @@ impl Runtime {
         instruction: String,
         message_id: MessageId,
     ) -> Result<ArtifactRef, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if instruction.trim().is_empty() {
             return Err(RuntimeError::InvalidWorkExecutionInput);
         }
@@ -422,13 +408,13 @@ impl Runtime {
         Ok(())
     }
 
+    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
     pub(crate) async fn create_routine_for_lead(
         &self,
         mut input: CreateRoutineInput,
         run: RunId,
         owner: hull_core::SeatId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         self.verify_routine_payload(
@@ -444,6 +430,7 @@ impl Runtime {
         Ok(())
     }
 
+    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
     pub(crate) async fn create_routine_for_seat(
         &self,
         mut input: CreateRoutineInput,
@@ -451,7 +438,6 @@ impl Runtime {
         owner: hull_core::SeatId,
         cancellation: &CancellationToken,
     ) -> Result<Option<()>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         let project = input.definition.scope.project();
@@ -520,14 +506,14 @@ impl Runtime {
     }
 
     /// Soft-deletes a routine after Store atomically confirms it is targeted to this seat.
+    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
     ///
     /// # Errors
-    /// Returns an error when Runtime is shutting down or Store rejects the ownership or revision.
+    /// Returns an error when Store rejects the ownership or revision, or the Store is closed.
     pub(crate) async fn delete_own_routine(
         &self,
         input: DeleteOwnRoutineInput,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let project = input.project;
         self.store_change(Some(project), None, move |store| {
             store.delete_own_routine(input)

@@ -8,6 +8,14 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+impl KeychainAnthropicOAuthStore {
+    fn with_store(store: Arc<CredentialStore>) -> Self {
+        Self {
+            keychain: KeychainService::with_store(store, KEYCHAIN_SERVICE),
+        }
+    }
+}
+
 #[derive(Default)]
 struct MemoryStore {
     tokens: Mutex<HashMap<String, StoredTokens>>,
@@ -32,8 +40,12 @@ impl OAuthStore for MemoryStore {
     }
 }
 
-fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager {
-    let temp_dir = tempfile::Builder::new()
+// Keep each lock root alive until all cloned managers and their async tasks are finished.
+fn manager(
+    store: Arc<MemoryStore>,
+    token: Url,
+) -> (AnthropicOAuthSessionManager, tempfile::TempDir) {
+    let lock_root = tempfile::Builder::new()
         .prefix("hull-anthropic-oauth-test-locks-")
         .tempdir()
         .expect("isolated Anthropic OAuth lock root");
@@ -42,17 +54,16 @@ fn manager(store: Arc<MemoryStore>, token: Url) -> AnthropicOAuthSessionManager 
         .user_agent(HULL_USER_AGENT)
         .build()
         .expect("fixture HTTP client");
-    let mut manager = AnthropicOAuthSessionManager::with_parts_and_lock_root(
+    let sessions = AnthropicOAuthSessionManager {
         client,
         store,
-        Endpoints {
+        endpoints: Endpoints {
             authorization: Url::parse(AUTHORIZATION_URL).expect("authorization endpoint"),
             token,
         },
-        temp_dir.path().to_path_buf(),
-    );
-    manager.test_lock_root = Some(Arc::new(temp_dir));
-    manager
+        lock_root: lock_root.path().to_path_buf(),
+    };
+    (sessions, lock_root)
 }
 
 async fn complete_with_callback(
@@ -79,7 +90,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
     let token_address = token_listener.local_addr().unwrap();
     let token_url = Url::parse(&format!("http://{token_address}/oauth/token")).unwrap();
     let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), token_url);
+    let (sessions, _lock_root) = manager(Arc::clone(&store), token_url);
     let reference = CredentialRef::from("anthropic-account-complete-flow");
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     let query: HashMap<_, _> = attempt
@@ -168,7 +179,7 @@ async fn complete_sign_in_exchanges_bound_callback_and_saves_valid_inference_tok
 #[tokio::test]
 async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
     let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
+    let (sessions, _lock_root) = manager(Arc::clone(&store), Url::parse(TOKEN_URL).unwrap());
     let reference = CredentialRef::from("anthropic-account-invalid-callback");
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     assert!(
@@ -197,7 +208,7 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
 #[tokio::test]
 async fn explicit_consent_denial_is_reported_as_user_cancellation() {
     let store = Arc::new(MemoryStore::default());
-    let sessions = manager(store, Url::parse(TOKEN_URL).expect("token endpoint"));
+    let (sessions, _lock_root) = manager(store, Url::parse(TOKEN_URL).expect("token endpoint"));
     let attempt = sessions
         .begin_sign_in(CredentialRef::from("anthropic-account-cancelled"))
         .await
@@ -229,7 +240,7 @@ async fn complete_sign_in_rejects_a_response_without_inference_scope() {
     ))
     .unwrap();
     let store = Arc::new(MemoryStore::default());
-    let sessions = manager(Arc::clone(&store), token_url);
+    let (sessions, _lock_root) = manager(Arc::clone(&store), token_url);
     let reference = CredentialRef::from("anthropic-account-missing-scope");
     let attempt = sessions.begin_sign_in(reference.clone()).await.unwrap();
     let query: HashMap<_, _> = attempt
@@ -308,7 +319,7 @@ async fn refresh_uses_oauth_beta_and_retains_unrotated_refresh_token() {
             },
         )
         .unwrap();
-    let sessions = manager(Arc::clone(&store), token_url);
+    let (sessions, _lock_root) = manager(Arc::clone(&store), token_url);
     let token_task = tokio::spawn(async move {
         let (mut stream, _) = token_listener.accept().await.unwrap();
         let request = read_request(&mut stream).await;
@@ -358,7 +369,8 @@ async fn anthropic_provider_sends_bearer_and_subscription_beta_for_oauth_session
             },
         )
         .unwrap();
-    let sessions = Arc::new(manager(store, Url::parse(TOKEN_URL).unwrap()));
+    let (sessions, _lock_root) = manager(store, Url::parse(TOKEN_URL).unwrap());
+    let sessions = Arc::new(sessions);
     let endpoint = format!("http://{address}");
     let adapter = super::super::AnthropicAdapter::with_subscription_oauth_base_url(
         crate::ProviderId::from("anthropic"),
@@ -554,11 +566,16 @@ async fn valid_access_token_preserves_keychain_access_denial_without_exposing_de
         .user_agent(HULL_USER_AGENT)
         .build()
         .unwrap();
-    let sessions = AnthropicOAuthSessionManager::with_parts(
+    let lock_root = tempfile::Builder::new()
+        .prefix("hull-anthropic-oauth-test-locks-")
+        .tempdir()
+        .expect("isolated Anthropic OAuth lock root");
+    let sessions = AnthropicOAuthSessionManager {
         client,
         store,
-        Endpoints::production().expect("production endpoints"),
-    );
+        endpoints: Endpoints::production().expect("production endpoints"),
+        lock_root: lock_root.path().to_path_buf(),
+    };
 
     let Err(error) = sessions.valid_access_token(&reference).await else {
         panic!("Keychain denial must reach the caller");

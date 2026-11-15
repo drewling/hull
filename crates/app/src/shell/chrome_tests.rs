@@ -667,7 +667,7 @@ fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) 
         1,
         "switcher must not be duplicated in the rail"
     );
-    assert!(f32::from(switchers[0].origin.y) < crate::theme::TITLEBAR_HEIGHT);
+    assert!(f32::from(switchers[0].origin.y) < super::TITLEBAR_HEIGHT);
     assert_eq!(
         f32::from(switchers[0].size.width),
         crate::theme::SIDEBAR_RAIL_WIDTH

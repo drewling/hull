@@ -35,6 +35,8 @@ jobs:
         run: |
           command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
           cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          # cargo-about covers Cargo crates only; the seat symbols are vendored Lucide SVGs.
+          { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
 
       - name: Build app
         env:
@@ -68,6 +70,8 @@ jobs:
           cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
           mkdir -p "$app/Contents/Resources"
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
+          grep -q "Lucide Icons and Contributors" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+          grep -q "Cole Bemis" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
           scripts/sign-release "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
 

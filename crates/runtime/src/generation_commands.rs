@@ -124,7 +124,9 @@ impl Runtime {
             }
             runs.insert(run, active.clone());
         }
-        self.inner.changed.notify_waiters();
+        self.inner.run_registered.notify_waiters();
+        // The detached turn keeps shutdown waiting even if its caller stops waiting.
+        let turn = self.inner.operations.token();
         let active_guard = crate::ActiveRunGuard {
             inner: self.inner.clone(),
             run,
@@ -132,6 +134,7 @@ impl Runtime {
         };
         let runtime = self.clone();
         tokio::spawn(async move {
+            let _turn = turn;
             let _active_guard = active_guard;
             let _done = done.drop_guard();
             let _tool_activity = runtime.inner.tool_activity.finish_guard(run);

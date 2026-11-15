@@ -48,6 +48,269 @@ fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHa
     (endpoint, server)
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Both host and project sends share the same missing-default scenario."
+)]
+async fn explicit_host_and_project_seats_send_without_a_working_default(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Host done"),
+        text_turn("Seat done"),
+    ]));
+    let (runtime, data, target, seat_view, _) =
+        scripted_model_fixture(root.path(), &executor, provider);
+    let host = runtime.hull_seat_id();
+    let alternate = hull_core::SeatModelTarget::Explicit(
+        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+    );
+    executor.block_on(async {
+        let host_selection = runtime.seat_model_selection(None, host).await.unwrap();
+        runtime
+            .request_seat_model_change(
+                CommandId::new(),
+                None,
+                host,
+                host_selection.selection.revision,
+                alternate.clone(),
+            )
+            .await
+            .unwrap();
+        let project = target.project.unwrap();
+        let selection = runtime
+            .seat_model_selection(project, target.seat)
+            .await
+            .unwrap();
+        runtime
+            .request_seat_model_change(
+                CommandId::new(),
+                project,
+                target.seat,
+                selection.selection.revision,
+                alternate.clone(),
+            )
+            .await
+            .unwrap();
+        let mut settings = runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap();
+        settings.default_route = None;
+        runtime
+            .set_initial_host_provider_route_settings(settings.clone())
+            .unwrap();
+        let host_run = RunId::new();
+        let host_target = SeatViewTarget {
+            project: None,
+            seat: host,
+        };
+        let crate::runtime_data::SeatMessageResult::Started(started) = data
+            .host_data()
+            .send_seat_message(host_target, None, "Host message".into(), host_run)
+            .await
+            .unwrap()
+        else {
+            panic!("host message must start");
+        };
+        started.completion.await.unwrap().unwrap();
+        assert_eq!(
+            runtime
+                .run_record(None, host_run)
+                .await
+                .unwrap()
+                .unwrap()
+                .route_id,
+            "alternate-route"
+        );
+        settings.default_route = Some(RouteId::from("unavailable-default"));
+        runtime
+            .set_initial_host_provider_route_settings(settings)
+            .unwrap();
+        let seat_run = RunId::new();
+        let crate::runtime_data::SeatMessageResult::Started(started) = data
+            .send_seat_message(seat_view, "Seat message".into(), seat_run)
+            .await
+            .unwrap()
+        else {
+            panic!("seat message must start");
+        };
+        started.completion.await.unwrap().unwrap();
+        assert_eq!(
+            runtime
+                .run_record(Some(project), seat_run)
+                .await
+                .unwrap()
+                .unwrap()
+                .route_id,
+            "alternate-route"
+        );
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted composer and admitted run verify the complete send path."
+)]
+async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Done")]).with_gate(started.clone(), release.clone()),
+    );
+    let (runtime, data, _, _, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let seat = runtime.hull_seat_id();
+    let selected = executor
+        .block_on(runtime.seat_model_selection(None, seat))
+        .unwrap();
+    executor
+        .block_on(runtime.request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            selected.selection.revision,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+            ),
+        ))
+        .unwrap();
+    let mut settings = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    settings.default_route = None;
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        harness.read(cx).view.clone()
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading() && picker.selected_route_ready()
+        })
+        .await;
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.set_value("Hello", window, cx));
+            view.send_message(cx);
+            assert!(
+                view.composer_sending,
+                "the missing default must not block an available selection"
+            );
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.active_run().is_some() || !view.composer_sending
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).active_run().is_some(),
+            "selected-route send must be admitted"
+        )
+    });
+    executor
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), started.notified()).await
+        })
+        .unwrap();
+    let run = executor
+        .block_on(runtime.latest_run_for_seat(None, seat))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        executor
+            .block_on(runtime.run_record(None, run))
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "alternate-route"
+    );
+    release.notify_one();
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, _, _, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let picker = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        harness.read(cx).view.read(cx).model_picker.clone().unwrap()
+    });
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::Explicit(
+                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+                    ),
+                ),
+                cx,
+            )
+        });
+    });
+    wait_for_saved_model_choice(window, &picker, "alternate-model").await;
+    let saved = executor
+        .block_on(runtime.seat_model_selection(None, target.seat))
+        .unwrap();
+    assert_eq!(
+        saved.selection.current,
+        hull_core::SeatModelTarget::Explicit(
+            hull_core::SeatModelRoute::new("alternate-route").unwrap()
+        )
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(super) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
@@ -163,13 +426,22 @@ pub(super) fn scripted_model_fixture(
     let runtime = Runtime::new(
         Store::open(root.join("hull.sqlite")).unwrap(),
         root.join("artifacts"),
-        vec![Route::new(
-            route_id.clone(),
-            provider_id.clone(),
-            "https://example.invalid/v1",
-            "fixture-model",
-            Some(hull_runtime::CredentialRef::from("test-credential")),
-        )],
+        vec![
+            Route::new(
+                route_id.clone(),
+                provider_id.clone(),
+                "https://example.invalid/v1",
+                "fixture-model",
+                Some(hull_runtime::CredentialRef::from("test-credential")),
+            ),
+            Route::new(
+                RouteId::from("alternate-route"),
+                provider_id.clone(),
+                "https://example.invalid/v1",
+                "alternate-model",
+                Some(hull_runtime::CredentialRef::from("test-credential")),
+            ),
+        ],
         vec![ProviderRegistration {
             id: provider_id.clone(),
             name: "Scripted fixture".into(),
@@ -180,16 +452,27 @@ pub(super) fn scripted_model_fixture(
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
-            configured_routes: vec![route_id.clone()],
-            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
-                id: route_id.clone(),
-                provider_id: provider_id.as_str().to_owned(),
-                credential_route: None,
-                model: "fixture-model".to_owned(),
-                provider_name: "OpenAI-compatible",
-                oauth_provider: None,
-                has_credential_metadata: true,
-            }],
+            configured_routes: vec![route_id.clone(), RouteId::from("alternate-route")],
+            route_summaries: vec![
+                hull_runtime::ConfiguredRouteSummary {
+                    id: route_id.clone(),
+                    provider_id: provider_id.as_str().to_owned(),
+                    credential_route: None,
+                    model: "fixture-model".to_owned(),
+                    provider_name: "OpenAI-compatible",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                },
+                hull_runtime::ConfiguredRouteSummary {
+                    id: RouteId::from("alternate-route"),
+                    provider_id: provider_id.as_str().to_owned(),
+                    credential_route: None,
+                    model: "alternate-model".to_owned(),
+                    provider_name: "OpenAI-compatible",
+                    oauth_provider: None,
+                    has_credential_metadata: true,
+                },
+            ],
             ..Default::default()
         })
         .unwrap();
@@ -245,7 +528,7 @@ async fn click_catalog_candidate(
             })
             .expect("provider-discovered model row");
     });
-    window.simulate_keystrokes("down down enter");
+    window.simulate_keystrokes("down enter");
 }
 
 fn assert_model_chip_focused(window: &mut gpui::VisualTestContext, view: &Entity<SeatView>) {
@@ -694,7 +977,7 @@ async fn wait_for_saved_model_choice(
 ) {
     window
         .condition(picker, |picker, _| {
-            picker.label() == model
+            picker.label().ends_with(&format!(" · {model}"))
                 && picker.status.as_deref()
                     == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
         })
@@ -728,6 +1011,7 @@ async fn generate_seat_model_test_turn(
 }
 
 struct PendingModelFailureFixture {
+    root: std::path::PathBuf,
     runtime: Runtime,
     target: SeatViewTarget,
     task: hull_core::TaskId,
@@ -776,6 +1060,7 @@ fn pending_model_failure_fixture(
     let seat = saved_catalog_seat(&runtime, &executor, target);
     (
         PendingModelFailureFixture {
+            root: root.to_owned(),
             runtime,
             target,
             task,
@@ -814,7 +1099,7 @@ async fn assert_failed_model_change_notice(
     });
 }
 
-async fn save_host_default_during_active_turn(
+async fn save_alternate_model_during_active_turn(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     fixture: &PendingModelFailureFixture,
@@ -839,7 +1124,9 @@ async fn save_host_default_during_active_turn(
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelTarget::HostDefault,
+                    hull_core::SeatModelTarget::Explicit(
+                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+                    ),
                 ),
                 cx,
             );
@@ -868,21 +1155,16 @@ async fn save_host_default_during_active_turn(
     active_turn
 }
 
-async fn fail_pending_default_and_refresh_notice(
+async fn fail_pending_model_and_refresh_notice(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     fixture: &PendingModelFailureFixture,
     active_turn: tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>>,
 ) {
-    let mut settings = fixture
-        .runtime
-        .active_host_provider_route_settings()
-        .unwrap()
-        .unwrap();
-    settings.default_route = None;
+    std::fs::write(fixture.root.join("provider-routes.json"), r#"{"default_route":"scripted-route","routes":[{"id":"scripted-route","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"fixture-model"}]}"#).unwrap();
     fixture
         .runtime
-        .set_initial_host_provider_route_settings(settings)
+        .refresh_host_provider_routes(&fixture.root)
         .unwrap();
     fixture.release.notify_one();
     fixture.executor.block_on(active_turn).unwrap().unwrap();
@@ -996,8 +1278,8 @@ async fn failed_pending_refresh_replaces_the_saved_model_notice(
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    let active_turn = save_host_default_during_active_turn(window, &picker, &fixture).await;
-    fail_pending_default_and_refresh_notice(window, &picker, &fixture, active_turn).await;
+    let active_turn = save_alternate_model_during_active_turn(window, &picker, &fixture).await;
+    fail_pending_model_and_refresh_notice(window, &picker, &fixture, active_turn).await;
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

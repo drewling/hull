@@ -263,7 +263,7 @@ impl SeatView {
             .or_else(|| {
                 self.provider_recovery
                     .as_ref()
-                    .filter(|_| !model_picker.is_loading())
+                    .filter(|_| super::provider_recovery::ready(&self.data, model_picker))
                     .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                     .map(|recovery| recovery.message.clone())
             })
@@ -271,9 +271,11 @@ impl SeatView {
 
     fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_run_unknown = super::unknown_run_blocks_send(&self.current_run);
-        if let (Some(picker), Some((project, _))) = (&self.model_picker, &self.project_seat) {
+        if let Some(picker) = &self.model_picker {
+            let data =
+                crate::runtime_data::RuntimeModelData::new(self.data.clone(), self.target.project);
             picker.update(cx, |picker, cx| {
-                picker.set_target(project.clone(), Some(self.target.seat), cx)
+                picker.set_target(data, Some(self.target.seat), cx)
             });
         }
         let recovery_notice = self.recovery_notice(cx);
@@ -506,10 +508,10 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-    fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         self.model_picker
             .as_ref()
-            .is_none_or(|picker| !picker.read(cx).is_loading())
+            .is_none_or(|picker| super::provider_recovery::ready(&self.data, picker.read(cx)))
             && self
                 .provider_recovery
                 .as_ref()
@@ -530,13 +532,12 @@ impl SeatView {
                 busy: false,
             });
         }
-        // The route is unknown until the saved model selection loads, so say nothing yet.
         self.provider_recovery
             .as_ref()
             .filter(|_| {
-                self.model_picker
-                    .as_ref()
-                    .is_none_or(|picker| !picker.read(cx).is_loading())
+                self.model_picker.as_ref().is_none_or(|picker| {
+                    super::provider_recovery::ready(&self.data, picker.read(cx))
+                })
             })
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),

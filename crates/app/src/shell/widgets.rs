@@ -6,6 +6,9 @@ use gpui::StatefulInteractiveElement;
 use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
+pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
+pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
+
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
         if pane_start > 0.0 {

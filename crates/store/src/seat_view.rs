@@ -11,6 +11,7 @@ use hull_core::{
 mod queries;
 mod run_queries;
 mod start;
+mod transcript_fragments;
 
 /// Run and optional pinned task-input artifact for one seat-history entry.
 ///
@@ -29,7 +30,7 @@ const MAX_TRANSCRIPT_PAGE_LIMIT: usize = 100;
 const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 
 /// Input for project-scoped native seat selection or creation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
     pub command_id: CommandId,
     pub project: ProjectId,
@@ -37,6 +38,7 @@ pub struct EnsureNativeSeatInput {
     pub candidate: SeatId,
     /// Set only when the user explicitly chose a seat. Auto mode must pass `None`.
     pub explicitly_selected: Option<SeatId>,
+    pub initial_model: Option<hull_core::SeatModelRoute>,
 }
 
 pub(super) fn validate_project_seat(
@@ -188,6 +190,7 @@ fn create_native_assistant(
     project: ProjectId,
     seat: SeatId,
     _command_id: CommandId,
+    initial_model: Option<hull_core::SeatModelRoute>,
 ) -> Result<SeatId, StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
     let existing_names = statement
@@ -210,14 +213,23 @@ fn create_native_assistant(
         .unwrap_or_else(|| format!("Builder {}", existing_names.len().saturating_add(2)));
     let role = "assistant";
     let created_at = Timestamp::now();
+    let model = initial_model
+        .map(|route| {
+            hull_core::SeatModelRoute::new(route.route_id)
+                .map(hull_core::SeatModelTarget::Explicit)
+                .map_err(|_| StoreError::InvalidSeatModelRoute)
+                .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
+        })
+        .transpose()?;
     transaction.execute(
-        "INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,?3,?4,?5)",
+        "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES(?1,?2,?3,?4,?5,?6)",
         params![
             seat.to_string(),
             project.to_string(),
             name,
             role,
-            timestamp_text(created_at)
+            timestamp_text(created_at),
+            model
         ],
     )?;
     Ok(seat)

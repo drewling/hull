@@ -27,3 +27,19 @@ mod user_profile;
 mod user_profile_limits;
 mod user_profile_races;
 mod work_evidence;
+
+/// Waits for a condition owned by another process (a marker file, a log line) to become true.
+/// Subprocess readiness has no in-process event to await, so this is the one poll in this crate;
+/// the deadline turns a missing signal into a named failure instead of a hung test.
+pub(crate) async fn eventually(
+    timeout: std::time::Duration,
+    what: &str,
+    mut condition: impl FnMut() -> bool,
+) {
+    let wait = async {
+        while !condition() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    assert!(tokio::time::timeout(timeout, wait).await.is_ok(), "{what}");
+}
