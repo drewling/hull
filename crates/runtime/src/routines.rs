@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
-    EditRoutineInput, RoutineListItem, RoutineListPage, RoutineSchedulerPage, RunRoutineNowInput,
+    EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
     ScheduledOccurrenceHistory, SetRoutinePausedInput,
 };
 use hull_core::{
@@ -268,21 +268,6 @@ impl Runtime {
             + 'static,
     {
         self.store_change(Some(project), None, move |store| action(&store, project))
-            .await
-    }
-
-    /// Reads one bounded, immutable-ID page for the scheduler.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime is shutting down, the project is missing, or the page is invalid.
-    pub async fn scheduler_routines(
-        &self,
-        project: ProjectId,
-        after: Option<RoutineId>,
-        limit: usize,
-    ) -> Result<RoutineSchedulerPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_call(move |store| store.scheduler_routines(project, after, limit))
             .await
     }
 
