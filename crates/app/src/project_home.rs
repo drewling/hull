@@ -169,7 +169,6 @@ pub(crate) struct ProjectHomeModel {
     pub cost: Option<ProjectCostSummary>,
     pub mission_usage: ProjectHomeSection<UsageTotals>,
     pub mission_usage_mission: Option<hull_core::MissionId>,
-    mission_usage_generation: u64,
     active_work_seat_freshness: Option<ActiveWorkSeatFreshness>,
 }
 
@@ -224,29 +223,22 @@ impl ProjectHomeModel {
             cost: None,
             mission_usage: ProjectHomeSection::Loading,
             mission_usage_mission: None,
-            mission_usage_generation: 0,
             active_work_seat_freshness: None,
         }
     }
 
-    pub(crate) fn begin_mission_usage_load(&mut self, mission: hull_core::MissionId) -> u64 {
-        self.mission_usage_generation = self.mission_usage_generation.wrapping_add(1);
+    pub(crate) fn begin_mission_usage_load(&mut self, mission: hull_core::MissionId) {
         self.mission_usage = ProjectHomeSection::Loading;
         self.mission_usage_mission = Some(mission);
-        self.mission_usage_generation
     }
 
     pub(crate) fn apply_mission_usage(
         &mut self,
         selection: &ProjectSelection,
         mission: hull_core::MissionId,
-        generation: u64,
         result: Result<UsageTotals, ProjectLoadError>,
     ) -> bool {
-        if &self.selection != selection
-            || self.mission_usage_mission != Some(mission)
-            || self.mission_usage_generation != generation
-        {
+        if &self.selection != selection || self.mission_usage_mission != Some(mission) {
             return false;
         }
         self.mission_usage = match result {

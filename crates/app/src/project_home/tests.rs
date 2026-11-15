@@ -18,6 +18,29 @@ fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
 }
 
 #[test]
+fn stale_mission_usage_from_a_previous_selection_does_not_replace_loading_state() {
+    let project = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let scope =
+        hull_core::Scope::new(project, Some(mission), None).expect("mission scope is valid");
+    let old_selection =
+        ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
+    let current_selection =
+        ProjectSelection::new_with_scope(project, Some(scope), hull_core::CommandId::new());
+    let mut home = ProjectHomeModel::new(current_selection, "Project");
+    home.begin_mission_usage_load(mission);
+
+    assert!(!home.apply_mission_usage(
+        &old_selection,
+        mission,
+        Ok(UsageTotals::empty(hull_core::UsageSubject::Mission(
+            mission
+        ))),
+    ));
+    assert!(matches!(home.mission_usage, ProjectHomeSection::Loading));
+}
+
+#[test]
 fn project_cost_sums_seats_and_stays_partial_when_a_response_had_no_price() {
     let snapshot = snapshot(
         ProjectId::new(),

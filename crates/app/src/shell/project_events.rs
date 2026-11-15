@@ -214,7 +214,7 @@ impl AppShell {
             return;
         }
         let selection = model.selection;
-        let generation = model.begin_mission_usage_load(mission);
+        model.begin_mission_usage_load(mission);
         let destination_generation = self.destination_generation;
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_mission_usage(mission).await;
@@ -228,7 +228,7 @@ impl AppShell {
                     });
                 let applied = is_current
                     && shell.project_home.as_mut().is_some_and(|model| {
-                        model.apply_mission_usage(&selection, mission, generation, result)
+                        model.apply_mission_usage(&selection, mission, result)
                     });
                 drop(shell.mission_usage_task.take());
                 if shell.mission_usage_refresh.finish() {
