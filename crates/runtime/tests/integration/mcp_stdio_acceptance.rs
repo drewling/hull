@@ -483,6 +483,8 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     fs::create_dir_all(&project_root).unwrap();
     fs::create_dir_all(&data_dir).unwrap();
     let exit_marker = root.path().join("project-host-exited");
+    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_notification.local_addr().unwrap().to_string();
     let config = serde_json::json!({
         "mcpServers": {
             "broken": {"command": root.path().join("missing-server")},
@@ -497,6 +499,7 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
                 "args": [fixture().to_string_lossy(), "stdio"],
                 "env": {
                     "MCP_EXIT_MARKER": exit_marker.to_string_lossy(),
+                    "MCP_EXIT_NOTIFY": exit_address,
                 }
             }
         }
@@ -541,12 +544,14 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    crate::eventually(
-        Duration::from_secs(60),
-        "project MCP server should exit after Runtime shutdown",
-        || exit_marker.exists(),
-    )
-    .await;
+    tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
+        .await
+        .expect("Runtime shutdown must close its owned project MCP session")
+        .expect("fixture should connect its shutdown notification");
+    assert!(
+        exit_marker.exists(),
+        "fixture should write its shutdown marker before notifying"
+    );
 }
 
 #[tokio::test]
