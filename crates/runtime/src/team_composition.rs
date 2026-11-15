@@ -290,7 +290,7 @@ async fn project_root_for_seat_creation(
         return Ok(None);
     }
     let Some(roster) = runtime
-        .project_roster(project, PROJECT_SEAT_LOOKUP_LIMIT)
+        .project_roster_internal(project, PROJECT_SEAT_LOOKUP_LIMIT)
         .await
         .ok()
         .filter(|roster| roster.project.id == project)
