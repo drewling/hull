@@ -1,7 +1,8 @@
-use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError, StoreError};
+use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
-    MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome, WakeFailure, WakeRetryDecision,
+    MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
+    WakeFailure, WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -239,8 +240,8 @@ async fn defer_host_dispatch_error(
     error: &RuntimeError,
 ) {
     if matches!(
-        error,
-        RuntimeError::Store(StoreError::OwnerBusy | StoreError::WakeNotEligible)
+        error.store_error_kind(),
+        Some(RuntimeStoreErrorKind::OwnerBusy | RuntimeStoreErrorKind::WakeNotEligible)
     ) {
         return;
     }
@@ -299,15 +300,16 @@ async fn handle_dispatch_error(
     wake: &hull_runtime::WakeIntent,
     error: &RuntimeError,
 ) {
-    if matches!(
-        error,
-        RuntimeError::Store(
-            StoreError::OwnerBusy
-                | StoreError::WakeNotEligible
-                | StoreError::WorkBlocked
-                | StoreError::ProjectArchived
+    if error.is_project_archived()
+        || matches!(
+            error.store_error_kind(),
+            Some(
+                RuntimeStoreErrorKind::OwnerBusy
+                    | RuntimeStoreErrorKind::WakeNotEligible
+                    | RuntimeStoreErrorKind::WorkBlocked
+            )
         )
-    ) {
+    {
         tracing::debug!(project = %project, wake = %wake.id, "wake could not be dispatched in its current state and remains available for a later scan");
         return;
     }
