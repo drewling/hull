@@ -1433,6 +1433,109 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
     });
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a gated project question through Drain in both presence modes."
+)]
+async fn admitted_question_routes_to_away_triage_during_drain() {
+    use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput};
+    for away in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let lead_provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+            "ask", "project.ask_user", serde_json::json!({"question":"Use the reversible option?", "options":["Yes", "No"]}),
+        )]).with_gate(started.clone(), release.clone()));
+        let host = Arc::new(ScriptedProvider::new(vec![]));
+        let Garden {
+            project,
+            lead,
+            runtime,
+            store,
+            ..
+        } = garden_with_providers(root.path(), host, lead_provider).await;
+        if away {
+            let policy = runtime.away_policy().await.unwrap();
+            runtime
+                .set_presence(SetPresenceInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::User,
+                    expected_revision: policy.revision,
+                    mode: PresenceMode::Away,
+                    interval: Some(AwayIntervalId::new()),
+                })
+                .await
+                .unwrap();
+        }
+        let task = hull_core::TaskId::new();
+        runtime
+            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .await
+            .unwrap();
+        let running = runtime.clone();
+        let turn = tokio::spawn(async move {
+            running
+                .generate(
+                    CommandId::new(),
+                    lead,
+                    SeatMessageExecution {
+                        run: RunId::new(),
+                        work: Some((hull_core::Scope::of_project(project), task)),
+                        route: RouteId::from("lead-route"),
+                        max_output_tokens: None,
+                    },
+                    vec![Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Proceed".into(),
+                        }],
+                    )],
+                    None,
+                )
+                .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+            .await
+            .unwrap();
+        let shutdown = runtime.shutdown(ShutdownMode::Drain);
+        tokio::pin!(shutdown);
+        assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+        assert!(matches!(
+            runtime.away_policy().await,
+            Err(hull_runtime::RuntimeError::ShuttingDown)
+        ));
+        release.notify_one();
+        turn.await.unwrap().unwrap();
+        shutdown.await.unwrap();
+        drop(store);
+        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let inbox = store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                false,
+                hull_store::DecisionInboxFilter::WaitingOnYou,
+                None,
+                10,
+            )
+            .unwrap();
+        assert_eq!(inbox.decisions.len(), 1);
+        let pending = store.pending_messages(None).unwrap();
+        assert_eq!(pending.len(), usize::from(away));
+        if away {
+            assert_eq!(pending[0].seat, runtime.hull_seat_id());
+            assert!(
+                pending[0]
+                    .text
+                    .contains(&inbox.decisions[0].request.id.to_string())
+            );
+            assert!(pending[0].text.contains("Use the reversible option?"));
+        }
+    }
+}
+
 /// Sends one user message to the Hull chat and waits for its turn to finish.
 async fn tell_hull(runtime: &Runtime, text: &str) {
     runtime
