@@ -58,6 +58,9 @@ pub(super) struct Feedback {
 }
 
 pub(super) fn ready(data: &RuntimeHostData, picker: &crate::model_picker::ModelPicker) -> bool {
+    if picker.selected_route_ready() {
+        return false;
+    }
     if picker.has_no_configured_model() {
         return true;
     }
