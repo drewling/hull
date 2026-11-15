@@ -14,6 +14,8 @@ docs_md_lines 1891
 docs_unlisted_md 0
 fake_provider 13
 files_over_600 29
+footprint_app_binary_bytes 96971466
+footprint_idle_rss_per_seat_kib 267
 for_test_fn 0
 foreign_identity 1
 generation_counter 6

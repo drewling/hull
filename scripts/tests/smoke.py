@@ -1,4 +1,5 @@
 """Exercise the smoke shell against a CLI fixture, without credentials or a model."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,6 +20,29 @@ from pathlib import Path
 args = sys.argv[1:]
 if args[0] == "-p":
     prompt = args[1]
+    leak_location = os.environ.get("LEAK_SECRET_LOCATION")
+    if leak_location:
+        secret = "sk-" + "A" * 24
+        destinations = {
+            "data": Path(os.environ["HULL_DATA_DIR"]) / "transcript.sqlite",
+            "logs": Path(os.environ["SMOKE_LOG_DIR"]) / "provider.log",
+            "transcripts": Path(os.environ["SMOKE_TRANSCRIPT_DIR"]) / "turn.jsonl",
+        }
+        destinations[leak_location].write_text(secret)
+    if "HULL-P4-03-SMOKE-OK" in prompt:
+        data = Path(os.environ["HULL_DATA_DIR"])
+        config = json.loads((data / "provider-routes.json").read_text())
+        route = config["routes"][0]
+        auth = json.loads((data / "provider-auth.json").read_text())
+        if (config["default_route"] != "cheap" or route["id"] != "cheap"
+                or route["effort"] != "low" or route["max_output_tokens"] != 64
+                or not auth["profiles"].get("cheap")
+                or str(data).startswith(str(Path(os.environ["HOME"])) )):
+            sys.exit("real-smoke scratch route/auth limits were not applied")
+        Path(os.environ["SMOKE_CALL_LOG"]).write_text(prompt)
+        print("HULL-P4-03-SMOKE-OK")
+        print("SECRET-ERROR-MUST-NOT-ESCAPE", file=sys.stderr)
+        sys.exit(0)
     tokens = {
         "poem": "SKILL-STYLE-4417", "/ping": "COMMAND-OK-9921",
         "smoke-block": "BLOCKED-7731", "web search": "https://example.com",
@@ -44,15 +68,67 @@ else:
     environment = {**os.environ, "SMOKE_AUTH_DIR": str(auth), "TMPDIR": str(scratch)}
     for overrides, expected in [({}, 0), ({"FAIL_MARKER": "poem"}, 1), ({"BAD_ANSWER": "1"}, 1)]:
         result = subprocess.run(
-            ["bash", str(repository / "scripts/smoke.sh"), str(binary)],
+            ["bash", str(repository / "scripts/smoke.sh"), "--features", str(binary)],
             cwd=repository, env={**environment, **overrides}, capture_output=True, text=True,
         )
         assert result.returncode == expected, result.stdout + result.stderr
         assert (auth / "provider-auth.json").read_text() == original
+    for location in ("data", "logs", "transcripts"):
+        result = subprocess.run(
+            ["bash", str(repository / "scripts/smoke.sh"), "--features", str(binary)],
+            cwd=repository,
+            env={**environment, "LEAK_SECRET_LOCATION": location},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 1
+        assert "secret-like credentials found" in result.stderr
+        assert "sk-" not in result.stdout + result.stderr
     (auth / "provider-routes.json").write_text('{"routes":[{"auth":"openai_siwc"}]}')
     result = subprocess.run(
-        ["bash", str(repository / "scripts/smoke.sh"), str(binary)],
+        ["bash", str(repository / "scripts/smoke.sh"), "--features", str(binary)],
         cwd=repository, env=environment, capture_output=True, text=True,
     )
     assert result.returncode == 1 and "Smoke requires API-key routes" in result.stderr
-print("PASS smoke script: exits, answers, isolated credentials, OAuth rejection")
+
+    home = root / "fake HOME"
+    home_data = home / "Library" / "Application Support" / "Hull"
+    home_data.mkdir(parents=True)
+    (home_data / "provider-routes.json").write_text(json.dumps({"default_route": "other", "routes": [{
+        "id": "cheap", "provider_id": "openai-siwc", "provider": "openai",
+        "endpoint": "https://api.openai.com/v1", "model": "gpt-6-luna",
+        "auth": "openai_siwc", "effort": "high", "max_output_tokens": 8192,
+    }]}))
+    (home_data / "provider-auth.json").write_text(
+        '{"version":1,"profiles":{"cheap":{"provider":"openai","credential_ref":"opaque-test-ref"}}}'
+    )
+    calls = root / "real-smoke-calls"
+    real_environment = {
+        **os.environ, "HOME": str(home), "HULL_SMOKE_ROUTE_ID": "cheap",
+        "SMOKE_CALL_LOG": str(calls), "TMPDIR": str(scratch),
+        "CI": "", "GITHUB_ACTIONS": "",
+    }
+    result = subprocess.run(
+        ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+        cwd=repository, env={**real_environment, "CI": "true"}, capture_output=True, text=True,
+    )
+    assert result.returncode == 2 and "disabled in CI" in result.stderr
+    assert not calls.exists()
+    result = subprocess.run(
+        ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+        cwd=repository, env=real_environment, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS real-model smoke" in result.stdout and "model=gpt-6-luna" in result.stdout
+    assert "SECRET" not in result.stdout + result.stderr
+    assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
+    bad_route_config = json.loads((home_data / "provider-routes.json").read_text())
+    bad_route_config["routes"][0]["model"] = "gpt-6-astra"
+    (home_data / "provider-routes.json").write_text(json.dumps(bad_route_config))
+    result = subprocess.run(
+        ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+        cwd=repository, env=real_environment, capture_output=True, text=True,
+    )
+    assert result.returncode == 2 and "cheapest OAuth model" in result.stderr
+    assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
+print("PASS smoke script: feature suite, bounded opt-in real mode, scratch auth, CI/secret guards")
