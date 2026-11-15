@@ -350,11 +350,20 @@ fn stdio_registration(
     )
 }
 
-async fn start_http_fixture(root: &Path, call_log: &Path) -> (tokio::process::Child, String) {
-    let mut child = Command::new("python3")
+async fn start_http_fixture(
+    call_log: &Path,
+    call_gate: Option<std::net::SocketAddr>,
+) -> (tokio::process::Child, String) {
+    let mut command = Command::new("python3");
+    command
         .arg(fixture())
         .arg("http")
         .env("MCP_CALL_LOG", call_log)
+        .env_remove("MCP_CALL_GATE");
+    if let Some(address) = call_gate {
+        command.env("MCP_CALL_GATE", address.to_string());
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -369,7 +378,6 @@ async fn start_http_fixture(root: &Path, call_log: &Path) -> (tokio::process::Ch
         .unwrap();
     let port: u16 = ready.strip_prefix("READY ").unwrap().parse().unwrap();
     let endpoint = format!("http://127.0.0.1:{port}/mcp");
-    let _ = root;
     (child, endpoint)
 }
 
@@ -461,7 +469,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
     );
 
     let http_log = root.path().join("http-calls.jsonl");
-    let (mut http_child, endpoint) = start_http_fixture(root.path(), &http_log).await;
+    let (mut http_child, endpoint) = start_http_fixture(&http_log, None).await;
     let http_project = ProjectId::new();
     let registration = McpServerRegistration::streamable_http(
         http_project,
