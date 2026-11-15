@@ -263,7 +263,7 @@ impl SeatView {
             .or_else(|| {
                 self.provider_recovery
                     .as_ref()
-                    .filter(|_| self.provider_recovery_ready(model_picker))
+                    .filter(|_| super::provider_recovery::ready(&self.data, model_picker))
                     .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
                     .map(|recovery| recovery.message.clone())
             })
@@ -508,20 +508,10 @@ impl SeatView {
             editor.set_placeholder(placeholder, window, editor_cx);
         });
     }
-    fn provider_recovery_ready(&self, picker: &crate::model_picker::ModelPicker) -> bool {
-        if matches!(
-            self.data.provider_recovery_status(),
-            hull_runtime::ProviderRecoveryStatus::NoRoute
-        ) {
-            return picker.has_no_configured_model();
-        }
-        !picker.is_loading()
-    }
-
     fn provider_recovery_blocks_send_now(&self, cx: &Context<Self>) -> bool {
         self.model_picker
             .as_ref()
-            .is_none_or(|picker| self.provider_recovery_ready(picker.read(cx)))
+            .is_none_or(|picker| super::provider_recovery::ready(&self.data, picker.read(cx)))
             && self
                 .provider_recovery
                 .as_ref()
@@ -542,13 +532,12 @@ impl SeatView {
                 busy: false,
             });
         }
-        // A known empty registry needs recovery even while the saved selection is loading.
         self.provider_recovery
             .as_ref()
             .filter(|_| {
-                self.model_picker
-                    .as_ref()
-                    .is_none_or(|picker| self.provider_recovery_ready(picker.read(cx)))
+                self.model_picker.as_ref().is_none_or(|picker| {
+                    super::provider_recovery::ready(&self.data, picker.read(cx))
+                })
             })
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),

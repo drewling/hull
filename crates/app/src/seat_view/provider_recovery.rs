@@ -57,6 +57,17 @@ pub(super) struct Feedback {
     pub blocks_send: bool,
 }
 
+pub(super) fn ready(data: &RuntimeHostData, picker: &crate::model_picker::ModelPicker) -> bool {
+    if picker.has_no_configured_model() {
+        return true;
+    }
+    !picker.is_loading()
+        && !matches!(
+            data.provider_recovery_status(),
+            ProviderRecoveryStatus::NoRoute
+        )
+}
+
 pub(super) fn load(data: &RuntimeHostData) -> Option<Feedback> {
     let status = data.provider_recovery_status();
     let options = data.provider_connection_options();
