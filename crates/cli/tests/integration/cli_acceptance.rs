@@ -53,4 +53,5 @@ fn route() -> Route {
 mod auth;
 mod history;
 mod restart;
+mod routes_routines;
 mod tool_send;
