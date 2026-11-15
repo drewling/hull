@@ -8,7 +8,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 /// Input for atomically creating a task and its pinned user message.
 pub struct CreateTaskWithInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub task: TaskId,
     pub title: String,
@@ -223,11 +222,10 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the replay payload conflicts, the project or artifact scope is
-    /// invalid, or any database or serialization operation fails.
+    /// Returns an error if the task ID already exists, the project or artifact scope is invalid,
+    /// or any database or serialization operation fails.
     pub fn create_task_with_input(&self, input: CreateTaskWithInput) -> Result<(), StoreError> {
         let CreateTaskWithInput {
-            command_id: _,
             project,
             task,
             title,
