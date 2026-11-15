@@ -388,6 +388,24 @@ impl TranscriptView {
         self.older_run_load_state == OlderRunLoadState::Loading(run)
     }
 
+    fn fail_page_load(&mut self, run: RunId, loading_next_page: bool, error: &'static str) {
+        if self.is_loading_older_run(run) {
+            self.remove_run(run);
+            self.older_run_load_state = OlderRunLoadState::Retry;
+        } else if let Some(loaded) = self
+            .loaded_runs
+            .iter_mut()
+            .find(|loaded| loaded.metadata.run == run)
+        {
+            loaded.page_load_state = if loading_next_page {
+                TranscriptPageLoadState::Loaded
+            } else {
+                TranscriptPageLoadState::NotLoaded
+            };
+        }
+        self.error = Some(error);
+    }
+
     fn load_run_page(
         &mut self,
         run: RunId,
@@ -412,7 +430,9 @@ impl TranscriptView {
         let data = self.data.clone();
         self.error = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_transcript_content_page(target, run, cursor).await;
+            let result = data
+                .load_complete_transcript_content_page(target, run, cursor)
+                .await;
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
                 if this.target != target {
@@ -420,47 +440,29 @@ impl TranscriptView {
                 }
                 this.load_task = None;
                 match result {
-                    Ok(page) => {
+                    Ok(Some(page)) => {
                         if !this.accept_page(run, page, cx) {
-                            this.error =
-                                Some("This transcript page no longer matches the selected seat.");
-                            if this.is_loading_older_run(run) {
-                                this.remove_run(run);
-                                this.older_run_load_state = OlderRunLoadState::Retry;
-                            } else if let Some(loaded) = this
-                                .loaded_runs
-                                .iter_mut()
-                                .find(|loaded| loaded.metadata.run == run)
-                            {
-                                loaded.page_load_state = if loading_next_page {
-                                    TranscriptPageLoadState::Loaded
-                                } else {
-                                    TranscriptPageLoadState::NotLoaded
-                                };
-                            }
+                            this.fail_page_load(
+                                run,
+                                loading_next_page,
+                                "This transcript page no longer matches the selected seat.",
+                            );
                         }
                         if this.is_loading_older_run(run) {
                             this.older_run_load_state = OlderRunLoadState::Idle;
                             this.recalculate_loaded_run_count();
                         }
                     }
-                    Err(error) => {
-                        if this.is_loading_older_run(run) {
-                            this.remove_run(run);
-                            this.older_run_load_state = OlderRunLoadState::Retry;
-                        } else if let Some(loaded) = this
-                            .loaded_runs
-                            .iter_mut()
-                            .find(|loaded| loaded.metadata.run == run)
-                        {
-                            loaded.page_load_state = if loading_next_page {
-                                TranscriptPageLoadState::Loaded
-                            } else {
-                                TranscriptPageLoadState::NotLoaded
-                            };
-                        }
-                        this.error = Some(transcript_error_copy(&error));
-                    }
+                    Ok(None) => this.fail_page_load(
+                        run,
+                        loading_next_page,
+                        "This transcript message is incomplete or invalid and remains hidden. Retry to reload it.",
+                    ),
+                    Err(error) => this.fail_page_load(
+                        run,
+                        loading_next_page,
+                        transcript_error_copy(&error),
+                    ),
                 }
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
