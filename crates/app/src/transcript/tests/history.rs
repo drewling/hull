@@ -1436,11 +1436,21 @@ async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
             .is_some_and(|fragment| fragment.offset > 0),
         "final parse failure follows at least one valid fragment"
     );
+    assert_failed_final_fragment_retry(window, &view, run, large_id, retry_cursor).await;
+}
+
+async fn assert_failed_final_fragment_retry(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    run: RunId,
+    message: MessageId,
+    cursor: TranscriptCursor,
+) {
     window
-        .condition(&view, |view, _| {
+        .condition(view, |view, _| {
             view.error.is_some()
-                && view.current_cursor() == Some(retry_cursor)
-                && view.rows.iter().all(|row| row.message().id() != large_id)
+                && view.current_cursor() == Some(cursor)
+                && view.rows.iter().all(|row| row.message().id() != message)
                 && view.loaded_runs.iter().any(|loaded| {
                     loaded.metadata.run == run && !loaded.page_load_state.is_loading()
                 })
@@ -1452,32 +1462,29 @@ async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
             view.error,
             Some("This transcript message is incomplete or invalid and remains hidden. Retry to reload it.")
         );
-        assert!(!view.rows.iter().any(|row| row.message().id() == large_id));
+        assert!(!view.rows.iter().any(|row| row.message().id() == message));
         assert_eq!(
             view.fragment_progress().map(|(offset, _)| offset),
-            retry_cursor.fragment().map(|fragment| fragment.offset)
+            cursor.fragment().map(|fragment| fragment.offset)
         );
     });
-
-    window.update(|_, cx| {
-        view.update(cx, |view, cx| view.retry_load(cx));
-    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.retry_load(cx)));
     window
-        .condition(&view, |view, _| view.current_page_state().is_loading())
+        .condition(view, |view, _| view.current_page_state().is_loading())
         .await;
     window
-        .condition(&view, |view, _| {
+        .condition(view, |view, _| {
             view.error.is_some()
                 && !view.current_page_state().is_loading()
-                && view.current_cursor() == Some(retry_cursor)
+                && view.current_cursor() == Some(cursor)
         })
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(!view.rows.iter().any(|row| row.message().id() == large_id));
+        assert!(!view.rows.iter().any(|row| row.message().id() == message));
         assert_eq!(
             view.fragment_progress().map(|(offset, _)| offset),
-            retry_cursor.fragment().map(|fragment| fragment.offset)
+            cursor.fragment().map(|fragment| fragment.offset)
         );
     });
 }
