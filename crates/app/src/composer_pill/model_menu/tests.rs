@@ -205,7 +205,52 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     let retry = window.debug_bounds("model-selection-retry").unwrap();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| {
+                    item.role() == Some(gpui::Role::MenuItem)
+                        && item.label() == Some("Couldn't load saved selection. Retry")
+                })
+                .count(),
+            1
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry")
+        }));
+    });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Retry)));
+}
+
+#[gpui::test]
+fn keyboard_retry_dispatches_model_reload(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.model_choices = vec![ModelPickerChoice {
+                heading: None,
+                label: "Couldn't load saved selection.".to_owned(),
+                detail: String::new(),
+                target: Some(ModelChoiceTarget::Retry),
+                selected: false,
+                disabled_reason: None,
+            }];
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
     window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Retry)));
 }
 
@@ -468,6 +513,118 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
         );
         menu.entity_id()
     })
+}
+
+fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) {
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props.model_choices[0].target = Some(ModelChoiceTarget::Configured(
+                SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("unavailable").unwrap()),
+            ));
+            this.props.model_choices[0].selected = true;
+            this.props.model_choices[1].selected = false;
+            this.props.model_choices[1].target = Some(ModelChoiceTarget::Catalog {
+                source_route: hull_runtime::RouteId::from("route-a"),
+                model: "same-model".to_owned(),
+            });
+            this.props.model_choices[1].label = "same-model".to_owned();
+            this.props.model_choices[1].detail = "Offered by OpenAI-compatible".to_owned();
+            this.props.model_choices[2].target = Some(ModelChoiceTarget::Catalog {
+                source_route: hull_runtime::RouteId::from("route-b"),
+                model: "same-model".to_owned(),
+            });
+            this.props.model_choices[2].label = "same-model".to_owned();
+            this.props.model_choices[2].detail = "Offered by OpenAI-compatible".to_owned();
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    open_model_menu(view, window);
+}
+
+#[gpui::test]
+fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_matching_routes(&view, window);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for label in [
+            "same-model, Offered by OpenAI-compatible, route route-a",
+            "same-model, Offered by OpenAI-compatible, route route-b",
+        ] {
+            assert_eq!(
+                snapshots.iter().filter(|item| {
+                    item.role() == Some(gpui::Role::MenuItemRadio) && item.label() == Some(label)
+                }).count(),
+                1,
+                "each route should have one accessible item"
+            );
+        }
+        let unavailable = snapshots
+            .iter()
+            .find(|item| {
+                item.label() == Some("Unavailable route · Saved, Configuration changed, route unavailable, unavailable: Choose another model")
+            })
+            .expect("unavailable saved route has an accessible node");
+        assert_eq!(unavailable.role(), Some(gpui::Role::MenuItemRadio));
+        assert_eq!(unavailable.disabled(), Some(true));
+        assert_eq!(unavailable.checked(), Some(true));
+        assert!(snapshots.iter().any(|item| {
+            item.role() == Some(gpui::Role::MenuItem) && item.label() == Some("Manage providers")
+        }));
+    });
+}
+
+#[gpui::test]
+fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_matching_routes(&view, window);
+    window.simulate_keystrokes("down enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::Catalog {
+                source_route: hull_runtime::RouteId::from("route-b"),
+                model: "same-model".to_owned(),
+            })
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let route_a = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.label() == Some("same-model, Offered by OpenAI-compatible, route route-a")
+            })
+            .expect("route-a accessible item")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(route_a, gpui::Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::Catalog {
+                source_route: hull_runtime::RouteId::from("route-a"),
+                model: "same-model".to_owned(),
+            })
+        );
+    });
 }
 
 fn assert_keyboard_target_survives_loading(

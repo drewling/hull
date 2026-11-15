@@ -7,9 +7,7 @@ use gpui::{
     App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
     prelude::*, px,
 };
-use gpui_component::{
-    Icon, IconName, Selectable, Sizable, button::Button, list::ListItem, tooltip::Tooltip,
-};
+use gpui_component::{Icon, IconName, Selectable, Sizable, list::ListItem, tooltip::Tooltip};
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, spacing};
@@ -123,12 +121,68 @@ impl ModelMenu {
         }
     }
 
+    fn item(
+        &self,
+        index: usize,
+        choice: &ModelPickerChoice,
+        cx: &Context<Self>,
+    ) -> gpui_kit::base::Button {
+        let label = if choice.selected && !enabled(choice) {
+            format!("{} · Saved", choice.label)
+        } else {
+            choice.label.clone()
+        };
+        let route = match &choice.target {
+            Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(
+                route,
+            ))) => Some(route.route_id.as_str()),
+            Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => {
+                Some(source_route.as_str())
+            }
+            _ => None,
+        };
+        let detail = route.map_or_else(
+            || choice.detail.clone(),
+            |route| format!("{}, route {route}", choice.detail),
+        );
+        let model_choice = matches!(
+            &choice.target,
+            Some(
+                super::ModelChoiceTarget::Configured(_) | super::ModelChoiceTarget::Catalog { .. }
+            )
+        );
+        gpui_kit::base::Button::new(("model-choice-action", index))
+            .role(if model_choice {
+                gpui::Role::MenuItemRadio
+            } else {
+                gpui::Role::MenuItem
+            })
+            .when(model_choice, |item| {
+                item.aria_toggled(choice.selected.into())
+            })
+            .when(self.selected == index, |item| item.aria_active_descendant())
+            .accessibility_label(
+                if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
+                    "Couldn't load saved selection. Retry".to_owned()
+                } else if let Some(reason) = &choice.disabled_reason {
+                    format!("{label}, {detail}, unavailable: {reason}")
+                } else {
+                    format!("{label}, {detail}")
+                },
+            )
+            .disabled(!enabled(choice))
+            .focusable(false)
+            .tab_stop(false)
+            .w_full()
+            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
+    }
+
     fn row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
         if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
             return self.retry_row(index, choice, cx);
         }
-        let reason = choice.disabled_reason.clone();
-        let visible_reason = reason
+        let visible_reason = choice
+            .disabled_reason
             .clone()
             .filter(|reason| reason != crate::model_picker::SELECTION_LOAD_FAILED);
         let label = if choice.selected && !enabled(choice) {
@@ -137,16 +191,13 @@ impl ModelMenu {
             choice.label.clone()
         };
         ListItem::new(("model-choice", index))
-            .accessibility_label(reason.as_ref().map_or_else(
-                || format!("{label}, {}", choice.detail),
-                |reason| format!("{label}, {}, unavailable: {reason}", choice.detail),
-            ))
+            .w_full()
             .disabled(!enabled(choice))
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
+            .text_size(px(META_SIZE))
             .confirmed(choice.selected && enabled(choice))
             .check_icon(IconName::Check)
-            .text_size(px(META_SIZE))
             .child(
                 div()
                     .id(("model-choice-label", index))
@@ -177,12 +228,11 @@ impl ModelMenu {
                         .child(reason),
                 )
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 
     fn retry_row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
         ListItem::new(("model-choice", index))
-            .accessibility_label("Couldn't load saved selection. Retry")
+            .w_full()
             .selected(self.selected == index)
             .secondary_selected(self.selected == index)
             .text_size(px(META_SIZE))
@@ -199,18 +249,19 @@ impl ModelMenu {
                             .child(choice.label.clone()),
                     )
                     .child(
-                        Button::new(("model-retry", index))
-                            .label("Retry")
-                            .small()
-                            .outline()
+                        div()
+                            .id(("model-retry", index))
                             .debug_selector(|| "model-selection-retry".to_owned())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.activate(index, window, cx);
-                            })),
+                            .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                            .px(px(spacing::SM))
+                            .flex()
+                            .items_center()
+                            .border_1()
+                            .border_color(cx.hull_theme().border)
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .child("Retry"),
                     ),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 }
 
@@ -231,6 +282,8 @@ impl Render for ModelMenu {
         let viewport = window.viewport_size();
         div()
             .id("model-menu")
+            .role(gpui::Role::Menu)
+            .aria_label("Choose model")
             .track_focus(&self.focus)
             .w(
                 (viewport.width - px(spacing::MD * 2.0))
@@ -321,10 +374,17 @@ impl Render for ModelMenu {
                                 .child(heading),
                         )
                     })
-                    .child(self.row(index, choice, cx))
+                    .child(
+                        self.item(index, choice, cx)
+                            .child(self.row(index, choice, cx)),
+                    )
             }))
             .child(
                 ListItem::new("model-settings")
+                    .role(gpui::Role::MenuItem)
+                    .when(self.selected == settings_index, |item| {
+                        item.aria_active_descendant()
+                    })
                     .text_size(px(META_SIZE))
                     .accessibility_label("Manage providers")
                     .selected(self.selected == settings_index)
