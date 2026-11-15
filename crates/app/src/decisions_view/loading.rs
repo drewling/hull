@@ -536,32 +536,7 @@ impl DecisionsView {
                         this.history = page
                             .items
                             .iter()
-                            .map(|activity| {
-                                let label = match activity.kind {
-                                    hull_core::DecisionActivityKind::Opened => {
-                                        "Question opened".to_owned()
-                                    }
-                                    hull_core::DecisionActivityKind::Routed => {
-                                        "Question passed along".to_owned()
-                                    }
-                                    hull_core::DecisionActivityKind::Answered => format!(
-                                        "{} · {}",
-                                        if automatic {
-                                            "Answered by Hull while you were away"
-                                        } else {
-                                            "Answered"
-                                        },
-                                        activity.answer_label.as_deref().unwrap_or("Answer")
-                                    ),
-                                    hull_core::DecisionActivityKind::Cancelled => {
-                                        "Question cancelled".to_owned()
-                                    }
-                                };
-                                format!(
-                                    "{label} · {}",
-                                    crate::format::relative_age_since(activity.at)
-                                )
-                            })
+                            .map(|activity| format_history_activity(activity, automatic))
                             .collect();
                     }
                     Err(error) => {
@@ -574,4 +549,25 @@ impl DecisionsView {
             .ok();
         }));
     }
+}
+
+fn format_history_activity(activity: &hull_core::DecisionActivity, automatic: bool) -> String {
+    let label = match activity.kind {
+        hull_core::DecisionActivityKind::Opened => "Question opened".to_owned(),
+        hull_core::DecisionActivityKind::Routed => "Question passed along".to_owned(),
+        hull_core::DecisionActivityKind::Answered => format!(
+            "{} · {}",
+            if automatic {
+                "Answered by Hull while you were away"
+            } else {
+                "Answered"
+            },
+            activity.answer_label.as_deref().unwrap_or("Answer")
+        ),
+        hull_core::DecisionActivityKind::Cancelled => "Question cancelled".to_owned(),
+    };
+    format!(
+        "{label} · {}",
+        crate::format::relative_age_since(activity.at)
+    )
 }
