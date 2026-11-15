@@ -22,6 +22,7 @@ fn empty_project_start_provisions_one_native_seat() {
             project,
             candidate,
             explicitly_selected: None,
+            initial_model: None,
         })
         .unwrap();
     assert_eq!(seat, candidate);
@@ -51,6 +52,7 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
+            initial_model: None,
         })
         .unwrap();
     let second = store
@@ -59,6 +61,7 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
+            initial_model: None,
         })
         .unwrap();
     assert_eq!(second, first);
@@ -91,6 +94,7 @@ fn native_seat_start_returns_the_explicitly_selected_seat() {
             project,
             candidate: SeatId::new(),
             explicitly_selected: Some(seat),
+            initial_model: None,
         })
         .unwrap();
     assert_eq!(started, seat);

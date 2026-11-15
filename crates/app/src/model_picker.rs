@@ -1,4 +1,4 @@
-//! Project-scoped model selection for seat chat.
+//! Model selection for seat chat.
 use gpui::{AppContext, Context, Entity};
 use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
@@ -12,7 +12,7 @@ const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models time
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
-use crate::runtime_data::RuntimeProjectData;
+use crate::runtime_data::RuntimeModelData;
 
 mod choices;
 mod credentials;
@@ -31,7 +31,7 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
     reason = "Menu visibility, I/O progress, deferred refresh, and saved-turn feedback are independent picker states."
 )]
 pub(crate) struct ModelPicker {
-    data: RuntimeProjectData,
+    data: RuntimeModelData,
     seat: Option<SeatId>,
     generation: u64,
     selection: Option<SeatModelSelectionView>,
@@ -51,7 +51,7 @@ pub(crate) struct ModelPicker {
 }
 
 impl ModelPicker {
-    pub fn new(data: RuntimeProjectData) -> Self {
+    pub fn new(data: RuntimeModelData) -> Self {
         Self {
             data,
             seat: None,
@@ -75,7 +75,7 @@ impl ModelPicker {
 
     pub fn set_target(
         &mut self,
-        data: RuntimeProjectData,
+        data: RuntimeModelData,
         seat: Option<SeatId>,
         cx: &mut Context<Self>,
     ) {
@@ -242,6 +242,35 @@ impl ModelPicker {
         self.loading
     }
 
+    pub fn has_no_configured_model(&self) -> bool {
+        self.data
+            .model_route_settings()
+            .map_or(true, |settings| has_no_configured_model(Some(&settings)))
+    }
+
+    pub fn selected_route_ready(&self) -> bool {
+        let Some(view) = self.selection.as_ref() else {
+            return false;
+        };
+        let pending = view.selection.pending.is_some()
+            && view.selection.outcome != Some(SeatModelSelectionOutcome::Failed);
+        let status = if pending {
+            view.pending_route.as_ref().unwrap_or(&view.current_route)
+        } else {
+            &view.current_route
+        };
+        let SeatModelRouteStatus::Configured { route_id, .. } = status else {
+            return false;
+        };
+        view.route_settings.as_ref().is_some_and(|settings| {
+            !settings.provider_config_unavailable
+                && settings
+                    .route_summaries
+                    .iter()
+                    .any(|summary| &summary.id == route_id && summary.has_credential_metadata)
+        })
+    }
+
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
     }
@@ -344,7 +373,7 @@ impl ModelPicker {
 }
 
 async fn save_model_choice(
-    data: RuntimeProjectData,
+    data: RuntimeModelData,
     seat: SeatId,
     revision: u64,
     target: ModelChoiceTarget,
@@ -442,15 +471,14 @@ fn selection_notice(
     ))
 }
 
-fn route_label(target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
-    match (target, route) {
-        (_, SeatModelRouteStatus::Unavailable { .. }) => "Model unavailable".to_owned(),
-        (SeatModelTarget::HostDefault, SeatModelRouteStatus::Configured { model, .. }) => {
-            format!("Auto · {model}")
-        }
-        (SeatModelTarget::Explicit(_), SeatModelRouteStatus::Configured { model, .. }) => {
-            model.clone()
-        }
+fn route_label(_target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
+    match route {
+        SeatModelRouteStatus::Unavailable { .. } => "Model unavailable".to_owned(),
+        SeatModelRouteStatus::Configured {
+            provider_name,
+            model,
+            ..
+        } => format!("{provider_name} · {model}"),
     }
 }
 
@@ -463,21 +491,17 @@ fn unavailable_saved_model_label(
         SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
         SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
-    let model = &settings
+    let route = settings
         .route_summaries
         .iter()
-        .find(|summary| summary.id.as_str() == route_id)?
-        .model;
-    if model.trim().is_empty() {
+        .find(|summary| summary.id.as_str() == route_id)?;
+    if route.model.trim().is_empty() {
         return None;
     }
-    Some(match target {
-        SeatModelTarget::HostDefault => format!("Auto · {model}"),
-        SeatModelTarget::Explicit(_) => model.clone(),
-    })
+    Some(format!("{} · {}", route.provider_name, route.model))
 }
 
-pub(crate) fn create(data: RuntimeProjectData, cx: &mut gpui::App) -> Entity<ModelPicker> {
+pub(crate) fn create(data: RuntimeModelData, cx: &mut gpui::App) -> Entity<ModelPicker> {
     cx.new(|_| ModelPicker::new(data))
 }
 
@@ -536,12 +560,12 @@ mod tests {
 
         assert_eq!(
             unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
-            Some("gpt-test")
+            Some("OpenAI · gpt-test")
         );
         assert_eq!(
             unavailable_saved_model_label(&SeatModelTarget::HostDefault, Some(&settings))
                 .as_deref(),
-            Some("Auto · gpt-test")
+            Some("OpenAI · gpt-test")
         );
     }
 
@@ -552,7 +576,7 @@ mod tests {
         });
         let selection = hull_runtime::SeatModelSelectionView {
             selection: hull_core::SeatModelSelection {
-                project: hull_core::ProjectId::new(),
+                project: Some(hull_core::ProjectId::new()),
                 seat: hull_core::SeatId::new(),
                 revision: 2,
                 current: SeatModelTarget::HostDefault,
@@ -603,7 +627,11 @@ mod tests {
         let request_cancellation = cancellation.child_token();
         test_cx.update(|cx| {
             let picker = cx.new(|_| {
-                let mut picker = super::ModelPicker::new(data);
+                let model_data = crate::runtime_data::RuntimeModelData::new(
+                    data.host_data(),
+                    Some(data.project()),
+                );
+                let mut picker = super::ModelPicker::new(model_data);
                 picker.discovery_cancellation = Some(cancellation.clone());
                 picker
             });

@@ -319,7 +319,17 @@ impl Runtime {
         self.refresh_host_provider_routes_locked(data_dir)
     }
 
-    pub(crate) fn refresh_host_provider_routes_locked(
+    fn refresh_host_provider_routes_locked(
+        &self,
+        data_dir: &Path,
+    ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        self.refresh_host_provider_routes_admitted(data_dir)
+    }
+
+    pub(crate) fn refresh_host_provider_routes_admitted(
         &self,
         data_dir: &Path,
     ) -> Result<HostProviderRouteSettings, HostProviderConfigError> {
@@ -341,9 +351,6 @@ impl Runtime {
         }
         let settings = loaded.settings();
         registry.host_settings = Some(settings.clone());
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
         let mut current = self
             .inner
             .route_registry
@@ -546,7 +553,7 @@ mod tests {
                     &catalog_dir,
                     hull_core::CommandId::new(),
                     crate::CatalogModelRequest {
-                        project,
+                        project: Some(project),
                         seat,
                         expected_revision: 0,
                         source_route: RouteId::from("base"),

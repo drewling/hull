@@ -34,6 +34,13 @@ impl RuntimeHostData {
             .default_route
             .as_ref()
             .ok_or_else(|| "No default model is set up.".to_owned())?;
+        Self::resolve_route_with_settings(settings, route)
+    }
+
+    pub(super) fn resolve_route_with_settings(
+        settings: &HostProviderRouteSettings,
+        route: &hull_runtime::RouteId,
+    ) -> Result<ResolvedStartRoute, String> {
         let summary = settings
             .route_summaries
             .iter()
@@ -104,7 +111,7 @@ mod tests {
         data.host.route_settings = cached_settings;
 
         assert_eq!(
-            data.model_route_settings()
+            data.current_route_settings()
                 .expect("active route settings load"),
             HostProviderRouteSettings::default()
         );

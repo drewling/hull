@@ -209,6 +209,15 @@ pub(super) async fn create_seat(
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
     let name = arguments.name;
+    let initial_model = match runtime.initial_seat_model() {
+        Ok(model) => model,
+        Err(error) => {
+            return ToolOutcome::Error {
+                code: "seat_model_unavailable".into(),
+                message: error.to_string(),
+            };
+        }
+    };
     let created = runtime
         .store_change(Some(project), None, move |store| {
             store.create_seat_for_run(
@@ -219,6 +228,7 @@ pub(super) async fn create_seat(
                     name,
                     role: "worker".into(),
                     actor: Actor::Seat(actor),
+                    initial_model,
                 },
                 run,
                 owner,

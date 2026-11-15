@@ -26,10 +26,43 @@ impl Store {
     /// and decoding error when the persisted selection cannot be read.
     pub fn seat_model_selection(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
     ) -> Result<SeatModelSelection, StoreError> {
+        let project = project.into();
         self.with_connection(|connection| load_selection(connection, project, seat))
+    }
+
+    /// Pins an unselected seat to a configured route without overwriting an explicit choice.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid route, missing seat, or persistence failure.
+    pub fn pin_default_seat_model(
+        &self,
+        project: impl Into<Option<ProjectId>>,
+        seat: SeatId,
+        route: &SeatModelRoute,
+    ) -> Result<SeatModelSelection, StoreError> {
+        let project = project.into();
+        validate_route(route)?;
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mut selection = load_selection(&transaction, project, seat)?;
+            let implicit_current = selection.current == SeatModelTarget::HostDefault;
+            let implicit_pending = selection.pending.as_ref() == Some(&SeatModelTarget::HostDefault);
+            if implicit_current || implicit_pending {
+                let target = SeatModelTarget::Explicit(route.clone());
+                if implicit_current { selection.current = target.clone(); }
+                if implicit_pending { selection.pending = Some(target); }
+                selection.revision = selection.revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+                transaction.execute(
+                    "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,model_route_revision=?5 WHERE project_id IS ?1 AND id=?2",
+                    params![project.map(|id| id.to_string()), seat.to_string(), serde_json::to_string(&selection.current)?, selection.pending.as_ref().map(serde_json::to_string).transpose()?, i64::try_from(selection.revision).map_err(|_| StoreError::MalformedRecord)?],
+                )?;
+            }
+            transaction.commit()?;
+            Ok(selection)
+        })
     }
 
     /// Requests a route change with last-selection-wins semantics. A busy admitted turn stores
@@ -41,11 +74,12 @@ impl Store {
     pub fn request_seat_model_change(
         &self,
         _command_id: CommandId,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, StoreError> {
+        let project = project.into();
         validate_target(&target)?;
         self.with_connection(|connection| {
             let transaction =
@@ -118,11 +152,12 @@ impl Store {
     pub fn fail_pending_seat_model_change(
         &self,
         _command_id: CommandId,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
     ) -> Result<Option<SeatModelSelection>, StoreError> {
+        let project = project.into();
         validate_target(target)?;
         self.with_connection(|connection| {
             let transaction =
@@ -166,14 +201,14 @@ impl Store {
 
 fn load_selection(
     connection: &Connection,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
 ) -> Result<SeatModelSelection, StoreError> {
     let row: Option<PersistedSelectionRow> = connection
         .query_row(
             "SELECT model_route_current_json,model_route_pending_json,model_route_revision,model_route_outcome
-             FROM seats WHERE project_id=?1 AND id=?2",
-            params![project.to_string(), seat.to_string()],
+             FROM seats WHERE project_id IS ?1 AND id=?2",
+            params![project.map(|id| id.to_string()), seat.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
@@ -206,7 +241,7 @@ fn load_selection(
 
 pub(super) fn validate_admission(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
     admission: &SeatModelAdmission,
 ) -> Result<(), StoreError> {
@@ -248,7 +283,7 @@ fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
 
 pub(super) fn apply_pending_for_admission(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
     admission: &SeatModelAdmission,
     _command_id: CommandId,
@@ -289,15 +324,15 @@ pub(super) fn apply_pending_for_admission(
 
 fn seat_has_active_work(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
 ) -> Result<bool, StoreError> {
     transaction
         .query_row(
             "SELECT EXISTS(
-                 SELECT 1 FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running'
+                 SELECT 1 FROM runs WHERE project_id IS ?1 AND seat_id=?2 AND state='running'
              )",
-            params![project.to_string(), seat.to_string()],
+            params![project.map(|id| id.to_string()), seat.to_string()],
             |row| row.get(0),
         )
         .map_err(StoreError::from)
@@ -305,12 +340,12 @@ fn seat_has_active_work(
 
 fn validate_seat(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
 ) -> Result<(), StoreError> {
     let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seats WHERE project_id=?1 AND id=?2)",
-        params![project.to_string(), seat.to_string()],
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE project_id IS ?1 AND id=?2)",
+        params![project.map(|id| id.to_string()), seat.to_string()],
         |row| row.get(0),
     )?;
     if exists {
@@ -326,7 +361,7 @@ fn validate_seat(
 )]
 fn persist_selection(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: Option<ProjectId>,
     seat: SeatId,
     revision: u64,
     current: &SeatModelTarget,
@@ -341,9 +376,9 @@ fn persist_selection(
         .to_owned();
     let changed = transaction.execute(
         "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,
-         model_route_revision=?5,model_route_outcome=?6 WHERE project_id=?1 AND id=?2",
+         model_route_revision=?5,model_route_outcome=?6 WHERE project_id IS ?1 AND id=?2",
         params![
-            project.to_string(),
+            project.map(|id| id.to_string()),
             seat.to_string(),
             current_json,
             pending_json,

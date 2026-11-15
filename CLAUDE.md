@@ -1,6 +1,9 @@
 @AGENTS.md
 
 ## Lessons
+- Never print process environments while checking build lanes; inspect only filtered process IDs and executable names.
+- Continue assigned implementation between coordination messages rather than repeating unchanged status.
+- Verify a PR actually merged before describing its changes as included in main.
 - Do not reuse a target across divergent worktrees without checking for stale fingerprints; verify the expected tests are discovered before trusting a run.
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.

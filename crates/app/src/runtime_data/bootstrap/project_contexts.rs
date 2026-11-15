@@ -63,7 +63,6 @@ pub(super) struct ProjectRuntimeContext {
 /// Runtime/tool contexts opened by this App host, keyed to their project identity.
 pub(super) struct ProjectRuntimeContexts {
     data_dir: Option<PathBuf>,
-    startup_project: Option<ProjectId>,
     route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
     contexts: RwLock<HashMap<ProjectId, ProjectRuntimeContext>>,
@@ -96,7 +95,6 @@ impl ProjectRuntimeContexts {
         }
         Self {
             data_dir: Some(data_dir),
-            startup_project,
             route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
@@ -110,10 +108,6 @@ impl ProjectRuntimeContexts {
 
     pub fn data_dir(&self) -> Option<&std::path::Path> {
         self.data_dir.as_deref()
-    }
-
-    pub fn is_startup_project(&self, project: ProjectId) -> bool {
-        self.startup_project == Some(project)
     }
 
     pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {

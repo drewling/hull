@@ -34,11 +34,12 @@ impl Store {
     /// Returns an error if the project is missing, revoked, malformed, or persistence fails.
     pub fn ensure_project_lead(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         new_seat: SeatId,
+        initial_model: Option<&hull_core::SeatModelRoute>,
     ) -> Result<ProjectLeadProvision, StoreError> {
-        provision_lead(self, command_id, project, new_seat, false)
+        provision_lead(self, project, new_seat, false, initial_model)
     }
 
     /// Restores a revoked project with a newly created dedicated lead seat.
@@ -50,11 +51,12 @@ impl Store {
     /// Returns an error if the project is missing, uninitialized, malformed, or persistence fails.
     pub fn restore_project_lead(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         new_seat: SeatId,
+        initial_model: Option<&hull_core::SeatModelRoute>,
     ) -> Result<ProjectLeadProvision, StoreError> {
-        provision_lead(self, command_id, project, new_seat, true)
+        provision_lead(self, project, new_seat, true, initial_model)
     }
 
     /// Transfers a project lead designation through a trusted host lifecycle path.
@@ -130,10 +132,10 @@ impl Store {
 
 fn provision_lead(
     store: &Store,
-    _command_id: CommandId,
     project: ProjectId,
     new_seat: SeatId,
     restore: bool,
+    initial_model: Option<&hull_core::SeatModelRoute>,
 ) -> Result<ProjectLeadProvision, StoreError> {
     let created_at = Timestamp::now();
     store.with_connection(|connection| {
@@ -162,14 +164,21 @@ fn provision_lead(
         if seat_exists {
             return Err(StoreError::SeatAlreadyExists);
         }
+        let model = initial_model.map(|route| {
+            hull_core::SeatModelRoute::new(&route.route_id)
+                .map(hull_core::SeatModelTarget::Explicit)
+                .map_err(|_| StoreError::InvalidSeatModelRoute)
+                .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
+        }).transpose()?;
         transaction.execute(
-            "INSERT INTO seats(id,project_id,name,role,created_at) VALUES (?1,?2,?3,?4,?5)",
+            "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
                 new_seat.to_string(),
                 project.to_string(),
                 LEAD_NAME,
                 OPERATOR_ROLE,
                 timestamp_text(created_at),
+                model,
             ],
         )?;
         transaction.execute(
@@ -265,12 +274,12 @@ mod tests {
         let lead = SeatId::new();
         let provision_command = CommandId::new();
         let first = store
-            .ensure_project_lead(provision_command, project, lead)
+            .ensure_project_lead(provision_command, project, lead, None)
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
         let provisioned_roster = store.project_roster(project, 10).unwrap();
         let retry = store
-            .ensure_project_lead(CommandId::new(), project, lead)
+            .ensure_project_lead(CommandId::new(), project, lead, None)
             .expect("return existing designation");
         assert_eq!(retry.designation.seat, Some(lead));
         assert_eq!(
@@ -297,7 +306,7 @@ mod tests {
             .revoke_project_lead(CommandId::new(), project, worker)
             .expect("revoke lead");
         assert!(matches!(
-            store.ensure_project_lead(CommandId::new(), project, SeatId::new()),
+            store.ensure_project_lead(CommandId::new(), project, SeatId::new(), None),
             Err(StoreError::ProjectLeadUnavailable)
         ));
         assert_eq!(
@@ -312,7 +321,7 @@ mod tests {
 
         let restored = SeatId::new();
         store
-            .restore_project_lead(CommandId::new(), project, restored)
+            .restore_project_lead(CommandId::new(), project, restored, None)
             .expect("restore with fresh seat");
         assert_ne!(restored, lead);
         assert_eq!(

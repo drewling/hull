@@ -43,7 +43,7 @@ pub enum SeatMessageDelivery {
 }
 
 impl Runtime {
-    /// Sends a user message through the shared seat loop, using the saved model for project seats.
+    /// Sends a user message through the shared seat loop using the seat's saved model.
     ///
     /// Subscribe to run admission before calling this method. Submitted returns after generation;
     /// queued sends retain their admission and completion receivers.
@@ -75,7 +75,7 @@ impl Runtime {
         if project.is_none() {
             self.expand_host_command(&mut input).await?;
         }
-        self.deliver_seat_message_inner(input, project.is_some(), pending_message)
+        self.deliver_seat_message_inner(input, true, pending_message)
             .await
     }
 
