@@ -175,7 +175,6 @@ fn chat_generation_input(
         }
     };
     Ok(crate::generation_payload::GenerateInnerInput {
-        command_id: input.generate_command_id,
         run: RunId::new(),
         work,
         owner: seat,
@@ -404,7 +403,6 @@ impl Runtime {
             },
         };
         self.generate_operation(crate::generation_payload::GenerateInnerInput {
-            command_id: input.generate_command_id,
             run: RunId::new(),
             work: Some((scope, task)),
             owner: seat,

@@ -1,6 +1,6 @@
 use super::{
-    ArtifactRef, CommandId, Message, NewRun, RunContext, SeatId, Store, StoreError, TaskId,
-    Timestamp, TransactionBehavior, WakeId, params, parse_id, seat_view,
+    ArtifactRef, Message, NewRun, RunContext, SeatId, Store, StoreError, TaskId, Timestamp,
+    TransactionBehavior, WakeId, params, parse_id, seat_view,
 };
 use hull_core::RunTarget;
 use rusqlite::OptionalExtension;
@@ -54,7 +54,6 @@ impl Store {
     /// Returns a typed validation/database error when the run cannot be admitted.
     pub fn admit_generate(
         &self,
-        command_id: CommandId,
         run: &NewRun,
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<GenerateAdmission, StoreError> {
@@ -123,7 +122,6 @@ impl Store {
                     project,
                     owner,
                     seat_model_admission,
-                    command_id,
                 )?;
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;

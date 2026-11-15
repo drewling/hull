@@ -55,11 +55,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
         Err(StoreError::WorkBlocked)
     ));
     assert!(matches!(
-        store.admit_generate(
-            CommandId::new(),
-            &new_run,
-            hull_store::GenerateAdmissionOptions::default()
-        ),
+        store.admit_generate(&new_run, hull_store::GenerateAdmissionOptions::default()),
         Err(StoreError::WorkBlocked)
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
