@@ -14,10 +14,15 @@ use hull_core::ProjectId;
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::theme::{
-    ActiveHullTheme as _, CONTROL_RADIUS, SIDEBAR_HEADER_GAP, SIDEBAR_HEADER_HEIGHT,
-    SIDEBAR_HEADER_INSET_X, SIDEBAR_MARK_BOX_SIZE, SIDEBAR_MARK_GLYPH_SIZE, SIDEBAR_RAIL_WIDTH,
-    SIDEBAR_WIDTH, SIDEBAR_WORDMARK_SIZE,
+    ActiveHullTheme as _, CONTROL_RADIUS, SIDEBAR_HEADER_INSET_X, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
 };
+
+const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
+// The button's text side bearing contributes 1 px to the measured visual gap.
+const SIDEBAR_HEADER_GAP: f32 = 7.0;
+const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
+const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
+const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
 
 impl Sidebar {
     pub(super) fn switcher(
