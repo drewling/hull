@@ -92,17 +92,39 @@ fn write_routes(data: &Path, default: Option<&str>, endpoint: &str) {
     .unwrap();
 }
 
-fn cli_command(data: &Path, home: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_hull"))
-        .env_clear()
+fn hull_command(data: &Path, home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hull"));
+    command
         .env("HOME", home)
         .env("SHELL", "/bin/sh")
         .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HULL_DATA_DIR", data)
-        .env(API_KEY_ENV, "local-test-only")
-        .args(args)
-        .output()
-        .unwrap()
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .env(API_KEY_ENV, "local-test-only");
+    command
+}
+
+fn cli_command(data: &Path, home: &Path, args: &[&str]) -> std::process::Output {
+    hull_command(data, home).args(args).output().unwrap()
+}
+
+fn pin_route_b_then_change_default(
+    data: &Path,
+    home: &Path,
+    seat: SeatId,
+    provider: &LocalProvider,
+) {
+    write_routes(data, Some("route-b"), &provider.endpoint);
+    let seat_id = seat.to_string();
+    let selected = cli_command(data, home, &["seat", &seat_id, "send", "/model route-b"]);
+    assert!(
+        selected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&selected.stderr)
+    );
+    write_routes(data, Some("route-a"), &provider.endpoint);
 }
 
 async fn seed_workspace(data: &Path, home: &Path, root: &Path) -> (ProjectId, SeatId) {
@@ -150,15 +172,8 @@ async fn explicit_cli_route_survives_default_change_and_process_restart() {
     let project_root = root.path().join("project");
     let mut provider = local_provider().await;
     let (project, seat) = seed_workspace(&data, &home, &project_root).await;
-    write_routes(&data, Some("route-b"), &provider.endpoint);
+    pin_route_b_then_change_default(&data, &home, seat, &provider);
     let seat_id = seat.to_string();
-    let selected = cli_command(&data, &home, &["seat", &seat_id, "send", "/model route-b"]);
-    assert!(
-        selected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&selected.stderr)
-    );
-    write_routes(&data, Some("route-a"), &provider.endpoint);
     let output = cli_command(
         &data,
         &home,
@@ -226,24 +241,8 @@ async fn missing_route_fails_without_network_then_recovers_after_configuration()
     assert_eq!(request["model"], "model-b");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
-    let root = TempDir::new().unwrap();
-    let data = root.path().join("data");
-    let home = root.path().join("home");
-    let project_root = root.path().join("project");
-    let mut provider = local_provider().await;
-    let (project, seat) = seed_workspace(&data, &home, &project_root).await;
-    write_routes(&data, Some("route-b"), &provider.endpoint);
-    let seat_id = seat.to_string();
-    let selected = cli_command(&data, &home, &["seat", &seat_id, "send", "/model route-b"]);
-    assert!(
-        selected.status.success(),
-        "{}",
-        String::from_utf8_lossy(&selected.stderr)
-    );
-    write_routes(&data, Some("route-a"), &provider.endpoint);
-    let (runtime, _) = cli::open_runtime(&data).await.unwrap();
+async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hull_core::RoutineId {
+    let (runtime, _) = cli::open_runtime(data).await.unwrap();
     let authored = runtime
         .author_routine_input(project, "Complete the scheduled check".into())
         .await
@@ -277,13 +276,17 @@ async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hull"))
-        .env_clear()
-        .env("HOME", &home)
-        .env("SHELL", "/bin/sh")
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .env("HULL_DATA_DIR", &data)
-        .env(API_KEY_ENV, "local-test-only")
+    routine
+}
+
+async fn run_due_routine(
+    data: &Path,
+    home: &Path,
+    provider: &mut LocalProvider,
+    project: ProjectId,
+    routine: hull_core::RoutineId,
+) {
+    let mut child = hull_command(data, home)
         .args(["run", "--idle-after-seconds", "8"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -298,7 +301,7 @@ async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
         .await
         .unwrap();
     assert!(status.success(), "hull run exited with {status}");
-    let (runtime, _) = cli::open_runtime(&data).await.unwrap();
+    let (runtime, _) = cli::open_runtime(data).await.unwrap();
     assert_eq!(
         runtime
             .routine(project, routine)
@@ -311,4 +314,17 @@ async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
         hull_core::RoutineLastRunState::Ok
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let home = root.path().join("home");
+    let project_root = root.path().join("project");
+    let mut provider = local_provider().await;
+    let (project, seat) = seed_workspace(&data, &home, &project_root).await;
+    pin_route_b_then_change_default(&data, &home, seat, &provider);
+    let routine = create_due_routine(&data, project, seat).await;
+    run_due_routine(&data, &home, &mut provider, project, routine).await;
 }
