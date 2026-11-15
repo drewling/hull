@@ -27,11 +27,13 @@ impl TranscriptView {
                 .then_some(())
                 .ok_or(MISMATCH);
         }
-        let existing = self
+        let loaded_index = self
             .loaded_runs
             .iter()
-            .find(|loaded| loaded.metadata.run == requested_run)
-            .and_then(|loaded| loaded.fragment_assembly.clone());
+            .position(|loaded| loaded.metadata.run == requested_run);
+        let existing =
+            loaded_index.and_then(|index| self.loaded_runs[index].fragment_assembly.take());
+        let had_existing = existing.is_some();
         let mut assembly = match existing {
             Some(assembly) => assembly,
             None => {
@@ -39,7 +41,12 @@ impl TranscriptView {
                     .ok_or(INVALID)?
             }
         };
-        let final_fragment = assembly.append(&mut page).ok_or(INVALID)?;
+        let Some(final_fragment) = assembly.append(&mut page) else {
+            if had_existing && let Some(index) = loaded_index {
+                self.loaded_runs[index].fragment_assembly = Some(assembly);
+            }
+            return Err(INVALID);
+        };
         if final_fragment {
             return self.accept_completed_fragment(
                 requested_run,
