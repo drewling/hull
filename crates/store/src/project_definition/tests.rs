@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
+use hull_core::{CommandId, ContentHash, ProjectRelativePath, SourceRevision};
 
 fn source(path: &str, bytes: &[u8]) -> SourceRevision {
     SourceRevision::new(
@@ -25,7 +25,6 @@ fn imported_seats_keep_initial_model_when_definition_is_reimported() {
             )
         );
     }
-    input.command_id = CommandId::new();
     input.initial_model = Some(hull_core::SeatModelRoute::new("route-b").unwrap());
     assert_eq!(
         store.import_project_definition(input.clone()).unwrap(),
@@ -49,7 +48,6 @@ fn definition(root: PathBuf) -> ImportProjectDefinition {
     let worker = SeatId::new();
     let mission = MissionId::new();
     ImportProjectDefinition {
-        command_id: CommandId::new(),
         project: ProjectId::new(),
         name: "Portable project".to_owned(),
         root,
@@ -120,11 +118,9 @@ fn portable_import_metadata_survives_store_reopen() {
         reference.entity == PortableDefinitionEntity::Seat(input.project_lead_seat_id)
             && reference.source.path.as_str() == "roles/lead.md"
     }));
-    let mut unchanged = input.clone();
-    unchanged.command_id = CommandId::new();
     assert_eq!(
         reopened
-            .import_project_definition(unchanged)
+            .import_project_definition(input.clone())
             .expect("same definition is unchanged after reopen"),
         ProjectDefinitionImportOutcome::Unchanged
     );
@@ -137,9 +133,12 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     store
         .import_project_definition(input.clone())
         .expect("initial import");
+    let roster_before = store.project_roster(input.project, 10).unwrap();
+    let sources_before = store
+        .portable_project_definition_sources(input.project)
+        .unwrap();
 
     let mut changed_source = input.clone();
-    changed_source.command_id = CommandId::new();
     changed_source.seats[0].instructions = source("roles/lead.md", b"changed instructions");
     assert!(matches!(
         store.import_project_definition(changed_source),
@@ -147,20 +146,27 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     ));
 
     let mut changed_root = input.clone();
-    changed_root.command_id = CommandId::new();
     changed_root.root = root.path().join("other-root");
     assert!(matches!(
         store.import_project_definition(changed_root),
         Err(StoreError::ProjectDefinitionConflict)
     ));
+    assert_eq!(
+        store.project_roster(input.project, 10).unwrap(),
+        roster_before
+    );
+    assert_eq!(
+        store
+            .portable_project_definition_sources(input.project)
+            .unwrap(),
+        sources_before
+    );
 
     store
         .rename_project(input.project, "Local project edit")
         .expect("simulate an independent local graph edit");
-    let mut stale_graph = input.clone();
-    stale_graph.command_id = CommandId::new();
     assert!(matches!(
-        store.import_project_definition(stale_graph),
+        store.import_project_definition(input.clone()),
         Err(StoreError::ProjectDefinitionConflict)
     ));
 
