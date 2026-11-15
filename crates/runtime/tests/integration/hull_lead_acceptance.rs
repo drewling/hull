@@ -1536,6 +1536,109 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
     }
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Observe the Away commit before Drain and verify one durable triage for an existing question."
+)]
+async fn away_transition_routes_waiting_question_when_drain_starts_after_commit() {
+    use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput};
+    let root = tempfile::tempdir().unwrap();
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "ask",
+        "project.ask_user",
+        serde_json::json!({"question":"Use the reversible option?", "options":["Yes", "No"]}),
+    )]));
+    let host = Arc::new(ScriptedProvider::new(vec![]));
+    let Garden {
+        project,
+        lead,
+        runtime,
+        store,
+        ..
+    } = garden_with_providers(root.path(), host, lead_provider).await;
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            CommandId::new(),
+            lead,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Proceed".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        store.pending_messages(None).unwrap().is_empty(),
+        "Present mode leaves the question waiting"
+    );
+    let inbox = store
+        .decision_inbox_page(
+            Actor::User,
+            &[project],
+            false,
+            hull_store::DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .unwrap();
+    assert_eq!(inbox.decisions.len(), 1);
+    let decision = inbox.decisions[0].request.id;
+    let policy = runtime.away_policy().await.unwrap();
+    let mut changes = runtime.subscribe_changes();
+    let transition = runtime.set_presence(SetPresenceInput {
+        command_id: CommandId::new(),
+        actor: Actor::User,
+        expected_revision: policy.revision,
+        mode: PresenceMode::Away,
+        interval: Some(AwayIntervalId::new()),
+    });
+    tokio::pin!(transition);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            tokio::select! {
+                biased;
+                change = changes.recv() => if matches!(change.unwrap(), hull_runtime::RuntimeChange::Data { project: None, decision: None }) { break },
+                result = &mut transition => panic!("Away transition finished before its commit was observed: {result:?}"),
+            }
+        }
+    }).await.expect("Away commit must emit a change while the transition is in flight");
+    let committed = store.away_policy().unwrap();
+    assert_eq!(committed.mode, PresenceMode::Away);
+    assert_ne!(committed.revision, policy.revision);
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.away_policy().await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    transition.await.unwrap();
+    shutdown.await.unwrap();
+    drop(store);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let pending = reopened.pending_messages(None).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].seat, runtime.hull_seat_id());
+    assert!(pending[0].text.contains(&decision.to_string()));
+    assert!(pending[0].text.contains("Use the reversible option?"));
+}
+
 /// Sends one user message to the Hull chat and waits for its turn to finish.
 async fn tell_hull(runtime: &Runtime, text: &str) {
     runtime
