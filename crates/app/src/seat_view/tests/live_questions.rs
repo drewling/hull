@@ -179,7 +179,31 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
         }
     }
     assert_eq!(provider.request_count(), 2);
-    provider.requests(|requests| assert!(format!("{:?}", requests[1].messages).contains("North")));
+    provider.requests(|requests| {
+        let response = requests[1]
+            .messages
+            .iter()
+            .filter(|message| message.role() == Role::User)
+            .flat_map(Message::content)
+            .find_map(|block| {
+                let ContentBlock::Text { text } = block else {
+                    return None;
+                };
+                let (_, context) =
+                    text.split_once("Use this structured response to continue the same work:\n")?;
+                serde_json::from_str::<serde_json::Value>(context).ok()
+            })
+            .expect("continuation includes the structured answer context");
+        assert_eq!(response["question"], "Which direction?");
+        let payload: hull_core::DecisionResponsePayload =
+            serde_json::from_value(response["response"].clone()).unwrap();
+        assert_eq!(
+            payload,
+            hull_core::DecisionResponsePayload::Choose {
+                value: hull_core::DecisionValue::Text("North".to_owned()),
+            }
+        );
+    });
     assert!(
         executor
             .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
