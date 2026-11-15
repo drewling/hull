@@ -4,21 +4,36 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{ContentBlock, DecisionState, Message, MessageId, Role, SeatId, Timestamp};
+use hull_core::{
+    Actor, ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, DecisionState, Message,
+    MessageId, ProjectId, ProjectRelativePath, Role, SeatId, TaskId, Timestamp,
+};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
+    WorkExecutionInputV1,
     testing::{text_turn, tool_calls_turn},
 };
 use std::time::Duration;
 
 #[gpui::test]
+async fn question_in_open_project_seat_can_be_answered_and_continues_automatically(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    live_question_continues(test_cx, true).await;
+}
+
+#[gpui::test]
+async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    live_question_continues(test_cx, false).await;
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The live question, inline answer, and automatic continuation form one journey."
 )]
-async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_seat: bool) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
@@ -54,15 +69,118 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
         .enable_all()
         .build()
         .unwrap();
-    let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let original = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Choose a direction".into(),
+        }],
+    );
+    if project_seat {
+        executor.block_on(async {
+            runtime
+                .create_project(
+                    CommandId::new(),
+                    project,
+                    "Inline".into(),
+                    root.path().to_owned(),
+                )
+                .await
+                .unwrap();
+            runtime
+                .create_seat(
+                    CommandId::new(),
+                    project,
+                    seat,
+                    "Worker".into(),
+                    "worker".into(),
+                )
+                .await
+                .unwrap();
+            runtime
+                .create_work(CreateWorkInput {
+                    command_id: CommandId::new(),
+                    task,
+                    scope: Scope::of_project(project),
+                    title: "Choose a direction".into(),
+                    outcome: "Continue".into(),
+                    done_condition: "Reply after the answer".into(),
+                    owner: seat,
+                    source_revision: None,
+                })
+                .await
+                .unwrap();
+            let bytes = serde_json::to_vec(&WorkExecutionInputV1 {
+                version: 1,
+                messages: vec![original.clone()],
+            })
+            .unwrap();
+            let path = ProjectRelativePath::new(format!("{project}/work/input.json")).unwrap();
+            let artifact_path = root.path().join("artifacts").join(path.as_str());
+            std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+            std::fs::write(&artifact_path, &bytes).unwrap();
+            runtime
+                .set_work_execution_input(
+                    project,
+                    task,
+                    Actor::User,
+                    0,
+                    ArtifactRef {
+                        path,
+                        content_hash: ContentHash::sha256(&bytes),
+                        media_type: Some("application/json".into()),
+                    },
+                )
+                .await
+                .unwrap();
+        });
+    }
+    let data = if project_seat {
+        crate::runtime_data::RuntimeHostData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            hull_runtime::HostProviderRouteSettings {
+                default_route: Some(route.clone()),
+                ..Default::default()
+            },
+        )
+    } else {
+        test_support::host_without_projects(runtime.clone(), executor.handle().clone())
+    };
     let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
+        project: project_seat.then_some(project),
+        seat: if project_seat {
+            seat
+        } else {
+            SeatId::HULL_LEAD
+        },
+    };
+    let project_view = if project_seat {
+        let project_data = crate::runtime_data::RuntimeProjectData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            project,
+            "Inline",
+        );
+        let seat_view = executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|item| item.seat == seat)
+            .unwrap();
+        Some((project_data, seat_view))
+    } else {
+        None
     };
     let (harness, window) = test_cx.add_window_view({
         let data = data.clone();
         move |window, cx| SeatViewFocusHarness {
-            view: SeatView::new(data, target, None, window, cx).unwrap(),
+            view: SeatView::new(data, target, project_view, window, cx).unwrap(),
         }
     });
     let transcript = window.update(|window, cx| {
@@ -74,26 +192,28 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
     let mut admitted = runtime.subscribe_run_admitted();
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
-    executor
-        .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: target.seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Choose a direction".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run,
-                work: None,
-                route,
-                max_output_tokens: None,
-            },
-        }))
-        .unwrap();
-    let context = DecisionReadContext::for_local_user_including_host(vec![]);
+    let execution = SeatMessageExecution {
+        run,
+        work: project_seat.then_some((Scope::of_project(project), task)),
+        route,
+        max_output_tokens: None,
+    };
+    if project_seat {
+        executor
+            .block_on(runtime.generate(CommandId::new(), seat, execution, vec![original], None))
+            .unwrap();
+    } else {
+        executor
+            .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: target.seat,
+                message: original,
+                execution,
+            }))
+            .unwrap();
+    }
+    let context =
+        DecisionReadContext::for_local_user_including_host(target.project.into_iter().collect());
     let decisions = executor
         .block_on(runtime.decision_inbox_page(
             &context,
@@ -126,7 +246,7 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
     let mut timeout = Box::pin(window.executor().timer(Duration::from_secs(5)));
     loop {
         if executor
-            .block_on(runtime.get_decision(&context, None, decision))
+            .block_on(runtime.get_decision(&context, target.project, decision))
             .unwrap()
             .is_some_and(|record| record.snapshot.request.state == DecisionState::Answered)
         {
@@ -143,13 +263,14 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
         tokio::time::timeout(Duration::from_secs(15), async {
             let continuation = loop {
                 let event = admitted.recv().await.unwrap();
-                if event.project.is_none() && event.owner == SeatId::HULL_LEAD && event.run != run {
+                if event.project == target.project && event.owner == target.seat && event.run != run
+                {
                     break event.run;
                 }
             };
             loop {
                 if runtime
-                    .run_record(None, continuation)
+                    .run_record(target.project, continuation)
                     .await
                     .unwrap()
                     .is_some_and(|record| record.state == RunState::Completed)
@@ -204,13 +325,22 @@ async fn question_in_open_hull_chat_can_be_answered_and_continues_automatically(
             }
         );
     });
-    assert!(
-        executor
-            .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
-            .unwrap()
-            .wakes
-            .is_empty()
-    );
+    if project_seat {
+        assert!(
+            executor
+                .block_on(runtime.pending_wakes_due(project, Timestamp::now(), 10))
+                .unwrap()
+                .is_empty()
+        );
+    } else {
+        assert!(
+            executor
+                .block_on(runtime.pending_host_wakes_due_page(Timestamp::now(), None, 10))
+                .unwrap()
+                .wakes
+                .is_empty()
+        );
+    }
     stop.send(()).unwrap();
     executor.block_on(consumer).unwrap();
     executor

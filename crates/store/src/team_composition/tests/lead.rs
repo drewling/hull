@@ -34,9 +34,7 @@ fn create_lead_project(
     store
         .create_project(CommandId::new(), project, "Lead authority test", &root)
         .unwrap();
-    store
-        .ensure_project_lead(CommandId::new(), project, lead, None)
-        .unwrap();
+    store.ensure_project_lead(project, lead, None).unwrap();
 }
 
 fn lead_slice_input(

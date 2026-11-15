@@ -40,6 +40,12 @@ pub enum RuntimeStoreErrorKind {
     DecisionBlockerChanged,
     CoordinatorAlreadyRunning,
     SqliteTooOld,
+    OwnerBusy,
+    WakeNotEligible,
+    WorkBlocked,
+    Database,
+    Filesystem,
+    Serialization,
     Other,
 }
 
@@ -142,7 +148,8 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
-    /// Classifies Store errors needed by application control flow without matching Store variants.
+    /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
+    /// Wake-control kinds stay direct-only; invalid-decision and diagnostic kinds inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
         let Self::Store(error) = self else {
@@ -151,11 +158,27 @@ impl RuntimeError {
         if error.is_kind(&StoreError::InvalidDecision) {
             return Some(RuntimeStoreErrorKind::DecisionInvalid);
         }
+        let mut cause = error;
+        while let StoreError::Caused { context, .. } = cause {
+            cause = context;
+        }
+        let diagnostic_kind = match cause {
+            StoreError::Sqlite(_) => Some(RuntimeStoreErrorKind::Database),
+            StoreError::Io(_) => Some(RuntimeStoreErrorKind::Filesystem),
+            StoreError::Serialization(_) => Some(RuntimeStoreErrorKind::Serialization),
+            _ => None,
+        };
+        if let Some(kind) = diagnostic_kind {
+            return Some(kind);
+        }
         Some(match error {
             StoreError::RevisionConflict => RuntimeStoreErrorKind::DecisionRevisionConflict,
             StoreError::DecisionNotFound => RuntimeStoreErrorKind::DecisionNotFound,
             StoreError::DecisionNotAuthorized => RuntimeStoreErrorKind::DecisionNotAuthorized,
             StoreError::DecisionBlockerChanged => RuntimeStoreErrorKind::DecisionBlockerChanged,
+            StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
+            StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
+            StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
             _ => RuntimeStoreErrorKind::Other,
         })
     }

@@ -292,9 +292,7 @@ async fn ensure_routine_project(
         .map_err(ProjectCommandError::Runtime)?
     {
         Some(_) => Ok(()),
-        None => Err(ProjectCommandError::Runtime(
-            hull_runtime::RuntimeError::Store(hull_runtime::StoreError::RoutineNotFound),
-        )),
+        None => Err(ProjectCommandError::RoutineNotFound),
     }
 }
 

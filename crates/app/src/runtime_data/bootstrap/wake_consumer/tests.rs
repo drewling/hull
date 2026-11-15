@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
-    ProviderError, RouteId, SeatMessageExecution,
+    ProviderError, RouteId, SeatMessageExecution, StoreError,
     testing::{ScriptedProvider, tool_calls_turn},
 };
 use std::sync::Arc;
@@ -335,4 +335,80 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
     .unwrap();
     assert!(matches!(outcome, ScanOutcome::Complete));
     assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = super::super::test_support::scripted_host_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![scripted_question()])),
+    );
+    let wake = answered_host_wake(&runtime).await;
+    defer_host_dispatch_error(
+        &runtime,
+        &wake,
+        &RuntimeError::Store(StoreError::WakeNotEligible),
+    )
+    .await;
+    let pending = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(pending.wakes[0].attempts, 0);
+
+    let wrapped = RuntimeError::Store(StoreError::caused(
+        StoreError::WakeNotEligible,
+        std::io::Error::other("wrapped wake error"),
+    ));
+    defer_host_dispatch_error(&runtime, &wake, &wrapped).await;
+    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
+    let deferred = runtime
+        .pending_host_wakes_due_page(later, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(deferred.wakes[0].attempts, 1);
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = super::super::test_support::scripted_host_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![scripted_question()])),
+    );
+    let wake = answered_host_wake(&runtime).await;
+    let project = ProjectId::new();
+    handle_dispatch_error(
+        &runtime,
+        project,
+        &wake,
+        &RuntimeError::Store(StoreError::WorkBlocked),
+    )
+    .await;
+    let pending = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(pending.wakes[0].attempts, 0);
+
+    let wrapped = RuntimeError::Store(StoreError::caused(
+        StoreError::WorkBlocked,
+        std::io::Error::other("wrapped blocked work"),
+    ));
+    handle_dispatch_error(&runtime, project, &wake, &wrapped).await;
+    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
+    let deferred = runtime
+        .pending_host_wakes_due_page(later, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(deferred.wakes[0].attempts, 1);
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
 }
