@@ -17,9 +17,12 @@ use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, LABEL_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
-    SEAT_ROW_HEIGHT, SIDEBAR_DETAIL_ROW_HEIGHT, SIDEBAR_GROUP_PAD_X, SIDEBAR_ROW_PAD_X,
-    SIDEBAR_SEAT_AVATAR_SIZE, SIDEBAR_STATUS_GAP, spacing,
+    SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP, spacing,
 };
+
+const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
+const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
+const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 
 impl Sidebar {
     pub(super) fn project_list(
