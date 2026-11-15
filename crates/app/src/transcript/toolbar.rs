@@ -103,20 +103,34 @@ impl TranscriptView {
                     .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
             );
         }
-        if self.current_cursor().is_some() && !self.current_page_state().is_loading() {
+        if self.current_cursor().is_some()
+            && !self.current_page_state().is_loading()
+            && self.error.is_none()
+        {
+            let (id, label) = if self.fragment_progress().is_some() {
+                ("transcript-load-next-fragment", "Load next chunk")
+            } else {
+                ("transcript-load-next-page", "Load next page")
+            };
             toolbar = toolbar.child(
-                Button::new("transcript-load-next-page")
-                    .label("Load next page")
+                Button::new(id)
+                    .debug_selector(move || id.to_owned())
+                    .label(label)
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
             );
         } else if self.current_page_state() == TranscriptPageLoadState::LoadingNextPage {
+            let label = if self.fragment_progress().is_some() {
+                "Loading next chunk"
+            } else {
+                "Loading next page"
+            };
             toolbar = toolbar.child(
                 div()
                     .text_size(px(12.))
                     .text_color(theme.text_muted)
-                    .child("Loading next page"),
+                    .child(label),
             );
         }
         if let Some(error) = self.error {

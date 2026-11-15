@@ -30,47 +30,7 @@ impl RuntimeHostData {
             .map_err(ProjectLoadError::from)
     }
 
-    /// Load bounded pages until a message is complete and verified before returning it.
-    ///
-    /// Fragment assembly uses O(message size) memory. No partial message or fragment cursor escapes.
-    pub(crate) async fn load_complete_transcript_content_page(
-        &self,
-        target: SeatViewTarget,
-        run: RunId,
-        after: Option<TranscriptCursor>,
-    ) -> Result<Option<TranscriptContentPage>, ProjectLoadError> {
-        if after.is_some_and(|cursor| cursor.fragment().is_some()) {
-            return Ok(None);
-        }
-        let mut page = self
-            .load_transcript_content_page(target, run, after)
-            .await?;
-        if page.fragment.is_none() {
-            return Ok(page
-                .next_cursor
-                .is_none_or(|cursor| cursor.fragment().is_none())
-                .then_some(page));
-        }
-        let Some(mut assembly) = TranscriptFragmentAssembly::new(target, run, after, &page) else {
-            return Ok(None);
-        };
-        loop {
-            let Some(final_fragment) = assembly.append(&mut page) else {
-                return Ok(None);
-            };
-            if final_fragment {
-                return Ok(assembly.finish(page.next_cursor));
-            }
-            let Some(cursor) = page.next_cursor else {
-                return Ok(None);
-            };
-            page = self
-                .load_transcript_content_page(target, run, Some(cursor))
-                .await?;
-        }
-    }
-
-    /// Load one bounded page of verified transcript content for this seat's run.
+    /// Load one bounded page of transcript content; oversized-message fragments are unverified.
     pub(crate) async fn load_transcript_content_page(
         &self,
         target: SeatViewTarget,
@@ -106,7 +66,8 @@ impl RuntimeHostData {
     }
 }
 
-struct TranscriptFragmentAssembly {
+#[derive(Clone)]
+pub(crate) struct TranscriptFragmentAssembly {
     project: Option<ProjectId>,
     run: RunId,
     high_water_sequence: u64,
@@ -120,7 +81,7 @@ struct TranscriptFragmentAssembly {
 }
 
 impl TranscriptFragmentAssembly {
-    fn new(
+    pub(crate) fn new(
         target: SeatViewTarget,
         run: RunId,
         after: Option<TranscriptCursor>,
@@ -166,7 +127,7 @@ impl TranscriptFragmentAssembly {
         })
     }
 
-    fn append(&mut self, page: &mut TranscriptContentPage) -> Option<bool> {
+    pub(crate) fn append(&mut self, page: &mut TranscriptContentPage) -> Option<bool> {
         if page.project != self.project
             || page.run != self.run
             || page.high_water_sequence != Some(self.high_water_sequence)
@@ -234,7 +195,14 @@ impl TranscriptFragmentAssembly {
         }
     }
 
-    fn finish(self, next_cursor: Option<TranscriptCursor>) -> Option<TranscriptContentPage> {
+    pub(crate) fn progress(&self) -> (u64, u64) {
+        (self.next_offset, self.total_bytes)
+    }
+
+    pub(crate) fn finish(
+        self,
+        next_cursor: Option<TranscriptCursor>,
+    ) -> Option<TranscriptContentPage> {
         if self.next_offset != self.total_bytes {
             return None;
         }
