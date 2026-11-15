@@ -82,7 +82,8 @@ pub(super) async fn transcript(
         std::iter::empty::<&hull_core::Message>(),
         scan.blocks,
     );
-    Ok(json!({
+    let has_fragment = !scan.fragments.is_empty();
+    let mut response = json!({
         "project": project,
         "seat": seat_id,
         "run": run,
@@ -93,7 +94,8 @@ pub(super) async fn transcript(
         "has_more": scan.observed.then_some(scan.next_cursor.is_some()),
         "complete": scan.observed
             && scan.next_cursor.is_none()
-            && scan.partial_error.is_none(),
+            && scan.partial_error.is_none()
+            && !has_fragment,
         "cancelled": scan.cancelled,
         "partial_error": scan.partial_error,
         "restart_required": scan.restart_required
@@ -101,7 +103,12 @@ pub(super) async fn transcript(
                 && !scan.observed),
         "high_water_sequence": scan.high_water_sequence,
         "scanned_range": scanned_range,
-    }))
+    });
+    if has_fragment && let Value::Object(fields) = &mut response {
+        fields.insert("unverified_json_fragments".into(), json!(scan.fragments));
+        fields.insert("fragment_notice".into(), json!("Fragments are raw JSON, not messages. Concatenate in order and validate the full message before use; full assembly uses memory proportional to the message size."));
+    }
+    Ok(response)
 }
 
 fn transcript_start_sequence(
@@ -127,6 +134,7 @@ fn transcript_start_sequence(
 
 struct TranscriptScan {
     blocks: Vec<hull_runtime::TranscriptMessageBlock>,
+    fragments: Vec<hull_core::TranscriptJsonFragment>,
     next_cursor: Option<TranscriptCursor>,
     observed: bool,
     high_water_sequence: Option<u64>,
@@ -164,6 +172,7 @@ where
 {
     let mut cursor = initial_cursor;
     let mut blocks = Vec::new();
+    let mut fragments = Vec::new();
     let mut observed = initial_cursor.is_some();
     let mut high_water_sequence = initial_cursor.map(TranscriptCursor::high_water_sequence);
     let mut cancelled = false;
@@ -209,6 +218,12 @@ where
             break;
         }
         blocks.extend(page.blocks);
+        if let Some(fragment) = page.fragment {
+            if page_budget.is_none() {
+                return Err(CliError("assistant transcript contains an oversized message; use paged transcript output to assemble and validate it".into()));
+            }
+            fragments.push(fragment);
+        }
         pages_read += 1;
         cursor = next_cursor;
         if cursor.is_none() || page_budget.is_some_and(|budget| pages_read >= budget) {
@@ -222,6 +237,7 @@ where
 
     Ok(TranscriptScan {
         blocks,
+        fragments,
         next_cursor: cursor,
         observed,
         high_water_sequence,
@@ -314,6 +330,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_fragment_is_never_accepted_as_a_pipe_message() {
+        let project = ProjectId::new();
+        let run = RunId::new();
+        let fragment = hull_core::TranscriptJsonFragment {
+            sequence: 0,
+            message: MessageId::new(),
+            offset: 0,
+            total_bytes: 1,
+            json: "{".into(),
+            final_fragment: true,
+            committed_at: None,
+        };
+        let result = collect_transcript_pages(
+            |_| {
+                let fragment = fragment.clone();
+                async move {
+                    Ok(hull_runtime::TranscriptContentPage {
+                        project: Some(project),
+                        run,
+                        high_water_sequence: Some(0),
+                        blocks: Vec::new(),
+                        fragment: Some(fragment),
+                        next_cursor: None,
+                    })
+                }
+            },
+            None,
+            None,
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(
+            result.is_err(),
+            "unverified JSON must not become a pipe answer"
+        );
+    }
+
+    #[tokio::test]
     async fn transcript_scan_crosses_more_than_one_hundred_bounded_pages() {
         let project = ProjectId::new();
         let run = RunId::new();
@@ -335,6 +389,7 @@ mod tests {
                         run,
                         high_water_sequence: Some(high_water),
                         blocks: vec![transcript_block(sequence)],
+                        fragment: None,
                         next_cursor: (sequence < high_water).then(|| {
                             TranscriptCursor::new(Some(project), run, Some(sequence), high_water)
                         }),
@@ -380,6 +435,7 @@ mod tests {
                         run,
                         high_water_sequence: Some(2),
                         blocks: vec![transcript_block(1)],
+                        fragment: None,
                         next_cursor: Some(TranscriptCursor::new(Some(project), run, Some(1), 2)),
                     })
                 }

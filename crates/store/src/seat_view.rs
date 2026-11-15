@@ -11,6 +11,7 @@ use hull_core::{
 mod queries;
 mod run_queries;
 mod start;
+mod transcript_fragments;
 
 /// Run and optional pinned task-input artifact for one seat-history entry.
 ///
