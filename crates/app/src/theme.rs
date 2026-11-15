@@ -342,13 +342,6 @@ pub(crate) fn composer_focus_ring(focus: Rgba, page: Rgba) -> Vec<gpui::BoxShado
 pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
-pub const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
-pub const INBOX_LIST_WIDTH: f32 = 350.0;
-pub const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
-pub const INBOX_REVIEW_LINK_KIND_WIDTH: f32 = 88.0;
-pub const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
-pub const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
-pub const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
