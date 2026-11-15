@@ -11,7 +11,7 @@ use hull_core::ProjectListItem;
 use hull_core::SeatView;
 
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
-use super::rail::{seat_avatar, seat_initials};
+use super::rail::seat_avatar;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
@@ -361,13 +361,7 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(seat_avatar(
-                    (seat, &seat_initials(&[seat.display_name.as_str()]).concat()),
-                    SIDEBAR_SEAT_AVATAR_SIZE,
-                    selected,
-                    keyboard_focused,
-                    cx,
-                ))
+                .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
                 .child(
                     div()
                         .min_w_0()
