@@ -16,15 +16,13 @@ RENDEZVOUS = threading.Barrier(2)
 
 def dispatch(message):
     global REQUEST_PAUSE_ENTERED
-    release = os.environ.get("MCP_REQUEST_RELEASE")
-    if release and not REQUEST_PAUSE_ENTERED:
+    gate = os.environ.get("MCP_REQUEST_GATE")
+    if gate and not REQUEST_PAUSE_ENTERED:
         REQUEST_PAUSE_ENTERED = True
-        waiting = os.environ.get("MCP_REQUEST_WAITING_MARKER")
-        if waiting:
-            with open(waiting, "a", encoding="utf-8") as marker:
-                marker.write(f"{os.getpid()}\n")
-        while not os.path.exists(release):
-            time.sleep(0.01)
+        host, port = gate.rsplit(":", 1)
+        with socket.create_connection((host, int(port)), timeout=60) as barrier:
+            if barrier.recv(1) != b"1":
+                raise RuntimeError("MCP request gate closed before release")
 
     method = message.get("method", "")
     request_id = message.get("id")
