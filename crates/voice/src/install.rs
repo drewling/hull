@@ -12,7 +12,7 @@ use std::{
 };
 use tar::Archive;
 use tempfile::{NamedTempFile, TempDir};
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
@@ -44,8 +44,9 @@ pub fn model_installed(artifact_root: &Path) -> bool {
 
 /// Installs the pinned local model under the app's artifact root.
 ///
-/// This network operation is called only by the explicit `hull voice install` command.
-/// It never accesses the microphone. An existing complete model is left untouched.
+/// This network operation runs only when the user explicitly asks for it. It never accesses the
+/// microphone. An existing complete model is left untouched. `progress` receives the number of
+/// archive bytes downloaded so far (of `MODEL_ARCHIVE_BYTES`); verifying and unpacking report none.
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
@@ -53,6 +54,7 @@ pub fn model_installed(artifact_root: &Path) -> bool {
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
+    progress: Option<&watch::Sender<u64>>,
 ) -> Result<bool, VoiceError> {
     if cancellation.is_cancelled() {
         return Err(VoiceError::Cancelled);
@@ -81,9 +83,15 @@ pub async fn install_voice_model(
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let stream = response
-        .bytes_stream()
-        .map(|chunk| chunk.map_err(VoiceError::from));
+    let mut downloaded = 0_u64;
+    let stream = response.bytes_stream().map(|chunk| {
+        let chunk = chunk.map_err(VoiceError::from)?;
+        downloaded = downloaded.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if let Some(progress) = progress {
+            progress.send_replace(downloaded);
+        }
+        Ok::<_, VoiceError>(chunk)
+    });
     write_archive_stream(
         stream,
         &mut output,
@@ -410,7 +418,7 @@ mod tests {
             fs::write(model.join(name), b"existing model data").expect("write model file");
         }
 
-        let installed = install_voice_model(artifact_root.path(), CancellationToken::new())
+        let installed = install_voice_model(artifact_root.path(), CancellationToken::new(), None)
             .await
             .expect("reuse installed model");
 
