@@ -65,7 +65,6 @@ impl Store {
     /// Returns an error if the expected lead is stale or the target is not a project member.
     pub fn transfer_project_lead(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         expected_current: SeatId,
         next_lead: SeatId,
@@ -104,7 +103,6 @@ impl Store {
     /// Returns an error if the expected lead is stale or the project is not designated.
     pub fn revoke_project_lead(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         expected_current: SeatId,
     ) -> Result<(), StoreError> {
@@ -287,8 +285,16 @@ mod tests {
             provisioned_roster
         );
 
+        assert!(matches!(
+            store.transfer_project_lead(project, lead, SeatId::new()),
+            Err(StoreError::SeatNotFound)
+        ));
+        assert_eq!(
+            store.project_roster(project, 10).unwrap(),
+            provisioned_roster
+        );
         store
-            .transfer_project_lead(CommandId::new(), project, lead, worker)
+            .transfer_project_lead(project, lead, worker)
             .expect("transfer lead designation");
         assert_eq!(
             store
@@ -298,12 +304,20 @@ mod tests {
             Some(worker)
         );
         assert!(matches!(
-            store.transfer_project_lead(CommandId::new(), project, lead, worker),
+            store.transfer_project_lead(project, lead, worker),
             Err(StoreError::ProjectLeadChanged)
         ));
 
+        assert!(matches!(
+            store.revoke_project_lead(project, lead),
+            Err(StoreError::ProjectLeadChanged)
+        ));
+        assert_eq!(
+            store.project_lead_designation(project).unwrap().seat,
+            Some(worker)
+        );
         store
-            .revoke_project_lead(CommandId::new(), project, worker)
+            .revoke_project_lead(project, worker)
             .expect("revoke lead");
         assert!(matches!(
             store.ensure_project_lead(CommandId::new(), project, SeatId::new(), None),
