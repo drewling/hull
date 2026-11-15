@@ -91,9 +91,8 @@ impl Runtime {
         expected_current: SeatId,
         next_lead: SeatId,
     ) -> Result<(), RuntimeError> {
-        let command = CommandId::new();
         self.store_change(Some(project), None, move |store| {
-            store.transfer_project_lead(command, project, expected_current, next_lead)
+            store.transfer_project_lead(project, expected_current, next_lead)
         })
         .await
         .map(|_| ())
@@ -109,9 +108,8 @@ impl Runtime {
         project: ProjectId,
         expected_current: SeatId,
     ) -> Result<(), RuntimeError> {
-        let command = CommandId::new();
         self.store_change(Some(project), None, move |store| {
-            store.revoke_project_lead(command, project, expected_current)
+            store.revoke_project_lead(project, expected_current)
         })
         .await
         .map(|_| ())
