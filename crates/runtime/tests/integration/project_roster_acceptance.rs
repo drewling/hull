@@ -11,6 +11,95 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise an admitted tool through Drain and inspect its durable pending message."
+)]
+async fn admitted_message_to_named_teammate_is_saved_during_drain() {
+    let root = TempDir::new().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "message",
+                "send_message",
+                serde_json::json!({"to":"Teammate", "text":"Continue the work"}),
+            ),
+            text_turn("Sent"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let (seat, task, recipient) = (SeatId::new(), TaskId::new(), SeatId::new());
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_send_message(project)],
+        (seat, task),
+    )
+    .await;
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            recipient,
+            "Teammate".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        running
+            .generate(
+                CommandId::new(),
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(128),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Send a message".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime.seat_view_snapshot(project, 500).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    provider.requests(|requests| assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Message accepted for delivery"))))))));
+    release.notify_one();
+    turn.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let pending = store.pending_messages(Some(project)).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].seat, recipient);
+    assert_eq!(pending[0].from_seat, seat);
+    assert!(pending[0].work.is_some_and(|(scope, _)| scope == project));
+    assert_eq!(pending[0].text, "Continue the work");
+}
+
+#[tokio::test]
 async fn admitted_active_work_tool_finishes_during_drain() {
     assert_tools_finish_during_drain(
         |project| vec![ToolRegistration::project_list_active_work(project)],
