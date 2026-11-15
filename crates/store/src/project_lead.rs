@@ -1,4 +1,4 @@
-use super::{CommandId, ProjectId, SeatId, Store, StoreError, Timestamp, timestamp_text};
+use super::{ProjectId, SeatId, Store, StoreError, Timestamp, timestamp_text};
 use hull_core::{ProjectLeadDesignation, ProjectLeadState};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -34,7 +34,6 @@ impl Store {
     /// Returns an error if the project is missing, revoked, malformed, or persistence fails.
     pub fn ensure_project_lead(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         new_seat: SeatId,
         initial_model: Option<&hull_core::SeatModelRoute>,
@@ -51,7 +50,6 @@ impl Store {
     /// Returns an error if the project is missing, uninitialized, malformed, or persistence fails.
     pub fn restore_project_lead(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         new_seat: SeatId,
         initial_model: Option<&hull_core::SeatModelRoute>,
@@ -250,6 +248,7 @@ fn validate_member(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_core::CommandId;
 
     #[test]
     fn project_lead_restore_creates_a_fresh_seat_after_sticky_revocation() {
@@ -270,16 +269,21 @@ mod tests {
             .expect("create worker");
 
         let lead = SeatId::new();
-        let provision_command = CommandId::new();
+        let initial = hull_core::SeatModelRoute::new("first-route").unwrap();
+        let later_default = hull_core::SeatModelRoute::new("later-route").unwrap();
         let first = store
-            .ensure_project_lead(provision_command, project, lead, None)
+            .ensure_project_lead(project, lead, Some(&initial))
             .expect("provision lead");
         assert_eq!(first.designation.seat, Some(lead));
         let provisioned_roster = store.project_roster(project, 10).unwrap();
         let retry = store
-            .ensure_project_lead(CommandId::new(), project, lead, None)
+            .ensure_project_lead(project, lead, Some(&later_default))
             .expect("return existing designation");
         assert_eq!(retry.designation.seat, Some(lead));
+        assert_eq!(
+            store.seat_model_selection(project, lead).unwrap().current,
+            hull_core::SeatModelTarget::Explicit(initial)
+        );
         assert_eq!(
             store.project_roster(project, 10).unwrap(),
             provisioned_roster
@@ -320,7 +324,7 @@ mod tests {
             .revoke_project_lead(project, worker)
             .expect("revoke lead");
         assert!(matches!(
-            store.ensure_project_lead(CommandId::new(), project, SeatId::new(), None),
+            store.ensure_project_lead(project, SeatId::new(), None),
             Err(StoreError::ProjectLeadUnavailable)
         ));
         assert_eq!(
@@ -335,9 +339,16 @@ mod tests {
 
         let restored = SeatId::new();
         store
-            .restore_project_lead(CommandId::new(), project, restored, None)
+            .restore_project_lead(project, restored, Some(&later_default))
             .expect("restore with fresh seat");
         assert_ne!(restored, lead);
+        assert_eq!(
+            store
+                .seat_model_selection(project, restored)
+                .unwrap()
+                .current,
+            hull_core::SeatModelTarget::Explicit(later_default)
+        );
         assert_eq!(
             store
                 .project_lead_designation(project)

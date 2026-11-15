@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, ProjectLeadDesignation, SeatId};
+use hull_core::{ProjectId, ProjectLeadDesignation, SeatId};
 use hull_store::ProjectLeadProvision;
 
 use crate::{Runtime, RuntimeError};
@@ -29,13 +29,11 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectLeadProvision, RuntimeError> {
-        let command = CommandId::new();
         let seat = SeatId::new();
         let initial_model = self.initial_seat_model()?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let provision =
-                store.ensure_project_lead(command, project, seat, initial_model.as_ref())?;
+            let provision = store.ensure_project_lead(project, seat, initial_model.as_ref())?;
             if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),
@@ -60,13 +58,11 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectLeadProvision, RuntimeError> {
-        let command = CommandId::new();
         let seat = SeatId::new();
         let initial_model = self.initial_seat_model()?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let provision =
-                store.restore_project_lead(command, project, seat, initial_model.as_ref())?;
+            let provision = store.restore_project_lead(project, seat, initial_model.as_ref())?;
             if provision.created {
                 drop(inner.changes.send(crate::RuntimeChange::Data {
                     project: Some(project),

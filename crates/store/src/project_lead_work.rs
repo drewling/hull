@@ -94,9 +94,7 @@ mod tests {
                 std::path::Path::new("/project"),
             )
             .unwrap();
-        store
-            .ensure_project_lead(CommandId::new(), project, lead, None)
-            .unwrap();
+        store.ensure_project_lead(project, lead, None).unwrap();
         store
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
             .unwrap();
