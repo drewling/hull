@@ -26,7 +26,6 @@ use hull_core::{
     Actor, AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId,
     SeatView as RuntimeSeatView, TaskId,
 };
-use hull_runtime::StoreError;
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
     open_project_free_host_runtime,
