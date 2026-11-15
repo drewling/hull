@@ -205,6 +205,29 @@ impl Store {
         after: Option<&ProjectSeatCursor>,
         limit: usize,
     ) -> Result<ProjectSeatPage, StoreError> {
+        self.project_seat_page_inner(project, after, limit, false)
+    }
+
+    /// Reads a page only when the project is active, in the same snapshot as the roster.
+    ///
+    /// # Errors
+    /// Returns `ProjectNotFound` for missing or archived projects, or a paging error.
+    pub fn active_project_seat_page(
+        &self,
+        project: ProjectId,
+        after: Option<&ProjectSeatCursor>,
+        limit: usize,
+    ) -> Result<ProjectSeatPage, StoreError> {
+        self.project_seat_page_inner(project, after, limit, true)
+    }
+
+    fn project_seat_page_inner(
+        &self,
+        project: ProjectId,
+        after: Option<&ProjectSeatCursor>,
+        limit: usize,
+        active_only: bool,
+    ) -> Result<ProjectSeatPage, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
             return Err(StoreError::LimitExceeded);
         }
@@ -214,7 +237,18 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_exists(&transaction, project)?;
+            if active_only {
+                let active: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                    [project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !active {
+                    return Err(StoreError::ProjectNotFound);
+                }
+            } else {
+                validate_project_exists(&transaction, project)?;
+            }
             let mut statement = transaction.prepare(
                 "SELECT id,name,role,created_at,pod_id FROM seats
                  WHERE project_id=?1
