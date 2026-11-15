@@ -596,11 +596,20 @@ async fn garden_with_providers(
     hull_provider: Arc<ScriptedProvider>,
     lead_provider: Arc<ScriptedProvider>,
 ) -> Garden {
+    garden_with_project(ProjectId::new(), root, hull_provider, lead_provider).await
+}
+
+/// Like `garden_with_providers`, for tests whose scripted tool calls must name the project ID.
+async fn garden_with_project(
+    project: ProjectId,
+    root: &std::path::Path,
+    hull_provider: Arc<ScriptedProvider>,
+    lead_provider: Arc<ScriptedProvider>,
+) -> Garden {
     let project_root = root.join("garden");
     std::fs::create_dir_all(&project_root).unwrap();
     let (hull_route, hull_provider_id) = route("hull-route");
     let (lead_route, lead_provider_id) = route("lead-route");
-    let project = ProjectId::new();
     let store = Store::open(root.join("store.sqlite")).unwrap();
     let registration = |id, adapter: Arc<ScriptedProvider>| ProviderRegistration {
         id,
@@ -1309,6 +1318,84 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 }
 
 #[tokio::test]
+async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, worker) = (ProjectId::new(), SeatId::new());
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "seats",
+            "project.list_seats",
+            serde_json::json!({"project_id": project}),
+        ),
+        tool_turn(
+            "tell",
+            "send_message",
+            serde_json::json!({"project_id": project, "seat_id": worker, "text": "Water the beds"}),
+        ),
+        text_turn("Asked the planter"),
+        text_turn("Watering"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let Garden {
+        lead,
+        runtime,
+        hull_provider,
+        ..
+    } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Get the beds watered".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("hull-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while admitted.recv().await.unwrap().owner != worker {}
+    })
+    .await
+    .expect("the worker must receive Hull's direct message");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    hull_provider.requests(|requests| {
+        let listed = format!("{:?}", requests[1].messages);
+        assert!(
+            listed.contains(&worker.to_string()) && listed.contains(&lead.to_string()),
+            "{listed}"
+        );
+        assert!(format!("{:?}", requests[2].messages).contains("Message accepted for delivery"));
+        assert!(
+            requests
+                .iter()
+                .any(|request| format!("{:?}", request.messages).contains("Water the beds")),
+            "the worker's own turn must carry Hull's message"
+        );
+    });
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Follow a pinned pending message through a sender rename and delivery."
@@ -1669,6 +1756,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
                     "list_projects",
                     "project.ask_user",
                     "project.list_dir",
+                    "project.list_seats",
                     "send_message"
                 ]
             );

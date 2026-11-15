@@ -30,9 +30,48 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged".into(),
         };
     };
+    seat_page_outcome(runtime, project, arguments.cursor, cancellation).await
+}
+
+/// Hull has no project of its own, so it names the project; the page and its cursor are the same.
+pub(crate) async fn list_seats_of_project(
+    runtime: &Runtime,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments {
+        project_id: ProjectId,
+        cursor: Option<ProjectSeatCursor>,
+    }
+
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) = serde_json::from_value::<Arguments>(call.arguments().clone()) else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "pass a project_id from list_projects and, to continue, the previous next_cursor unchanged".into(),
+        };
+    };
+    seat_page_outcome(
+        runtime,
+        arguments.project_id,
+        arguments.cursor,
+        cancellation,
+    )
+    .await
+}
+
+async fn seat_page_outcome(
+    runtime: &Runtime,
+    project: ProjectId,
+    cursor: Option<ProjectSeatCursor>,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
     // The turn that called this tool is already admitted, so read the Store directly instead of
     // taking public admission again, which shutdown Drain would reject mid-turn.
-    let cursor = arguments.cursor;
     let page = match runtime
         .store_call(move |store| {
             store.project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
