@@ -118,6 +118,12 @@ fn hull_command(data: &Path, home: &Path) -> Command {
         "TAVILY_API_KEY",
         "RUST_LOG",
         "HULL_KEYCHAIN_SERVICE_SUFFIX",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
     ] {
         command.env_remove(variable);
     }
