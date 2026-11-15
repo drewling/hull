@@ -86,22 +86,23 @@ async fn seat_page_outcome(
         .await
     {
         Ok(page) => page,
-        Err(RuntimeError::Store(StoreError::ProjectNotFound)) if active_only => {
-            return ToolOutcome::Error {
-                code: "project_unavailable".into(),
-                message: "The target project is unavailable.".into(),
+        Err(error) => {
+            let (code, message) = match error {
+                RuntimeError::Store(StoreError::ProjectNotFound) if active_only => {
+                    ("project_unavailable", "The target project is unavailable.")
+                }
+                RuntimeError::Store(StoreError::InvalidProjectRosterCursor) => (
+                    "invalid_project_roster_cursor",
+                    "pass the previous project.list_seats next_cursor unchanged",
+                ),
+                _ => (
+                    "project_roster_unavailable",
+                    "the current project roster is unavailable",
+                ),
             };
-        }
-        Err(RuntimeError::Store(StoreError::InvalidProjectRosterCursor)) => {
             return ToolOutcome::Error {
-                code: "invalid_project_roster_cursor".into(),
-                message: "pass the previous project.list_seats next_cursor unchanged".into(),
-            };
-        }
-        Err(_) => {
-            return ToolOutcome::Error {
-                code: "project_roster_unavailable".into(),
-                message: "the current project roster is unavailable".into(),
+                code: code.into(),
+                message: message.into(),
             };
         }
     };
@@ -127,14 +128,10 @@ async fn seat_page_outcome(
         "truncated": truncated,
         "next_cursor": page.next_cursor
     });
-    match serde_json::to_string(&result) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
-        Err(_) => ToolOutcome::Error {
-            code: "project_roster_unavailable".into(),
-            message: "the current project roster could not be encoded".into(),
-        },
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: result.to_string(),
+        }],
     }
 }
 
