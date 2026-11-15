@@ -11,12 +11,21 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && (self.confirmation.is_some()
+                || self.dictation.read(cx).is_active(cx)
+                || self.dictation.read(cx).hold_pending())
+        {
+            self.escape_key_down = true;
+        }
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
-        let key = event.keystroke.key.to_ascii_lowercase();
         if self.handle_inbox_voice_key(event, &key, named_action, window, cx) {
             return true;
         }
@@ -25,6 +34,15 @@ impl DecisionsView {
             self.choice_focus_handle.focus(window, cx);
             window.prevent_default();
             return true;
+        }
+        if self.detail_open
+            && !self.inline
+            && focus != InboxFocusStop::Editor
+            && key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+        {
+            return false;
         }
         if Self::handle_inbox_tab_key(event, window, cx) {
             return true;
@@ -74,13 +92,10 @@ impl DecisionsView {
             InboxKeyRoute::LocalChoice => detail::handle_choice_key(self, event, window, cx),
             InboxKeyRoute::PassThrough => false,
             InboxKeyRoute::Fallback => {
-                let context = InboxKeyContext {
-                    detail_open: self.detail_open,
-                };
                 let action = if matches!(key.as_str(), "j" | "k" | "h" | "enter") {
                     InboxKeyAction::Unhandled
                 } else {
-                    inbox_key_action(&key, context)
+                    inbox_key_action(&key)
                 };
                 self.dispatch_inbox_action(action, window, cx)
             }
@@ -201,7 +216,6 @@ impl DecisionsView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InboxKeyAction {
-    CloseDetail,
     MoveSelection(isize),
     Dictate,
     AcceptSelected,
@@ -351,16 +365,10 @@ pub(super) enum InboxActionAvailability {
     Available,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct InboxKeyContext {
-    pub(super) detail_open: bool,
-}
-
-pub(super) fn inbox_key_action(key: &str, context: InboxKeyContext) -> InboxKeyAction {
+pub(super) fn inbox_key_action(key: &str) -> InboxKeyAction {
     match key.to_ascii_lowercase().as_str() {
-        "escape" if context.detail_open => InboxKeyAction::CloseDetail,
-        "j" | "down" => InboxKeyAction::MoveSelection(1),
-        "k" | "up" => InboxKeyAction::MoveSelection(-1),
+        "down" => InboxKeyAction::MoveSelection(1),
+        "up" => InboxKeyAction::MoveSelection(-1),
         _ => InboxKeyAction::Unhandled,
     }
 }

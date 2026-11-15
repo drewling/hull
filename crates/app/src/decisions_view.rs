@@ -18,7 +18,7 @@ use keyboard::{
     named_inbox_key_action,
 };
 #[cfg(test)]
-use keyboard::{InboxKeyContext, inbox_key_action, voice_capture_blocks_key};
+use keyboard::{inbox_key_action, voice_capture_blocks_key};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -60,7 +60,7 @@ use crate::{
     },
 };
 
-actions!(hull_inbox, [ShowInbox]);
+actions!(hull_inbox, [ShowInbox, CloseInboxDetail]);
 const INBOX_FILTER_ORDER: [&str; 2] = ["Waiting on you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 350.0;
@@ -112,6 +112,9 @@ pub(crate) struct DecisionsView {
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
     focus_handle: FocusHandle,
+    escape_key_down: bool,
+    _escape_focus_out: Subscription,
+    _escape_focus_lost: Subscription,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     list_scroll: gpui::ScrollHandle,
@@ -343,6 +346,13 @@ impl DecisionsView {
                 cx.notify();
             }
         });
+        let focus_handle = cx.focus_handle();
+        let escape_focus_out = cx.on_focus_out(&focus_handle, window, |this, _, _, _| {
+            this.escape_key_down = false;
+        });
+        let escape_focus_lost = cx.on_focus_lost(window, |this, _, _| {
+            this.escape_key_down = false;
+        });
         let mut view = Self {
             inline: false,
             inline_source: None,
@@ -351,7 +361,10 @@ impl DecisionsView {
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
+            escape_key_down: false,
+            _escape_focus_out: escape_focus_out,
+            _escape_focus_lost: escape_focus_lost,
             detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
             choice_focus_handle: cx.focus_handle().tab_stop(true),
