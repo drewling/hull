@@ -39,7 +39,7 @@
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
-- Keep newly added mounted GPUI tests and fixture constructors within the 60-line ratchet; inspect the metric before pushing, never raise its baseline.
+- Keep mounted GPUI tests and fixture constructors within the 60-line ratchet; keep huge transcript payloads out of Markdown-visible text; after adding per-run fields, search every struct literal; size fragment-test click bounds from raw chunk capacity.
 - The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
@@ -58,3 +58,4 @@
 - Record native UI evidence only after confirming the exact states and artifact with the reviewer; never attribute an unverified interaction to them.
 - Before running commands from an old queue item's worktree, verify the worktree still exists; recheck the item's claim immediately before superseding it; check for equivalent `CLAUDE.md` lessons before adding another; when scanning Cargo lane writers, match process names before target paths and exclude the scan process to prevent self-matches; never infer a host-load ceiling absent an explicit lead instruction; ensure delegated-report guidance covers work with and without an Inbox question. Chain nextest, clippy and scripts/check with `&&` before `git push`, rerun the ratchet after merging main, and verify a head contains a PR with `git merge-base --is-ancestor` before saying it does.
 - Before declaring a cited symbol absent, search its owning crate for relocated definitions; an obsolete path does not prove the behavior is gone.
+- Before removing an audit item, find and repair its surviving checklist and dependency references without converting open acceptance checks into done claims.

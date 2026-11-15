@@ -42,6 +42,8 @@ fn seed_loaded_transcript(
         metadata: view.run_descriptors[1].clone(),
         descriptor_index: 1,
         next_cursor: None,
+        fragment_cursor: None,
+        fragment_assembly: None,
         page_load_state: TranscriptPageLoadState::Loaded,
     }];
     view.next_older_run_index = 0;

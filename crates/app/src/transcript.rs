@@ -36,7 +36,7 @@ use tokio::sync::broadcast;
 
 use self::presentation::transcript_truncation_notice;
 use crate::{
-    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun},
+    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
     seat_view::SeatViewTarget,
     theme::CHAT_COLUMN_MAX_WIDTH,
 };
@@ -126,6 +126,8 @@ struct LoadedTranscriptRun {
     metadata: SeatTranscriptRun,
     descriptor_index: usize,
     next_cursor: Option<TranscriptCursor>,
+    fragment_cursor: Option<TranscriptCursor>,
+    fragment_assembly: Option<TranscriptFragmentAssembly>,
     page_load_state: TranscriptPageLoadState,
 }
 
@@ -627,6 +629,8 @@ impl TranscriptView {
             metadata,
             descriptor_index: 0,
             next_cursor: None,
+            fragment_cursor: None,
+            fragment_assembly: None,
             page_load_state: TranscriptPageLoadState::NotLoaded,
         });
         for loaded in &mut self.loaded_runs {
