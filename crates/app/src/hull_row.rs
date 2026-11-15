@@ -4,6 +4,7 @@ use gpui::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::StyledExt;
+use gpui_kit::TestSupportExt as _;
 use gpui_component::tooltip::Tooltip;
 use std::rc::Rc;
 
@@ -121,7 +122,9 @@ impl RenderOnce for HullRow {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
-        let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
+        let mut row = theme
+            .list_row(div().id(self.id).flex().items_start(), self.selected)
+            .test_support();
         if let Some(checked) = self.radio_checked {
             row = row
                 .role(gpui::Role::RadioButton)
@@ -130,6 +133,10 @@ impl RenderOnce for HullRow {
         }
         if button {
             row = row.role(gpui::Role::Button);
+            if self.selected {
+                // The selected fill must also be announced, not only drawn.
+                row = row.aria_selected(true);
+            }
         }
         if let Some(group) = self.group {
             row = row.group(group);

@@ -84,7 +84,7 @@ impl SettingsView {
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, cx));
+            .map(|(page, focus)| self.nav_row(page, &focus, true, cx));
         div()
             .debug_selector(|| "settings-sidebar".to_owned())
             .w(px(width))
@@ -121,7 +121,7 @@ impl SettingsView {
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
-            .map(|(page, focus)| self.nav_row(page, &focus, cx));
+            .map(|(page, focus)| self.nav_row(page, &focus, false, cx));
         div()
             .debug_selector(|| "settings-inline-nav".to_owned())
             .flex()
@@ -135,6 +135,7 @@ impl SettingsView {
         &self,
         page: SettingsPage,
         focus: &FocusHandle,
+        fill: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -157,7 +158,7 @@ impl SettingsView {
             .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)));
         div()
             .debug_selector(|| format!("settings-nav-{}", page.label()))
-            .w_full()
+            .when(fill, |wrapper| wrapper.w_full())
             .child(row)
             .into_any_element()
     }
