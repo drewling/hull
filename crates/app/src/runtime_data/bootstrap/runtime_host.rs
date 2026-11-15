@@ -242,28 +242,27 @@ impl Drop for RuntimeHost {
 }
 
 fn host_runtime_startup_error(error: hull_runtime::OpenHostRuntimeError) -> HostStartupError {
-    let issue = match error {
+    let error = match error {
         hull_runtime::OpenHostRuntimeError::DataReset { backup, source } => {
             let mut error = host_runtime_startup_error(*source);
             error.backup = Some(backup);
             return error;
         }
-        hull_runtime::OpenHostRuntimeError::Store(error)
-            if error.is_kind(&hull_runtime::StoreError::CoordinatorAlreadyRunning) =>
-        {
+        error => error,
+    };
+    let issue = match error.store_error_kind() {
+        Some(hull_runtime::RuntimeStoreErrorKind::CoordinatorAlreadyRunning) => {
             HostStartupIssue::CoordinatorBusy
         }
-        hull_runtime::OpenHostRuntimeError::Store(error)
-            if error.is_kind(&hull_runtime::StoreError::SqliteTooOld {
-                found: String::new(),
-            }) =>
-        {
-            HostStartupIssue::SqliteTooOld
-        }
-        hull_runtime::OpenHostRuntimeError::Store(_) => HostStartupIssue::StoreOpen,
-        hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,
-        hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => HostStartupIssue::ProjectRoot,
-        hull_runtime::OpenHostRuntimeError::Runtime(_) => HostStartupIssue::Runtime,
+        Some(hull_runtime::RuntimeStoreErrorKind::SqliteTooOld) => HostStartupIssue::SqliteTooOld,
+        Some(hull_runtime::RuntimeStoreErrorKind::Other) => HostStartupIssue::StoreOpen,
+        _ => match error {
+            hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,
+            hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => HostStartupIssue::ProjectRoot,
+            hull_runtime::OpenHostRuntimeError::Runtime(_) => HostStartupIssue::Runtime,
+            hull_runtime::OpenHostRuntimeError::Store(_)
+            | hull_runtime::OpenHostRuntimeError::DataReset { .. } => HostStartupIssue::StoreOpen,
+        },
     };
     issue.into()
 }
@@ -392,6 +391,17 @@ mod tests {
         });
         let error = host_runtime_startup_error(sqlite_error);
         assert_eq!(error.issue, HostStartupIssue::SqliteTooOld);
+        assert!(!format!("{error:?}").contains("private-version-detail"));
+
+        let reset_error = OpenHostRuntimeError::DataReset {
+            backup: "hull.sqlite.v91.bak".to_owned(),
+            source: Box::new(OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
+                found: "private-version-detail".to_owned(),
+            })),
+        };
+        let error = host_runtime_startup_error(reset_error);
+        assert_eq!(error.issue, HostStartupIssue::SqliteTooOld);
+        assert_eq!(error.backup.as_deref(), Some("hull.sqlite.v91.bak"));
         assert!(!format!("{error:?}").contains("private-version-detail"));
 
         let unknown_store_error = OpenHostRuntimeError::Store(StoreError::Io(
