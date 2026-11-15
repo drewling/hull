@@ -147,7 +147,12 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     });
 
-    window.simulate_keystrokes("escape");
+    let escape = gpui::Keystroke::parse("escape").expect("Escape parses");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: escape.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
     let cancel_escape = window.update(|_, cx| {
         let view = view.read(cx);
         (
@@ -158,6 +163,40 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
         )
     });
     assert_eq!(cancel_escape, (true, false, true, true));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: escape.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert!(window.update(|_, cx| view.read(cx).detail_open));
+    assert!(window.update(|_, cx| view.read(cx).escape_key_down));
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: escape.clone(),
+    });
+    assert!(!window.update(|_, cx| view.read(cx).escape_key_down));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+    });
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: escape.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert!(window.update(|_, cx| view.read(cx).escape_key_down));
+    window.update(|window, cx| window.blur(cx));
+    assert!(!window.update(|_, cx| view.read(cx).escape_key_down));
+    window.simulate_event(gpui::KeyUpEvent { keystroke: escape });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.row_focus_handle.focus(window, cx));
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
 
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {

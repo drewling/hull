@@ -11,12 +11,18 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let key = event.keystroke.key.to_ascii_lowercase();
+        if key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+        {
+            self.escape_key_down = true;
+        }
         if self.handle_confirmation_key(event, window, cx) {
             return true;
         }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
-        let key = event.keystroke.key.to_ascii_lowercase();
         if self.handle_inbox_voice_key(event, &key, named_action, window, cx) {
             return true;
         }
