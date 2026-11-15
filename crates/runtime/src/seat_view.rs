@@ -240,7 +240,6 @@ impl Runtime {
     ) -> Result<SeatId, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let store_input = StoreEnsureNativeSeatInput {
-            command_id: input.request_id,
             project: input.project,
             candidate: input.candidate_seat,
             explicitly_selected: input.explicitly_selected_seat,
