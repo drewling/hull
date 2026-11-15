@@ -517,21 +517,25 @@ pub(super) async fn route_away_question(
     call: &ToolCall,
 ) {
     let project = context.project();
-    let Ok(policy) = runtime.away_policy().await else {
-        return;
-    };
-    if policy.mode != hull_core::PresenceMode::Away {
+    // This question was committed by an admitted turn, even if shutdown is draining it.
+    if !matches!(runtime.store_call(|store| store.away_policy()).await, Ok(policy) if policy.mode == hull_core::PresenceMode::Away)
+    {
         return;
     }
-    let read = match project {
-        Some(project) => match crate::DecisionReadContext::for_local_user(vec![project]) {
-            Ok(read) => read,
-            Err(_) => return,
-        },
-        None => crate::DecisionReadContext::for_local_user_including_host(Vec::new()),
-    };
     let decision = DecisionId::from_uuid(call.id().as_uuid());
-    let Ok(Some(record)) = runtime.get_decision(&read, project, decision).await else {
+    let Ok(record) = runtime
+        .store_call(move |store| {
+            let projects: Vec<_> = project.into_iter().collect();
+            let scope = hull_store::DecisionReadScope::new(
+                Actor::User,
+                &projects,
+                project.is_none(),
+                project,
+            );
+            store.get_decision(scope, decision)
+        })
+        .await
+    else {
         return;
     };
     let request = &record.snapshot.request;
