@@ -199,8 +199,23 @@ impl TranscriptFragmentAssembly {
         (self.next_offset, self.total_bytes)
     }
 
+    pub(crate) fn rollback_to(&mut self, offset: u64) -> bool {
+        let Ok(offset) = usize::try_from(offset) else {
+            return false;
+        };
+        if offset > self.serialized.len() || !self.serialized.is_char_boundary(offset) {
+            return false;
+        }
+        let Ok(next_offset) = u64::try_from(offset) else {
+            return false;
+        };
+        self.serialized.truncate(offset);
+        self.next_offset = next_offset;
+        true
+    }
+
     pub(crate) fn finish(
-        self,
+        &self,
         next_cursor: Option<TranscriptCursor>,
     ) -> Option<TranscriptContentPage> {
         if self.next_offset != self.total_bytes {

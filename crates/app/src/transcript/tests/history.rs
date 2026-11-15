@@ -1447,6 +1447,32 @@ async fn malformed_oversized_message_stays_hidden_and_keeps_its_cursor(
             Some("This transcript message is incomplete or invalid and remains hidden. Retry to reload it.")
         );
         assert!(!view.rows.iter().any(|row| row.message().id() == large_id));
+        assert_eq!(
+            view.fragment_progress().map(|(offset, _)| offset),
+            retry_cursor.fragment().map(|fragment| fragment.offset)
+        );
+    });
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| view.retry_load(cx));
+    });
+    window
+        .condition(&view, |view, _| view.current_page_state().is_loading())
+        .await;
+    window
+        .condition(&view, |view, _| {
+            view.error.is_some()
+                && !view.current_page_state().is_loading()
+                && view.current_cursor() == Some(retry_cursor)
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.rows.iter().any(|row| row.message().id() == large_id));
+        assert_eq!(
+            view.fragment_progress().map(|(offset, _)| offset),
+            retry_cursor.fragment().map(|fragment| fragment.offset)
+        );
     });
 }
 

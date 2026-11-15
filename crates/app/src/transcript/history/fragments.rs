@@ -31,8 +31,11 @@ impl TranscriptView {
             .loaded_runs
             .iter()
             .position(|loaded| loaded.metadata.run == requested_run);
-        let existing =
-            loaded_index.and_then(|index| self.loaded_runs[index].fragment_assembly.take());
+        let existing = loaded_index.and_then(|index| {
+            self.loaded_runs
+                .get_mut(index)
+                .and_then(|loaded| loaded.fragment_assembly.take())
+        });
         let had_existing = existing.is_some();
         let mut assembly = match existing {
             Some(assembly) => assembly,
@@ -41,18 +44,44 @@ impl TranscriptView {
                     .ok_or(INVALID)?
             }
         };
+        let previous_offset = assembly.progress().0;
         let Some(final_fragment) = assembly.append(&mut page) else {
-            if had_existing && let Some(index) = loaded_index {
-                self.loaded_runs[index].fragment_assembly = Some(assembly);
+            if had_existing
+                && let Some(index) = loaded_index
+                && let Some(loaded) = self.loaded_runs.get_mut(index)
+            {
+                loaded.fragment_assembly = Some(assembly);
             }
             return Err(INVALID);
         };
         if final_fragment {
-            return self.accept_completed_fragment(
-                requested_run,
-                assembly.finish(page.next_cursor).ok_or(INVALID)?,
-                cx,
-            );
+            let Some(completed_page) = assembly.finish(page.next_cursor) else {
+                assembly.rollback_to(previous_offset);
+                if had_existing
+                    && let Some(index) = loaded_index
+                    && let Some(loaded) = self.loaded_runs.get_mut(index)
+                {
+                    loaded.fragment_assembly = Some(assembly);
+                }
+                return Err(INVALID);
+            };
+            if !self.accept_page(requested_run, completed_page, cx) {
+                assembly.rollback_to(previous_offset);
+                if had_existing
+                    && let Some(index) = loaded_index
+                    && let Some(loaded) = self.loaded_runs.get_mut(index)
+                {
+                    loaded.fragment_assembly = Some(assembly);
+                }
+                return Err(MISMATCH);
+            }
+            if let Some(index) = loaded_index
+                && let Some(loaded) = self.loaded_runs.get_mut(index)
+            {
+                loaded.fragment_cursor = None;
+                loaded.fragment_assembly = None;
+            }
+            return Ok(());
         }
         let cursor = page.next_cursor.ok_or(INVALID)?;
         let Some(loaded) = self
@@ -65,26 +94,6 @@ impl TranscriptView {
         loaded.fragment_cursor = Some(cursor);
         loaded.fragment_assembly = Some(assembly);
         loaded.page_load_state = TranscriptPageLoadState::Loaded;
-        Ok(())
-    }
-
-    fn accept_completed_fragment(
-        &mut self,
-        run: RunId,
-        page: TranscriptContentPage,
-        cx: &mut Context<Self>,
-    ) -> Result<(), &'static str> {
-        if !self.accept_page(run, page, cx) {
-            return Err("This transcript page no longer matches the selected seat.");
-        }
-        if let Some(loaded) = self
-            .loaded_runs
-            .iter_mut()
-            .find(|loaded| loaded.metadata.run == run)
-        {
-            loaded.fragment_cursor = None;
-            loaded.fragment_assembly = None;
-        }
         Ok(())
     }
 
