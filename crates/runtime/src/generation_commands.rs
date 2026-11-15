@@ -128,7 +128,6 @@ impl Runtime {
         let active_guard = crate::ActiveRunGuard {
             inner: self.inner.clone(),
             run,
-            active: active.clone(),
         };
         let runtime = self.clone();
         tokio::spawn(async move {
