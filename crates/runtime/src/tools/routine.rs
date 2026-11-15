@@ -61,12 +61,10 @@ pub(crate) async fn list_own_routines(
     let Some(project) = context.run.project() else {
         return super::no_project();
     };
+    let offset = arguments.offset.unwrap_or(0);
+    // This turn is already admitted; read the Store directly so Drain cannot fail the read.
     let page = runtime
-        .list_routines(
-            project,
-            arguments.offset.unwrap_or(0),
-            ROUTINE_LIST_PAGE_SIZE,
-        )
+        .store_call(move |store| store.list_routines(project, offset, ROUTINE_LIST_PAGE_SIZE))
         .await;
     match page {
         Ok(page) => ToolOutcome::Success {
@@ -170,7 +168,7 @@ pub(crate) async fn cancel_own_routine(
         return super::no_project();
     };
     let seat = context.run.owner;
-    let item = match runtime.routine(project, arguments.routine_id).await {
+    let item = match read_routine(runtime, project, arguments.routine_id).await {
         Ok(Some(item)) if item.definition.target == seat => item,
         Ok(_) => return own_routine_not_found(),
         Err(_) => {
@@ -213,6 +211,17 @@ pub(crate) async fn cancel_own_routine(
                 message: "routine cancellation was not confirmed; check your routine list before retrying".into(),
         },
     }
+}
+
+/// Reads one routine through the Store; the calling turn is already admitted.
+async fn read_routine(
+    runtime: &Runtime,
+    project: hull_core::ProjectId,
+    routine: RoutineId,
+) -> Result<Option<RoutineListItem>, RuntimeError> {
+    runtime
+        .store_call(move |store| store.routine(project, routine))
+        .await
 }
 
 fn own_routine_not_found() -> ToolOutcome {
@@ -304,7 +313,7 @@ pub(crate) async fn create_routine(
         .await
     {
         Ok(()) => {
-            let item = runtime.routine(project, routine).await;
+            let item = read_routine(runtime, project, routine).await;
             let Ok(Some(item)) = item else {
                 return created_without_readback(routine, project);
             };
@@ -402,7 +411,7 @@ pub(crate) async fn create_own_routine(
             .await
         {
             Ok(Some(())) => {
-                let Ok(Some(item)) = runtime.routine(project, routine).await else {
+                let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
                     return created_without_readback(routine, project);
                 };
                 if item.deleted_at.is_some()
