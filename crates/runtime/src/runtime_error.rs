@@ -29,6 +29,20 @@ impl std::error::Error for ContextSourceCause {
     }
 }
 
+/// Store failure categories the application needs to distinguish.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum RuntimeStoreErrorKind {
+    DecisionInvalid,
+    DecisionRevisionConflict,
+    DecisionNotFound,
+    DecisionNotAuthorized,
+    DecisionBlockerChanged,
+    CoordinatorAlreadyRunning,
+    SqliteTooOld,
+    Other,
+}
+
 /// Runtime facade errors intentionally avoid provider wire detail, request content, and credentials.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -128,6 +142,24 @@ pub enum RuntimeError {
 }
 
 impl RuntimeError {
+    /// Classifies Store errors needed by application control flow without matching Store variants.
+    #[must_use]
+    pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
+        let Self::Store(error) = self else {
+            return None;
+        };
+        if error.is_kind(&StoreError::InvalidDecision) {
+            return Some(RuntimeStoreErrorKind::DecisionInvalid);
+        }
+        Some(match error {
+            StoreError::RevisionConflict => RuntimeStoreErrorKind::DecisionRevisionConflict,
+            StoreError::DecisionNotFound => RuntimeStoreErrorKind::DecisionNotFound,
+            StoreError::DecisionNotAuthorized => RuntimeStoreErrorKind::DecisionNotAuthorized,
+            StoreError::DecisionBlockerChanged => RuntimeStoreErrorKind::DecisionBlockerChanged,
+            _ => RuntimeStoreErrorKind::Other,
+        })
+    }
+
     /// Returns whether this error means the target project is archived.
     ///
     /// This lets callers present a recovery action without depending on Store internals.

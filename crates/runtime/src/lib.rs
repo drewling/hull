@@ -119,7 +119,7 @@ pub use provider_connection::{
     ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
-pub use runtime_error::{ContextSourceCause, RuntimeError};
+pub use runtime_error::{ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,

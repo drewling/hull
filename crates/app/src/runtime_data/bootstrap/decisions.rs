@@ -16,22 +16,20 @@ impl From<RuntimeError> for AnswerSubmissionError {
     fn from(error: RuntimeError) -> Self {
         // These answer_decision errors exit before transaction commit. Replay is checked first.
         // Everything else, including future Runtime errors, retains the original command.
-        let rejection = match &error {
-            RuntimeError::Store(error)
-                if error.is_kind(&hull_runtime::StoreError::InvalidDecision) =>
-            {
+        let rejection = match error.store_error_kind() {
+            Some(hull_runtime::RuntimeStoreErrorKind::DecisionInvalid) => {
                 AnswerRejection::InvalidAnswer
             }
-            RuntimeError::Store(hull_runtime::StoreError::RevisionConflict) => {
+            Some(hull_runtime::RuntimeStoreErrorKind::DecisionRevisionConflict) => {
                 AnswerRejection::QuestionChanged
             }
-            RuntimeError::Store(hull_runtime::StoreError::DecisionNotFound) => {
+            Some(hull_runtime::RuntimeStoreErrorKind::DecisionNotFound) => {
                 AnswerRejection::QuestionUnavailable
             }
-            RuntimeError::Store(hull_runtime::StoreError::DecisionNotAuthorized) => {
+            Some(hull_runtime::RuntimeStoreErrorKind::DecisionNotAuthorized) => {
                 AnswerRejection::NotAuthorized
             }
-            RuntimeError::Store(hull_runtime::StoreError::DecisionBlockerChanged) => {
+            Some(hull_runtime::RuntimeStoreErrorKind::DecisionBlockerChanged) => {
                 AnswerRejection::BlockerChanged
             }
             _ => return Self::RetrySameCommand(ProjectLoadError::from(error)),
@@ -316,8 +314,7 @@ pub(super) mod tests {
 
     #[test]
     fn answer_errors_only_release_command_on_definitive_store_rejection() {
-        use hull_runtime::RuntimeError;
-        use hull_runtime::StoreError;
+        use hull_runtime::{RuntimeError, StoreError};
         for (error, expected) in [
             (
                 StoreError::RevisionConflict,
@@ -355,6 +352,34 @@ pub(super) mod tests {
                 AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
             ));
         }
+    }
+
+    #[test]
+    fn wrapped_answer_errors_keep_direct_only_retries_and_invalid_decision_rejection() {
+        use hull_runtime::{RuntimeError, StoreError};
+        for wrapped in [
+            StoreError::RevisionConflict,
+            StoreError::DecisionNotFound,
+            StoreError::DecisionNotAuthorized,
+            StoreError::DecisionBlockerChanged,
+        ] {
+            let error = RuntimeError::Store(StoreError::caused(
+                wrapped,
+                std::io::Error::other("wrapped store failure"),
+            ));
+            assert!(matches!(
+                AnswerSubmissionError::from(error),
+                AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
+            ));
+        }
+        let wrapped_invalid = RuntimeError::Store(StoreError::caused(
+            StoreError::InvalidDecision,
+            std::io::Error::other("wrapped invalid decision"),
+        ));
+        assert!(matches!(
+            AnswerSubmissionError::from(wrapped_invalid),
+            AnswerSubmissionError::Rejected(AnswerRejection::InvalidAnswer)
+        ));
     }
 
     pub(crate) fn create_routed_question(

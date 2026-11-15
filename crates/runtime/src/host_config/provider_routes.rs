@@ -162,6 +162,30 @@ pub enum OpenHostRuntimeError {
     Runtime(#[source] RuntimeError),
 }
 
+impl OpenHostRuntimeError {
+    /// Classifies Store startup failures without requiring application callers to match Store.
+    #[must_use]
+    pub fn store_error_kind(&self) -> Option<crate::RuntimeStoreErrorKind> {
+        match self {
+            Self::DataReset { source, .. } => source.store_error_kind(),
+            Self::Store(error)
+                if error.is_kind(&hull_store::StoreError::CoordinatorAlreadyRunning) =>
+            {
+                Some(crate::RuntimeStoreErrorKind::CoordinatorAlreadyRunning)
+            }
+            Self::Store(error)
+                if error.is_kind(&hull_store::StoreError::SqliteTooOld {
+                    found: String::new(),
+                }) =>
+            {
+                Some(crate::RuntimeStoreErrorKind::SqliteTooOld)
+            }
+            Self::Store(_) => Some(crate::RuntimeStoreErrorKind::Other),
+            _ => None,
+        }
+    }
+}
+
 impl From<hull_store::StoreError> for OpenHostRuntimeError {
     fn from(error: hull_store::StoreError) -> Self {
         match error {
