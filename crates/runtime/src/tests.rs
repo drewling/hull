@@ -193,21 +193,30 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
     let request = crate::CatalogModelRequest {
-        project,
+        project: Some(project),
         seat,
         expected_revision: 0,
         source_route: RouteId::from("base"),
         model: "chosen-model".to_owned(),
         route_source: settings.route_source.unwrap(),
     };
-    let guard = runtime.inner.provider_config_writes.lock().unwrap();
+    let (locked, ready) = std::sync::mpsc::sync_channel(0);
+    let (release, released) = std::sync::mpsc::sync_channel(0);
+    let inner = runtime.inner.clone();
+    let holder = std::thread::spawn(move || {
+        let _guard = inner.provider_config_writes.lock().unwrap();
+        locked.send(()).unwrap();
+        released.recv().unwrap();
+    });
+    ready.recv().unwrap();
     let change = runtime.request_catalog_model_change(root.path(), CommandId::new(), request);
     tokio::pin!(change);
     assert!(futures_util::poll!(change.as_mut()).is_pending());
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    drop(guard);
+    release.send(()).unwrap();
+    holder.join().unwrap();
     assert!(matches!(
         runtime.seat_model_selection(project, seat).await,
         Err(RuntimeError::ShuttingDown)

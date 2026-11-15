@@ -7,11 +7,27 @@ use hull_runtime::{
 };
 
 fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let runtime = host_question_runtime(root, provider, "host-away");
+    let (route, provider_id) = route("host-away");
+    let mut alternate = route.clone();
+    alternate.id = RouteId::from("host-away-alternate");
+    let runtime = Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![route, alternate],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("host-away")),
-            configured_routes: vec![RouteId::from("host-away")],
+            configured_routes: vec![
+                RouteId::from("host-away"),
+                RouteId::from("host-away-alternate"),
+            ],
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
@@ -99,6 +115,25 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .unwrap()
         .wakes;
     assert_eq!(wakes.len(), 1);
+    let seat = runtime.hull_seat_id();
+    let current = runtime
+        .seat_model_selection(None, seat)
+        .await
+        .unwrap()
+        .selection;
+    runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            current.revision,
+            hull_core::SeatModelTarget::Explicit(
+                hull_core::SeatModelRoute::new("host-away-alternate").unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let existing = runtime.seat_transcript_runs(None, seat).await.unwrap();
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
@@ -108,6 +143,20 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         max_output_tokens: None,
     };
     dispatch_once(&runtime, input).await;
+    let after = runtime.seat_transcript_runs(None, seat).await.unwrap();
+    let continuation = after
+        .iter()
+        .find(|run| !existing.iter().any(|old| old.run == run.run))
+        .unwrap();
+    assert_eq!(
+        runtime
+            .run_record(None, continuation.run)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "host-away-alternate"
+    );
     assert_eq!(provider.request_count(), 3);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

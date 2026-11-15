@@ -44,7 +44,7 @@ pub struct SeatModelSelectionView {
 /// A catalog candidate and the exact configuration and seat revision on which it was offered.
 #[derive(Clone, Debug)]
 pub struct CatalogModelRequest {
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub seat: SeatId,
     pub expected_revision: u64,
     pub source_route: RouteId,
@@ -65,10 +65,11 @@ impl Runtime {
 
     pub(crate) async fn load_pinned_seat_model(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         registry: &RouteRegistry,
     ) -> Result<SeatModelSelection, RuntimeError> {
+        let project = project.into();
         let route = initial_model(registry);
         self.store_call(move |store| match route {
             Some(route) => store.pin_default_seat_model(project, seat, &route),
@@ -176,14 +177,15 @@ impl Runtime {
 
     pub(crate) async fn fail_unavailable_pending_selection(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: &SeatModelTarget,
     ) -> Result<bool, RuntimeError> {
         let command_id = CommandId::new();
         let target = target.clone();
-        self.store_change(Some(project), None, move |store| {
+        let project = project.into();
+        self.store_change(project, None, move |store| {
             store.fail_pending_seat_model_change(
                 command_id,
                 project,
@@ -203,10 +205,11 @@ impl Runtime {
     /// Returns an error if Store access fails, the seat does not exist, or Runtime is shutting down.
     pub async fn seat_model_selection(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let project = project.into();
         let registry = self.route_registry_snapshot()?;
         let selection = self
             .load_pinned_seat_model(project, seat, &registry)
@@ -233,12 +236,13 @@ impl Runtime {
     pub async fn request_seat_model_change(
         &self,
         command_id: CommandId,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
+        let project = project.into();
         self.request_seat_model_change_admitted(
             command_id,
             project,
@@ -252,7 +256,7 @@ impl Runtime {
     async fn request_seat_model_change_admitted(
         &self,
         command_id: CommandId,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
@@ -262,7 +266,7 @@ impl Runtime {
         }
         let registry = self.route_registry_snapshot()?;
         resolve_target_route(&registry, &target)?;
-        self.store_change(Some(project), None, {
+        self.store_change(project, None, {
             let target = target.clone();
             move |store| {
                 store.request_seat_model_change(

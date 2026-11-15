@@ -87,10 +87,10 @@ impl Runtime {
     pub async fn observe_seat_model_credentials(
         &self,
         data_dir: &Path,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
     ) -> Result<SeatModelCredentialObservation, RuntimeError> {
-        self.observe_seat_credentials_with(project, seat, |provider, route_id| async move {
+        self.observe_seat_credentials_with(project.into(), seat, |provider, route_id| async move {
             observe_oauth_profile_credentials(data_dir, provider, &route_id).await
         })
         .await
@@ -98,7 +98,7 @@ impl Runtime {
 
     pub(super) async fn observe_seat_credentials_with<F, Fut>(
         &self,
-        project: ProjectId,
+        project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         inspect: F,
     ) -> Result<SeatModelCredentialObservation, RuntimeError>
@@ -107,6 +107,7 @@ impl Runtime {
         Fut: std::future::Future<Output = OAuthProfileCredentialObservation>,
     {
         let _operation = self.begin_public_operation()?;
+        let project = project.into();
         let registry = self.route_registry_snapshot()?;
         let selection = self
             .load_pinned_seat_model(project, seat, &registry)

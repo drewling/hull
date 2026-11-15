@@ -404,7 +404,7 @@ mod tests {
         };
         let selection = SeatModelSelectionView {
             selection: hull_core::SeatModelSelection {
-                project: ProjectId::new(),
+                project: Some(ProjectId::new()),
                 seat: SeatId::new(),
                 revision: 1,
                 current: SeatModelTarget::Explicit(SeatModelRoute {
@@ -516,7 +516,7 @@ mod tests {
         });
         let selection = SeatModelSelectionView {
             selection: hull_core::SeatModelSelection {
-                project: ProjectId::new(),
+                project: Some(ProjectId::new()),
                 seat: SeatId::new(),
                 revision: 4,
                 current: SeatModelTarget::Explicit(SeatModelRoute {

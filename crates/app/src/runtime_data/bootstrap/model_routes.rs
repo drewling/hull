@@ -2,9 +2,31 @@ use hull_core::{CommandId, SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
-use super::{ReadAdmission, RuntimeProjectData};
+use super::{ReadAdmission, RuntimeHostData};
 
-impl RuntimeProjectData {
+#[derive(Clone)]
+pub(crate) struct RuntimeModelData {
+    host: RuntimeHostData,
+    project: Option<hull_core::ProjectId>,
+}
+
+impl std::ops::Deref for RuntimeModelData {
+    type Target = RuntimeHostData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.host
+    }
+}
+
+impl RuntimeModelData {
+    pub(crate) fn new(host: RuntimeHostData, project: Option<hull_core::ProjectId>) -> Self {
+        Self { host, project }
+    }
+
+    pub(crate) fn project(&self) -> Option<hull_core::ProjectId> {
+        self.project
+    }
+
     pub(crate) async fn discover_route_models(
         &self,
         route: hull_runtime::RouteId,

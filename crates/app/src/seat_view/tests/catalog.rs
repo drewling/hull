@@ -48,6 +48,56 @@ fn mock_chat_models_server(request_count: usize) -> (String, std::thread::JoinHa
     (endpoint, server)
 }
 
+#[gpui::test]
+async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, _, _, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let picker = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        harness.read(cx).view.read(cx).model_picker.clone().unwrap()
+    });
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelTarget::Explicit(
+                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+                    ),
+                ),
+                cx,
+            )
+        });
+    });
+    wait_for_saved_model_choice(window, &picker, "alternate-model").await;
+    let saved = executor
+        .block_on(runtime.seat_model_selection(None, target.seat))
+        .unwrap();
+    assert_eq!(
+        saved.selection.current,
+        hull_core::SeatModelTarget::Explicit(
+            hull_core::SeatModelRoute::new("alternate-route").unwrap()
+        )
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(super) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,

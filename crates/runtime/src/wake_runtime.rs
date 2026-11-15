@@ -189,7 +189,7 @@ fn chat_generation_input(
         }),
         tool_dispatch: ToolDispatchMode::Enabled,
         route_registry: Some(route.1),
-        use_seat_model_selection: route.2.is_some(),
+        use_seat_model_selection: true,
         seat_model_admission: route.2,
         persist_user_turn: true,
         pending_message: None,
@@ -306,7 +306,7 @@ impl Runtime {
         }
 
         let (route_registry, selected_route_id, seat_model_admission) = match self
-            .project_wake_route(project, seat, input.route.clone())
+            .seat_wake_route(Some(project), seat, input.route.clone())
             .await?
         {
             Ok(route) => route,
@@ -424,9 +424,9 @@ impl Runtime {
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
     }
 
-    async fn project_wake_route(
+    async fn seat_wake_route(
         &self,
-        project: ProjectId,
+        project: Option<ProjectId>,
         seat: hull_core::SeatId,
         fallback: Option<RouteId>,
     ) -> Result<Result<ProjectWakeRoute, WakeUnavailableReason>, RuntimeError> {
@@ -436,7 +436,7 @@ impl Runtime {
         {
             registry.host_settings = Some(HostProviderRouteSettings {
                 default_route: Some(route.clone()),
-                configured_routes: vec![route],
+                configured_routes: registry.routes.keys().cloned().collect(),
                 ..HostProviderRouteSettings::default()
             });
         }
@@ -582,7 +582,7 @@ impl Runtime {
             return Ok(outcome);
         }
         let (registry, route, selection) = match self
-            .project_wake_route(project, seat, input.route.clone())
+            .seat_wake_route(Some(project), seat, input.route.clone())
             .await?
         {
             Ok(route) => route,
@@ -624,39 +624,17 @@ impl Runtime {
         {
             return Ok(outcome);
         }
-        let registry = self.route_registry_snapshot()?;
-        let route = match Self::host_wake_route(&registry, input.route.clone()) {
+        let (registry, route, selection) = match self
+            .seat_wake_route(None, seat, input.route.clone())
+            .await?
+        {
             Ok(route) => route,
             Err(reason) => return Ok(unavailable(reason)),
         };
-        let request = chat_generation_input(input, source_run, (route, registry, None), None)?;
+        let request =
+            chat_generation_input(input, source_run, (route, registry, Some(selection)), None)?;
         self.generate_operation(request).await?;
         Ok(WakeDispatchOutcome::Dispatched { wake })
-    }
-
-    fn host_wake_route(
-        registry: &super::RouteRegistry,
-        requested: Option<RouteId>,
-    ) -> Result<RouteId, WakeUnavailableReason> {
-        if registry
-            .host_settings
-            .as_ref()
-            .is_some_and(|settings| settings.provider_config_unavailable)
-        {
-            return Err(WakeUnavailableReason::ProviderSettingsUnavailable);
-        }
-        let route = requested
-            .or_else(|| {
-                registry
-                    .host_settings
-                    .as_ref()
-                    .and_then(|settings| settings.default_route.clone())
-            })
-            .ok_or(WakeUnavailableReason::RouteUnavailable)?;
-        if !Self::wake_route_ready(registry, &route) {
-            return Err(WakeUnavailableReason::RouteUnavailable);
-        }
-        Ok(route)
     }
 
     fn wake_route_ready(registry: &super::RouteRegistry, route_id: &RouteId) -> bool {

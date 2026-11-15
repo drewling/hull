@@ -13,6 +13,39 @@ fn route_identifier_rejects_empty_control_and_unbounded_values() {
 }
 
 #[test]
+fn project_free_lead_model_is_pinned_and_persists_across_reopen() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let seat = SeatId::HULL_LEAD;
+    let pinned = store
+        .pin_default_seat_model(None, seat, &route("first"))
+        .unwrap();
+    assert_eq!(pinned.project, None);
+    assert_eq!(pinned.current, SeatModelTarget::Explicit(route("first")));
+    let unchanged = store
+        .pin_default_seat_model(None, seat, &route("new-default"))
+        .unwrap();
+    assert_eq!(unchanged, pinned);
+    let selected = store
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            pinned.revision,
+            SeatModelTarget::Explicit(route("chosen")),
+        )
+        .unwrap();
+    assert!(matches!(
+        store.seat_model_selection(ProjectId::new(), seat),
+        Err(StoreError::SeatNotFound)
+    ));
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    assert_eq!(reopened.seat_model_selection(None, seat).unwrap(), selected);
+}
+
+#[test]
 fn repeating_current_idle_selection_is_applied_and_persists() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -146,7 +179,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             persist_selection(
                 &transaction,
-                project,
+                Some(project),
                 seat,
                 1,
                 &selected,
@@ -168,7 +201,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             apply_pending_for_admission(
                 &transaction,
-                project,
+                Some(project),
                 seat,
                 &SeatModelAdmission {
                     expected_revision: pending.revision,

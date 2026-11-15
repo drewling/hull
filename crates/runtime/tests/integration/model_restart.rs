@@ -56,6 +56,126 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
 }
 
 #[tokio::test]
+async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_runtime(root.path(), provider);
+    let seat = runtime.hull_seat_id();
+    let selection = runtime
+        .seat_model_selection(None, seat)
+        .await
+        .unwrap()
+        .selection;
+    assert_eq!(
+        selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
+    );
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from("route-b")),
+            configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let first = RunId::new();
+    let worker = runtime.clone();
+    let active =
+        tokio::spawn(async move { worker.send_to_seat(host_model_message(seat, first)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .run_record(None, first)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "route-a"
+    );
+    let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
+    let pending = runtime
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            selection.revision,
+            target.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.pending, Some(target.clone()));
+    release.notify_one();
+    active.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = open_runtime(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![vec![Ok(
+            ProviderEvent::Completed,
+        )]])),
+    );
+    assert_eq!(
+        reopened
+            .seat_model_selection(None, seat)
+            .await
+            .unwrap()
+            .selection
+            .pending,
+        Some(target.clone())
+    );
+    let next = RunId::new();
+    reopened
+        .send_to_seat(host_model_message(seat, next))
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .run_record(None, next)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "route-b"
+    );
+    assert_eq!(
+        reopened
+            .seat_model_selection(None, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        target
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
+    DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Hello".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: None,
+            route: RouteId::from("route-b"),
+            max_output_tokens: Some(32),
+        },
+    }
+}
+
+#[tokio::test]
 async fn new_seat_keeps_its_model_when_the_host_default_changes() {
     let root = tempfile::tempdir().unwrap();
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
@@ -182,7 +302,7 @@ fn catalog_request(
     settings: HostProviderRouteSettings,
 ) -> hull_runtime::CatalogModelRequest {
     hull_runtime::CatalogModelRequest {
-        project,
+        project: Some(project),
         seat,
         expected_revision: 0,
         source_route: RouteId::from("base"),
