@@ -273,14 +273,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &input, &input_bytes);
     runtime
-        .create_task_with_input(
-            CommandId::new(),
-            project,
-            task,
-            "Ask before continuing".into(),
-            seat,
-            input,
-        )
+        .create_task_with_input(project, task, "Ask before continuing".into(), seat, input)
         .await
         .unwrap();
     runtime

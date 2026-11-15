@@ -438,7 +438,6 @@ fn seed_sidebar_fixture(
     let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
     for (pod, name) in pods {
         store.create_pod(CreatePodInput {
-            command_id: CommandId::new(),
             project,
             pod,
             name: name.into(),
@@ -455,7 +454,6 @@ fn seed_sidebar_fixture(
             .find_map(|(seat_name, seat)| (*seat_name == name).then_some(*seat))
             .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
         store.set_seat_pod(SetSeatPodInput {
-            command_id: CommandId::new(),
             project,
             seat,
             pod,
@@ -465,7 +463,6 @@ fn seed_sidebar_fixture(
 
     let mission = MissionId::new();
     store.create_mission(CreateMissionInput {
-        command_id: CommandId::new(),
         project,
         mission,
         name: "Hull v1 sidebar".into(),
@@ -476,7 +473,6 @@ fn seed_sidebar_fixture(
     for name in ["Project tree", "Needs You and seats"] {
         let slice = SliceId::new();
         store.create_slice(CreateSliceInput {
-            command_id: CommandId::new(),
             parent: Scope::new(project, Some(mission), None)?,
             slice,
             name: name.into(),
@@ -487,7 +483,6 @@ fn seed_sidebar_fixture(
     }
     let second_mission = MissionId::new();
     store.create_mission(CreateMissionInput {
-        command_id: CommandId::new(),
         project,
         mission: second_mission,
         name: "User model".into(),
@@ -495,7 +490,6 @@ fn seed_sidebar_fixture(
         done_condition: None,
     })?;
     store.create_slice(CreateSliceInput {
-        command_id: CommandId::new(),
         parent: Scope::new(project, Some(second_mission), None)?,
         slice: SliceId::new(),
         name: "Review evidence".into(),

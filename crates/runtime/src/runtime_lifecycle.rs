@@ -1,21 +1,12 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
-use super::{
-    RunId, RunState, Runtime, RuntimeError, RuntimeInner, ShutdownMode, close_mcp_sessions,
-};
-use std::sync::{Arc, atomic::Ordering};
+use super::{RunId, RunState, Runtime, RuntimeError, ShutdownMode, close_mcp_sessions};
+use std::sync::PoisonError;
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
+/// Holds shutdown open until the admitted public operation finishes.
 pub(super) struct RuntimeOperationGuard {
-    pub(super) inner: Arc<RuntimeInner>,
-}
-
-impl Drop for RuntimeOperationGuard {
-    fn drop(&mut self) {
-        self.inner
-            .active_public_operations
-            .fetch_sub(1, Ordering::AcqRel);
-        self.inner.changed.notify_waiters();
-    }
+    _token: TaskTrackerToken,
 }
 
 impl Runtime {
@@ -25,23 +16,21 @@ impl Runtime {
     /// # Errors
     /// Returns an error if shutdown bookkeeping or MCP closure fails.
     pub async fn shutdown(&self, mode: ShutdownMode) -> Result<(), RuntimeError> {
-        {
-            let _admission = self
-                .inner
-                .admission_gate
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            self.inner.shutting_down.store(true, Ordering::Release);
-        }
+        // Admission closes under the same lock that hands out operation tokens, so no token can
+        // appear once the tracker is closed and shutdown starts waiting on it.
+        *self
+            .inner
+            .shutting_down
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = true;
         self.stop_routine_scheduler().await?;
+        self.inner.operations.close();
+        let finished = self.inner.operations.wait();
+        tokio::pin!(finished);
         loop {
-            let changed = self.inner.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            // Check operation ownership first: a caller can register a run and release its
-            // operation between these snapshots. New public operations are already stopped.
-            let operations_finished =
-                self.inner.active_public_operations.load(Ordering::Acquire) == 0;
+            let registered = self.inner.run_registered.notified();
+            tokio::pin!(registered);
+            registered.as_mut().enable();
             let active = self
                 .inner
                 .active
@@ -67,10 +56,12 @@ impl Runtime {
                     }
                 }
             }
-            if active.is_empty() && operations_finished {
-                break;
+            // Operations and detached turns all hold tracker tokens, so this ends only when every
+            // admitted operation and turn is done; a run registered late wakes another pass.
+            tokio::select! {
+                () = &mut finished => break,
+                () = &mut registered => {}
             }
-            changed.await;
         }
         self.wait_for_store_calls().await;
         self.inner.shell_tasks.shutdown().await;
@@ -128,19 +119,16 @@ impl Runtime {
     }
 
     pub(super) fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
-        let _admission = self
+        let shutting_down = self
             .inner
-            .admission_gate
+            .shutting_down
             .lock()
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-        if self.inner.shutting_down.load(Ordering::Acquire) {
+            .unwrap_or_else(PoisonError::into_inner);
+        if *shutting_down {
             return Err(RuntimeError::ShuttingDown);
         }
-        self.inner
-            .active_public_operations
-            .fetch_add(1, Ordering::AcqRel);
         Ok(RuntimeOperationGuard {
-            inner: self.inner.clone(),
+            _token: self.inner.operations.token(),
         })
     }
 

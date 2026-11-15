@@ -132,7 +132,7 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
     });
     inbox_window
         .condition(&inbox, |inbox, _| {
-            inbox.contains_decision_for_test(decision)
+            crate::decisions_view::tests::has_row(inbox, decision)
         })
         .await;
     inbox_window.update(|window, cx| {

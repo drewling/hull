@@ -7,10 +7,7 @@ use super::{
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicUsize},
-    },
+    sync::{Arc, Mutex, RwLock},
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
@@ -292,12 +289,12 @@ impl Runtime {
                 admitted,
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
-                shutting_down: AtomicBool::new(false),
-                changed: tokio::sync::Notify::new(),
+                run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),
                 routine_scheduler_task: Mutex::new(None),
-                active_public_operations: AtomicUsize::new(0),
-                admission_gate: Mutex::new(()),
+                routine_scheduler_stop: tokio_util::sync::CancellationToken::new(),
+                shutting_down: Mutex::new(false),
+                operations: tokio_util::task::TaskTracker::new(),
                 shell_tasks: Arc::new(shell::ShellTasks::default()),
             }),
         })

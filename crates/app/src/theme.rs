@@ -322,9 +322,6 @@ pub(crate) fn composer_focus_ring(focus: Rgba, page: Rgba) -> Vec<gpui::BoxShado
 /// Glow blur radius and opacity: the empty Hull chat, then every other composer.
 pub const COMPOSER_GLOW_WELCOME: (f32, f32) = (100.0, 0.30);
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
-pub const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
-pub const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
-pub const PROJECT_HOME_ROW_HEIGHT: f32 = 36.0;
 pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
 pub const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 pub const INBOX_LIST_WIDTH: f32 = 350.0;
@@ -335,9 +332,6 @@ pub const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 pub const INBOX_ANSWER_INPUT_HEIGHT: f32 = 76.0;
 pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 pub const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
-pub const ROUTINE_SEAT_MAX_WIDTH: f32 = 120.0;
-pub const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;
-pub const ROUTINE_TITLE_MAX_WIDTH: f32 = 220.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
@@ -408,14 +402,6 @@ pub(crate) fn prepare_test_app_context(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(init_test_app);
 }
-
-pub const TITLEBAR_HEIGHT: f32 = 38.0;
-pub const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
-pub const TITLEBAR_TOP_PAD: f32 = 4.0;
-pub const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
-pub const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
-pub const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
-pub const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 #[cfg(test)]
 mod tests {

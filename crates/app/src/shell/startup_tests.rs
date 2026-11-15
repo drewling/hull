@@ -241,7 +241,7 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
     });
     window
         .condition(&inbox, |inbox, _| {
-            inbox.contains_decision_for_test(decision)
+            crate::decisions_view::tests::has_row(inbox, decision)
         })
         .await;
     window
@@ -267,7 +267,7 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
     window.simulate_click(answer.center(), gpui::Modifiers::default());
     window
         .condition(&inbox, |inbox, _| {
-            !inbox.contains_decision_for_test(decision)
+            !crate::decisions_view::tests::has_row(inbox, decision)
         })
         .await;
     window
