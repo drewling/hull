@@ -521,9 +521,10 @@ impl Runtime {
     }
 
     /// Soft-deletes a routine after Store atomically confirms it is targeted to this seat.
+    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
     ///
     /// # Errors
-    /// Returns an error when Runtime is shutting down or Store rejects the ownership or revision.
+    /// Returns an error when Store rejects the ownership or revision, or the Store is closed.
     pub(crate) async fn delete_own_routine(
         &self,
         input: DeleteOwnRoutineInput,
