@@ -50,10 +50,10 @@ use gpui::{
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
 use shell::AppShell;
-use theme::TITLEBAR_LIGHT_POSITION;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
+const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
 
 // Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.

@@ -84,7 +84,7 @@ pub(super) fn render_titlebar(
         let width = if layout.narrow || layout.sidebar_collapsed {
             crate::theme::SIDEBAR_RAIL_WIDTH
         } else {
-            crate::theme::TITLEBAR_SWITCHER_WIDTH
+            TITLEBAR_SWITCHER_WIDTH
         };
         shell
             .sidebar

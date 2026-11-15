@@ -21,8 +21,7 @@ use crate::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
         LABEL_SIZE, META_SIZE, PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_ROW_HEIGHT,
         PROJECT_HOME_SECTION_GAP, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        TITLEBAR_CONTENT_LEADING_INSET, TITLEBAR_FULLSCREEN_LEADING_INSET, TITLEBAR_HEIGHT,
-        TITLEBAR_TOP_PAD, TITLEBAR_WINDOWED_LEADING_INSET, spacing,
+        spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };
@@ -76,6 +75,13 @@ use crate::runtime_data::{
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 pub(in crate::shell) use destination_navigation::AppDestination;
 use destination_navigation::initial_destination;
+
+const TITLEBAR_HEIGHT: f32 = 38.0;
+const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
+const TITLEBAR_TOP_PAD: f32 = 4.0;
+const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;
+const TITLEBAR_FULLSCREEN_LEADING_INSET: f32 = 12.0;
+const TITLEBAR_CONTENT_LEADING_INSET: f32 = 16.0;
 
 enum ProjectCommandOutcome {
     Saved,
