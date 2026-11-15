@@ -1,5 +1,5 @@
 use hull_core::{ProjectId, Timestamp, WakeId};
-use hull_runtime::{RuntimeError, StoreError};
+use hull_runtime::{RuntimeError, RuntimeStoreErrorKind};
 
 #[derive(Clone, Copy)]
 pub(in crate::runtime_data::bootstrap) enum Severity {
@@ -87,26 +87,22 @@ fn report_runtime_error_details(
 }
 
 fn runtime_error_class(error: &RuntimeError) -> &'static str {
-    match error {
-        RuntimeError::Store(error) => store_error_class(error),
-        RuntimeError::Provider(_) => "provider",
-        _ => "runtime",
+    if matches!(error, RuntimeError::Provider(_)) {
+        return "provider";
     }
-}
-
-fn store_error_class(error: &StoreError) -> &'static str {
-    match error {
-        StoreError::Sqlite(_) => "store_database",
-        StoreError::Io(_) => "store_filesystem",
-        StoreError::Serialization(_) => "store_serialization",
-        StoreError::Caused { context, .. } => store_error_class(context),
-        _ => "store",
+    match error.store_error_kind() {
+        Some(RuntimeStoreErrorKind::Database) => "store_database",
+        Some(RuntimeStoreErrorKind::Filesystem) => "store_filesystem",
+        Some(RuntimeStoreErrorKind::Serialization) => "store_serialization",
+        Some(_) => "store",
+        None => "runtime",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hull_runtime::StoreError;
     use std::{
         io,
         sync::{Arc, Mutex},
@@ -149,8 +145,10 @@ mod tests {
         let project = ProjectId::new();
         let error =
             RuntimeError::Store(StoreError::Io(io::Error::other("sensitive-path-sentinel")));
-        let secondary_error =
-            RuntimeError::Store(StoreError::Io(io::Error::other("secondary-path-sentinel")));
+        let secondary_error = RuntimeError::Store(StoreError::caused(
+            StoreError::Io(io::Error::other("secondary-path-sentinel")),
+            io::Error::other("secondary outer source"),
+        ));
 
         tracing::subscriber::with_default(subscriber, || {
             report_wake_retry_persist_failed(project, WakeId::new(), &error, &secondary_error);
@@ -159,7 +157,9 @@ mod tests {
         let output = String::from_utf8(writer.0.lock().unwrap().clone()).unwrap();
         assert!(output.contains("wake_retry_persist_failed"));
         assert!(output.contains("store_filesystem"));
+        assert!(output.contains("secondary_error_class=\"store_filesystem\""));
         assert!(!output.contains("sensitive-path-sentinel"));
         assert!(!output.contains("secondary-path-sentinel"));
+        assert!(!output.contains("secondary outer source"));
     }
 }
