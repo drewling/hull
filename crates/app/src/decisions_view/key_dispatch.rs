@@ -77,12 +77,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.inline
-            && matches!(
-                action,
-                InboxKeyAction::CloseDetail | InboxKeyAction::MoveSelection(_)
-            )
-        {
+        if self.inline && matches!(action, InboxKeyAction::MoveSelection(_)) {
             return false;
         }
         match action {
@@ -93,15 +88,6 @@ impl DecisionsView {
                 }
                 self.dictation
                     .update(cx, |dictation, cx| dictation.toggle(cx));
-                window.prevent_default();
-                true
-            }
-            InboxKeyAction::CloseDetail => {
-                self.close_detail(window, cx);
-                if window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT) {
-                    self.focus_visible_row(window, cx);
-                }
-                cx.notify();
                 window.prevent_default();
                 true
             }

@@ -146,11 +146,14 @@ fn named_retry_binding_dispatches_defaults_and_custom_chords() {
             prefer_character_input: false,
         };
         assert_eq!(named_inbox_key_action(&event, Some(&keymap)), None);
-        assert_eq!(
-            inbox_key_action(chord, InboxKeyContext::default()),
-            InboxKeyAction::Unhandled
-        );
     }
+}
+
+#[test]
+fn arrow_fallback_moves_selection_without_repurposing_escape() {
+    assert_eq!(inbox_key_action("down"), InboxKeyAction::MoveSelection(1));
+    assert_eq!(inbox_key_action("up"), InboxKeyAction::MoveSelection(-1));
+    assert_eq!(inbox_key_action("escape"), InboxKeyAction::Unhandled);
 }
 
 #[test]

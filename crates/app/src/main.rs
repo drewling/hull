@@ -266,6 +266,11 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys([
         KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
+        KeyBinding::new(
+            "escape",
+            decisions_view::CloseInboxDetail,
+            Some("Inbox && detail_open == true && !Input"),
+        ),
     ]);
     cx.on_action(show_about);
     cx.on_action(quit);
