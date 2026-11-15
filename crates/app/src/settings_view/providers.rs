@@ -2,7 +2,9 @@ use crate::theme::ActiveHullTheme as _;
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, Task, div, px,
+};
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
 
@@ -27,7 +29,6 @@ pub(super) struct ProviderProfiles {
     active_actions: HashMap<String, u64>,
     next_action_id: u64,
     load_error: bool,
-    generation: u64,
 }
 
 struct ProviderProfileRow {
@@ -39,6 +40,7 @@ struct ProviderProfileRow {
     busy: bool,
     feedback: Option<ProfileFeedback>,
     observation_revision: u64,
+    observation_task: Option<Task<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,7 +96,6 @@ impl ProviderProfiles {
         cx: &mut Context<SettingsView>,
     ) {
         self.data.clone_from(&data);
-        self.generation = self.generation.wrapping_add(1);
         self.load_error = false;
         let Some(data) = data else {
             self.rows.clear();
@@ -109,7 +110,6 @@ impl ProviderProfiles {
             return;
         };
 
-        let generation = self.generation;
         let previous_rows = std::mem::take(&mut self.rows);
         let mut totals = HashMap::<&'static str, usize>::new();
         for option in &options {
@@ -151,11 +151,12 @@ impl ProviderProfiles {
                 busy,
                 feedback: None,
                 observation_revision: 0,
+                observation_task: None,
             });
         }
 
         for index in 0..self.rows.len() {
-            self.observe_row(index, generation, cx);
+            self.observe_row(index, cx);
         }
         cx.notify();
     }
@@ -295,55 +296,49 @@ impl ProviderProfiles {
         )
     }
 
-    fn observe_row(&mut self, index: usize, generation: u64, cx: &mut Context<SettingsView>) {
+    fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {
         let Some(data) = self.data.clone() else {
             return;
         };
         let Some(row) = self.rows.get_mut(index) else {
             return;
         };
+        drop(row.observation_task.take());
         row.status = ProfileStatus::Checking;
         row.observation_revision = row.observation_revision.wrapping_add(1);
         let revision = row.observation_revision;
         let option = row.option.clone();
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .observe_provider_profile_credentials(option.clone())
                 .await;
             // The view or window may already be closed.
             this.update(cx, |view, cx| {
-                view.provider_profiles.apply_observation(
-                    generation,
-                    revision,
-                    &option.route_id,
-                    result,
-                    cx,
-                );
+                view.provider_profiles
+                    .apply_observation(revision, &option.route_id, result, cx);
             })
             .ok();
-        })
-        .detach();
+        });
+        if let Some(row) = self.rows.get_mut(index) {
+            row.observation_task = Some(task);
+        }
     }
 
     fn observe_row_from_action(&mut self, index: usize, cx: &mut Context<SettingsView>) {
         if let Some(row) = self.rows.get_mut(index) {
             row.feedback = None;
         }
-        self.observe_row(index, self.generation, cx);
+        self.observe_row(index, cx);
         cx.notify();
     }
 
     fn apply_observation(
         &mut self,
-        generation: u64,
         revision: u64,
         route_id: &hull_runtime::RouteId,
         result: Result<OAuthProfileCredentialObservation, hull_runtime::ProviderConnectionError>,
         cx: &mut Context<SettingsView>,
     ) {
-        if self.generation != generation {
-            return;
-        }
         let Some(row) = self
             .rows
             .iter_mut()
@@ -414,9 +409,8 @@ impl ProviderProfiles {
                 let row = &mut profiles.rows[index];
                 row.busy = false;
                 row.feedback = outcome.feedback;
-                let generation = profiles.generation;
                 if observe_status {
-                    profiles.observe_row(index, generation, cx);
+                    profiles.observe_row(index, cx);
                 }
                 cx.notify();
                 true
