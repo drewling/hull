@@ -4,7 +4,7 @@
 - Never print process environments while checking build lanes; inspect only filtered process IDs and executable names.
 - Continue assigned implementation between coordination messages rather than repeating unchanged status.
 - Verify a PR actually merged before describing its changes as included in main.
-- Do not reuse a target across divergent worktrees without checking for stale fingerprints; verify the expected tests are discovered before trusting a run.
+- Check Cargo.toml target names before narrowing nextest filters; verify expected tests are discovered before trusting a run or reusing targets across divergent worktrees.
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
@@ -39,7 +39,7 @@
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID.
-- Keep mounted GPUI tests and fixture constructors within the 60-line ratchet; keep huge transcript payloads out of Markdown-visible text; after adding per-run fields, search every struct literal; size fragment-test click bounds from raw chunk capacity.
+- Keep mounted GPUI tests and fixture constructors within the 60-line ratchet; keep huge transcript payloads out of Markdown-visible text; after adding per-run fields, search every struct literal; when removing a guard predicate, remove its unused field and update constructors too; size fragment-test click bounds from raw chunk capacity.
 - The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
