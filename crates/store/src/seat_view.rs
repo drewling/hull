@@ -1,6 +1,6 @@
 use super::{
-    ArtifactRef, CommandId, Deserialize, OptionalExtension, ProjectId, RunId, SeatId, Serialize,
-    Store, StoreError, TaskId, Timestamp, Transaction, TransactionBehavior, params, parse_id,
+    ArtifactRef, Deserialize, OptionalExtension, ProjectId, RunId, SeatId, Serialize, Store,
+    StoreError, TaskId, Timestamp, Transaction, TransactionBehavior, params, parse_id,
 };
 use hull_core::{
     ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatView, SeatViewSnapshot,
@@ -32,7 +32,6 @@ const MAX_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
 /// Input for project-scoped native seat selection or creation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     /// Frozen candidate ID used only if no eligible seat is available.
     pub candidate: SeatId,
@@ -189,7 +188,6 @@ fn create_native_assistant(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    _command_id: CommandId,
     initial_model: Option<hull_core::SeatModelRoute>,
 ) -> Result<SeatId, StoreError> {
     let mut statement = transaction.prepare("SELECT name FROM seats WHERE project_id=?1")?;
