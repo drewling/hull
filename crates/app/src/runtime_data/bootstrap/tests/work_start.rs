@@ -88,13 +88,26 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .await
             .unwrap();
 
+        let mut admitted_events = fixture.runtime.subscribe_run_admitted();
         let plan = fixture.plan("Create todo.txt");
         let task = plan.create.task;
+        let expected_run = plan.run;
+        let expected_owner = plan.create.owner;
         let started = fixture
             .data
             .start_work_with_progress(plan, None)
             .await
             .unwrap();
+        let admitted = tokio::time::timeout(Duration::from_secs(5), admitted_events.recv())
+            .await
+            .expect("the exact run admission is published")
+            .expect("the global admission stream remains open");
+        assert_eq!(admitted.project, Some(fixture.project));
+        assert_eq!(admitted.task, Some(task));
+        assert_eq!(admitted.run, expected_run);
+        assert_eq!(admitted.owner, expected_owner);
+        assert_eq!(started.run, admitted.run);
+        assert_eq!(started.attempt, admitted.attempt);
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the provider run starts");
@@ -119,6 +132,112 @@ fn completed_new_work_closes_only_its_project_obligation() {
 
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
+}
+
+#[test]
+fn admitted_work_keeps_its_receipt_when_the_global_stream_lags() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let mut lagging = fixture.runtime.subscribe_run_admitted();
+        let seed = fixture.plan("Start the seat");
+        fixture
+            .runtime
+            .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
+                request_id: seed.seat_request_id,
+                project: fixture.project,
+                candidate_seat: seed.create.owner,
+                explicitly_selected_seat: None,
+            })
+            .await
+            .expect("the project seat is ready");
+        for _ in 0..129 {
+            let mut plan = fixture.plan("Complete this request");
+            plan.create.command_id = CommandId::new();
+            plan.create.task = TaskId::new();
+            plan.run = RunId::new();
+            generate_prepared_work(&fixture, plan).await;
+        }
+        assert!(matches!(
+            lagging.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
+        ));
+        let mut plan = fixture.plan("Complete after lag");
+        plan.create.command_id = CommandId::new();
+        plan.create.task = TaskId::new();
+        plan.run = RunId::new();
+        generate_prepared_work(&fixture, plan).await;
+
+        let mut plan = fixture.plan("Finish after lag");
+        plan.create.task = TaskId::new();
+        plan.create.command_id = CommandId::new();
+        plan.run = RunId::new();
+        let expected_task = plan.create.task;
+        let expected_run = plan.run;
+        let expected_owner = plan.create.owner;
+        let started = fixture
+            .data
+            .start_work_with_progress(plan, None)
+            .await
+            .expect("per-intent admission is independent of the lagged subscriber");
+        assert_eq!(started.project, Some(fixture.project));
+        assert_eq!(started.task, Some(expected_task));
+        assert_eq!(started.run, expected_run);
+        assert_eq!(started.owner, expected_owner);
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the final run reaches the provider");
+        fixture.provider_release.notify_one();
+        started
+            .completion
+            .await
+            .expect("the final run completion is observed")
+            .expect("the final run completes");
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
+async fn generate_prepared_work(
+    fixture: &ComposerStartFixture,
+    plan: super::super::WorkStartPlan,
+) -> hull_runtime::RunAdmitted {
+    fixture
+        .runtime
+        .create_work(plan.create.clone())
+        .await
+        .expect("the persisted task is ready for generation");
+    let run = plan.run;
+    let work = (plan.create.scope, plan.create.task);
+    let owner = plan.create.owner;
+    let (admission_tx, admission) = tokio::sync::oneshot::channel();
+    let runtime = fixture.runtime.clone();
+    let generation = tokio::spawn(async move {
+        runtime
+            .generate_prepared_work_with_admission_receipt(
+                run,
+                work,
+                owner,
+                vec![plan.authored_message],
+                admission_tx,
+            )
+            .await
+    });
+    let admitted = tokio::time::timeout(Duration::from_secs(5), admission)
+        .await
+        .expect("the request-specific receipt arrives")
+        .expect("the admission sender remains alive");
+    assert_eq!(admitted.project, Some(fixture.project));
+    assert_eq!(admitted.task, Some(work.1));
+    assert_eq!(admitted.run, run);
+    assert_eq!(admitted.owner, owner);
+    tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+        .await
+        .expect("the admitted run reaches the provider");
+    fixture.provider_release.notify_one();
+    generation
+        .await
+        .expect("the generation task joins")
+        .expect("the admitted run completes");
+    admitted
 }
 
 async fn assert_active_work_task(
@@ -176,11 +295,88 @@ fn cancel_run_is_not_blocked_by_full_foreground_read_admission() {
             completion.is_err(),
             "cancellation should end the provider run"
         );
+        assert_eq!(
+            fixture.provider.request_count(),
+            1,
+            "Stop must not replay the run"
+        );
         fixture
             .runtime
             .shutdown(ShutdownMode::Drain)
             .await
             .expect("fixture Runtime shuts down cleanly");
+    });
+}
+
+#[test]
+fn dispatch_without_admission_receipt_reports_prestart_failure() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let mut plan = fixture.plan("Say only: Started reply");
+        let seat = fixture
+            .runtime
+            .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
+                request_id: plan.seat_request_id,
+                project: fixture.project,
+                candidate_seat: plan.create.owner,
+                explicitly_selected_seat: None,
+            })
+            .await
+            .unwrap();
+        plan.create.owner = seat;
+        fixture
+            .data
+            .persist_start_work(&fixture.runtime, &plan)
+            .await
+            .unwrap();
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let guard = fixture
+            .data
+            .tracker
+            .begin_operation()
+            .expect("the App read tracker is independent of Runtime shutdown");
+        let result = fixture
+            .data
+            .dispatch_start_run(fixture.runtime.clone(), plan, guard)
+            .await;
+        let Err(error) = result else {
+            panic!("an unadmitted work run must not be reported as started");
+        };
+        assert_eq!(
+            error,
+            "The work was saved, but the provider run did not start. Retry the same work."
+        );
+        assert_eq!(fixture.provider.request_count(), 0);
+    });
+}
+
+#[test]
+fn drain_waits_for_an_admitted_idle_seat_run() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let started = fixture
+            .data
+            .start_work_with_progress(fixture.plan("Say only: Started reply"), None)
+            .await
+            .expect("the run is admitted");
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the provider is active before drain");
+        let runtime = fixture.runtime.clone();
+        let mut drain = tokio::spawn(async move { runtime.shutdown(ShutdownMode::Drain).await });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), &mut drain)
+                .await
+                .is_err(),
+            "Drain must wait for accepted generation to finish"
+        );
+        fixture.provider_release.notify_one();
+        started
+            .completion
+            .await
+            .expect("the accepted run completion is observed")
+            .expect("Drain does not cancel accepted work");
+        drain.await.expect("the drain task joins").unwrap();
     });
 }
 
