@@ -43,6 +43,9 @@ pub enum AnswerRejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RuntimeStoreErrorKind {
+    OwnerBusy,
+    WakeNotEligible,
+    WorkBlocked,
     Database,
     Filesystem,
     Serialization,
@@ -149,7 +152,7 @@ pub enum RuntimeError {
 
 impl RuntimeError {
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
-    /// Invalid-decision and diagnostic kinds inspect causes.
+    /// Wake-control kinds stay direct-only; invalid-decision and diagnostic kinds inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
         let Self::Store(error) = self else {
@@ -171,7 +174,12 @@ impl RuntimeError {
         if let Some(kind) = diagnostic_kind {
             return Some(kind);
         }
-        Some(RuntimeStoreErrorKind::Other)
+        Some(match error {
+            StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
+            StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
+            StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
+            _ => RuntimeStoreErrorKind::Other,
+        })
     }
 
     /// Classifies answer failures known to have occurred before the command committed.
