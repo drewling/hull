@@ -1,22 +1,29 @@
 use super::*;
 use crate::{runtime_data::test_support, seat_view::SeatViewTarget};
-use futures_util::FutureExt as _;
+use futures_util::{FutureExt as _, StreamExt as _};
 use hull_core::{CommandId, LastActivity, SeatId};
 use hull_runtime::ShutdownMode;
 
 #[expect(
     clippy::too_many_lines,
-    reason = "The synchronized provider follows each message in the team chain."
+    reason = "The synchronized provider follows the inline answer and each message through one team chain."
 )]
 fn serve_messages(
     listener: &std::net::TcpListener,
     project: hull_core::ProjectId,
     lead: SeatId,
     worker: SeatId,
-    started: tokio::sync::oneshot::Sender<()>,
+    signals: (
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ),
 ) {
+    let (started, question_requested) = signals;
     let mut started = Some(started);
-    for _ in 0..9 {
+    let mut question_requested = Some(question_requested);
+    let mut asked_user = false;
+    let mut answer_continuations = 0;
+    for _ in 0..10 {
         let (mut socket, _) = listener.accept().unwrap();
         let request = read_request(&mut socket);
         if let Some(started) = started.take() {
@@ -31,19 +38,31 @@ fn serve_messages(
                     *value == name || (value.starts_with("hull_") && hex_name(name) == *value)
                 })
         };
-        let is_host = request["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|message| {
-                message["role"] == "system"
-                    && message["content"]
-                        .as_str()
-                        .is_some_and(|content| content.starts_with("You are Hull"))
-            });
-        let user = request["messages"]
-            .as_array()
-            .unwrap()
+        let messages = request["messages"].as_array().unwrap();
+        let is_host = messages.iter().any(|message| {
+            message["role"] == "system"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|content| content.starts_with("You are Hull"))
+        });
+        let answer_context = messages.last().is_some_and(|message| {
+            message["role"] == "user"
+                && message["content"].as_str().is_some_and(|content| {
+                    content.contains("Use this structured response to continue the same work:")
+                })
+        });
+        if answer_context {
+            let content = messages
+                .last()
+                .and_then(|message| message["content"].as_str())
+                .unwrap();
+            assert!(
+                content.contains("Which direction?") && content.contains("North"),
+                "the continuation request must carry the selected answer"
+            );
+            answer_continuations += 1;
+        }
+        let user = messages
             .iter()
             .rev()
             .find_map(|message| {
@@ -52,27 +71,45 @@ fn serve_messages(
                     .flatten()
             })
             .unwrap_or("");
-        let arguments = if is_host && user.contains("Begin team chain") {
-            Some(
-                serde_json::json!({"project_id": project, "seat_id": lead, "text":"Lead please start Worker"}),
+        let asks_user = !is_host && user.contains("Worker please report") && !asked_user;
+        let (tool_name, arguments) = if is_host && user.contains("Begin team chain") {
+            (
+                "send_message",
+                Some(
+                    serde_json::json!({"project_id": project, "seat_id": lead, "text":"Lead please start Worker"}),
+                ),
             )
         } else if !is_host && user.contains("Lead please start Worker") {
-            Some(
-                serde_json::json!({"project_id": project, "seat_id": worker, "text":"Worker please report"}),
+            (
+                "send_message",
+                Some(
+                    serde_json::json!({"project_id": project, "seat_id": worker, "text":"Worker please report"}),
+                ),
             )
-        } else if !is_host && user.contains("Worker please report") {
-            Some(
-                serde_json::json!({"project_id": project, "seat_id": lead, "text":"Worker reports completion"}),
+        } else if asks_user {
+            (
+                "project.ask_user",
+                Some(
+                    serde_json::json!({"question":"Which direction?", "options":["North", "South"]}),
+                ),
+            )
+        } else if answer_context {
+            (
+                "send_message",
+                Some(
+                    serde_json::json!({"project_id": project, "seat_id": lead, "text":"Worker reports completion"}),
+                ),
             )
         } else if !is_host && user.contains("Worker reports completion") {
-            Some(serde_json::json!({"to":"Hull","text":"Seat says the work is finished."}))
+            (
+                "send_message",
+                Some(serde_json::json!({"to":"Hull","text":"Seat says the work is finished."})),
+            )
         } else {
-            None
+            ("send_message", None)
         };
         let arguments = arguments.filter(|wanted| {
-            !request["messages"]
-                .as_array()
-                .unwrap()
+            !messages
                 .iter()
                 .filter_map(|message| message["tool_calls"].as_array())
                 .flatten()
@@ -85,8 +122,23 @@ fn serve_messages(
                 })
         });
         let delta = if let Some(arguments) = arguments {
-            let name = named("send_message").expect("seat messaging tool");
-            serde_json::json!({"tool_calls":[{"index":0,"id":"call_send","type":"function","function":{"name":name,"arguments":arguments.to_string()}}]})
+            let name = named(tool_name).expect(if tool_name == "project.ask_user" {
+                "project ask_user tool"
+            } else {
+                "seat messaging tool"
+            });
+            if tool_name == "project.ask_user" {
+                asked_user = true;
+                if let Some(requested) = question_requested.take() {
+                    requested.send(()).unwrap();
+                }
+            }
+            let call_id = if tool_name == "project.ask_user" {
+                "call_question"
+            } else {
+                "call_send"
+            };
+            serde_json::json!({"tool_calls":[{"index":0,"id":call_id,"type":"function","function":{"name":name,"arguments":arguments.to_string()}}]})
         } else {
             serde_json::json!({"content": if is_host && user.contains("Begin team chain") { "Initial acknowledgement." } else if is_host { "Hull received the seat report." } else { "Seat finished." }})
         };
@@ -96,6 +148,11 @@ fn serve_messages(
         let body = format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
         write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
     }
+    assert!(asked_user, "the worker must ask the user once");
+    assert_eq!(
+        answer_continuations, 1,
+        "the worker must continue once after the answer"
+    );
 }
 
 fn serve_gated_reply(
@@ -288,9 +345,11 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Mounted live messaging covers the real seat, Hull response, and sidebar without navigation."
+    reason = "Mounted live messaging covers the worker question, inline answer, continuation, and Hull response."
 )]
-async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::TestAppContext) {
+async fn inbound_seat_question_is_answered_inline_and_continues_once(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
     let project = data.project();
@@ -331,9 +390,16 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     .unwrap();
     let (finished, completion) = tokio::sync::oneshot::channel();
     let (started, first) = tokio::sync::oneshot::channel();
+    let (question_requested, question) = tokio::sync::oneshot::channel();
     let (blocked_done, blocked_wait) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        serve_messages(&listener, project, lead, seat, started);
+        serve_messages(
+            &listener,
+            project,
+            lead,
+            seat,
+            (started, question_requested),
+        );
         blocked_done.send(()).unwrap();
         finished.send(()).expect("test remains active");
     });
@@ -355,7 +421,14 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             shell.snapshot.seats.iter().any(|item| item.seat == seat)
         })
         .await;
-    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
+    let (mut admitted, _provisional) = host.subscribe_run_streams();
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Begin team chain");
     window.simulate_keystrokes("enter");
@@ -367,18 +440,140 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         ),
         "first provider request did not start"
     );
+    let timeout = window.executor().timer(std::time::Duration::from_secs(10));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(question), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "worker must request an inline question"
+    );
+    let sidebar = window.update(|_, cx| shell.read(cx).sidebar.clone());
+    window.update(|_, cx| {
+        sidebar.update(cx, |_, cx| {
+            cx.emit(crate::sidebar::SidebarEvent::OpenSeat(seat))
+        });
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == crate::shell::AppDestination::Seats && shell.seat_view.is_some()
+        })
+        .await;
+    let worker_transcript = window.update(|_, cx| {
+        let worker = shell.read(cx).seat_view.clone().unwrap();
+        crate::seat_view::tests::transcript(worker.read(cx))
+    });
+    let worker_target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let mut worker_updates = window.notifications(&worker_transcript);
+    let mut question_timeout =
+        Box::pin(window.executor().timer(std::time::Duration::from_secs(10)));
+    let editor = loop {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if let Some(bounds) = window.debug_bounds("inbox-answer-editor") {
+            break bounds;
+        }
+        match futures_util::future::select(worker_updates.next(), question_timeout).await {
+            futures_util::future::Either::Left((Some(()), remaining)) => {
+                question_timeout = remaining;
+            }
+            futures_util::future::Either::Left((None, _)) => {
+                panic!("worker transcript was dropped while waiting for its question")
+            }
+            futures_util::future::Either::Right(_) => {
+                let (labels, diagnostic, destination) = window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    let labels = gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .filter_map(|item| item.label().map(str::to_owned))
+                        .collect::<Vec<_>>();
+                    (
+                        labels,
+                        crate::transcript::tests::diagnostic(worker_transcript.read(cx)),
+                        format!("{:?}", shell.read(cx).destination),
+                    )
+                });
+                let inbox_count = host.load_inbox_count(vec![project]).await.unwrap();
+                let runs = host.load_seat_transcript_runs(worker_target).await;
+                panic!(
+                    "worker inline question did not render: destination={destination}; inbox_count={inbox_count}; labels={labels:?}; worker_runs={runs:?}; diagnostic={diagnostic}"
+                );
+            }
+        }
+    };
+    window.simulate_click(editor.center(), gpui::Modifiers::default());
+    window.simulate_input("North");
+    window.simulate_keystrokes("secondary-enter");
+    let continuation_deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        let visible = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            crate::transcript::tests::settled_copy_target(
+                worker_transcript.read(cx),
+                "Seat finished.",
+            )
+            .is_some()
+        });
+        if visible {
+            break;
+        }
+        let remaining = continuation_deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "production wake consumer did not render the worker continuation"
+        );
+        let timer = window
+            .executor()
+            .timer(remaining.min(std::time::Duration::from_secs(10)));
+        match futures_util::future::select(worker_updates.next(), Box::pin(timer)).await {
+            futures_util::future::Either::Left((Some(()), _)) => {}
+            futures_util::future::Either::Left((None, _)) => {
+                panic!("worker transcript was dropped before continuation")
+            }
+            futures_util::future::Either::Right(_) => {}
+        }
+    }
+    assert!(
+        host.seat_run_state(worker_target).await.unwrap().is_none(),
+        "the worker continuation must settle after answering"
+    );
     window.update(|_, _| {
         blocked_wait
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(20))
             .unwrap()
     });
-    let timeout = window.executor().timer(std::time::Duration::from_secs(10));
+    let timeout = window.executor().timer(std::time::Duration::from_secs(20));
     match futures_util::future::select(Box::pin(completion), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => server.join().unwrap(),
         _ => panic!("local provider did not finish"),
     }
+    let mut worker_run_count = 0;
+    loop {
+        match admitted.try_recv() {
+            Ok(event) => {
+                if event.project == Some(project) && event.owner == seat {
+                    worker_run_count += 1;
+                }
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+            Err(error) => panic!("could not count worker runs: {error}"),
+        }
+    }
     let lead_text = "Message from Lead on Test project:\n\nSeat says the work is finished.";
     let hull_text = "Hull received the seat report.";
+    let sidebar = window.update(|_, cx| shell.read(cx).sidebar.clone());
+    window.update(|_, cx| {
+        sidebar.update(cx, |_, cx| {
+            cx.emit(crate::sidebar::SidebarEvent::OpenHullChat)
+        });
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == crate::shell::AppDestination::HullConversation
+        })
+        .await;
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let (lead_id, hull_id) = loop {
@@ -478,6 +673,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                 .any(|item| item.seat == seat && matches!(item.last_activity, LastActivity::At(_)))
         })
         .await;
+    assert_eq!(worker_run_count, 2, "one worker run plus one continuation");
     window.update(|_, cx| {
         assert_eq!(
             shell.read(cx).destination,
