@@ -49,9 +49,10 @@ pub(super) fn render_connection_list(
         .collect::<Vec<_>>();
     div()
         .w_full()
+        .mt(px(spacing::XL))
         .flex()
         .flex_col()
-        .gap(px(spacing::SM))
+        .gap(px(spacing::XL))
         .child(
             div()
                 .w_full()

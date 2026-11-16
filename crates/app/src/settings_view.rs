@@ -10,7 +10,7 @@ use crate::components::{settings_section, settings_section_heading};
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, META_SIZE, spacing},
+    theme::{BODY_SIZE, META_SIZE, spacing},
 };
 use std::collections::HashMap;
 
@@ -21,6 +21,11 @@ mod shortcuts_input;
 mod shortcuts_render;
 
 pub(crate) use pages::SettingsPage;
+
+/// Width of the Settings page column in the approved frames (FigCraft page 03).
+const SETTINGS_COLUMN_WIDTH: f32 = 700.0;
+/// Space from the titlebar to the page title in the approved frames (title top at y 84 under a 38px bar).
+const SETTINGS_PAGE_TOP: f32 = 46.0;
 
 pub(crate) enum SettingsEvent {
     RetryRuntime,
@@ -192,11 +197,12 @@ impl Render for SettingsView {
             }))
             .child(
                 div()
-                    .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                    .max_w(px(SETTINGS_COLUMN_WIDTH + 2.0 * spacing::LG))
                     .mx_auto()
                     .w_full()
                     .px(px(spacing::LG))
-                    .py(px(spacing::XL))
+                    .pt(px(SETTINGS_PAGE_TOP))
+                    .pb(px(spacing::XL))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))

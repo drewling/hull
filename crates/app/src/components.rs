@@ -58,30 +58,37 @@ pub(crate) fn settings_section(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(crate::theme::spacing::MD))
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(px(crate::theme::spacing::XS))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(crate::theme::PAGE_TITLE_SIZE))
-                        .line_height(px(crate::theme::PAGE_TITLE_LINE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(title),
-                )
-                .when_some(trailing, gpui::ParentElement::child),
-        )
+        .gap(px(crate::theme::spacing::XL))
         .child(
             div()
-                .text_size(px(crate::theme::BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child(subtitle),
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(crate::theme::spacing::SM))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(crate::theme::spacing::XS))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                                .line_height(px(crate::theme::PAGE_TITLE_LINE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(title),
+                        )
+                        .when_some(trailing, gpui::ParentElement::child),
+                )
+                .child(
+                    div()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(subtitle),
+                ),
         )
         .child(children)
 }

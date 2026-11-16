@@ -261,7 +261,7 @@ impl ProviderProfiles {
         }
         settings_section(
             "Providers",
-            "Connect a provider to use your subscription.",
+            "Connect a provider to use your subscription in Hull.",
             None,
             content,
             cx,
