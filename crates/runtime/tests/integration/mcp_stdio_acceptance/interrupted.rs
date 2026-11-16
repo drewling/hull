@@ -155,6 +155,7 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
+    let activity = runtime.prepare_tool_activity(run_id).unwrap();
     let make_generate = move |runtime: Runtime| async move {
         runtime
             .generate(
@@ -185,6 +186,10 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         .await
         .expect("fixture must record tools/call before cancellation")
         .unwrap();
+    let snapshot = activity.snapshot();
+    assert_eq!(snapshot.phase, hull_runtime::ToolActivityPhase::Active);
+    assert_eq!(snapshot.active_call_count, 1);
+    assert_eq!(snapshot.description, None, "dynamic MCP tools stay generic");
 
     runtime
         .cancel(run_id)
@@ -201,6 +206,9 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         ),
         "public Generate should report cancellation, got {generation_result:?}"
     );
+    let snapshot = activity.snapshot();
+    assert_eq!(snapshot.phase, hull_runtime::ToolActivityPhase::Finished);
+    assert_eq!(snapshot.description, None);
 
     assert_eq!(
         call_log_lines(&call_log),

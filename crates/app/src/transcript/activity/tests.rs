@@ -83,6 +83,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 1,
                     active_call_count: 0,
+                    description: None,
                     phase: ToolActivityPhase::Pending,
                 },
                 cx,
@@ -145,6 +146,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 2,
                     active_call_count: 1,
+                    description: Some("Reading a file"),
                     phase: ToolActivityPhase::Active,
                 },
                 cx,
@@ -165,6 +167,14 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             .debug_bounds("transcript-inline-activity-status")
             .is_some()
     );
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Hull: Reading a file")
+                    && item.role() == Some(gpui::Role::Status))
+        );
+    });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.apply_tool_activity_snapshot(
@@ -175,6 +185,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 3,
                     active_call_count: 0,
+                    description: None,
                     phase: ToolActivityPhase::Finished,
                 },
                 cx,
@@ -198,6 +209,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 4,
                     active_call_count: 1,
+                    description: None,
                     phase: ToolActivityPhase::Active,
                 },
                 cx,
@@ -227,6 +239,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 5,
                     active_call_count: 0,
+                    description: None,
                     phase: ToolActivityPhase::Pending,
                 },
                 cx,
@@ -262,6 +275,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 6,
                     active_call_count: 1,
+                    description: None,
                     phase: ToolActivityPhase::Active,
                 },
                 cx,
@@ -419,6 +433,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
                 attempt,
                 sequence: 1,
                 active_call_count: 0,
+                description: None,
                 phase: ToolActivityPhase::Pending,
             };
             view.apply_tool_activity_snapshot(target, run, pending.clone(), cx);
