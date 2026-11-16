@@ -86,9 +86,9 @@ async fn open_runtime_inner(
     .await
     {
         Ok(opened) => opened,
-        Err(hull_runtime::OpenHostRuntimeError::Store(
-            hull_runtime::StoreError::CoordinatorAlreadyRunning,
-        )) if let Some(message) = coordinator_busy_message => {
+        Err(hull_runtime::OpenHostRuntimeError::CoordinatorBusy { direct: true, .. })
+            if let Some(message) = coordinator_busy_message =>
+        {
             return Err(CliError(message.to_owned()));
         }
         Err(error) => return Err(CliError(format!("open Hull Runtime: {error}"))),

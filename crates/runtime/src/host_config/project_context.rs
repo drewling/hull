@@ -99,7 +99,7 @@ impl Runtime {
                 RuntimeError::ProjectRootChanged => {
                     OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
                 }
-                RuntimeError::Store(error) => OpenHostRuntimeError::Store(error),
+                RuntimeError::Store(error) => OpenHostRuntimeError::data_open(error),
                 error => OpenHostRuntimeError::Runtime(error),
             })?
             .path()
