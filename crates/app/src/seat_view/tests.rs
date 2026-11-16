@@ -14,7 +14,7 @@ pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
         "stream_run={:?}; current_run={:?}; transcript={}",
         view.stream_run,
         view.current_run,
-        crate::transcript::tests::diagnostic(view.transcript.read(cx))
+        crate::transcript::tests::diagnostic(view.transcript.read(cx), None)
     )
 }
 

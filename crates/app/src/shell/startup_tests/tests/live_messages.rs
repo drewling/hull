@@ -388,7 +388,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             (
                 crate::transcript::tests::settled_copy_target(transcript, lead_text),
                 crate::transcript::tests::settled_copy_target(transcript, hull_text),
-                crate::transcript::tests::diagnostic(transcript),
+                crate::transcript::tests::diagnostic(transcript, None),
             )
         });
         if let (Some(lead), Some(hull)) = (result.0, result.1) {
