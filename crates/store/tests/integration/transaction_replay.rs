@@ -1,5 +1,6 @@
 mod decisions;
 mod project_chat;
+mod task_result;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
