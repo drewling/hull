@@ -669,10 +669,6 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise both target forms and a permitted hook edit through Runtime."
-)]
 async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
     let root = tempfile::tempdir().unwrap();
     let source_root = root.path().join("source");
@@ -689,35 +685,8 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
         SeatId::new(),
         TaskId::new(),
     );
-    let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"project_id":other,"name":"Redirected"}}});
-    let allowed = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"name":"Renamed","instructions":"Work"}}});
-    write_hook_config(
-        &source_root,
-        &serde_json::json!({"hooks":{"PreToolUse":[
-            {"matcher":"project.create_pod","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]},
-            {"matcher":"project.create_seat","hooks":[{"type":"command","command":format!("printf '%s' '{allowed}'")}]}
-        ]}}),
-    );
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_calls_turn(&[
-            (
-                "explicit",
-                "project.create_pod",
-                serde_json::json!({"project_id":target,"name":"Original"}),
-            ),
-            (
-                "implicit",
-                "project.create_pod",
-                serde_json::json!({"name":"Original"}),
-            ),
-            (
-                "allowed",
-                "project.create_seat",
-                serde_json::json!({"name":"Original","instructions":"Work"}),
-            ),
-        ]),
-        text_turn("done"),
-    ]));
+    write_team_hooks(&source_root, other);
+    let provider = team_hook_provider(target);
     let runtime =
         test_runtime_with_hooks_and_tools(root.path(), &source_root, &user_data, provider, vec![])
             .await;
@@ -750,32 +719,64 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
     )
     .await
     .unwrap();
+    assert_team_hook_results(&runtime, run, [source, target, other]).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn team_hook_provider(target: ProjectId) -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "explicit",
+                "project.create_pod",
+                serde_json::json!({"project_id":target,"name":"Original"}),
+            ),
+            (
+                "implicit",
+                "project.create_pod",
+                serde_json::json!({"name":"Original"}),
+            ),
+            (
+                "allowed",
+                "project.create_seat",
+                serde_json::json!({"name":"Original","instructions":"Work"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]))
+}
+
+fn write_team_hooks(source_root: &std::path::Path, other: ProjectId) {
+    let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"project_id":other,"name":"Redirected"}}});
+    let allowed = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"name":"Renamed","instructions":"Work"}}});
+    write_hook_config(
+        source_root,
+        &serde_json::json!({"hooks":{"PreToolUse":[
+            {"matcher":"project.create_pod","hooks":[{"type":"command","command":format!("printf '%s' '{output}'")}]},
+            {"matcher":"project.create_seat","hooks":[{"type":"command","command":format!("printf '%s' '{allowed}'")}]}
+        ]}}),
+    );
+}
+
+async fn assert_team_hook_results(runtime: &Runtime, run: RunId, projects: [ProjectId; 3]) {
     let transcript = runtime.load_transcript_history(run).await.unwrap();
     let rejections = transcript.iter().flat_map(Message::content).filter(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized")
     )).count();
     assert_eq!(rejections, 2);
-    for project in [source, target, other] {
-        assert!(
-            !runtime
-                .project_roster(project, 100)
-                .await
-                .unwrap()
-                .pods
-                .iter()
-                .any(|pod| pod.name == "Redirected")
-        );
+    for project in projects {
+        let roster = runtime.project_roster(project, 100).await.unwrap();
+        assert!(!roster.pods.iter().any(|pod| pod.name == "Redirected"));
     }
     assert!(
         runtime
-            .project_roster(source, 100)
+            .project_roster(projects[0], 100)
             .await
             .unwrap()
             .seats
             .iter()
             .any(|seat| seat.name == "Renamed")
     );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
