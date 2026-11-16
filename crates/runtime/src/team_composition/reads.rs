@@ -3,7 +3,7 @@ use crate::{
     ProjectId, ProjectSeatCursor, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId,
     ToolCall, ToolOutcome,
 };
-use hull_core::{ContentBlock, RunState};
+use hull_core::ContentBlock;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -371,106 +371,6 @@ fn encode_local_active_work_page(
         content: vec![ContentBlock::Text {
             text: result.to_string(),
         }],
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReadProjectTaskResultArguments {
-    task_id: TaskId,
-}
-
-pub(crate) async fn read_project_task_result(
-    runtime: &Runtime,
-    project: ProjectId,
-    owner: SeatId,
-    run: RunId,
-    call: &ToolCall,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let Ok(arguments) =
-        serde_json::from_value::<ReadProjectTaskResultArguments>(call.arguments().clone())
-    else {
-        return ToolOutcome::Error {
-            code: "invalid_arguments".into(),
-            message: "pass a task_id from the current project".into(),
-        };
-    };
-    let task = arguments.task_id;
-    let (record, result) = match runtime
-        .store_call(move |store| store.latest_task_result_for_owner(run, owner, project, task))
-        .await
-    {
-        Ok(Some(result)) => result,
-        Ok(None) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the task has no recorded run in the current project".into(),
-            };
-        }
-        Err(RuntimeError::Store(
-            StoreError::TodoNotAuthorized
-            | StoreError::WrongOwner
-            | StoreError::StaleFence
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
-        )) => {
-            return ToolOutcome::Error {
-                code: "not_authorized".into(),
-                message: "run is not authorized for this project".into(),
-            };
-        }
-        Err(_) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the task result could not be read".into(),
-            };
-        }
-    };
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let result = match result {
-        Ok(result) => result,
-        Err(_) => {
-            return ToolOutcome::Error {
-                code: "task_result_unavailable".into(),
-                message: "the completed task transcript could not be read".into(),
-            };
-        }
-    };
-    let guidance = match (record.state, result.is_some()) {
-        (RunState::Completed, true) => None,
-        (RunState::Running, _) => {
-            Some("The worker run is still active; read this task result again after it finishes.")
-        }
-        (RunState::Completed, false) => Some(
-            "The worker run completed without a final text reply. Check project.list_active_work before reporting a result.",
-        ),
-        (RunState::Interrupted | RunState::Failed | RunState::Cancelled, _) => Some(
-            "No completed worker result is available. Check project.list_active_work before deciding whether to retry or reassign the work.",
-        ),
-    };
-    let response = serde_json::json!({
-        "project": project,
-        "task": arguments.task_id,
-        "run": record.context.run,
-        "owner": record.context.owner,
-        "run_state": record.state,
-        "result": result,
-        "guidance": guidance
-    });
-    match serde_json::to_string(&response) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
-        Err(_) => ToolOutcome::Error {
-            code: "task_result_unavailable".into(),
-            message: "the task result could not be encoded".into(),
-        },
     }
 }
 

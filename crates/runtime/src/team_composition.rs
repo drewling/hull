@@ -13,10 +13,12 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
+mod task_result;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_missions,
-    list_project_seats, list_seats_of_project, read_project_seat_plan, read_project_task_result,
+    list_project_seats, list_seats_of_project, read_project_seat_plan,
 };
+pub(super) use task_result::read_project_task_result;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
