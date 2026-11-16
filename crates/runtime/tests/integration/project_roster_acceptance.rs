@@ -10,6 +10,7 @@ use hull_store::Store;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+mod archived_target;
 mod common_catalog;
 
 #[tokio::test]
