@@ -69,13 +69,52 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
     let timeout = window.executor().timer(Duration::from_secs(5));
-    assert!(
-        matches!(
-            futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await,
-            futures_util::future::Either::Left((Ok(()), _))
-        ),
-        "host descriptor result reached the gate"
-    );
+    let outcome = match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
+        futures_util::future::Either::Left((Ok(()), _)) => None,
+        futures_util::future::Either::Left((Err(_), _)) => Some("sender_closed"),
+        futures_util::future::Either::Right(_) => Some("timer_won"),
+    };
+    if let Some(category) = outcome {
+        let phase = server.phase.load(Ordering::SeqCst);
+        let mut run = None;
+        let mut completed = false;
+        let mut lagged = false;
+        let mut closed = false;
+        let mut scan_limit = true;
+        for _ in 0..256 {
+            match changes.try_recv() {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.project.is_none() && event.owner == seat =>
+                {
+                    if event.state == Some(hull_core::RunState::Running) {
+                        run = Some(event.run);
+                    } else if event.state == Some(hull_core::RunState::Completed)
+                        && run == Some(event.run)
+                    {
+                        completed = true;
+                    }
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    closed = true;
+                    scan_limit = false;
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                    scan_limit = false;
+                    break;
+                }
+            }
+        }
+        let summary = window.update(|_, cx| {
+            crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
+        });
+        panic!(
+            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; {summary}",
+            run.is_some()
+        );
+    }
     let completed = async {
         let mut started = None;
         loop {

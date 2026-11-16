@@ -238,7 +238,7 @@ fn load_selection(
     })
 }
 
-pub(super) fn validate_admission(
+pub(super) fn validate_and_apply_admission(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,
@@ -264,46 +264,9 @@ pub(super) fn validate_admission(
     {
         return Err(StoreError::RevisionConflict);
     }
-    Ok(())
-}
-
-fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
-    SeatModelRoute::new(route.route_id.clone())
-        .map(|_| ())
-        .map_err(|_| StoreError::InvalidSeatModelRoute)
-}
-
-fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
-    if let SeatModelTarget::Explicit(route) = target {
-        validate_route(route)?;
-    }
-    Ok(())
-}
-
-pub(super) fn apply_pending_for_admission(
-    transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
-    seat: SeatId,
-    admission: &SeatModelAdmission,
-) -> Result<(), StoreError> {
-    if !admission.apply_pending {
-        return Ok(());
-    }
-    let selection = load_selection(transaction, project, seat)?;
     let Some(pending) = selection.pending else {
         return Ok(());
     };
-    if selection.outcome == Some(SeatModelSelectionOutcome::Failed) {
-        return Err(StoreError::RevisionConflict);
-    }
-    if pending != admission.target {
-        return Err(StoreError::RevisionConflict);
-    }
-    if let SeatModelTarget::Explicit(route) = &pending
-        && route != &admission.route
-    {
-        return Err(StoreError::RevisionConflict);
-    }
     let revision = selection
         .revision
         .checked_add(1)
@@ -317,6 +280,19 @@ pub(super) fn apply_pending_for_admission(
         None,
         SeatModelSelectionOutcome::Applied,
     )?;
+    Ok(())
+}
+
+fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
+    SeatModelRoute::new(route.route_id.clone())
+        .map(|_| ())
+        .map_err(|_| StoreError::InvalidSeatModelRoute)
+}
+
+fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
+    if let SeatModelTarget::Explicit(route) = target {
+        validate_route(route)?;
+    }
     Ok(())
 }
 
