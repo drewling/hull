@@ -201,6 +201,16 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
         eprintln!("first-response failure evidence: {evidence}");
         std::panic::resume_unwind(error);
     }
+    finish_local_chat(window, &shell, &chat, &transcript, server).await;
+}
+
+async fn finish_local_chat(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+    transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    server: LocalServer,
+) {
     let summary = window.update(|_, cx| {
         crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
     });
@@ -210,9 +220,9 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
             && summary.contains("settled=true")
     );
     assert!(!summary.contains(FIRST_REPLY));
-    type_message(window, &chat, SECOND_PROMPT);
-    click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
+    type_message(window, chat, SECOND_PROMPT);
+    click_send_button(shell, window).await;
+    wait_for_reply(window, transcript, &server, SECOND_REPLY).await;
 
     let (requests, phase) = server.finish();
     assert_eq!(phase, 8, "both responses were written");
@@ -239,6 +249,7 @@ fn first_reply_failure_evidence(
     let mut matching_running = 0;
     let mut changes_lagged = 0_u64;
     let mut changes_closed = false;
+    let mut changes_scan_limit_reached = true;
     for _ in 0..64 {
         match changes.try_recv() {
             Ok(hull_runtime::RuntimeChange::Run(event))
@@ -254,14 +265,19 @@ fn first_reply_failure_evidence(
             }
             Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
                 changes_closed = true;
+                changes_scan_limit_reached = false;
                 break;
             }
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                changes_scan_limit_reached = false;
+                break;
+            }
         }
     }
     let mut matching_admitted = 0;
     let mut admissions_lagged = 0_u64;
     let mut admissions_closed = false;
+    let mut admissions_scan_limit_reached = true;
     for _ in 0..64 {
         match admitted.try_recv() {
             Ok(event) if event.project.is_none() && event.owner == seat => {
@@ -273,13 +289,17 @@ fn first_reply_failure_evidence(
             }
             Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
                 admissions_closed = true;
+                admissions_scan_limit_reached = false;
                 break;
             }
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                admissions_scan_limit_reached = false;
+                break;
+            }
         }
     }
     format!(
-        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; matching_admitted={matching_admitted}; admissions_lagged={admissions_lagged}; admissions_closed={admissions_closed}"
+        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; changes_scan_limit_reached={changes_scan_limit_reached}; matching_admitted={matching_admitted}; admissions_lagged={admissions_lagged}; admissions_closed={admissions_closed}; admissions_scan_limit_reached={admissions_scan_limit_reached}"
     )
 }
 
