@@ -493,7 +493,6 @@ pub(crate) fn seed_host_approval(
     let request = approval_request(seat, decision, option, kind);
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source: DecisionSource::ToolCall {
                 run,
                 attempt: AttemptId::FIRST,

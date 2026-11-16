@@ -27,7 +27,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let option = request.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request,
@@ -105,7 +104,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let option = request.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request,

@@ -719,7 +719,6 @@ fn seed_question(
         review_links: Vec::new(),
     };
     store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(seat),
         owner: seat,
         request: request.clone(),

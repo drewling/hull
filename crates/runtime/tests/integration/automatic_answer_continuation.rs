@@ -182,7 +182,6 @@ fn create_routed_block(
     let request = decision_request(&fixture);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source: hull_core::DecisionSource::ToolCall {
                 run,
                 attempt: AttemptId::FIRST,

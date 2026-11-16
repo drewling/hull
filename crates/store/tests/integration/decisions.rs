@@ -20,7 +20,6 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     let option = question.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,
@@ -87,7 +86,6 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let decision = question.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,
@@ -121,7 +119,6 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let second_id = second.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: second,
@@ -143,7 +140,6 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let another_id = another.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: another,
@@ -180,7 +176,6 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     let next = question.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,
@@ -214,7 +209,6 @@ fn evidence_capacity_retains_recent_user_overrides() {
         let decision = question.id;
         store
             .create_decision(CreateDecisionInput {
-                command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
                 owner,
                 request: question,
@@ -250,7 +244,6 @@ fn large_overrides_stay_bounded_without_blocking_decision_routes() {
         let decision = question.id;
         store
             .create_decision(CreateDecisionInput {
-                command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
                 owner,
                 request: question,
@@ -293,7 +286,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
     let option = question.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,
@@ -368,7 +360,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
     let option = question.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,
@@ -574,7 +565,6 @@ fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, 
     for request in [first, second] {
         store
             .create_decision(CreateDecisionInput {
-                command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
                 owner,
                 request,
@@ -706,7 +696,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let decision = request.id;
     let option = request.response_options[0].id;
     let create = CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(requester),
         owner,
         request,
@@ -800,7 +789,6 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     let id = request.id;
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(requester),
         owner,
         request,
@@ -836,7 +824,6 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
     let id = request.id;
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(requester),
         owner,
         request,
@@ -861,7 +848,6 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
 
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
@@ -904,7 +890,6 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     let option = request.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
@@ -958,7 +943,6 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         )
         .unwrap();
     let duplicate = store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(requester),
         owner,
         request,
@@ -1016,7 +1000,6 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     request.route[1].holder = Actor::Seat(foreign_seat);
     let before = store.work_snapshot(project, task, 10).unwrap();
     let result = store.create_decision(CreateDecisionInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(requester),
         owner,
         request: request.clone(),
@@ -1039,7 +1022,6 @@ fn route_override_reason_is_preserved_in_event_history() {
     let decision = request.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request,
@@ -1097,7 +1079,6 @@ fn inbox_pages_continue_after_the_last_decision_id() {
         let request = request(project, requester, task, item);
         store
             .create_decision(CreateDecisionInput {
-                command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
                 owner,
                 request,
@@ -1120,7 +1101,6 @@ fn inbox_pages_continue_after_the_last_decision_id() {
     let after_page_id = after_page.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: after_page,
@@ -1219,7 +1199,6 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
         };
         store
             .create_decision(CreateDecisionInput {
-                command_id: CommandId::new(),
                 actor: Actor::Seat(requester),
                 owner,
                 request: decision,
@@ -1380,7 +1359,6 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
     let decision = question.id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: question,

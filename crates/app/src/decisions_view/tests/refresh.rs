@@ -358,7 +358,6 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
     let decision = answer.answer.decision;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(seat),
             owner: seat,
             request: snapshot.request,
