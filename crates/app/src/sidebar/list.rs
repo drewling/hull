@@ -33,7 +33,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let weak = cx.weak_entity();
-        let loading = self.loading || (props.screen_loading && !self.error);
+        let loading = (self.loading && !self.refreshing) || (props.screen_loading && !self.error);
         let empty = self.empty_project_rows(loading, &weak, cx);
         let mut before = 1 + empty.len();
         let mut focus = None;

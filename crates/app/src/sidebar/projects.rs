@@ -139,10 +139,11 @@ async fn refresh_list(
     cx: &mut gpui::AsyncApp,
 ) -> Refresh {
     let target = loop {
-        let started = this.update(cx, |sidebar, _| {
+        let started = this.update(cx, |sidebar, cx| {
             if sidebar.page_task.is_none() && !sidebar.refreshing {
                 sidebar.refreshing = true;
                 sidebar.loading = true;
+                cx.notify();
                 Some(sidebar.projects.len().max(PROJECT_PAGE_SIZE))
             } else {
                 None
