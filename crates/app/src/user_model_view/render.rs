@@ -25,6 +25,13 @@ fn heading(text: &'static str) -> gpui::Div {
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        if let Some(id) = self.restore_forget_focus.take() {
+            cx.on_next_frame(window, move |this, window, cx| {
+                if let Some(focus) = this.evidence_focus.get(&id) {
+                    focus.focus(window, cx);
+                }
+            });
+        }
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
         if let Some(notice) = &self.notice {
             content = content.child(
@@ -37,6 +44,18 @@ impl Render for UserModelView {
                     .text_color(theme.text)
                     .text_size(px(BODY_SIZE))
                     .child(notice.clone()),
+            );
+        }
+        if self.load_failed() {
+            content = content.child(
+                Button::new("profile-load-retry")
+                    .label("Retry")
+                    .small()
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        this.reload(None, cx);
+                    })),
             );
         }
         if self.loading || self.busy {
@@ -139,7 +158,7 @@ impl UserModelView {
             );
         }
         if profile.text.is_empty() && profile.evidence.is_empty() {
-            content = content.child(render_empty_state(cx));
+            content = content.child(self.render_empty_state(profile, cx));
         } else {
             content = content
                 .child(self.render_summary(profile, window, cx))
@@ -209,6 +228,37 @@ impl UserModelView {
             )
     }
 
+    /// Update now: present on every profile state, disabled while nothing can be rebuilt.
+    fn update_now_button(&self, profile: &UserProfileSnapshot, cx: &mut Context<Self>) -> Button {
+        let rewrite_weak = cx.weak_entity();
+        Button::new("profile-rebuild")
+            .label("Update now")
+            .small()
+            .outline()
+            .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
+            .on_click(move |_, _, cx| {
+                rewrite_weak
+                    .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
+                    .ok();
+            })
+    }
+
+    /// The approved empty state, with Update now kept visible but disabled beneath it.
+    fn render_empty_state(
+        &self,
+        profile: &UserProfileSnapshot,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(render_empty_state_body(cx))
+            .child(self.update_now_button(profile, cx))
+    }
+
     /// The profile text on a quiet surface, with Update now beside its heading.
     fn render_summary(
         &self,
@@ -217,7 +267,6 @@ impl UserModelView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let rewrite_weak = cx.weak_entity();
         div()
             .w_full()
             .flex()
@@ -229,22 +278,7 @@ impl UserModelView {
                     .justify_between()
                     .items_center()
                     .child(heading("Profile"))
-                    .child(
-                        Button::new("profile-rebuild")
-                            .label("Update now")
-                            .small()
-                            .outline()
-                            .disabled(
-                                self.busy
-                                    || !profile.learning_enabled
-                                    || profile.evidence.is_empty(),
-                            )
-                            .on_click(move |_, _, cx| {
-                                rewrite_weak
-                                    .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
-                                    .ok();
-                            }),
-                    ),
+                    .child(self.update_now_button(profile, cx)),
             )
             .child(
                 div()
@@ -488,7 +522,7 @@ impl UserModelView {
 }
 
 /// The approved empty state: nothing learned yet, with no profile or evidence sections to show.
-fn render_empty_state(cx: &mut Context<UserModelView>) -> impl IntoElement {
+fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .w_full()

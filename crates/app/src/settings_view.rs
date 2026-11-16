@@ -368,8 +368,23 @@ mod accessibility_tests {
         .await;
         frame(window);
         window.simulate_keystrokes("tab enter");
+        for _ in 0..3 {
+            frame(window);
+        }
+        // Cancelling returns focus to Forget, so Tab goes on to Reset.
+        window.simulate_keystrokes("tab space");
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items.iter().any(|item| item.label() == Some("Confirm"))
+                    && items.iter().any(|item| item.label() == Some("Forget"))
+            },
+        )
+        .await;
+        window.simulate_keystrokes("escape");
         frame(window);
-        // However focus is restored after cancelling, Shift-Tab walks back to Update now and the switch.
+        // Shift-Tab walks back to Update now and the switch.
         for _ in 0..6 {
             let on_update = window.update(|window, _| {
                 gpui_kit::base::test_support::snapshots(window)
@@ -710,6 +725,44 @@ mod accessibility_tests {
         assert!(
             window.debug_bounds("settings-notice").is_none(),
             "the row is drawn, so its message lives in the row and is not repeated on the page"
+        );
+    }
+
+    #[gpui::test]
+    async fn starting_to_record_does_not_move_the_rows_below(test_cx: &mut gpui::TestAppContext) {
+        let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::with_path(
+                keymap_dir.path().join("keymap.json"),
+            ));
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.simulate_resize(gpui::size(gpui::px(TALL_WINDOW.0), gpui::px(TALL_WINDOW.1)));
+        let (first, second) = shortcuts_render::ordered_shortcut_sections()
+            .into_iter()
+            .next()
+            .map(|(_, bindings)| (bindings[0].id, bindings[1].id))
+            .expect("the first group has two shortcuts");
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Shortcuts, cx);
+            });
+        });
+        let chip_top = |window: &mut gpui::VisualTestContext, id: ActionId| {
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            let name: &'static str =
+                Box::leak(format!("shortcut-chip-{}", id.key()).into_boxed_str());
+            window.debug_bounds(name).expect("chip is laid out").top()
+        };
+        let resting = chip_top(window, second);
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| view.start_recording(first, window, cx));
+        });
+        let recording = chip_top(window, second);
+        assert_eq!(
+            recording, resting,
+            "the hint line is reserved, so the row below does not move when recording starts"
         );
     }
 }

@@ -60,6 +60,8 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
+    /// The Forget button to focus once it is drawn again after its confirmation was cancelled.
+    restore_forget_focus: Option<EventId>,
 }
 
 impl UserModelView {
@@ -83,6 +85,7 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
+            restore_forget_focus: None,
         };
         view.reload(None, cx);
         view
@@ -95,6 +98,11 @@ impl UserModelView {
             self.confirmation = None;
             self.reload(None, cx);
         }
+    }
+
+    /// A read that failed leaves no profile and its notice, so the page offers Retry instead of a profile.
+    fn load_failed(&self) -> bool {
+        self.profile.is_none() && !self.loading && self.notice.is_some()
     }
 
     pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,13 +231,9 @@ impl UserModelView {
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.confirmation.take();
         match previous {
-            Some(Confirmation::Forget(id)) => {
-                cx.on_next_frame(window, move |this, window, cx| {
-                    if let Some(focus) = this.evidence_focus.get(&id) {
-                        focus.focus(window, cx);
-                    }
-                });
-            }
+            // The Forget button is drawn again only by the render this cancel triggers; `render` then
+            // focuses it one frame later, because a handle no element tracks yet cannot take focus.
+            Some(Confirmation::Forget(id)) => self.restore_forget_focus = Some(id),
             Some(Confirmation::Reset) => {
                 cx.on_next_frame(window, |this, window, cx| {
                     this.reset_focus.focus(window, cx)

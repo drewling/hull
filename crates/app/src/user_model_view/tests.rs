@@ -111,6 +111,57 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
             .find(|item| item.label() == Some("Reset profile"))
             .expect("reset action");
         assert_eq!(reset.disabled(), Some(true));
+        // The approved empty state omits Update now, but it stays present and disabled.
+        let update = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Update now"))
+            .expect("Update now stays present in the empty state");
+        assert_eq!(update.disabled(), Some(true));
+    });
+}
+
+#[gpui::test]
+async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    // Put the view in the state a failed read leaves it in.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.profile = None;
+            view.notice = Some("Could not load the profile. Try again.".into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+    });
+    window.simulate_click(
+        retry.expect("Retry is offered after a failed load"),
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry")),
+            "Retry goes away once the profile loads"
+        );
     });
 }
 
@@ -178,6 +229,53 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         window.draw(cx).clear(cx);
         assert!(view.read(cx).reset_focus.is_focused(window));
         assert!(view.read(cx).confirmation.is_none());
+    });
+    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+}
+
+#[gpui::test]
+async fn cancel_forget_restores_focus_to_the_forget_button(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let evidence = store.user_profile().unwrap().evidence[0].id;
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).evidence_focus.get(&evidence).unwrap().clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("tab enter");
+    for _ in 0..4 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, cx| {
+        assert!(view.read(cx).confirmation.is_none());
+        assert!(
+            view.read(cx)
+                .evidence_focus
+                .get(&evidence)
+                .unwrap()
+                .is_focused(window),
+            "focus returns to the Forget button that opened the confirmation"
+        );
     });
     assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
 }

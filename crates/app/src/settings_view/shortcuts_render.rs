@@ -15,6 +15,9 @@ use crate::{
     },
 };
 
+/// The hint line every shortcut row reserves under its text (one `META_SIZE` line).
+const HINT_LINE_HEIGHT: f32 = 16.0;
+
 use super::{
     SettingsView,
     shortcuts_input::{normalize_query, row_matches_query},
@@ -348,16 +351,18 @@ fn render_row(
     } else {
         row
     };
-    // The recording hint sits in the row's text column, under the label, where the row grows to fit it.
+    // Every row reserves the hint line under its text, so starting to record fills it without moving the
+    // rows below; the cost is a taller row at rest.
     let mut result = row.child(
-        render_row_description(binding, id, conflict, notice, cx).when(recording, |text| {
-            text.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Press Escape to cancel. Backspace or Delete clears."),
-            )
-        }),
+        render_row_description(binding, id, conflict, notice, cx).child(
+            div()
+                .h(px(HINT_LINE_HEIGHT))
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .when(recording, |line| {
+                    line.child("Press Escape to cancel. Backspace or Delete clears.")
+                }),
+        ),
     );
     if customized && !recording {
         let weak = (*weak).clone();
