@@ -407,13 +407,11 @@ impl TranscriptPageLoadState {
 }
 
 impl TranscriptView {
-    /// Only the Hull chat composer glows, strongest while the chat is empty.
+    /// Only the Hull chat composer has the gradient outline and glow.
     pub(crate) fn composer_glow(&self) -> crate::composer_pill::ComposerGlow {
         use crate::composer_pill::ComposerGlow;
         if self.target.project.is_some() {
             ComposerGlow::Plain
-        } else if self.is_empty_hull_chat() {
-            ComposerGlow::HullWelcome
         } else {
             ComposerGlow::Hull
         }
