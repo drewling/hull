@@ -56,7 +56,7 @@ fn active_work_lists_all_work_for_the_project() {
             model: "model".to_owned(),
         })
         .unwrap();
-    assert_bounded_pages(&store, run, project, seat);
+    assert_bounded_pages(&store, (run, seat), project);
     let page = store.project_active_work(project).unwrap();
     assert_complete_projection(&page, project, seat);
     assert!(
@@ -70,8 +70,7 @@ fn active_work_lists_all_work_for_the_project() {
         &store,
         project,
         page.items.first().unwrap().task,
-        run,
-        seat,
+        (run, seat),
         &directory,
     );
 }
@@ -121,7 +120,7 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
         .unwrap();
 
     let page = store
-        .project_tool_active_work_page_for_run_owner(run, owner, project, None, 10)
+        .project_tool_active_work_page_for_run_owner((run, owner), project, None, 10)
         .unwrap();
     assert_eq!(page.work.items.len(), 1);
     assert_eq!(page.work.items[0].task, task);
@@ -146,18 +145,18 @@ fn assert_complete_projection(
         })));
 }
 
-fn assert_bounded_pages(store: &Store, run: hull_core::RunId, project: ProjectId, seat: SeatId) {
+fn assert_bounded_pages(store: &Store, caller: (hull_core::RunId, SeatId), project: ProjectId) {
     let first = store
-        .project_tool_active_work_page_for_run_owner(run, seat, project, None, 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 4)
         .unwrap();
     assert_eq!(first.work.items.len(), 4);
     let next = first.next_after.expect("more active work has a cursor");
     let second = store
-        .project_tool_active_work_page_for_run_owner(run, seat, project, Some(next), 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, Some(next), 4)
         .unwrap();
     assert_eq!(second.work.items.len(), 4);
     let last = store
-        .project_tool_active_work_page_for_run_owner(run, seat, project, second.next_after, 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, second.next_after, 4)
         .unwrap();
     assert_eq!(last.work.items.len(), 1);
     assert_eq!(last.next_after, None);
@@ -187,15 +186,14 @@ fn assert_bounded_pages(store: &Store, run: hull_core::RunId, project: ProjectId
         && item.pending_obligations
             == Ok(hull_core::PendingWorkObligations {
                 count: 1,
-                owner_seat_ids: vec![seat]
+                owner_seat_ids: vec![caller.1]
             })));
 }
 
 fn assert_embedded_nul_marked(
     connection: &rusqlite::Connection,
     store: &Store,
-    run: hull_core::RunId,
-    owner: SeatId,
+    caller: (hull_core::RunId, SeatId),
     project: ProjectId,
     task: TaskId,
 ) {
@@ -206,7 +204,7 @@ fn assert_embedded_nul_marked(
         )
         .unwrap();
     let page = store
-        .project_tool_active_work_page_for_run_owner(run, owner, project, None, 100)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 100)
         .unwrap();
     let (item, (_, truncated)) = page
         .work
@@ -225,8 +223,7 @@ fn assert_embedded_nul_marked(
 fn assert_oversized_cancellation_scalar_rejected(
     connection: &rusqlite::Connection,
     store: &Store,
-    run: hull_core::RunId,
-    owner: SeatId,
+    caller: (hull_core::RunId, SeatId),
     project: ProjectId,
     task: TaskId,
 ) {
@@ -251,7 +248,7 @@ fn assert_oversized_cancellation_scalar_rejected(
             .unwrap();
         assert!(
             matches!(
-                store.project_tool_active_work_page_for_run_owner(run, owner, project, None, 100),
+                store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
                 Err(hull_store::StoreError::LimitExceeded)
             ),
             "oversized {column} must fail closed"
@@ -266,8 +263,7 @@ fn assert_oversized_cancellation_rejected(
     store: &Store,
     project: ProjectId,
     task: TaskId,
-    run: hull_core::RunId,
-    owner: SeatId,
+    caller: (hull_core::RunId, SeatId),
     directory: &TempDir,
 ) {
     let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
@@ -275,7 +271,7 @@ fn assert_oversized_cancellation_rejected(
     connection
         .pragma_update(None, "foreign_keys", false)
         .unwrap();
-    assert_embedded_nul_marked(&connection, store, run, owner, project, task);
+    assert_embedded_nul_marked(&connection, store, caller, project, task);
     connection
         .execute(
             "UPDATE tasks SET cancellation_revision=1,cancellation_reason=?1,cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=1,cancellation_actor_json=?4,cancellation_declared_at='2025-01-01T00:00:00Z',cancellation_evidence_json='[]' WHERE id=?2",
@@ -288,7 +284,7 @@ fn assert_oversized_cancellation_rejected(
         )
         .unwrap();
     let page = store
-        .project_tool_active_work_page_for_run_owner(run, owner, project, None, 100)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 100)
         .unwrap();
     let item = page
         .work
@@ -301,7 +297,7 @@ fn assert_oversized_cancellation_rejected(
         "Cancelled for review"
     );
     assert!(item.pending_obligations.is_ok());
-    assert_oversized_cancellation_scalar_rejected(&connection, store, run, owner, project, task);
+    assert_oversized_cancellation_scalar_rejected(&connection, store, caller, project, task);
     connection
         .execute(
             "UPDATE tasks SET cancellation_reason=?1 WHERE id=?2",
@@ -313,7 +309,7 @@ fn assert_oversized_cancellation_rejected(
         .unwrap();
     assert!(
         matches!(
-            store.project_tool_active_work_page_for_run_owner(run, owner, project, None, 100),
+            store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
             Err(hull_store::StoreError::LimitExceeded)
         ),
         "oversized cancellation details must fail rather than silently disappear"

@@ -22,13 +22,12 @@ impl Store {
     /// Returns an error for invalid run ownership, an archived/missing project, or invalid bounds.
     pub fn project_tool_active_work_page_for_run_owner(
         &self,
-        run: hull_core::RunId,
-        owner: SeatId,
+        caller: (hull_core::RunId, SeatId),
         project: ProjectId,
         after: Option<(bool, TaskId)>,
         limit: usize,
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
-        self.project_tool_active_work_page_inner(project, after, limit, run, owner)
+        self.project_tool_active_work_page_inner(project, after, limit, caller)
     }
 
     fn project_tool_active_work_page_inner(
@@ -36,15 +35,14 @@ impl Store {
         project: ProjectId,
         after: Option<(bool, TaskId)>,
         limit: usize,
-        run: hull_core::RunId,
-        owner: SeatId,
+        caller: (hull_core::RunId, SeatId),
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            crate::runs::validate_live_run_owner(&transaction, run, owner)?;
+            crate::runs::validate_live_run_owner(&transaction, caller.0, caller.1)?;
             let active: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
                 [project.to_string()],
