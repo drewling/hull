@@ -282,23 +282,33 @@ impl SettingsView {
         let keymap = cx.try_global::<KeymapState>().cloned().unwrap_or_default();
         keymap::ACTION_BINDINGS
             .iter()
-            .filter(|binding| {
-                let display = keymap::display_state_chord(binding.id, &keymap).unwrap_or_default();
-                let raw = keymap
-                    .chord(binding.id)
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                let searchable = format!(
-                    "{} {} {}",
-                    binding.label.to_lowercase(),
-                    display.to_lowercase(),
-                    raw.replace("secondary", "cmd")
-                );
-                query.is_empty() || normalize_query(&searchable).contains(&query)
-            })
+            .filter(|binding| query.is_empty() || row_matches_query(binding, &keymap, &query))
             .map(|binding| binding.id)
             .collect()
     }
+}
+
+/// Whether a shortcut row matches a normalized filter query: its label, the chord as displayed (an unbound
+/// action shows "Add shortcut") or the raw chord. The rows, keyboard navigation and notice scoping all use
+/// this, so a row that is drawn is also reachable.
+pub(super) fn row_matches_query(
+    binding: &keymap::ActionBinding,
+    keymap: &KeymapState,
+    query: &str,
+) -> bool {
+    let display = keymap::display_state_chord(binding.id, keymap)
+        .unwrap_or_else(|| "Add shortcut".to_owned());
+    let raw = keymap
+        .chord(binding.id)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let searchable = format!(
+        "{} {} {}",
+        binding.label.to_lowercase(),
+        display.to_lowercase(),
+        raw.replace("secondary", "cmd")
+    );
+    normalize_query(&searchable).contains(query)
 }
 
 pub(super) fn normalize_query(value: &str) -> String {

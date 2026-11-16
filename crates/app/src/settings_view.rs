@@ -642,4 +642,44 @@ mod accessibility_tests {
             "a page-wide message shows on the page even while every row is visible"
         );
     }
+
+    #[gpui::test]
+    async fn a_row_matched_by_add_shortcut_is_navigable_and_keeps_one_notice(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+            // Unbind one action: its chip now reads "Add shortcut".
+            cx.global_mut::<crate::keymap::KeymapState>()
+                .set(ActionId::OpenCommandPalette, None)
+                .expect("unbinding saves");
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Shortcuts, cx);
+                view.filter.update(cx, |filter, cx| {
+                    filter.set_value("Add shortcut", window, cx)
+                });
+                view.notice = Some((
+                    Some(ActionId::OpenCommandPalette),
+                    "Already used by Open lead chat".to_owned(),
+                ));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.update(|_, cx| {
+            let visible = settings.update(cx, |view, cx| view.visible_actions(cx));
+            assert!(
+                visible.contains(&ActionId::OpenCommandPalette),
+                "the drawn row must be reachable by keyboard navigation"
+            );
+        });
+        assert!(
+            window.debug_bounds("settings-notice").is_none(),
+            "the row is drawn, so its message lives in the row and is not repeated on the page"
+        );
+    }
 }

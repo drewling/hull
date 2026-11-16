@@ -15,7 +15,10 @@ use crate::{
     },
 };
 
-use super::{SettingsView, shortcuts_input::normalize_query};
+use super::{
+    SettingsView,
+    shortcuts_input::{normalize_query, row_matches_query},
+};
 use crate::components::settings_section;
 use gpui::AnyElement;
 
@@ -115,17 +118,7 @@ pub(super) fn render_shortcut_groups(
                 .iter()
                 .find(|(first, second)| *first == binding.id || *second == binding.id)
                 .copied();
-            let raw = keymap
-                .chord(binding.id)
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let search = normalize_query(&format!(
-                "{} {} {}",
-                binding.label.to_lowercase(),
-                display.to_lowercase(),
-                raw.replace("secondary", "cmd")
-            ));
-            if !query.is_empty() && !search.contains(&query) {
+            if !query.is_empty() && !row_matches_query(binding, keymap, &query) {
                 continue;
             }
             let separator_before = !rows.is_empty();
