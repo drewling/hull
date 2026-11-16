@@ -19,7 +19,7 @@
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; when a search is expected to find nothing, do not let its exit status skip a following check.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
-- Populate exact commit hashes from command output before sending coordination messages; never send placeholder text.
+- Populate exact commit hashes from command output before sending coordination messages or PR bodies, and verify the published value; never send placeholder text.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver and return type; mock provider responses must use the tool's actual wire name.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
