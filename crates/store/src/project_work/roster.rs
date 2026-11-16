@@ -259,8 +259,6 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             if let Some((run, owner)) = caller {
                 crate::runs::validate_live_run_owner(&transaction, run, owner)?;
-            }
-            if caller.is_some() {
                 let active: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
                     [project.to_string()],
