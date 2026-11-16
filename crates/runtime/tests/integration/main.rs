@@ -3,6 +3,7 @@
 mod automatic_answer_continuation;
 mod away_bridge;
 mod cancel_partial;
+mod command_preparation;
 mod decision_continuation;
 mod file_tool_acceptance;
 mod host_commands;

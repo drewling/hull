@@ -119,9 +119,7 @@ pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
-use prompt_commands::{
-    expand_registered_prompt_command, is_prompt_command, message_blocks, user_message,
-};
+use prompt_commands::{message_blocks, user_message};
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
@@ -213,10 +211,42 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if is_prompt_command(&text) {
+        let instruction = if text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
-            expand_registered_prompt_command(&registry, &text)?
-                .map(|command| command.instruction_layer)
+            let original = text.clone();
+            let (result, invalid_invocation) = self
+                .executor
+                .spawn_blocking(move || {
+                    let result = registry.expand_message(&original);
+                    let invalid_invocation = matches!(
+                        result,
+                        Err(hull_runtime::commands::CommandError::InvalidArguments)
+                    ) && matches!(
+                        registry.parse(&original),
+                        Err(hull_runtime::commands::CommandError::InvalidArguments)
+                    );
+                    let result = if invalid_invocation
+                        && registry.matching_entry(&original).is_some_and(|entry| {
+                            entry.kind == hull_runtime::commands::CommandKind::BuiltIn
+                        }) {
+                        Err(hull_runtime::commands::CommandError::BuiltIn)
+                    } else {
+                        result
+                    };
+                    (result, invalid_invocation)
+                })
+                .await
+                .map_err(|_| {
+                    "Commands could not be loaded. Reopen Hull and try again.".to_owned()
+                })?;
+            match result {
+                Ok(command) => command.map(|command| command.instruction_layer),
+                Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
+                Err(hull_runtime::commands::CommandError::InvalidArguments) if invalid_invocation => {
+                    return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
+                }
+                Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
+            }
         } else {
             None
         };
