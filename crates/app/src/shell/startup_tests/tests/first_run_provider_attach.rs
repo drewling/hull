@@ -1,0 +1,244 @@
+use super::*;
+use gpui::Modifiers;
+use serde_json::Value;
+use std::{
+    io::Write,
+    net::TcpListener,
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+const FIRST_PROMPT: &str = "First local request";
+const FIRST_REPLY: &str = "First local response";
+const SECOND_PROMPT: &str = "Continue the same conversation";
+const SECOND_REPLY: &str = "Second local response";
+
+#[gpui::test]
+async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    wait_for_disconnected_hull(&shell, window).await;
+    open_provider_settings(&shell, window).await;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = serve_two_replies(listener.try_clone().unwrap());
+    write_local_route(root.path(), &listener);
+    super::emit_connection_completion(window, &shell);
+
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    type_message(window, &chat, FIRST_PROMPT);
+    click_send_button(&shell, window).await;
+    wait_for_reply(window, &transcript, FIRST_REPLY).await;
+    type_message(window, &chat, SECOND_PROMPT);
+    click_send_button(&shell, window).await;
+    wait_for_reply(window, &transcript, SECOND_REPLY).await;
+
+    let requests = server.join().unwrap();
+    assert_first_request(&requests[0]);
+    assert_second_request_continues(&requests[1]);
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(shell.runtime_data.is_none(), "Hull remains project-free");
+        assert_eq!(
+            shell.destination,
+            crate::shell::AppDestination::HullConversation
+        );
+    });
+}
+
+async fn wait_for_disconnected_hull(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) {
+    window
+        .condition(shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.label() == Some("Send message"))
+    );
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(shell.runtime_data.is_none());
+        assert!(matches!(
+            shell
+                .host_runtime_data()
+                .unwrap()
+                .provider_recovery_status(),
+            hull_runtime::ProviderRecoveryStatus::NoRoute
+                | hull_runtime::ProviderRecoveryStatus::CredentialsMissing { .. }
+        ));
+    });
+}
+
+async fn open_provider_settings(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) {
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Connect")),
+    )
+    .await;
+    let button = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Connect"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(button.center(), Modifiers::default());
+    window
+        .condition(shell, |shell, _| {
+            shell.destination == crate::shell::AppDestination::Settings
+        })
+        .await;
+}
+
+fn write_local_route(root: &std::path::Path, listener: &TcpListener) {
+    let route = serde_json::json!({
+        "default_route": "local",
+        "routes": [{
+            "id": "local",
+            "provider_id": "ollama",
+            "provider": "chat_completions",
+            "preset": "ollama",
+            "endpoint": format!("http://{}/v1", listener.local_addr().unwrap()),
+            "api_key_env": "PATH",
+            "model": "llama3.2:latest"
+        }]
+    });
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root),
+        serde_json::to_vec(&route).unwrap(),
+    )
+    .unwrap();
+}
+
+async fn click_send_button(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (position, status) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Send message"))
+                .map(|item| item.bounds().center());
+            let status = shell
+                .read(cx)
+                .host_runtime_data()
+                .map(|data| data.provider_recovery_status());
+            (position, status)
+        });
+        if let Some(position) = position {
+            window.simulate_click(position, Modifiers::default());
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Send remains unavailable; provider status: {status:?}"
+        );
+        window.run_until_parked();
+        window.executor().timer(Duration::from_millis(16)).await;
+    }
+}
+
+fn type_message(
+    window: &mut gpui::VisualTestContext,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+    prompt: &str,
+) {
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input(prompt);
+}
+
+async fn wait_for_reply(
+    window: &mut gpui::VisualTestContext,
+    transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    reply: &'static str,
+) {
+    window
+        .condition(transcript, move |transcript, _| {
+            crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
+        })
+        .await;
+}
+
+fn serve_two_replies(listener: TcpListener) -> JoinHandle<Vec<Value>> {
+    std::thread::spawn(move || {
+        let mut requests = Vec::with_capacity(2);
+        for response in [FIRST_REPLY, SECOND_REPLY] {
+            let (mut socket, _) = listener.accept().unwrap();
+            requests.push(read_request(&mut socket));
+            write_response(&mut socket, response);
+        }
+        requests
+    })
+}
+
+fn write_response(socket: &mut std::net::TcpStream, response: &str) {
+    let chunk = serde_json::json!({
+        "id": "fixture",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "fixture",
+        "choices": [{"index": 0, "delta": {"content": response}, "finish_reason": null}]
+    });
+    let finish = serde_json::json!({
+        "id": "fixture",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "fixture",
+        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+    });
+    let body = format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+fn assert_first_request(request: &Value) {
+    assert!(
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| { message["role"] == "user" && message["content"] == FIRST_PROMPT })
+    );
+}
+
+fn assert_second_request_continues(request: &Value) {
+    let messages = request["messages"].as_array().unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| { message["role"] == "user" && message["content"] == FIRST_PROMPT })
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| { message["role"] == "assistant" && message["content"] == FIRST_REPLY })
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| { message["role"] == "user" && message["content"] == SECOND_PROMPT })
+    );
+}
