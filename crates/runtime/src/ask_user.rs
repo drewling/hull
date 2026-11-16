@@ -1,5 +1,5 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, CommandId, ContentBlock, ContentHash, DecisionHopState,
+    Actor, ArtifactRef, BlockedWorkContext, ContentBlock, ContentHash, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
     ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
@@ -212,10 +212,8 @@ impl RuntimeTool for AskUserTool {
                     "The question or its supported references are invalid.",
                 ));
             };
-            let call_id = CommandId::from_uuid(call.id().as_uuid());
             let decision_id = request.id;
             let input = CreateDecisionForRunInput {
-                command_id: call_id,
                 source: context.decision_source(call.id()),
                 actor: Actor::Seat(context.run.owner),
                 owner: context.run.owner,

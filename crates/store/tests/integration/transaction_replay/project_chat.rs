@@ -195,7 +195,6 @@ fn create_project_chat_question(
     let (source, source_message) = append_ask_user_source(store, source_run, decision);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: Actor::Seat(owner),
             owner,
