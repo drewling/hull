@@ -1,5 +1,4 @@
-use super::rail_item;
-use crate::theme::SIDEBAR_RAIL_BUTTON;
+use super::{SIDEBAR_RAIL_BUTTON, rail_item};
 use gpui::{
     AppContext as _, InteractiveElement, IntoElement, ParentElement, Render, Styled, div, px,
 };
