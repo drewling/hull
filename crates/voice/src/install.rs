@@ -83,7 +83,7 @@ pub async fn install_voice_model(
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let stream = with_progress(response.bytes_stream(), progress);
+    let stream = with_progress(response.bytes_stream(), progress, MODEL_ARCHIVE_BYTES);
     write_archive_stream(
         stream,
         &mut output,
@@ -113,10 +113,13 @@ pub async fn install_voice_model(
     Ok(true)
 }
 
-/// Reports cumulative bytes as chunks arrive, so the caller can show "N of total".
+/// Reports cumulative bytes as chunks arrive, so the caller can show "N of total". The count never
+/// passes `total`: a server that sends more is rejected by the size guard in `write_archive_stream`,
+/// which runs after this adapter sees the chunk, so progress must not show an impossible figure first.
 fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
     stream: impl Stream<Item = Result<B, E>> + 'a,
     progress: Option<&'a watch::Sender<u64>>,
+    total: u64,
 ) -> impl Stream<Item = Result<B, VoiceError>> + 'a {
     let mut downloaded = 0_u64;
     stream.map(move |chunk| {
@@ -124,7 +127,7 @@ fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
         downloaded =
             downloaded.saturating_add(u64::try_from(chunk.as_ref().len()).unwrap_or(u64::MAX));
         if let Some(progress) = progress {
-            progress.send_replace(downloaded);
+            progress.send_replace(downloaded.min(total));
         }
         Ok(chunk)
     })
@@ -420,12 +423,29 @@ mod tests {
         let (progress, mut seen) = watch::channel(0_u64);
         let chunks =
             futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 3]), Ok(vec![0_u8; 4])]);
-        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress)));
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 10));
 
         stream.next().await.expect("first chunk").expect("ok");
         assert_eq!(*seen.borrow_and_update(), 3);
         stream.next().await.expect("second chunk").expect("ok");
         assert_eq!(*seen.borrow_and_update(), 7);
+    }
+
+    #[tokio::test]
+    async fn download_progress_never_passes_the_pinned_total() {
+        let (progress, mut seen) = watch::channel(0_u64);
+        let chunks =
+            futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 4]), Ok(vec![0_u8; 4])]);
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 5));
+
+        stream.next().await.expect("first chunk").expect("ok");
+        assert_eq!(*seen.borrow_and_update(), 4);
+        stream.next().await.expect("oversized chunk").expect("ok");
+        assert_eq!(
+            *seen.borrow_and_update(),
+            5,
+            "an oversized chunk is rejected later, so progress stops at the total"
+        );
     }
 
     #[tokio::test]
