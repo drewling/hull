@@ -188,6 +188,59 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn a_real_read_failure_after_update_now_keeps_the_profile_and_never_replays_the_change(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let before = store.user_profile().unwrap();
+    // A stopped runtime refuses both the change and the read after it, as a real failure would.
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    let update = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Update now"))
+            .map(|item| item.bounds().center())
+    });
+    window.simulate_click(
+        update.expect("Update now is offered"),
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(&view, |view, _| view.reload_error.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.profile.is_some(), "the last loaded profile stays");
+        assert!(view.notice.is_some(), "the change's own failure is kept");
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+    });
+    let after = store.user_profile().unwrap();
+    assert_eq!(
+        after.revision, before.revision,
+        "the failed change wrote nothing"
+    );
+}
+
+#[gpui::test]
 async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
