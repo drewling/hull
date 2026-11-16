@@ -5,7 +5,10 @@ use serde_json::Value;
 use std::{
     io::Write,
     net::TcpListener,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -50,10 +53,10 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, FIRST_REPLY).await;
+    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
     type_message(window, &chat, SECOND_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, SECOND_REPLY).await;
+    wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
 
     let requests = server.finish();
     assert_first_request(&requests[0]);
@@ -189,6 +192,7 @@ fn type_message(
 async fn wait_for_reply(
     window: &mut gpui::VisualTestContext,
     transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    server: &LocalServer,
     reply: &'static str,
 ) {
     std::panic::AssertUnwindSafe(window.condition(transcript, move |transcript, _| {
@@ -196,15 +200,41 @@ async fn wait_for_reply(
     }))
     .catch_unwind()
     .await
-    .unwrap_or_else(|_| panic!("local fixture reply did not settle: {reply}"));
+    .unwrap_or_else(|_| {
+        server.record_timeout();
+        panic!("local fixture reply did not settle: {reply}")
+    });
 }
 
 struct LocalServer {
+    timeout_state: AtomicUsize,
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<Vec<Value>>>,
 }
 
 impl LocalServer {
+    fn record_timeout(&self) {
+        let finished = self.thread.as_ref().is_some_and(JoinHandle::is_finished);
+        self.timeout_state
+            .store(if finished { 1 } else { 2 }, Ordering::SeqCst);
+    }
+
+    fn join_on_drop(&mut self) -> Option<bool> {
+        let failed = self.thread.take()?.join().is_err();
+        match self.timeout_state.load(Ordering::SeqCst) {
+            1 => eprintln!(
+                "fixture timeout: server finished; join {}",
+                if failed { "panicked" } else { "returned" }
+            ),
+            2 => eprintln!(
+                "fixture timeout: server unfinished; join {} (timing ambiguous)",
+                if failed { "panicked" } else { "returned" }
+            ),
+            _ => {}
+        }
+        Some(failed)
+    }
+
     fn finish(mut self) -> Vec<Value> {
         self.thread.take().unwrap().join().unwrap()
     }
@@ -214,13 +244,29 @@ impl Drop for LocalServer {
     fn drop(&mut self) {
         // The server may already have served both replies and exited.
         self.stop.send(()).ok();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-            && !std::thread::panicking()
-        {
+        if self.join_on_drop() == Some(true) && !std::thread::panicking() {
             panic!("local fixture server failed");
         }
     }
+}
+
+#[test]
+fn timed_out_fixture_reports_a_server_that_already_panicked() {
+    let (stop, _stopped) = mpsc::channel();
+    let thread = std::thread::spawn(|| -> Vec<Value> { panic!("fixed fixture failure") });
+    let mut server = LocalServer {
+        timeout_state: AtomicUsize::new(0),
+        stop,
+        thread: Some(thread),
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !server.thread.as_ref().unwrap().is_finished() {
+        assert!(Instant::now() < deadline, "fixture server did not finish");
+        std::thread::yield_now();
+    }
+    server.record_timeout();
+    assert_eq!(server.timeout_state.load(Ordering::SeqCst), 1);
+    assert_eq!(server.join_on_drop(), Some(true));
 }
 
 fn accept_fixture_socket(listener: &TcpListener) -> std::io::Result<std::net::TcpStream> {
@@ -302,6 +348,7 @@ fn serve_two_replies(listener: TcpListener) -> LocalServer {
         requests
     });
     LocalServer {
+        timeout_state: AtomicUsize::new(0),
         stop,
         thread: Some(thread),
     }
