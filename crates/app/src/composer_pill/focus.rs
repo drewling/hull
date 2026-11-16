@@ -162,7 +162,11 @@ impl Composer {
         let focus_order = Rc::new(focus_order);
         let forward_order = focus_order.clone();
         let reverse_order = focus_order.clone();
-        let (keys, release) = (self.dictation.clone(), self.dictation.clone());
+        let (keys, release, modifiers) = (
+            self.dictation.clone(),
+            self.dictation.clone(),
+            self.dictation.clone(),
+        );
         let folder_focus = self.focus.open_folder.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let weak = cx.weak_entity();
@@ -214,6 +218,13 @@ impl Composer {
                     window.prevent_default();
                     move_composer_focus(&focus_order, event.keystroke.modifiers.shift, window, cx);
                     cx.stop_propagation();
+                }
+            })
+            .on_modifiers_changed(move |event, _, cx| {
+                if let Some(dictation) = &modifiers {
+                    dictation.update(cx, |dictation, cx| {
+                        dictation.modifiers_changed(event.modifiers, cx)
+                    });
                 }
             })
             .on_key_up(move |event, window, cx| {
