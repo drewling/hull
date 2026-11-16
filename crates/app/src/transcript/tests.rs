@@ -57,7 +57,40 @@ pub(crate) async fn wait_descriptor_read(target: DescriptorTarget) {
     }
 }
 
-pub(crate) fn diagnostic(view: &TranscriptView) -> String {
+pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> String {
+    if let Some(expected) = expected {
+        let durable = view.rows.iter().any(|row| {
+            matches!(&row.kind, TranscriptRowKind::Block(block)
+                if transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+        });
+        let matched_page_loaded = view.rows.iter().any(|row| {
+            matches!(&row.kind, TranscriptRowKind::Block(block)
+                if transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+                && view.loaded_runs.iter().any(|run| run.metadata.run == row.run && run.page_load_state == TranscriptPageLoadState::Loaded)
+        });
+        return format!(
+            "run_present={}; history={:?}; page_loaded={}; page_loading={}; pending_refresh={}; reload_pending={}; load_active={}; stream_active={}; error_present={}; provisional_match={}; durable_match={}; matched_page_loaded={}; settled={}",
+            view.run.is_some(),
+            view.history_load_state,
+            view.loaded_runs
+                .iter()
+                .any(|run| run.page_load_state == TranscriptPageLoadState::Loaded),
+            view.loaded_runs.iter().any(|run| matches!(
+                run.page_load_state,
+                TranscriptPageLoadState::LoadingFirstPage
+                    | TranscriptPageLoadState::LoadingNextPage
+            )),
+            view.pending_run_refresh.is_some(),
+            view.history_reload_pending,
+            view.load_task.is_some(),
+            view.stream_task.is_some(),
+            view.error.is_some(),
+            view.provisional_text == expected,
+            durable,
+            matched_page_loaded,
+            settled_copy_target(view, expected).is_some(),
+        );
+    }
     format!(
         "run={:?}; descriptors={:?}; loaded={:?}; history={:?}; pending={:?}; reload={}; rows={:?}",
         view.run,
