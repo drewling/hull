@@ -670,11 +670,19 @@ mod accessibility_tests {
             });
         });
         window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|_, cx| {
-            let visible = settings.update(cx, |view, cx| view.visible_actions(cx));
-            assert!(
-                visible.contains(&ActionId::OpenCommandPalette),
-                "the drawn row must be reachable by keyboard navigation"
+        // A real Down keystroke with the list focused must land on the drawn row.
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| window.focus(&view.list_focus, cx));
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("down");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let selected = settings.update(cx, |view, _| view.selected);
+            assert_eq!(
+                selected,
+                Some(ActionId::OpenCommandPalette),
+                "Down must select the one drawn row"
             );
         });
         assert!(
