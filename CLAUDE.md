@@ -8,7 +8,7 @@
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; preserve target membership checks when consolidating reads; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
 - When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
-- Check the actual Runtime tool denial outcome before asserting a cross-project rejection code.
+- Check the actual Runtime tool denial outcome before asserting a cross-project rejection code, and validate provider endpoint constraints before constructing OAuth negative fixtures.
 - Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
@@ -19,7 +19,7 @@
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; when a search is expected to find nothing, do not let its exit status skip a following check.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
-- Populate exact commit hashes from command output before sending coordination messages; never send placeholder text.
+- Populate exact commit hashes from command output before sending coordination messages or PR bodies, and verify the published value; never send placeholder text.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver and return type; mock provider responses must use the tool's actual wire name.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
@@ -35,7 +35,7 @@
 - For mounted project-list assertions, widen the test window and expose the full sidebar; narrow mode renders the rail instead of project rows.
 - In GPUI, assign a stateful element ID before applying accessibility role or label methods.
 - In mounted Hull chat tests, click the Send control when verifying reply lifecycle; simulated plain Enter may insert a newline without dispatching a send.
-- Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission.
+- Provider-send fixtures need scratch data, project cwd and an empty scratch HULL_REPO_ROOT to avoid real workspace and dotenv access; RuntimeHostData::for_test has no data dir and provider recovery blocks submission.
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID; check options on the exact queue verb before calling it.
