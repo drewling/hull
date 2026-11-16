@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::runtime::Handle;
 
-pub(crate) fn scripted_host_runtime(
+pub(super) fn scripted_host_runtime(
     root: &std::path::Path,
     provider: Arc<hull_runtime::testing::ScriptedProvider>,
 ) -> Runtime {

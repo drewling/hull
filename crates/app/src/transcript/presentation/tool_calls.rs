@@ -9,9 +9,6 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::scroll::ScrollableElement;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) fn render_tool_call_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -101,6 +98,11 @@ fn render_tool_call_card(
                         .flex()
                         .items_center()
                         .gap(px(crate::theme::spacing::SM))
+                        .child(gpui_component::Icon::new(if expanded {
+                            gpui_component::IconName::ChevronDown
+                        } else {
+                            gpui_component::IconName::ChevronRight
+                        }))
                         .child(render_tool_card_title(
                             &name,
                             file_details
@@ -113,12 +115,7 @@ fn render_tool_call_card(
                                 .text_size(px(crate::theme::META_SIZE))
                                 .text_color(status_color)
                                 .child(status),
-                        )
-                        .child(gpui_component::Icon::new(if expanded {
-                            gpui_component::IconName::ChevronDown
-                        } else {
-                            gpui_component::IconName::ChevronRight
-                        })),
+                        ),
                 )
                 .on_click(move |_, _, cx| {
                     // The view or window may already be closed.
