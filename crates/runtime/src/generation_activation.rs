@@ -56,6 +56,7 @@ pub(super) fn activate_prepared(
         max_output_tokens,
         effort,
         tool_dispatch,
+        admission_receipt,
         ..
     } = input;
     let scope = work.map(|(scope, _)| scope);
@@ -76,13 +77,17 @@ pub(super) fn activate_prepared(
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     // A recipient can cancel immediately after this notification.
-    drop(runtime.inner.admitted.send(RunAdmitted {
+    let admitted = RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
-    }));
+    };
+    if let Some(receipt) = admission_receipt {
+        drop(receipt.send(admitted));
+    }
+    drop(runtime.inner.admitted.send(admitted));
 
     Box::new(GenerationActivation {
         run,

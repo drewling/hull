@@ -1,8 +1,8 @@
-use crate::{Runtime, RuntimeError};
+use crate::{RunAdmitted, Runtime, RuntimeError};
 use hull_core::{CommandId, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::oneshot;
 
 /// Execution settings used by a user-initiated seat message.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,20 +33,60 @@ impl DeliverSeatMessageInput {
 pub enum SeatMessageDelivery {
     Submitted {
         run: RunId,
+        started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
+        completion: oneshot::Receiver<Result<(), RuntimeError>>,
     },
     Queued {
         run: RunId,
         task: Option<TaskId>,
-        started: tokio::sync::oneshot::Receiver<Result<crate::RunAdmitted, RuntimeError>>,
-        completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
+        started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
+        completion: oneshot::Receiver<Result<(), RuntimeError>>,
     },
+}
+
+impl SeatMessageDelivery {
+    /// Waits until this request is admitted as a run.
+    ///
+    /// # Errors
+    /// Returns an error if the request fails before admission or its receipt is lost.
+    pub async fn wait_for_start(self) -> Result<RunAdmitted, RuntimeError> {
+        let started = match self {
+            Self::Submitted { started, .. } | Self::Queued { started, .. } => started,
+        };
+        started.await.map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
+
+    /// Waits until this request is admitted and its run finishes.
+    ///
+    /// # Errors
+    /// Returns an error if admission, generation, or completion observation fails.
+    pub async fn wait_for_completion(self) -> Result<(), RuntimeError> {
+        let (started, completion) = match self {
+            Self::Submitted {
+                started,
+                completion,
+                ..
+            }
+            | Self::Queued {
+                started,
+                completion,
+                ..
+            } => (started, completion),
+        };
+        started
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+        completion
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
 }
 
 impl Runtime {
     /// Sends a user message through the shared seat loop using the seat's saved model.
     ///
-    /// Subscribe to run admission before calling this method. Submitted returns after generation;
-    /// queued sends retain their admission and completion receivers.
+    /// The returned receipt identifies this request's admission and completion. Subscribe to
+    /// provisional output before calling when the first delta must be observed.
     ///
     /// # Errors
     /// Returns an error for an invalid scope, message, route, or admission failure.
@@ -241,9 +281,26 @@ impl Runtime {
                 });
             }
         }
-        self.generate_for_seat_message(input, use_seat_model_selection, pending_message)
-            .await?;
-        Ok(SeatMessageDelivery::Submitted { run })
+        let (started, started_receiver) = oneshot::channel();
+        let (completion, completion_receiver) = oneshot::channel();
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _operation = _operation;
+            runtime
+                .run_seat_message(
+                    input,
+                    use_seat_model_selection,
+                    pending_message,
+                    started,
+                    completion,
+                )
+                .await;
+        });
+        Ok(SeatMessageDelivery::Submitted {
+            run,
+            started: started_receiver,
+            completion: completion_receiver,
+        })
     }
 
     pub(super) async fn drain_queued_seat_messages(&self, key: crate::SeatKey) {
@@ -296,75 +353,66 @@ impl Runtime {
             input,
             use_seat_model_selection,
             pending_message,
-            started: started_sender,
+            started,
             completion,
         } = queued;
-        let run = input.execution.run;
-        let mut started = Some(started_sender);
-        let mut admitted = self.subscribe_run_admitted();
-        let generation =
-            self.generate_for_seat_message(input, use_seat_model_selection, pending_message);
+        self.run_seat_message(
+            input,
+            use_seat_model_selection,
+            pending_message,
+            started,
+            completion,
+        )
+        .await;
+    }
+
+    async fn run_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+        use_seat_model_selection: bool,
+        pending_message: Option<hull_store::PendingMessage>,
+        started_sender: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
+        completion: oneshot::Sender<Result<(), RuntimeError>>,
+    ) {
+        let (admission_sender, mut admission) = oneshot::channel();
+        let generation = self.generate_for_seat_message(
+            input,
+            use_seat_model_selection,
+            pending_message,
+            Some(admission_sender),
+        );
         tokio::pin!(generation);
-        let mut generation_result = None;
+        let mut started_sender = Some(started_sender);
         let mut start_notified = false;
-        loop {
-            tokio::select! {
-                result = &mut generation => {
-                    generation_result = Some(result);
-                    break;
-                }
-                event = admitted.recv() => match event {
-                    Ok(event) if event.run == run => {
-                        if let Some(started) = started.take() {
-                            // The caller may have stopped waiting for admission.
-                            drop(started.send(Ok(event)));
-                        }
-                        start_notified = true;
-                        break;
+        let (result, admitted) = tokio::select! {
+            result = &mut generation => (result, admission.try_recv().ok()),
+            event = &mut admission => {
+                if let Ok(event) = event {
+                    if let Some(sender) = started_sender.take() {
+                        drop(sender.send(Ok(event)));
                     }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
+                    start_notified = true;
                 }
+                (generation.await, None)
             }
-        }
-        let result = match generation_result {
-            Some(result) => result,
-            None => generation.await,
         };
+        if !start_notified
+            && let Some(event) = admitted
+            && let Some(sender) = started_sender.take()
+        {
+            drop(sender.send(Ok(event)));
+            start_notified = true;
+        }
         if !start_notified {
-            loop {
-                match admitted.try_recv() {
-                    Ok(event) if event.run == run => {
-                        if let Some(started) = started.take() {
-                            // The caller may have stopped waiting for admission.
-                            drop(started.send(Ok(event)));
-                        }
-                        start_notified = true;
-                        break;
-                    }
-                    Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-                    Err(
-                        broadcast::error::TryRecvError::Empty
-                        | broadcast::error::TryRecvError::Closed,
-                    ) => break,
+            if let Some(sender) = started_sender.take() {
+                match result {
+                    Ok(()) => drop(sender.send(Err(RuntimeError::StoreWorkerFailed))),
+                    Err(error) => drop(sender.send(Err(error))),
                 }
             }
+            return;
         }
         // Dropped receipt receivers do not cancel generation or its cleanup.
-        match result {
-            Ok(()) => {
-                if !start_notified && let Some(started) = started.take() {
-                    drop(started.send(Err(RuntimeError::RunNotActive)));
-                }
-                drop(completion.send(Ok(())));
-            }
-            Err(error) => {
-                if start_notified {
-                    drop(completion.send(Err(error)));
-                } else if let Some(started) = started.take() {
-                    drop(started.send(Err(error)));
-                }
-            }
-        }
+        drop(completion.send(result));
     }
 }
