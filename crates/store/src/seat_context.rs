@@ -50,14 +50,15 @@ impl Store {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Vec<ChatHistory>, StoreError> {
-        self.with_connection(|connection| {
+        let rows = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
-            let history = load_chat_history(&transaction, project, seat)?;
+            let rows = capture_chat_history(&transaction, project, seat)?;
             transaction.commit()?;
-            Ok(history)
-        })
+            Ok(rows)
+        })?;
+        decode_chat_history(rows)
     }
 
     /// Returns the Hull lead's completed runs' transcripts that are still in context, oldest
@@ -66,27 +67,36 @@ impl Store {
     /// # Errors
     /// Returns a Store error for malformed persisted data.
     pub fn host_chat_history(&self) -> Result<Vec<ChatHistory>, StoreError> {
-        self.with_connection(|connection| {
-            let seat: String = connection.query_row(
+        let rows = self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let seat: String = transaction.query_row(
                 "SELECT id FROM seats WHERE project_id IS NULL AND role='lead'",
                 [], |row| row.get(0),
             )?;
             let seat = parse_id::<SeatId>(&seat)?;
-            let start = context_start(connection, seat)?;
-            let mut statement = connection.prepare(
-                "SELECT id FROM runs WHERE project_id IS NULL AND seat_id=?1 AND state='completed' ORDER BY rowid",
-            )?;
-            let runs = statement
-                .query_map([seat.to_string()], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            runs.iter()
-                .map(|run| {
-                    let transcripts =
-                        crate::transcript::load_transcripts(connection, parse_id(run)?, start)?;
-                    Ok((None, transcripts))
-                })
-                .collect()
-        })
+            let start = context_start(&transaction, seat)?;
+            let runs = {
+                let mut statement = transaction.prepare(
+                    "SELECT id FROM runs WHERE project_id IS NULL AND seat_id=?1 AND state='completed' ORDER BY rowid",
+                )?;
+                let rows = statement.query_map([seat.to_string()], |row| row.get::<_, String>(0))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            let rows = runs.into_iter().map(|run| {
+                let transcripts = crate::transcript::capture_transcripts(&transaction, &run, start)?;
+                Ok((run, transcripts))
+            }).collect::<Result<Vec<_>, StoreError>>()?;
+            transaction.commit()?;
+            Ok(rows)
+        })?;
+        rows.into_iter()
+            .map(|(run, transcripts)| {
+                Ok((
+                    None,
+                    crate::transcript::decode_transcripts(parse_id(&run)?, transcripts)?,
+                ))
+            })
+            .collect()
     }
 
     /// Returns the seat's latest completed run, attempt and route: the place a compaction
@@ -161,11 +171,19 @@ fn seat_has_active_run(
         .map_err(StoreError::from)
 }
 
-fn load_chat_history(
+type RawChatHistory = (
+    String,
+    String,
+    Option<String>,
+    bool,
+    Vec<crate::transcript::RawTranscript>,
+);
+
+fn capture_chat_history(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-) -> Result<Vec<ChatHistory>, StoreError> {
+) -> Result<Vec<RawChatHistory>, StoreError> {
     let start = context_start(transaction, seat)?;
     let mut statement = transaction.prepare(
         "SELECT r.id,t.id,t.execution_input_json,
@@ -187,13 +205,21 @@ fn load_chat_history(
             ))
         },
     )?;
-    let mut history: Vec<ChatHistory> = Vec::new();
+    rows.map(|row| {
+        let (run, task, artifact, before_start) = row?;
+        let transcripts = crate::transcript::capture_transcripts(transaction, &run, start)?;
+        Ok((run, task, artifact, before_start, transcripts))
+    })
+    .collect()
+}
+
+fn decode_chat_history(rows: Vec<RawChatHistory>) -> Result<Vec<ChatHistory>, StoreError> {
+    let mut history = Vec::new();
     let mut seen_tasks = HashSet::<TaskId>::new();
-    for row in rows {
-        let (run_id, task_id, artifact_json, before_start) = row?;
+    for (run_id, task_id, artifact_json, before_start, raw_transcripts) in rows {
         let task = parse_id::<TaskId>(&task_id)?;
         let transcripts =
-            crate::transcript::load_transcripts(transaction, parse_id(&run_id)?, start)?;
+            crate::transcript::decode_transcripts(parse_id(&run_id)?, raw_transcripts)?;
         let input = if seen_tasks.insert(task) && !before_start {
             artifact_json
                 .as_deref()

@@ -58,20 +58,35 @@ pub(crate) fn load_transcripts(
     run: RunId,
     from_id: i64,
 ) -> Result<Vec<TranscriptRecord>, StoreError> {
+    decode_transcripts(
+        run,
+        capture_transcripts(connection, &run.to_string(), from_id)?,
+    )
+}
+
+pub(crate) type RawTranscript = (i64, String, String);
+
+pub(crate) fn capture_transcripts(
+    connection: &rusqlite::Connection,
+    run: &str,
+    from_id: i64,
+) -> Result<Vec<RawTranscript>, StoreError> {
     let mut statement = connection.prepare(
         "SELECT sequence,message_json,created_at FROM transcripts
           WHERE run_id=?1 AND id>=?2 ORDER BY sequence",
     )?;
-    statement
-        .query_map(params![run.to_string(), from_id], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?
-        .map(|row| {
-            let (sequence, message, created_at) = row?;
+    let rows = statement.query_map(params![run, from_id], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub(crate) fn decode_transcripts(
+    run: RunId,
+    rows: Vec<RawTranscript>,
+) -> Result<Vec<TranscriptRecord>, StoreError> {
+    rows.into_iter()
+        .map(|(sequence, message, created_at)| {
             Ok(TranscriptRecord {
                 run,
                 sequence: u64::try_from(sequence)
