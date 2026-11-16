@@ -34,6 +34,110 @@ async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
     Ok(())
 }
 
+#[tokio::test]
+async fn one_off_catch_up_includes_exactly_24_hours_but_skips_older_work()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3"))?,
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    let now = Timestamp::from_utc("2024-05-02T12:00:00Z".parse()?).unwrap();
+    let exact = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?).unwrap();
+    let older = Timestamp::from_utc("2024-05-01T11:59:59Z".parse()?).unwrap();
+    let exact_routine = create_one_off(&runtime, project, seat, exact).await?;
+    let older_routine = create_one_off(&runtime, project, seat, older).await?;
+
+    let exact_candidate = runtime
+        .prepare_scheduled_occurrence(project, exact_routine, now)
+        .await?
+        .expect("exactly 24 hours late is due");
+    let admitted = runtime
+        .admit_scheduled_occurrence(project, exact_candidate)
+        .await?;
+    assert_eq!(admitted.disposition, OccurrenceDisposition::Pending);
+    assert!(admitted.task.is_some());
+    let wake = admitted.wake.expect("eligible catch-up creates a wake");
+
+    let older_candidate = runtime
+        .prepare_scheduled_occurrence(project, older_routine, now)
+        .await?
+        .expect("older occurrence must be recorded as skipped");
+    let skipped = runtime
+        .admit_scheduled_occurrence(project, older_candidate)
+        .await?;
+    assert_eq!(
+        skipped.disposition,
+        OccurrenceDisposition::Skipped {
+            reason: hull_core::SkipReason::SupersededByCatchUp,
+        }
+    );
+    assert!(skipped.task.is_none());
+    assert!(skipped.wake.is_none());
+    let wakes = runtime.pending_wakes_due(project, now, 10).await?;
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes.first().map(|intent| intent.id), Some(wake));
+    for routine in [exact_routine, older_routine] {
+        assert!(
+            runtime
+                .prepare_scheduled_occurrence(project, routine, now)
+                .await?
+                .is_none()
+        );
+        assert!(
+            runtime
+                .routine(project, routine)
+                .await?
+                .unwrap()
+                .definition
+                .next_due
+                .is_none()
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+async fn create_one_off(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    at: Timestamp,
+) -> Result<RoutineId, Box<dyn std::error::Error>> {
+    let payload = runtime
+        .author_routine_input(project, "Inspect the release plan".into())
+        .await?;
+    let id = RoutineId::new();
+    runtime
+        .create_routine(CreateRoutineInput {
+            command_id: CommandId::new(),
+            scheduled_at: at,
+            definition: RoutineDefinition {
+                id,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::new(project, None, None)?,
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Release plan reviewed".into(),
+                    done_condition: "The plan has been checked".into(),
+                    payload,
+                },
+                recurrence: Recurrence::OneOff { at },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await?;
+    Ok(id)
+}
+
 async fn create_project_and_seat(
     runtime: &Runtime,
     directory: &TempDir,
