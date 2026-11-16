@@ -428,6 +428,13 @@ async fn existing_hull_history_opens_with_composer_in_the_transcript_layout(
         .await;
     window.update(|window, cx| {
         assert!(!view.read(cx).transcript.read(cx).is_empty_hull_chat());
+        assert!(
+            !view
+                .read(cx)
+                .transcript
+                .read(cx)
+                .is_hull_history_unresolved()
+        );
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         assert!(

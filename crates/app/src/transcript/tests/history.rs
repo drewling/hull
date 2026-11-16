@@ -4,6 +4,75 @@ use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{CommandId, ProjectId, RunTarget, SeatId, TranscriptCursor};
 use hull_runtime::{NewRun, Runtime, Store};
 
+fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text: text.into() }],
+            ),
+        )
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+}
+
+#[gpui::test]
+async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let older = RunId::new();
+    let newer = RunId::new();
+    for (run, text) in [(older, "older message"), (newer, "newer message")] {
+        append_finished_host_run(&store, run, text);
+    }
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.iter().any(|row| row.run == newer)
+        })
+        .await;
+    window.update(|_, cx| assert!(!view.read(cx).is_hull_history_unresolved()));
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(guards);
+    window
+        .condition(&view, |view, _| view.error.is_some())
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            !view.read(cx).is_hull_history_unresolved(),
+            "an older-page error must not revoke the known initial history"
+        )
+    });
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -20,29 +89,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
     let older = RunId::new();
     let newer = RunId::new();
     for (run, text) in [(older, "older message"), (newer, "newer message")] {
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: SeatId::HULL_LEAD,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
-            )
-            .unwrap();
-        store
-            .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
-            .unwrap();
+        append_finished_host_run(&store, run, text);
     }
     let host = data.host_data();
     let target = SeatViewTarget {

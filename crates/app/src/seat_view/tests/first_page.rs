@@ -1,0 +1,151 @@
+use super::*;
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+};
+use std::time::Duration;
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted chat crosses descriptor success, first-page failure and retry."
+)]
+async fn first_hull_history_page_must_load_before_send_even_after_descriptors_succeed(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("Prior answer"),
+        text_turn("Unexpected answer"),
+    ]));
+    let (runtime, data, _, _, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider.clone());
+    let target = SeatViewTarget {
+        project: None,
+        seat: runtime.hull_seat_id(),
+    };
+    executor.block_on(async {
+        let crate::runtime_data::SeatMessageResult::Started(started) = data
+            .host_data()
+            .send_seat_message(target, None, "Prior question".into(), RunId::new())
+            .await
+            .unwrap()
+        else {
+            panic!("the previous run must start");
+        };
+        started.completion.await.unwrap().unwrap();
+    });
+    assert_eq!(provider.request_count(), 1);
+    let (observed, release_descriptors) =
+        crate::transcript::tests::hold_descriptor_read((None, target.seat));
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(data.host_data(), target, None, window, cx).unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    match select(Box::pin(observed), Box::pin(timeout)).await {
+        Either::Left((Ok(()), _)) => {}
+        _ => panic!("descriptor read did not reach its gate"),
+    }
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).submission_blocker().is_none()
+                        && picker.read(cx).first_load_blocker().is_none()
+                })
+                && !view.provider_recovery_blocks_send_now(cx)
+        })
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let transcript = window.update(|_, cx| view.read(cx).transcript.clone());
+    let mut updates = window.notifications(&transcript);
+    release_descriptors.send(()).unwrap();
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    match select(updates.next(), Box::pin(timeout)).await {
+        Either::Left((Some(()), _)) => {}
+        _ => panic!("descriptor result did not update the transcript"),
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Message Hull"))
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label.starts_with("Send"))),
+            "first page is still blocked; send must not be offered"
+        );
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_input("Do not send yet");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .contains("Do not send yet")
+        );
+        assert!(!view.read(cx).composer_sending);
+    });
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "descriptor success must not admit another run"
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(guards);
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| item.label() == Some("Retry"))
+                && items.iter().any(|item| {
+                    item.disabled() == Some(true)
+                        && item.label().is_some_and(|label| {
+                            label.contains("Load Hull chat history before sending")
+                        })
+                })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .unwrap()
+        .bounds();
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.simulate_click(retry.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| item.disabled() == Some(true)
+                && item
+                    .label()
+                    .is_some_and(|label| label.contains("Load Hull chat history before sending"))),
+            "retry keeps send disabled"
+        );
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .contains("Do not send yet")
+        );
+    });
+    drop(guards);
+}

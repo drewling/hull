@@ -34,6 +34,7 @@ impl Render for SeatViewFocusHarness {
 
 mod catalog;
 mod drafts;
+mod first_page;
 mod initial_layout;
 mod live_failure;
 mod live_questions;
