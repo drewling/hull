@@ -22,7 +22,7 @@ pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
         .child(text)
 }
 
-/// Settings section title: larger and darker than the muted help text beneath it.
+/// Subheading inside a Settings page: larger and darker than the muted help text beneath it.
 pub(crate) fn settings_section_heading(
     label: impl IntoElement,
     trailing: Option<gpui::AnyElement>,
@@ -56,16 +56,30 @@ pub(crate) fn settings_section(
     let theme = cx.hull_theme();
     div()
         .w_full()
-        .pt(px(crate::theme::spacing::SM))
-        .border_t_1()
-        .border_color(theme.border)
         .flex()
         .flex_col()
-        .gap(px(crate::theme::spacing::SM))
-        .child(settings_section_heading(title, trailing, cx))
+        .gap(px(crate::theme::spacing::MD))
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap(px(crate::theme::spacing::XS))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                        .line_height(px(crate::theme::PAGE_TITLE_LINE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .when_some(trailing, gpui::ParentElement::child),
+        )
         .child(
             div()
-                .text_size(px(crate::theme::META_SIZE))
+                .text_size(px(crate::theme::BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child(subtitle),
         )
