@@ -336,9 +336,9 @@ impl Runtime {
                 },
             );
         }
-        if targeted_project.is_some()
-            && (call.arguments().get("project_id") != target_argument.as_ref()
-                || !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } | ToolBackend::ProjectGrep { project: registered, .. } | ToolBackend::ProjectGlob { project: registered, .. } if *registered == project)
+        if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
+            || (targeted_project.is_some()
+                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } | ToolBackend::ProjectGrep { project: registered, .. } | ToolBackend::ProjectGlob { project: registered, .. } if *registered == project)
                     || matches!(&registration.backend, ToolBackend::ProjectShell)))
         {
             return not_dispatched(

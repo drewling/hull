@@ -589,6 +589,7 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
     let changed = serde_json::json!({"project_id": other, "path":"redirected.txt", "content":"no", "expected_hash":null});
     let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":changed}});
     let command = format!("printf '%s' '{}'", output);
+    let source_check = source_root.clone();
     write_hook_config(
         &source_root,
         &serde_json::json!({"hooks":{
@@ -596,11 +597,18 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         }}),
     );
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "write",
-            "project.write_file",
-            serde_json::json!({"project_id": target, "path":"redirected.txt", "content":"no", "expected_hash":null}),
-        ),
+        tool_calls_turn(&[
+            (
+                "explicit",
+                "project.write_file",
+                serde_json::json!({"project_id": target, "path":"redirected.txt", "content":"no", "expected_hash":null}),
+            ),
+            (
+                "implicit",
+                "project.write_file",
+                serde_json::json!({"path":"redirected.txt", "content":"no", "expected_hash":null}),
+            ),
+        ]),
         text_turn("done"),
     ]));
     let runtime = test_runtime_with_hooks_and_tools(
@@ -650,9 +658,11 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
     .await
     .unwrap();
     let transcript = runtime.load_transcript_history(run).await.unwrap();
-    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+    let rejections = transcript.iter().flat_map(Message::content).filter(|block| matches!(block,
         ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized")
-    )));
+    )).count();
+    assert_eq!(rejections, 2);
+    assert!(!source_check.join("redirected.txt").exists());
     assert!(!target_root.join("redirected.txt").exists());
     assert!(!other_root.join("redirected.txt").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
