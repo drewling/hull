@@ -40,6 +40,13 @@ if args[0] == "-p":
                 or str(data).startswith(str(Path(os.environ["HOME"])) )):
             sys.exit("real-smoke scratch route/auth limits were not applied")
         Path(os.environ["SMOKE_CALL_LOG"]).write_text(prompt)
+        if "REAL_SMOKE_EXIT" in os.environ:
+            print("MODEL-DETAIL-SENTINEL", file=sys.stderr)
+            sys.exit(int(os.environ["REAL_SMOKE_EXIT"]))
+        if os.environ.get("REAL_SMOKE_MISSING_MARKER"):
+            print("MODEL-DETAIL-SENTINEL")
+            print("MODEL-DETAIL-SENTINEL", file=sys.stderr)
+            sys.exit(0)
         print("HULL-P4-03-SMOKE-OK")
         print("SECRET-ERROR-MUST-NOT-ESCAPE", file=sys.stderr)
         sys.exit(0)
@@ -122,6 +129,27 @@ else:
     assert "PASS real-model smoke" in result.stdout and "model=gpt-6-luna" in result.stdout
     assert "SECRET" not in result.stdout + result.stderr
     assert calls.read_text().count("HULL-P4-03-SMOKE-OK") == 1
+    for exit_code in ("7", "124"):
+        result = subprocess.run(
+            ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+            cwd=repository,
+            env={**real_environment, "REAL_SMOKE_EXIT": exit_code},
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 1
+        assert f"wrapper_status={exit_code}; provider receipt unknown; not retried" in result.stderr
+        assert "MODEL-DETAIL-SENTINEL" not in result.stdout + result.stderr
+    result = subprocess.run(
+        ["bash", str(repository / "scripts/smoke.sh"), "--real-model", str(binary)],
+        cwd=repository,
+        env={**real_environment, "REAL_SMOKE_MISSING_MARKER": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "marker_missing; provider receipt unknown; not retried" in result.stderr
+    assert "MODEL-DETAIL-SENTINEL" not in result.stdout + result.stderr
     bad_route_config = json.loads((home_data / "provider-routes.json").read_text())
     bad_route_config["routes"][0]["model"] = "gpt-6-astra"
     (home_data / "provider-routes.json").write_text(json.dumps(bad_route_config))
