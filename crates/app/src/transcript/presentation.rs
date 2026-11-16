@@ -133,7 +133,11 @@ impl TranscriptView {
                     return Self::render_run_waiting(cx);
                 }
                 if self.tool_activity_active() {
-                    return Self::render_tool_waiting(cx);
+                    let description = self
+                        .tool_activity
+                        .as_ref()
+                        .and_then(|activity| activity.description);
+                    return Self::render_tool_waiting(description, cx);
                 }
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
@@ -249,8 +253,12 @@ impl TranscriptView {
         content
     }
 
-    fn render_tool_waiting(cx: &gpui::App) -> gpui::Div {
+    fn render_tool_waiting(description: Option<&'static str>, cx: &gpui::App) -> gpui::Div {
         let theme = cx.hull_theme();
+        let label = description.map_or_else(
+            || "Hull is working".to_owned(),
+            |text| format!("Hull: {text}"),
+        );
         div()
             .flex_1()
             .flex()
@@ -268,8 +276,8 @@ impl TranscriptView {
                 div()
                     .id("transcript-tool-activity-status")
                     .role(gpui::Role::Status)
-                    .aria_label("Hull is working")
-                    .child("Using a tool…")
+                    .aria_label(label)
+                    .child(description.unwrap_or("Using a tool…"))
                     .test_support(),
             )
     }
@@ -319,6 +327,12 @@ impl TranscriptView {
                 self.run == Some(activity.run)
                     && activity.phase != hull_runtime::ToolActivityPhase::Finished
             });
+        let activity_description = self.tool_activity.as_ref().and_then(|activity| {
+            (self.run == Some(activity.run)
+                && activity.phase == hull_runtime::ToolActivityPhase::Active)
+                .then_some(activity.description)
+                .flatten()
+        });
         let hull_chat =
             self.target.project.is_none() && self.target.seat == self.data.hull_seat_id();
         if rows.is_empty() && !provisional_text.is_empty() {
@@ -334,7 +348,7 @@ impl TranscriptView {
                         .flex_col()
                         .child(render_provisional(&provisional_text, hull_chat, cx))
                         .when(activity_visible, |column| {
-                            column.child(render_inline_activity(cx))
+                            column.child(render_inline_activity(activity_description, cx))
                         }),
                 );
         }
@@ -479,7 +493,10 @@ impl TranscriptView {
                                         ))
                                     })
                                     .when(activity_visible, |row| {
-                                        row.child(render_inline_activity(render_context.cx))
+                                        row.child(render_inline_activity(
+                                            activity_description,
+                                            render_context.cx,
+                                        ))
                                     })
                                     .into_any()
                             } else {
@@ -585,12 +602,19 @@ impl Render for TranscriptView {
     }
 }
 
-fn render_inline_activity(cx: &gpui::App) -> impl IntoElement + use<> {
+fn render_inline_activity(
+    description: Option<&'static str>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
+    let label = description.map_or_else(
+        || "Hull is working".to_owned(),
+        |text| format!("Hull: {text}"),
+    );
     div()
         .id("transcript-inline-activity-status")
         .debug_selector(|| "transcript-inline-activity-status".to_owned())
         .role(gpui::Role::Status)
-        .aria_label("Hull is working")
+        .aria_label(label)
         .flex()
         .items_center()
         .gap(px(crate::theme::spacing::ICON_GAP))
@@ -603,7 +627,7 @@ fn render_inline_activity(cx: &gpui::App) -> impl IntoElement + use<> {
             true,
             cx,
         ))
-        .child("Working")
+        .child(description.unwrap_or("Working"))
         .test_support()
 }
 

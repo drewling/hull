@@ -110,6 +110,45 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
 }
 
 #[tokio::test]
+async fn vetoed_host_tool_never_publishes_activity() {
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture(root.path(), "PreToolUse", "exit 2", 2);
+    let opened = open_project_free_host_runtime(root.path(), environment(root.path()).await)
+        .await
+        .unwrap();
+    let runtime = opened.runtime;
+    let run = RunId::new();
+    let activity = runtime.prepare_tool_activity(run).unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "List projects".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("local"),
+                max_output_tokens: Some(64),
+            },
+        })
+        .await
+        .unwrap();
+    let snapshot = activity.snapshot();
+    assert_eq!(snapshot.phase, hull_runtime::ToolActivityPhase::Finished);
+    assert_eq!(snapshot.description, None);
+    // Only the terminal transition was published, so no active label preceded the veto.
+    assert_eq!(snapshot.sequence, 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn host_loads_hooks_from_captured_user_home() {
     let root = tempfile::tempdir().unwrap();
     let settings = root.path().join("home/.claude");
