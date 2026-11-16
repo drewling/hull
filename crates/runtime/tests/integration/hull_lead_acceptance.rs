@@ -673,7 +673,6 @@ async fn garden_with_project(
         .revision;
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             project,
             lead,
             revision,

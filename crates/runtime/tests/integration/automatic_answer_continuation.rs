@@ -982,7 +982,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .revision;
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             project,
             seat,
             revision,

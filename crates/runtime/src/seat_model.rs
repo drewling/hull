@@ -1,7 +1,6 @@
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{
-    CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget,
-    SourceRevision,
+    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, SourceRevision,
 };
 use hull_providers::RouteId;
 use tokio_util::sync::CancellationToken;
@@ -112,7 +111,6 @@ impl Runtime {
     pub async fn request_catalog_model_change(
         &self,
         data_dir: &std::path::Path,
-        command_id: CommandId,
         request: CatalogModelRequest,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -164,7 +162,6 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)??;
         self.request_seat_model_change_admitted(
-            command_id,
             request.project,
             request.seat,
             request.expected_revision,
@@ -228,7 +225,6 @@ impl Runtime {
     /// invalid, or persistence fails.
     pub async fn request_seat_model_change(
         &self,
-        command_id: CommandId,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
@@ -236,23 +232,12 @@ impl Runtime {
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
         let project = project.into();
-        self.request_seat_model_change_admitted(
-            command_id,
-            project,
-            seat,
-            expected_revision,
-            target,
-        )
-        .await
+        self.request_seat_model_change_admitted(project, seat, expected_revision, target)
+            .await
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The admitted and public paths share the same complete selection request."
-    )]
     async fn request_seat_model_change_admitted(
         &self,
-        command_id: CommandId,
         project: Option<ProjectId>,
         seat: SeatId,
         expected_revision: u64,
@@ -265,15 +250,7 @@ impl Runtime {
         resolve_target_route(&registry, &target)?;
         self.store_change(project, None, {
             let target = target.clone();
-            move |store| {
-                store.request_seat_model_change(
-                    command_id,
-                    project,
-                    seat,
-                    expected_revision,
-                    target,
-                )
-            }
+            move |store| store.request_seat_model_change(project, seat, expected_revision, target)
         })
         .await
     }

@@ -19,7 +19,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let next = hull_core::SeatModelRoute::new("next").unwrap();
     let selected = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             0,
@@ -36,7 +35,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     store.begin_run(&first).unwrap();
     let pending = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             selected.revision,
@@ -129,7 +127,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
     let pending = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             pending.revision,
