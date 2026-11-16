@@ -253,6 +253,13 @@ impl Render for DecisionsView {
                 cx.stop_propagation();
             }
         }))
+        .on_modifiers_changed(
+            cx.listener(|this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                this.dictation.update(cx, |dictation, cx| {
+                    dictation.modifiers_changed(event.modifiers, cx)
+                });
+            }),
+        )
         .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
             if event.keystroke.key.eq_ignore_ascii_case("escape") {
                 this.escape_key_down = false;
