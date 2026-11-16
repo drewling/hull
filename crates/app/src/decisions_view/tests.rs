@@ -12,6 +12,14 @@ pub(crate) fn answer_ready(view: &DecisionsView, decision: DecisionId) -> bool {
         && view.direct_decision_loading.is_none()
 }
 
+pub(crate) fn answer_retry_state(view: &DecisionsView) -> Option<(CommandId, FocusHandle)> {
+    if !view.state.can_retry_answer() {
+        return None;
+    }
+    let command = view.state.pending_answer.as_ref()?.answer.command;
+    Some((command, view.focus_handle.clone()))
+}
+
 pub(crate) fn selected_is(view: &DecisionsView, decision: DecisionId) -> bool {
     view.state.selected == Some(decision)
 }

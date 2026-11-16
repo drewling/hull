@@ -2,6 +2,7 @@ use super::*;
 use std::io::{Read, Write};
 
 mod away_return;
+mod first_run_provider_attach;
 mod live_messages;
 mod welcome_refresh;
 

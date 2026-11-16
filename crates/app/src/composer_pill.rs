@@ -122,13 +122,13 @@ pub(crate) struct ComposerConfig {
     pub reserve_model_status_line: bool,
 }
 
-/// The composer card's treatment: the empty Hull chat glows most, the Hull chat in conversation less.
+/// The composer card's treatment: only the Hull chat has the gradient outline and glow, which is soft at
+/// rest and strong while the composer has focus; seat and lead composers keep a plain outline.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ComposerGlow {
     #[default]
     Plain,
     Hull,
-    HullWelcome,
 }
 
 /// What only the parent knows, pushed in with `Composer::set_status`.
@@ -382,11 +382,19 @@ impl Render for Composer {
         let recovery_notice = (!status.initial_history_pending)
             .then(|| self.recovery_notice_element(cx))
             .flatten();
-        let theme = cx.hull_theme();
+        let keyboard_ring = outline::keyboard_ring_visible(
+            self.status.glow,
+            editor_focused && window.last_input_was_keyboard(),
+        );
         let pill = self
-            .surface(editor_height, voice_busy, cx)
-            .when(editor_focused, |pill| {
-                pill.shadow(crate::theme::composer_focus_ring(theme.focus, theme.bg))
+            .surface(
+                editor_height,
+                outline::GlowLevel::of(self.status.glow, editor_focused),
+                voice_busy,
+                cx,
+            )
+            .when(keyboard_ring, |pill| {
+                pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
             .when(!status.initial_history_pending, |pill| {
                 pill.child(toolbar).children(status_messages)

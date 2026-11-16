@@ -73,11 +73,25 @@ pub(crate) async fn occupy_read_slots(
     data: &RuntimeProjectData,
     window: &gpui::VisualTestContext,
 ) -> impl Drop + use<> {
+    occupy_tracker_slots(&data.tracker, window).await
+}
+
+pub(crate) async fn occupy_host_read_slots(
+    data: &RuntimeHostData,
+    window: &gpui::VisualTestContext,
+) -> impl Drop + use<> {
+    occupy_tracker_slots(&data.tracker, window).await
+}
+
+async fn occupy_tracker_slots(
+    tracker: &Arc<ReadTracker>,
+    window: &gpui::VisualTestContext,
+) -> impl Drop + use<> {
     let acquire = async {
         let mut guards = Vec::new();
         for _ in 0..super::MAX_ACTIVE_READS {
             guards.push(
-                data.tracker
+                tracker
                     .begin_when_available()
                     .await
                     .expect("read tracker is open"),

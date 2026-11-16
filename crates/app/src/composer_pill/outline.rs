@@ -7,7 +7,7 @@ use gpui::{
 
 use super::ComposerGlow;
 use crate::theme::{
-    COMPOSER_GLOW, COMPOSER_GLOW_WELCOME, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
+    COMPOSER_GLOW, COMPOSER_GLOW_FOCUSED, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
     COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS,
 };
 
@@ -81,17 +81,46 @@ fn edge(background: impl Into<gpui::Fill>) -> Div {
         .bg(background)
 }
 
+/// How much the card glows: strong while the Hull chat composer has focus, soft at rest, none elsewhere.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum GlowLevel {
+    None,
+    Soft,
+    Strong,
+}
+
+impl GlowLevel {
+    pub(super) fn of(glow: ComposerGlow, focused: bool) -> Self {
+        match (glow, focused) {
+            (ComposerGlow::Plain, _) => Self::None,
+            (ComposerGlow::Hull, true) => Self::Strong,
+            (ComposerGlow::Hull, false) => Self::Soft,
+        }
+    }
+
+    /// Blur radius and opacity of the glow.
+    fn strength(self) -> (f32, f32) {
+        match self {
+            Self::None => (0.0, 0.0),
+            Self::Soft => COMPOSER_GLOW,
+            Self::Strong => COMPOSER_GLOW_FOCUSED,
+        }
+    }
+}
+
+/// Seat and lead composers draw a 1px outline inside the card for keyboard focus only; the Hull chat
+/// has no ring because its glow carries focus, and a click gives no ring.
+pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) -> bool {
+    glow == ComposerGlow::Plain && keyboard_focus
+}
+
 /// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
 /// outline; every other composer gets a plain 1px `border` outline. Then the card fill.
-pub(super) fn outline_layers(glow: ComposerGlow, border: Rgba, fill: Rgba) -> Vec<Div> {
-    let (blur, alpha) = match glow {
-        ComposerGlow::HullWelcome => COMPOSER_GLOW_WELCOME,
-        ComposerGlow::Hull => COMPOSER_GLOW,
-        ComposerGlow::Plain => (0.0, 0.0),
-    };
+pub(super) fn outline_layers(glow: GlowLevel, border: Rgba, fill: Rgba) -> Vec<Div> {
+    let (blur, alpha) = glow.strength();
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
-        .filter(|_| glow != ComposerGlow::Plain)
+        .filter(|_| glow != GlowLevel::None)
         .map(|(row, column)| {
             let height = (row as f32 + 0.5) / GLOW_ROWS as f32;
             let color = Rgba {
@@ -114,7 +143,7 @@ pub(super) fn outline_layers(glow: ComposerGlow, border: Rgba, fill: Rgba) -> Ve
                 ])
         })
         .collect();
-    if glow == ComposerGlow::Plain {
+    if glow == GlowLevel::None {
         layers.push(edge(border));
     } else {
         layers.extend(three_stops(|color| color).map(edge));
@@ -130,4 +159,40 @@ pub(super) fn outline_layers(glow: ComposerGlow, border: Rgba, fill: Rgba) -> Ve
             .bg(fill),
     );
     layers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hull_glow_is_soft_at_rest_and_strong_with_focus() {
+        assert_eq!(
+            GlowLevel::of(ComposerGlow::Hull, false).strength(),
+            COMPOSER_GLOW
+        );
+        assert_eq!(
+            GlowLevel::of(ComposerGlow::Hull, true).strength(),
+            COMPOSER_GLOW_FOCUSED
+        );
+    }
+
+    #[test]
+    fn seat_and_lead_composers_never_glow() {
+        assert_eq!(GlowLevel::of(ComposerGlow::Plain, true), GlowLevel::None);
+        assert_eq!(GlowLevel::of(ComposerGlow::Plain, false), GlowLevel::None);
+    }
+
+    #[test]
+    fn only_keyboard_focus_on_a_seat_or_lead_composer_draws_the_ring() {
+        assert!(keyboard_ring_visible(ComposerGlow::Plain, true));
+        assert!(
+            !keyboard_ring_visible(ComposerGlow::Plain, false),
+            "a click or rest is not keyboard focus"
+        );
+        assert!(
+            !keyboard_ring_visible(ComposerGlow::Hull, true),
+            "the Hull chat has no ring"
+        );
+    }
 }

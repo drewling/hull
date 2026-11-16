@@ -8,9 +8,6 @@ use std::collections::HashSet;
 use crate::{Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
 
-// Allows a maximum shell result plus transcript JSON framing to fit in one page.
-const FINAL_ASSISTANT_TRANSCRIPT_PAGE_BYTES: usize = 1_048_576;
-
 mod message;
 pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 
@@ -314,52 +311,6 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns a Runtime or Store error if any transcript page cannot be loaded.
-    pub(crate) async fn final_assistant_text(
-        &self,
-        project: ProjectId,
-        run: RunId,
-    ) -> Result<Option<String>, RuntimeError> {
-        let mut after: Option<TranscriptCursor> = None;
-        let mut final_text = None;
-        loop {
-            let page = self
-                .transcript_content_page(
-                    Some(project),
-                    run,
-                    after,
-                    100,
-                    FINAL_ASSISTANT_TRANSCRIPT_PAGE_BYTES,
-                )
-                .await?;
-            if page.fragment.is_some() {
-                return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
-            }
-            for block in page.blocks {
-                if block.message.role() != Role::Assistant {
-                    continue;
-                }
-                let text = block
-                    .message
-                    .content()
-                    .iter()
-                    .filter_map(|content| match content {
-                        ContentBlock::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("");
-                if !text.trim().is_empty() {
-                    final_text = Some(text);
-                }
-            }
-            match page.next_cursor {
-                Some(next) => after = Some(next),
-                None => break,
-            }
-        }
-        Ok(final_text.filter(|text: &String| !text.trim().is_empty()))
-    }
-
     /// Reads the complete durable project seat view without waking seats.
     ///
     /// The snapshot and its event cursor come from the same `SQLite` read transaction.
