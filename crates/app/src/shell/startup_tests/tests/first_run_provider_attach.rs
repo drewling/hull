@@ -1,6 +1,6 @@
 use super::*;
 use futures_util::FutureExt as _;
-use gpui::Modifiers;
+use gpui::{Modifiers, MouseButton};
 use serde_json::Value;
 use std::{
     io::Write,
@@ -67,7 +67,7 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     let mut changes = host.subscribe_changes();
     let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let _click_evidence = click_send_button(&shell, window, false).await;
     let timeout = window.executor().timer(Duration::from_secs(5));
     let outcome = match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => None,
@@ -193,14 +193,16 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
         (seat, changes, admissions)
     });
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let click_evidence = click_send_button(&shell, window, keyed).await;
+    let post_click_seat_state = keyed
+        .then(|| window.update(|_, cx| crate::seat_view::tests::diagnostic(chat.read(cx), cx)));
     let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
     if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
         .catch_unwind()
         .await
     {
         if let Some((seat, changes, admissions)) = diagnostic.as_mut() {
-            let seat_state =
+            let post_wait_seat_state =
                 window.update(|_, cx| crate::seat_view::tests::diagnostic(chat.read(cx), cx));
             let running = observe_signal(changes, |event| {
                 matches!(
@@ -215,7 +217,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
                 event.project.is_none() && event.owner == *seat
             });
             eprintln!(
-                "first-run action/admission evidence: seat_state={seat_state}; durable_running_observed={running:?}; run_admitted_observed={admitted:?}"
+                "first-run action/admission evidence: click={click_evidence:?}; post_click_seat_state={post_click_seat_state:?}; post_wait_seat_state={post_wait_seat_state}; durable_running_observed={running:?}; run_admitted_observed={admitted:?}"
             );
         }
         std::panic::resume_unwind(error);
@@ -230,7 +232,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     );
     assert!(!summary.contains(FIRST_REPLY));
     type_message(window, &chat, SECOND_PROMPT);
-    click_send_button(&shell, window).await;
+    let _second_click_evidence = click_send_button(&shell, window, false).await;
     wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
 
     let (requests, phase) = server.finish();
@@ -328,24 +330,50 @@ fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &st
     .unwrap();
 }
 
-async fn click_send_button(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext) {
+async fn click_send_button(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    observe_down_boundary: bool,
+) -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let (position, status) = window.update(|window, cx| {
+        let (target, status) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let position = gpui_kit::base::test_support::snapshots(window)
-                .iter()
+            let target = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
                 .find(|item| item.label() == Some("Send message"))
-                .map(|item| item.bounds().center());
+                .map(|item| (item.bounds(), item.visible(), item.disabled()));
             let status = shell
                 .read(cx)
                 .host_runtime_data()
                 .map(|data| data.provider_recovery_status());
-            (position, status)
+            (target, status)
         });
-        if let Some(position) = position {
+        if let Some((before_bounds, before_visible, before_disabled)) = target {
+            let position = before_bounds.center();
+            if observe_down_boundary {
+                // These are simulate_click's same left-button primitives at the same point.
+                window.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+                let after_down = window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    gpui_kit::base::test_support::snapshots(window)
+                        .into_iter()
+                        .find(|item| item.label() == Some("Send message"))
+                        .map(|item| (item.bounds(), item.visible(), item.disabled()))
+                });
+                window.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+                return Some(format!(
+                    "send_enabled_before={:?}; visible_before={before_visible}; after_down_present={}; visible_after_down={:?}; send_enabled_after_down={:?}; bounds_unchanged_after_down={:?}; original_point_inside_after_down={:?}",
+                    before_disabled.map(|disabled| !disabled),
+                    after_down.is_some(),
+                    after_down.map(|(_, visible, _)| visible),
+                    after_down.and_then(|(_, _, disabled)| disabled.map(|disabled| !disabled)),
+                    after_down.map(|(bounds, _, _)| bounds == before_bounds),
+                    after_down.map(|(bounds, _, _)| bounds.contains(&position)),
+                ));
+            }
             window.simulate_click(position, Modifiers::default());
-            return;
+            return None;
         }
         assert!(
             Instant::now() < deadline,
