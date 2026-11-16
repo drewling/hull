@@ -10,19 +10,13 @@ fn active_work_lists_all_work_for_the_project() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let other_project = ProjectId::new();
-    let project_root = directory.path().join(format!("project-{project}"));
-    let other_root = directory.path().join(format!("project-{other_project}"));
+    let project_root = directory.path().join("project");
+    let other_root = directory.path().join("other");
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::create_dir_all(&other_root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Hull", &project_root)
-        .unwrap();
-    store
-        .create_project(CommandId::new(), other_project, "Other", &other_root)
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
-        .unwrap();
+    create_project(&store, project, "Hull", &project_root);
+    create_project(&store, other_project, "Other", &other_root);
+    create_seat(&store, project, seat, "Builder", "implementer");
 
     let run_task = TaskId::new();
     for index in 0..9 {
@@ -43,19 +37,14 @@ fn active_work_lists_all_work_for_the_project() {
             })
             .unwrap();
     }
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: run_task,
-            },
-            seat,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    let run = begin_run(
+        &store,
+        hull_core::RunTarget::Project {
+            project,
+            task: run_task,
+        },
+        seat,
+    );
     assert_bounded_pages(&store, (run, seat), project);
     let page = store.project_active_work(project).unwrap();
     assert_complete_projection(&page, project, seat);
@@ -82,19 +71,9 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
     let project = ProjectId::new();
     let root = directory.path().join("target-project");
     std::fs::create_dir(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Target", &root)
-        .unwrap();
+    create_project(&store, project, "Target", &root);
     let target_seat = SeatId::new();
-    store
-        .create_seat(
-            CommandId::new(),
-            project,
-            target_seat,
-            "Target seat",
-            "worker",
-        )
-        .unwrap();
+    create_seat(&store, project, target_seat, "Target seat", "worker");
     let task = TaskId::new();
     store
         .create_work(CreateWorkInput {
@@ -108,22 +87,39 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
             source_revision: None,
         })
         .unwrap();
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: owner,
-            route_id: "route".to_owned(),
-            model: "model".to_owned(),
-        })
-        .unwrap();
+    let run = begin_run(&store, hull_core::RunTarget::Host, owner);
 
     let page = store
         .project_tool_active_work_page_for_run_owner((run, owner), project, None, 10)
         .unwrap();
     assert_eq!(page.work.items.len(), 1);
     assert_eq!(page.work.items[0].task, task);
+}
+
+fn create_project(store: &Store, id: ProjectId, name: &str, root: &std::path::Path) {
+    store
+        .create_project(CommandId::new(), id, name, root)
+        .unwrap();
+}
+
+fn create_seat(store: &Store, project: ProjectId, seat: SeatId, name: &str, role: &str) {
+    store
+        .create_seat(CommandId::new(), project, seat, name, role)
+        .unwrap();
+}
+
+fn begin_run(store: &Store, target: hull_core::RunTarget, seat: SeatId) -> hull_core::RunId {
+    let id = hull_core::RunId::new();
+    store
+        .begin_run(&NewRun {
+            id,
+            target,
+            seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    id
 }
 
 fn assert_complete_projection(
