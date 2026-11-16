@@ -1,13 +1,14 @@
 use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
 use hull_core::{
-    CommandId, ContentHash, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
-    RoutineLastRunState, RunId, RunState, SeatId, SourceRevision, Timestamp,
+    Actor, AwayIntervalId, BriefingKind, CommandId, ContentHash, PresenceMode, ProjectId,
+    ProjectRelativePath, Recurrence, RoutineId, RoutineLastRunState, RunId, RunState, SeatId,
+    SetPresenceInput, SourceRevision, Timestamp,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
-    ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
-    ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, RuntimeChange, ShutdownMode, Store,
-    ToolRegistration, WakeDispatchInput, WakeDispatchOutcome, WakeIntent,
+    ConfiguredRouteSummary, CredentialRef, DecisionReadContext, HostProviderRouteSettings,
+    ProviderId, ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, RuntimeChange,
+    ShutdownMode, Store, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome, WakeIntent,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -26,13 +27,17 @@ struct RoutineProofFixture {
 
 impl RoutineProofFixture {
     fn new() -> Self {
+        Self::with_declared_result(false)
+    }
+
+    fn with_declared_result(declare_result: bool) -> Self {
         let directory = tempfile::tempdir().expect("isolated routine proof directory");
         let root = directory.path().to_path_buf();
         let project = ProjectId::new();
         let target = SeatId::new();
         let route = RouteId::from("routine-proof-route");
         let scheduled_at = Timestamp::now();
-        let provider = scripted_provider(target, scheduled_at);
+        let provider = scripted_provider(target, scheduled_at, declare_result);
         let runtime = runtime_with_routine_tool(&root, project, route.clone(), provider.clone());
         let settings = route_settings(route.clone());
         runtime
@@ -96,7 +101,11 @@ impl RoutineProofFixture {
     }
 }
 
-fn scripted_provider(target: SeatId, scheduled_at: Timestamp) -> Arc<ScriptedProvider> {
+fn scripted_provider(
+    target: SeatId,
+    scheduled_at: Timestamp,
+    declare_result: bool,
+) -> Arc<ScriptedProvider> {
     let rendered_at = scheduled_at.as_utc().to_string();
     let rendered_at = rendered_at
         .strip_suffix('Z')
@@ -113,6 +122,15 @@ fn scripted_provider(target: SeatId, scheduled_at: Timestamp) -> Arc<ScriptedPro
         ScriptedProvider::new(vec![
             tool_turn(&call_id, "project.create_routine", arguments),
             text_turn("Routine saved."),
+            if declare_result {
+                tool_turn(
+                    "routine-result",
+                    "project.complete_work",
+                    serde_json::json!({"result": "Two urgent support tickets need attention."}),
+                )
+            } else {
+                text_turn("Scheduled work completed.")
+            },
             text_turn("Scheduled work completed."),
         ])
         .with_input_tokens(1),
@@ -141,7 +159,10 @@ fn runtime_with_routine_tool(
             name: "Routine proof provider".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_create_routine(project)],
+        vec![
+            ToolRegistration::project_create_routine(project),
+            ToolRegistration::project_complete_work(project),
+        ],
         None,
     )
     .expect("runtime with project routine tool")
@@ -377,6 +398,171 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
             .await
             .expect("drain routine proof runtime");
     });
+}
+
+#[test]
+fn scheduled_routine_declared_result_reaches_away_briefing_and_survives_reopen() {
+    let fixture = RoutineProofFixture::with_declared_result(true);
+    fixture.executor.block_on(async {
+        let routine = create_routine_via_lead(&fixture).await;
+        let interval = AwayIntervalId::new();
+        set_routine_test_presence(&fixture.runtime, PresenceMode::Away, interval).await;
+        let mut admitted = fixture.runtime.subscribe_run_admitted();
+        let mut changes = fixture.runtime.subscribe_changes();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let consumer = tokio::spawn(super::super::wake_consumer::run(
+            fixture.data.host.project_contexts.clone(),
+            fixture.runtime.clone(),
+            Some(fixture.route.clone()),
+            stopped,
+        ));
+        fixture.runtime.start_routine_scheduler().unwrap();
+        let run = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                let event = admitted.recv().await.unwrap();
+                if event.project == Some(fixture.project) && event.owner == fixture.target {
+                    break event;
+                }
+            }
+        })
+        .await
+        .expect("scheduler should admit the routine to its target seat");
+        let state = wait_for_terminal_run(&mut changes, run.run).await;
+        let record = fixture
+            .runtime
+            .run_record(Some(fixture.project), run.run)
+            .await
+            .unwrap();
+        assert_eq!(state, RunState::Completed, "scheduled run: {record:?}");
+        let task = run.task.expect("scheduled work has a task");
+        assert_routine_result_and_briefing(&fixture.runtime, fixture.project, task, interval).await;
+        assert_eq!(fixture.provider.request_count(), 4);
+        stop.send(()).unwrap();
+        consumer.await.unwrap();
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        assert_routine_result_after_reopen(&fixture, routine, task, run.run, interval).await;
+    });
+}
+
+async fn create_routine_via_lead(fixture: &RoutineProofFixture) -> RoutineId {
+    let run = RunId::new();
+    let (_, result) = fixture
+        .data
+        .send_routine_intent_to_lead(
+            "Review support tickets once now".into(),
+            Some(fixture.target),
+            Some(fixture.lead),
+            run,
+        )
+        .await
+        .unwrap();
+    let SeatMessageResult::Started(started) = result else {
+        panic!("routine intent should start lead work");
+    };
+    tokio::time::timeout(Duration::from_secs(10), started.completion)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_persisted_one_off(fixture).await
+}
+
+async fn set_routine_test_presence(
+    runtime: &Runtime,
+    mode: PresenceMode,
+    interval: AwayIntervalId,
+) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_routine_result_and_briefing(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: hull_core::TaskId,
+    interval: AwayIntervalId,
+) {
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_eq!(
+        snapshot
+            .completion
+            .as_ref()
+            .map(|item| item.result.as_str()),
+        Some("Two urgent support tickets need attention.")
+    );
+    set_routine_test_presence(runtime, PresenceMode::Present, interval).await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    assert!(briefing.items.iter().any(|item| item.task == Some(task)
+        && item.kind == BriefingKind::WorkCompleted
+        && item.detail.as_deref() == Some("Two urgent support tickets need attention.")));
+}
+
+async fn assert_routine_result_after_reopen(
+    fixture: &RoutineProofFixture,
+    routine: RoutineId,
+    task: hull_core::TaskId,
+    run: RunId,
+    interval: AwayIntervalId,
+) {
+    let root = fixture._directory.path();
+    let reopened = Runtime::new(
+        Store::open(root.join("hull.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let snapshot = reopened
+        .work_snapshot(fixture.project, task, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot
+            .completion
+            .as_ref()
+            .map(|item| item.result.as_str()),
+        Some("Two urgent support tickets need attention.")
+    );
+    let context = DecisionReadContext::for_local_user(vec![fixture.project]).unwrap();
+    let briefing = reopened.away_briefing(&context, interval).await.unwrap();
+    assert!(briefing.items.iter().any(|item| item.task == Some(task)
+        && item.kind == BriefingKind::WorkCompleted
+        && item.detail.as_deref() == Some("Two urgent support tickets need attention.")));
+    let page = reopened
+        .list_routines(fixture.project, 0, 25)
+        .await
+        .unwrap();
+    assert!(page.routines.iter().any(|item| {
+        item.definition.id == routine
+            && item
+                .last_run
+                .is_some_and(|last| last.task == task && last.run == run)
+    }));
+    assert!(
+        reopened
+            .prepare_scheduled_occurrence(fixture.project, routine, Timestamp::now())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        reopened
+            .pending_wakes_due(fixture.project, Timestamp::now(), 25)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn assert_persisted_one_off(fixture: &RoutineProofFixture) -> RoutineId {
