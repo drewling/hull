@@ -50,6 +50,7 @@ impl Composer {
     pub(super) fn surface(
         &self,
         editor_height: gpui::Pixels,
+        glow: super::outline::GlowLevel,
         voice_busy: bool,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
@@ -74,7 +75,7 @@ impl Composer {
             .shadow_md()
             .text_color(theme.text)
             .children(super::outline::outline_layers(
-                self.status.glow,
+                glow,
                 theme.border,
                 theme.raised,
             ))
