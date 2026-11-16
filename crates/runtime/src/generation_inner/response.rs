@@ -1,6 +1,4 @@
-use super::{
-    ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, ToolDispatchMode, hooks,
-};
+use super::{ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, hooks};
 use crate::provider_stream::ProviderTurn;
 use crate::turn_loop;
 use hull_core::{AttemptId, ProjectId, RunContext, RunId};
@@ -10,7 +8,6 @@ pub(super) struct ProviderResponseInput<'a> {
     pub(super) turn: ProviderTurn,
     pub(super) call_kind: turn_loop::CallKind,
     pub(super) completed_work_landing_turn: bool,
-    pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) scope_project: Option<ProjectId>,
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
@@ -47,7 +44,6 @@ pub(super) async fn run(
         turn,
         call_kind,
         completed_work_landing_turn,
-        tool_dispatch,
         scope_project,
         run,
         attempt,
@@ -104,7 +100,6 @@ pub(super) async fn run(
 
     *final_text = turn.text;
     if call_kind == turn_loop::CallKind::ToolEnabled
-        && tool_dispatch != ToolDispatchMode::Disabled
         && let Some(paths) = runtime.hook_paths_for_run(scope_project)
         && let Some(reason) = runtime
             .run_stop_hooks(

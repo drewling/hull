@@ -1,4 +1,4 @@
-use super::{Runtime, RuntimeError, ToolDispatchMode};
+use super::{Runtime, RuntimeError};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
@@ -55,7 +55,6 @@ impl Runtime {
             max_output_tokens,
             effort,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection: true,
             seat_model_admission: None,
@@ -92,7 +91,6 @@ impl Runtime {
             max_output_tokens: execution.max_output_tokens,
             effort,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,
@@ -198,7 +196,6 @@ impl Runtime {
             max_output_tokens: execution.max_output_tokens,
             effort: None,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection,
             seat_model_admission: None,

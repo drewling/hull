@@ -1,6 +1,6 @@
 use super::{
     ContentBlock, Message, MessageId, NativeSearchContext, ProviderError, Role, RunState, Runtime,
-    RuntimeError, SeatTurnLimit, ToolDispatchMode, ToolOutcome, ToolResult, context_compaction,
+    RuntimeError, SeatTurnLimit, ToolOutcome, ToolResult, context_compaction,
     generation_activation, generation_finalization, generation_payload, hook_runtime, hooks,
     loop_stop, prompt_context, turn_loop,
 };
@@ -67,8 +67,6 @@ impl Runtime {
             messages,
             max_output_tokens,
             effort,
-            tool_dispatch,
-            has_tools,
             mut route,
             mut provider,
             mut fallbacks,
@@ -88,7 +86,6 @@ impl Runtime {
             let tool_schemas = match setup::prepare_tool_schemas(
                 self,
                 project,
-                has_tools,
                 pre_dispatch_error.is_none(),
             )
             .await
@@ -186,8 +183,6 @@ impl Runtime {
                         break;
                     }
                     if call_kind == turn_loop::CallKind::ToolEnabled
-                        && has_tools
-                        && tool_dispatch != ToolDispatchMode::Disabled
                         && !todo_nudge_sent
                         && !cancellation.is_cancelled()
                     {
@@ -494,7 +489,6 @@ impl Runtime {
                                 turn,
                                 call_kind,
                                 completed_work_landing_turn,
-                                tool_dispatch,
                                 scope_project: scope.as_ref().map(hull_core::Scope::project),
                                 run,
                                 attempt,
@@ -524,7 +518,6 @@ impl Runtime {
                         self,
                         tool_turn::ToolTurnInput {
                             turn,
-                            tool_dispatch,
                             run,
                             attempt,
                             context: &context,
