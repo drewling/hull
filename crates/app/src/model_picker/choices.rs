@@ -321,7 +321,6 @@ mod tests {
                 model: "gpt-existing".into(),
                 provider_name: "OpenAI",
                 oauth_provider: Some(hull_runtime::auth::AuthProvider::OpenAi),
-                allows_keyless: false,
                 has_credential_metadata: true,
             }],
             ..HostProviderRouteSettings::default()
@@ -372,7 +371,6 @@ mod tests {
             model: model.to_owned(),
             provider_name: "OpenAI-compatible",
             oauth_provider: None,
-            allows_keyless: false,
             has_credential_metadata: true,
         }
     }
@@ -488,25 +486,27 @@ mod tests {
             ContentHash::sha256(b"config-v1"),
         );
         let route_id = RouteId::from("openai:standard");
-        let current = ConfiguredRouteSummary {
-            id: RouteId::from("openai:current"),
-            provider_id: "openai".to_owned(),
-            credential_route: None,
-            model: "gpt-current".to_owned(),
-            provider_name: "OpenAI",
-            oauth_provider: None,
-            allows_keyless: false,
-            has_credential_metadata: false,
-        };
         let settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             route_source: Some(source.clone()),
             route_summaries: vec![
-                current.clone(),
+                ConfiguredRouteSummary {
+                    id: RouteId::from("openai:current"),
+                    provider_id: "openai".to_owned(),
+                    credential_route: None,
+                    model: "gpt-current".to_owned(),
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: false,
+                },
                 ConfiguredRouteSummary {
                     id: route_id.clone(),
+                    provider_id: "openai".to_owned(),
+                    credential_route: None,
                     model: "gpt-test".to_owned(),
-                    ..current
+                    provider_name: "OpenAI",
+                    oauth_provider: None,
+                    has_credential_metadata: false,
                 },
             ],
             ..HostProviderRouteSettings::default()
