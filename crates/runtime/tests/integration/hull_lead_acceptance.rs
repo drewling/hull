@@ -1775,7 +1775,7 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
                 Actor::User,
                 &[project],
                 false,
-                hull_store::DecisionInboxFilter::WaitingOnYou,
+                hull_core::DecisionInboxFilter::WaitingOnYou,
                 None,
                 10,
             )
@@ -1851,7 +1851,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
             Actor::User,
             &[project],
             false,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )

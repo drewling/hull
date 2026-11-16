@@ -27,7 +27,8 @@ pub use away::{
 };
 pub use context::{RunContext, RunTarget};
 pub use decision_history::{
-    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionOverride, DecisionRecord,
+    DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionInboxFilter,
+    DecisionInboxPage, DecisionOverride, DecisionRecord,
 };
 pub use events::{Actor, DecisionBlockerPin, DecisionSnapshot, RunState};
 pub use ids::{
