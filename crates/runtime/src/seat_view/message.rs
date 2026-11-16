@@ -149,30 +149,25 @@ impl Runtime {
                 _ => None,
             });
         let registry = self.host_command_registry(user_root.as_deref()).await?;
-        let instruction = tokio::task::spawn_blocking(move || {
-            let invocation = match registry.parse(&original) {
-                Ok(Some(invocation)) => invocation,
-                Ok(None) | Err(crate::commands::CommandError::NotFound) => return Ok(None),
-                Err(error) => {
-                    if registry
-                        .matching_entry(&original)
-                        .is_some_and(|entry| entry.kind == crate::commands::CommandKind::BuiltIn)
-                    {
-                        return Ok(None);
-                    }
-                    return Err(error);
+        let instruction =
+            tokio::task::spawn_blocking(move || match registry.expand_message(&original) {
+                Ok(expanded) => Ok(expanded.map(|command| command.instruction_layer)),
+                Err(
+                    crate::commands::CommandError::NotFound
+                    | crate::commands::CommandError::BuiltIn,
+                ) => Ok(None),
+                Err(_)
+                    if registry.matching_entry(&original).is_some_and(|entry| {
+                        entry.kind == crate::commands::CommandKind::BuiltIn
+                    }) =>
+                {
+                    Ok(None)
                 }
-            };
-            if invocation.entry.kind == crate::commands::CommandKind::BuiltIn {
-                return Ok(None);
-            }
-            registry
-                .expand(&invocation, None)
-                .map(|expanded| Some(expanded.instruction_layer))
-        })
-        .await
-        .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
-        .map_err(RuntimeError::CommandExpansion)?;
+                Err(error) => Err(error),
+            })
+            .await
+            .map_err(RuntimeError::CommandDiscoveryWorkerFailedCause)?
+            .map_err(RuntimeError::CommandExpansion)?;
         if let Some(instruction) = instruction {
             let mut content = vec![hull_core::ContentBlock::Text { text: instruction }];
             content.extend_from_slice(input.message.content());

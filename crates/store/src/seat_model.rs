@@ -84,7 +84,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -161,7 +160,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(target)
@@ -310,23 +308,6 @@ fn seat_has_active_work(
             |row| row.get(0),
         )
         .map_err(StoreError::from)
-}
-
-fn validate_seat(
-    transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seats WHERE project_id IS ?1 AND id=?2)",
-        params![project.map(|id| id.to_string()), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(StoreError::SeatNotFound)
-    }
 }
 
 #[expect(
