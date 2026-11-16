@@ -98,6 +98,23 @@ fn serve_messages(
     }
 }
 
+fn serve_gated_reply(
+    listener: &std::net::TcpListener,
+    started: tokio::sync::oneshot::Sender<()>,
+    release: &std::sync::mpsc::Receiver<()>,
+) {
+    let (mut socket, _) = listener.accept().unwrap();
+    let _request = read_request(&mut socket);
+    started.send(()).unwrap();
+    release
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap();
+    let chunk = serde_json::json!({"id":"fixture","object":"chat.completion.chunk","created":0,"model":"fixture","choices":[{"index":0,"delta":{"content":"Reply completed while inactive."},"finish_reason":null}]});
+    let finish = serde_json::json!({"id":"fixture","object":"chat.completion.chunk","created":0,"model":"fixture","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+    let body = format!("data: {chunk}\n\ndata: {finish}\n\ndata: [DONE]\n\n");
+    write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
 fn hex_name(name: &str) -> String {
     format!(
         "hull_{}",
@@ -146,6 +163,126 @@ async fn wait_for_clipboard(
             .timer(std::time::Duration::from_millis(16))
             .await;
     }
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted journey keeps the gated response, inactive window and observed completion together."
+)]
+async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    drop(store);
+    drop(executor);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let route = serde_json::json!({"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":format!("http://{}/v1", listener.local_addr().unwrap()),"api_key_env":"PATH","model":"fixture"}]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&route).unwrap(),
+    )
+    .unwrap();
+    let (started, received) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || serve_gated_reply(&listener, started, &held));
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.hull_seat_id(),
+    };
+    let mut changes = host.subscribe_changes();
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Please respond once.");
+    window.simulate_keystrokes("enter");
+    let timeout = window.executor().timer(std::time::Duration::from_secs(10));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(received), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "provider request must start"
+    );
+    let run = host
+        .seat_run_state(target)
+        .await
+        .unwrap()
+        .expect("run must be active")
+        .run;
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(10),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Stop response"))
+        },
+    )
+    .await;
+    window.deactivate_window();
+    assert!(!window.update(|window, _| window.is_window_active()));
+    release.send(()).unwrap();
+    let completed = host
+        .executor()
+        .spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    if let Ok(hull_runtime::RuntimeChange::Run(change)) = changes.recv().await
+                        && change.run == run
+                        && change.state == Some(hull_core::RunState::Completed)
+                    {
+                        break;
+                    }
+                }
+            })
+            .await
+        })
+        .await
+        .unwrap();
+    completed.expect("run should complete durably");
+    server.join().unwrap();
+    window
+        .condition(&transcript, |view, _| {
+            crate::transcript::tests::settled_copy_target(view, "Reply completed while inactive.")
+                .is_some()
+        })
+        .await;
+    assert!(host.seat_run_state(target).await.unwrap().is_none());
+    window.update(|window, cx| {
+        assert!(
+            !window.is_window_active(),
+            "test must not reactivate the window"
+        );
+        window.draw(cx).clear(cx);
+    });
+    let snapshots = window.update(|window, _| gpui_kit::base::test_support::snapshots(window));
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.label() == Some("Stop response")),
+        "completed run must clear Stop"
+    );
 }
 
 #[gpui::test]
