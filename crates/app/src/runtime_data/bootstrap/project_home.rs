@@ -412,6 +412,7 @@ mod tests {
                 .unwrap();
             store
                 .advance_decision_route(AdvanceDecisionRouteInput {
+                    command_id: CommandId::new(),
                     decision,
                     expected_revision: DecisionRevision::FIRST,
                     actor: Actor::Seat(seat),
