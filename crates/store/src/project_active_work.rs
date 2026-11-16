@@ -26,12 +26,51 @@ impl Store {
         after: Option<(bool, TaskId)>,
         limit: usize,
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
+        self.project_tool_active_work_page_inner(project, after, limit, None)
+    }
+
+    /// Reads an active project's bounded work page for any live run owner.
+    ///
+    /// Run ownership, target activity, and work data share one SQLite snapshot.
+    ///
+    /// # Errors
+    /// Returns an error for invalid run ownership, an archived/missing project, or invalid bounds.
+    pub fn project_tool_active_work_page_for_run_owner(
+        &self,
+        run: hull_core::RunId,
+        owner: SeatId,
+        project: ProjectId,
+        after: Option<(bool, TaskId)>,
+        limit: usize,
+    ) -> Result<ProjectToolActiveWorkPage, StoreError> {
+        self.project_tool_active_work_page_inner(project, after, limit, Some((run, owner)))
+    }
+
+    fn project_tool_active_work_page_inner(
+        &self,
+        project: ProjectId,
+        after: Option<(bool, TaskId)>,
+        limit: usize,
+        authority: Option<(hull_core::RunId, SeatId)>,
+    ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_exists(&transaction, project)?;
+            if let Some((run, owner)) = authority {
+                crate::runs::validate_live_run_owner(&transaction, run, owner)?;
+                let active: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                    [project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !active {
+                    return Err(StoreError::ProjectNotFound);
+                }
+            } else {
+                validate_project_exists(&transaction, project)?;
+            }
             let rows = {
                 let mut statement = transaction.prepare(
                     "WITH candidates AS (

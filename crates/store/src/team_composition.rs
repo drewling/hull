@@ -1,6 +1,6 @@
 use super::{
     Actor, ProjectId, RunId, SeatId, Store, StoreError, Timestamp, timestamp_text,
-    validate_run_owner, validate_seat_membership,
+    validate_seat_membership,
 };
 use hull_core::{CreatePodInput, RenamePodInput, RenameSeatInput, SetSeatPodInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -20,7 +20,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the run owner is invalid, the requested seat is
     /// outside the project, the name is invalid, or persistence fails.
-    pub fn rename_seat_for_lead(
+    pub fn rename_seat_for_run_owner(
         &self,
         input: RenameSeatInput,
         run: RunId,
@@ -32,13 +32,15 @@ impl Store {
     fn rename_seat_inner(
         &self,
         input: RenameSeatInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
-            if let Actor::Seat(actor_seat) = input.actor {
+            validate_seat_mutation(&transaction, input.project, input.actor, run_owner)?;
+            if run_owner.is_none()
+                && let Actor::Seat(actor_seat) = input.actor
+            {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             if !valid_team_name(&input.name) {
@@ -84,7 +86,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if run ownership or project membership is invalid, or the command fails.
-    pub fn create_pod_for_lead(
+    pub fn create_pod_for_run_owner(
         &self,
         input: CreatePodInput,
         run: RunId,
@@ -96,14 +98,16 @@ impl Store {
     fn create_pod_inner(
         &self,
         input: CreatePodInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
-            if let Actor::Seat(actor_seat) = input.actor {
+            validate_seat_mutation(&transaction, input.project, input.actor, run_owner)?;
+            if run_owner.is_none()
+                && let Actor::Seat(actor_seat) = input.actor
+            {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             if !valid_team_name(&input.name) {
@@ -162,7 +166,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if run ownership or project membership is invalid, or the command fails.
-    pub fn rename_pod_for_lead(
+    pub fn rename_pod_for_run_owner(
         &self,
         input: RenamePodInput,
         run: RunId,
@@ -174,13 +178,15 @@ impl Store {
     fn rename_pod_inner(
         &self,
         input: RenamePodInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
-            if let Actor::Seat(actor_seat) = input.actor {
+            validate_seat_mutation(&transaction, input.project, input.actor, run_owner)?;
+            if run_owner.is_none()
+                && let Actor::Seat(actor_seat) = input.actor
+            {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             if !valid_team_name(&input.name) {
@@ -233,7 +239,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if run ownership or project membership is invalid, or the command fails.
-    pub fn set_seat_pod_for_lead(
+    pub fn set_seat_pod_for_run_owner(
         &self,
         input: SetSeatPodInput,
         run: RunId,
@@ -245,13 +251,15 @@ impl Store {
     fn set_seat_pod_inner(
         &self,
         input: SetSeatPodInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat_mutation(&transaction, input.project, input.actor, lead_run)?;
-            if let Actor::Seat(actor_seat) = input.actor {
+            validate_seat_mutation(&transaction, input.project, input.actor, run_owner)?;
+            if run_owner.is_none()
+                && let Actor::Seat(actor_seat) = input.actor
+            {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             let project_id = input.project.to_string();
@@ -301,19 +309,16 @@ pub(super) fn validate_seat_mutation(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     actor: Actor,
-    lead_run: Option<(RunId, SeatId)>,
+    run_owner: Option<(RunId, SeatId)>,
 ) -> Result<(), StoreError> {
-    let Some((run, seat)) = lead_run else {
+    let Some((run, seat)) = run_owner else {
         return Ok(());
     };
     if actor != Actor::Seat(seat) {
-        return Err(StoreError::ProjectLeadUnavailable);
+        return Err(StoreError::WrongOwner);
     }
-    validate_run_owner(transaction, run, project, seat).map_err(|error| match error {
-        StoreError::ProjectNotFound => StoreError::ProjectLeadUnavailable,
-        error => error,
-    })?;
-    validate_seat_membership(transaction, project, seat)
+    super::runs::validate_live_run_owner(transaction, run, seat)?;
+    super::validate_project_exists(transaction, project)
 }
 
 fn valid_team_name(name: &str) -> bool {

@@ -205,13 +205,27 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         .store
         .create_routine_for_seat(input, run, seat)
         .unwrap();
+    let other_project = ProjectId::new();
+    let other_root = fixture._directory.path().join("other-project");
+    std::fs::create_dir(&other_root).unwrap();
+    fixture
+        .store
+        .create_project(CommandId::new(), other_project, "Other", &other_root)
+        .unwrap();
     let other_seat = SeatId::new();
     fixture
         .store
-        .create_seat(CommandId::new(), project, other_seat, "Other", "worker")
+        .create_seat(
+            CommandId::new(),
+            other_project,
+            other_seat,
+            "Other",
+            "worker",
+        )
         .unwrap();
     let mut foreign_definition = definition.clone();
     foreign_definition.id = RoutineId::new();
+    foreign_definition.scope = Scope::of_project(other_project);
     foreign_definition.target = other_seat;
     if let Some(NextDue {
         nominal: NominalScheduledOccurrenceKey::OneOff { routine, .. },
@@ -239,6 +253,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
             .create_routine_for_seat(missing_target, run, seat),
         Err(StoreError::SeatNotFound)
     ));
+    let other_routine = other_input.definition.id;
     fixture
         .store
         .create_routine_for_seat(other_input, run, seat)
@@ -265,6 +280,15 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
             .unwrap()
             .definition,
         definition
+    );
+    assert_eq!(
+        reopened
+            .routine(other_project, other_routine)
+            .unwrap()
+            .unwrap()
+            .definition
+            .target,
+        other_seat
     );
 }
 

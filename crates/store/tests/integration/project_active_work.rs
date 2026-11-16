@@ -1,6 +1,6 @@
 use hull_core::CreateWorkInput;
 use hull_core::{CommandId, ProjectId, Scope, SeatId, TaskId};
-use hull_store::Store;
+use hull_store::{NewRun, Store};
 use tempfile::TempDir;
 
 #[test]
@@ -58,6 +58,57 @@ fn active_work_lists_all_work_for_the_project() {
         page.items.first().unwrap().task,
         &directory,
     );
+}
+
+#[test]
+fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
+    let (directory, store, _connection, _source_project, owner) =
+        super::project_free_lead_fixture();
+    let project = ProjectId::new();
+    let root = directory.path().join("target-project");
+    std::fs::create_dir(&root).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Target", &root)
+        .unwrap();
+    let target_seat = SeatId::new();
+    store
+        .create_seat(
+            CommandId::new(),
+            project,
+            target_seat,
+            "Target seat",
+            "worker",
+        )
+        .unwrap();
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::of_project(project),
+            title: "Cross-project task".to_owned(),
+            outcome: "Complete it".to_owned(),
+            done_condition: "Verified".to_owned(),
+            owner: target_seat,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = hull_core::RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+
+    let page = store
+        .project_tool_active_work_page_for_run_owner(run, owner, project, None, 10)
+        .unwrap();
+    assert_eq!(page.work.items.len(), 1);
+    assert_eq!(page.work.items[0].task, task);
 }
 
 fn assert_complete_projection(

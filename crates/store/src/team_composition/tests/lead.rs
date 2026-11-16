@@ -62,7 +62,7 @@ fn non_designated_member_can_create_a_pod() {
         .unwrap();
     let authority = lead_run_authority(&store, project, worker);
     store
-        .create_pod_for_lead(
+        .create_pod_for_run_owner(
             CreatePodInput {
                 project,
                 pod: PodId::new(),
@@ -148,10 +148,10 @@ fn lead_mission_creation_persists_after_store_reopen() {
         done_condition: None,
     };
     store
-        .create_mission_for_lead(mission_input.clone(), authority.run, lead)
+        .create_mission_for_run_owner(mission_input.clone(), authority.run, lead)
         .unwrap();
     assert!(matches!(
-        store.create_mission_for_lead(mission_input.clone(), authority.run, lead),
+        store.create_mission_for_run_owner(mission_input.clone(), authority.run, lead),
         Err(StoreError::Sqlite(_))
     ));
     drop(store);
@@ -196,25 +196,29 @@ fn slice_creation_checks_run_owner_and_persists() {
     let authority = lead_run_authority(&store, project, lead);
     let stale = lead_slice_input(project, mission, "Stale run slice");
     assert!(matches!(
-        store.create_slice_for_lead(stale, RunId::new(), lead),
+        store.create_slice_for_run_owner(stale, RunId::new(), lead),
         Err(StoreError::RunNotFound)
     ));
     let input = lead_slice_input(project, mission, "Lead slice");
     store
-        .create_slice_for_lead(input.clone(), authority.run, lead)
+        .create_slice_for_run_owner(input.clone(), authority.run, lead)
         .unwrap();
     assert!(matches!(
-        store.create_slice_for_lead(input.clone(), authority.run, lead),
+        store.create_slice_for_run_owner(input.clone(), authority.run, lead),
         Err(StoreError::Sqlite(_))
     ));
-    assert!(matches!(
-        store.create_slice_for_lead(
-            lead_slice_input(other_project, other_mission, "Foreign slice"),
-            authority.run,
-            lead,
-        ),
-        Err(StoreError::ProjectLeadUnavailable)
-    ));
+    let foreign_slice = lead_slice_input(other_project, other_mission, "Foreign slice");
+    store
+        .create_slice_for_run_owner(foreign_slice.clone(), authority.run, lead)
+        .unwrap();
+    let other_snapshot = store.project_mission_snapshot(other_project).unwrap();
+    assert!(other_snapshot.missions.iter().any(|record| {
+        record.id == other_mission
+            && record
+                .slices
+                .iter()
+                .any(|slice| slice.id == foreign_slice.slice)
+    }));
     drop(store);
     let store = Store::open(&store_path).unwrap();
     let snapshot = store.project_mission_snapshot(project).unwrap();
@@ -264,7 +268,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let before = store.project_mission_snapshot(project).unwrap();
 
     assert!(matches!(
-        store.create_slice_for_lead(
+        store.create_slice_for_run_owner(
             CreateSliceInput {
                 parent: Scope::new(project, Some(other_mission), None).unwrap(),
                 slice: hull_core::SliceId::new(),
