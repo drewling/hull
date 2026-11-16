@@ -256,34 +256,30 @@ async fn handle_dispatch_error(
         WakeRecoveryOutcome::ReadFailed(read_error) => {
             report_runtime_error(Severity::Warning, None, "host_wake_retry_read", &read_error)
         }
-        WakeRecoveryOutcome::Deferred(WakeRetryDecision::RetryAt(next_attempt_at)) => {
-            if let Some(project) = project {
-                report_wake_retry(
-                    Severity::Warning,
-                    project,
-                    wake.id,
-                    "wake_dispatch_deferred",
-                    error,
-                    Some(next_attempt_at),
-                );
-            } else {
-                tracing::warn!(wake = %wake.id, retry_at = %next_attempt_at, "host wake retry deferred");
+        WakeRecoveryOutcome::Deferred(decision) => match (project, decision) {
+            (Some(project), WakeRetryDecision::RetryAt(next)) => report_wake_retry(
+                Severity::Warning,
+                project,
+                wake.id,
+                "wake_dispatch_deferred",
+                error,
+                Some(next),
+            ),
+            (Some(project), WakeRetryDecision::Stop) => report_wake_retry(
+                Severity::Error,
+                project,
+                wake.id,
+                "wake_retries_exhausted",
+                error,
+                None,
+            ),
+            (None, WakeRetryDecision::RetryAt(retry_at)) => {
+                tracing::warn!(wake = %wake.id, %retry_at, "host wake retry deferred");
             }
-        }
-        WakeRecoveryOutcome::Deferred(WakeRetryDecision::Stop) => {
-            if let Some(project) = project {
-                report_wake_retry(
-                    Severity::Error,
-                    project,
-                    wake.id,
-                    "wake_retries_exhausted",
-                    error,
-                    None,
-                );
-            } else {
+            (None, WakeRetryDecision::Stop) => {
                 tracing::error!(wake = %wake.id, "host wake retries exhausted");
             }
-        }
+        },
         WakeRecoveryOutcome::PersistFailed(defer_error) => {
             if let Some(project) = project {
                 report_wake_retry_persist_failed(project, wake.id, error, &defer_error);

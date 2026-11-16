@@ -5,8 +5,12 @@ use hull_core::{
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_core::{CreateRoutineInput, RunRoutineNowInput};
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::{
+    ProviderError, ProviderId, ProviderRegistration, Route, RouteId, Runtime, RuntimeError,
+    ShutdownMode, WakeDispatchInput, WakeRecoveryOutcome, testing::ScriptedProvider,
+};
 use hull_store::Store;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -141,7 +145,7 @@ async fn create_one_off(
 #[tokio::test]
 async fn project_wake_recovery_preserves_control_errors_and_revision_fence()
 -> Result<(), Box<dyn std::error::Error>> {
-    use hull_runtime::{RuntimeError, StoreError, WakeRecoveryOutcome};
+    use hull_runtime::StoreError;
 
     let cases: [fn() -> StoreError; 4] = [
         || StoreError::OwnerBusy,
@@ -159,14 +163,8 @@ async fn project_wake_recovery_preserves_control_errors_and_revision_fence()
             vec![],
             vec![],
         )?;
-        create_project_and_seat(&runtime, &directory, project, seat).await?;
-        let (_, wake_id) = admit_routine_task(&runtime, project, seat).await?;
-        let wake = runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
-            .await?
-            .into_iter()
-            .find(|wake| wake.id == wake_id)
-            .unwrap();
+        let wake = routine_wake(&runtime, &directory, project, seat).await?;
+        let wake_id = wake.id;
         let past = Timestamp::from_utc("2001-09-09T01:46:40Z".parse()?).unwrap();
         let direct = RuntimeError::Store(make_error());
         assert!(matches!(
@@ -208,12 +206,6 @@ async fn project_wake_recovery_preserves_control_errors_and_revision_fence()
 #[tokio::test]
 async fn project_wake_provider_failure_after_admission_is_not_requeued()
 -> Result<(), Box<dyn std::error::Error>> {
-    use hull_runtime::{
-        ProviderError, ProviderId, ProviderRegistration, Route, RouteId, RuntimeError,
-        WakeDispatchInput, WakeRecoveryOutcome, testing::ScriptedProvider,
-    };
-    use std::sync::Arc;
-
     let directory = TempDir::new()?;
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -238,14 +230,7 @@ async fn project_wake_provider_failure_after_admission_is_not_requeued()
             adapter: provider.clone(),
         }],
     )?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let (_, wake_id) = admit_routine_task(&runtime, project, seat).await?;
-    let wake = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await?
-        .into_iter()
-        .find(|wake| wake.id == wake_id)
-        .unwrap();
+    let wake = routine_wake(&runtime, &directory, project, seat).await?;
     let input = WakeDispatchInput {
         project: Some(project),
         wake: wake.clone(),
@@ -281,6 +266,22 @@ async fn project_wake_provider_failure_after_admission_is_not_requeued()
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(())
+}
+
+async fn routine_wake(
+    runtime: &Runtime,
+    directory: &TempDir,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<hull_runtime::WakeIntent, Box<dyn std::error::Error>> {
+    create_project_and_seat(runtime, directory, project, seat).await?;
+    let (_, wake_id) = admit_routine_task(runtime, project, seat).await?;
+    Ok(runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await?
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap())
 }
 
 async fn create_project_and_seat(
