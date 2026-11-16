@@ -505,6 +505,7 @@ impl UserModelView {
                     .child(crate::theme::focus_ring(
                         Button::new("profile-confirm")
                             .label("Confirm")
+                            .danger()
                             .small()
                             .tab_stop(false)
                             .on_click(move |_, _, cx| {

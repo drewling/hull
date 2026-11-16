@@ -188,7 +188,7 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-async fn a_real_read_failure_after_update_now_keeps_the_profile_and_never_replays_the_change(
+async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
