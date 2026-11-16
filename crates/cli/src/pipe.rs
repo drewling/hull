@@ -69,7 +69,7 @@ pub async fn run_pipe_prompt(
         .iter()
         .find(|summary| &summary.id == default_route)
         .ok_or_else(|| CliError("the default provider route is not available".into()))?;
-    if !summary.has_credential_metadata {
+    if !summary.has_credential_metadata && !summary.allows_keyless {
         return Err(CliError(format!(
             "Sign in to {} to start work.",
             summary.provider_name
