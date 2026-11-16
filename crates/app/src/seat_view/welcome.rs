@@ -24,6 +24,17 @@ const EXAMPLES: [(&str, &str, IconName); 3] = [
 ];
 
 impl SeatView {
+    fn fill_welcome_prompt(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editor.read(cx).value().is_empty() {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            editor.replace_all(prompt, window, cx);
+            editor.set_selected_range(prompt.len()..prompt.len(), cx);
+        });
+        self.focus_composer(window, cx);
+    }
+
     fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let show_examples = self.loaded_project_count.is_some_and(|count| count > 0)
@@ -96,53 +107,67 @@ impl SeatView {
                     .flex()
                     .flex_wrap()
                     .gap(px(spacing::XS))
-                    .children(EXAMPLES.into_iter().enumerate().map(
-                        |(index, (title, prompt, icon))| {
-                            let icon = Icon::new(icon).small().text_color(theme.text_muted);
-                            let title_line =
-                                div().font_weight(gpui::FontWeight::SEMIBOLD).child(title);
-                            let prompt_line = div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(prompt);
-                            Button::new(format!("hull-welcome-example-{index}"))
-                                .debug_selector(move || format!("hull-welcome-example-{index}"))
-                                .ghost()
-                                .min_w(px(EXAMPLE_MIN_WIDTH))
-                                .h(px(EXAMPLE_HEIGHT))
-                                .flex_1()
-                                .border_1()
-                                .border_color(theme.border)
-                                .accessibility_label(format!("{title}: {prompt}"))
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .flex()
-                                        .items_start()
-                                        .gap(px(spacing::XS))
-                                        .child(icon.flex_shrink_0())
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .items_start()
-                                                .child(title_line)
-                                                .child(prompt_line),
-                                        ),
-                                )
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if !this.editor.read(cx).value().is_empty() {
-                                        return;
-                                    }
-                                    this.editor.update(cx, |editor, cx| {
-                                        editor.replace_all(prompt, window, cx);
-                                        editor.set_selected_range(prompt.len()..prompt.len(), cx);
-                                    });
-                                    this.focus_composer(window, cx);
-                                }))
-                        },
-                    )),
+                    .children(
+                        EXAMPLES.into_iter().enumerate().map(|(index, example)| {
+                            self.render_welcome_example(index, example, cx)
+                        }),
+                    ),
             )
+    }
+
+    fn render_welcome_example(
+        &self,
+        index: usize,
+        (title, prompt, icon): (&'static str, &'static str, IconName),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let theme = cx.hull_theme();
+        let icon = Icon::new(icon).small().text_color(theme.text_muted);
+        let title_line = div().font_weight(gpui::FontWeight::SEMIBOLD).child(title);
+        let prompt_line = div()
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .child(prompt);
+        Button::new(format!("hull-welcome-example-{index}"))
+            .debug_selector(move || format!("hull-welcome-example-{index}"))
+            .ghost()
+            .min_w(px(EXAMPLE_MIN_WIDTH))
+            .h(px(EXAMPLE_HEIGHT))
+            .flex_1()
+            .border_1()
+            .border_color(theme.border)
+            .accessibility_label(format!("{title}: {prompt}"))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(icon.flex_shrink_0())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(title_line)
+                            .child(prompt_line),
+                    ),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        this.fill_welcome_prompt(prompt, window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.fill_welcome_prompt(prompt, window, cx);
+            }))
     }
 }
 

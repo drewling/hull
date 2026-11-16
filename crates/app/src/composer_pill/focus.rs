@@ -144,7 +144,11 @@ impl Composer {
                 order.push(handles.voice_discard.clone());
             }
         }
-        if status.context_usage.is_some() {
+        if status.context_usage.is_some_and(|usage| {
+            super::status::context_usage_presentation(usage)
+                .percent
+                .is_some()
+        }) {
             order.push(handles.context_usage.clone());
         }
         if !presentation.send_disabled {
