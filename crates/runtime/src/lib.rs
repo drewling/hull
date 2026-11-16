@@ -319,12 +319,6 @@ pub struct ProviderRegistration {
     pub adapter: Arc<dyn Provider>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ToolDispatchMode {
-    Enabled,
-    Disabled,
-}
-
 struct RuntimeInner {
     hull_seat: SeatId,
     store: Arc<Mutex<Option<Store>>>,

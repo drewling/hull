@@ -1,16 +1,12 @@
-use crate::{
-    ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError, ToolDispatchMode,
-};
+use crate::{ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError};
 
 pub(super) struct RoutePreparationInput<'a> {
     pub(super) route_id: &'a RouteId,
-    pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<&'a RouteRegistry>,
 }
 
 pub(super) struct PreparedGenerationRoutes {
     pub(super) route: Route,
-    pub(super) has_tools: bool,
     pub(super) provider: ProviderRegistration,
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
 }
@@ -18,7 +14,6 @@ pub(super) struct PreparedGenerationRoutes {
 struct PrimaryRoute {
     route: Route,
     provider: ProviderRegistration,
-    has_tools: bool,
 }
 
 impl Runtime {
@@ -39,7 +34,6 @@ impl Runtime {
         Ok(PreparedGenerationRoutes {
             fallbacks: fallback_routes(&registry, input.route_id).into_iter(),
             route: primary.route,
-            has_tools: primary.has_tools,
             provider: primary.provider,
         })
     }
@@ -88,15 +82,10 @@ fn resolve_primary_route(
         .get(input.route_id)
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
-    let has_tools = input.tool_dispatch == ToolDispatchMode::Enabled;
     let provider = registry
         .providers
         .get(&route.provider)
         .cloned()
         .ok_or(RuntimeError::UnknownRoute)?;
-    Ok(PrimaryRoute {
-        route,
-        provider,
-        has_tools,
-    })
+    Ok(PrimaryRoute { route, provider })
 }
