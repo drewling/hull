@@ -122,6 +122,9 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
                 },
             })
             .await
+            .unwrap()
+            .wait_for_completion()
+            .await
             .unwrap();
     }
     provider.requests(|requests| {
@@ -275,6 +278,9 @@ async fn host_question_fixture() -> HostQuestionFixture {
                 max_output_tokens: None,
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
@@ -524,6 +530,9 @@ async fn project_free_question_rejects_project_file_references() {
                 max_output_tokens: None,
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
@@ -838,6 +847,9 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
                 max_output_tokens: None,
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
 }
@@ -1909,6 +1921,9 @@ async fn tell_hull(runtime: &Runtime, text: &str) {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
 }
 
@@ -2155,6 +2170,9 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
                 },
             })
             .await
+            .unwrap()
+            .wait_for_completion()
+            .await
             .unwrap();
     }
     provider.requests(|requests| {
@@ -2197,7 +2215,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     );
 
     let mut admitted = runtime.subscribe_run_admitted();
-    runtime
+    let host_delivery = runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: runtime.hull_seat_id(),
@@ -2217,13 +2235,8 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         })
         .await
         .unwrap();
-    assert!(
-        runtime
-            .seat_run_state(None, runtime.hull_seat_id())
-            .await
-            .unwrap()
-            .is_some()
-    );
+    let host_start = host_delivery.wait_for_start().await.unwrap();
+    assert_eq!(host_start.owner, runtime.hull_seat_id());
     let mut hull_runs = 0;
     let mut delegated_task = None;
     while hull_runs < 2 {
@@ -2493,7 +2506,13 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     let first_input = input(first);
     let mut admitted = runtime.subscribe_run_admitted();
     let mut provisional = runtime.subscribe_provisional();
-    let generation = tokio::spawn(async move { first_runtime.send_to_seat(first_input).await });
+    let generation = tokio::spawn(async move {
+        first_runtime
+            .send_to_seat(first_input)
+            .await?
+            .wait_for_completion()
+            .await
+    });
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
@@ -2611,6 +2630,8 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
                     max_output_tokens: None,
                 },
             })
+            .await?
+            .wait_for_completion()
             .await
     });
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
@@ -2867,6 +2888,9 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                         max_output_tokens: None,
                     },
                 })
+                .await
+                .unwrap()
+                .wait_for_completion()
                 .await
                 .unwrap();
             let answered = responder_runtime

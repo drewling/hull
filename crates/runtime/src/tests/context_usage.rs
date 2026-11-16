@@ -23,7 +23,7 @@ async fn generate_hull_response(
     run: RunId,
     text: &str,
 ) -> Result<(), RuntimeError> {
-    runtime
+    let delivery = runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: runtime.hull_seat_id(),
@@ -41,8 +41,8 @@ async fn generate_hull_response(
                 max_output_tokens: Some(64),
             },
         })
-        .await
-        .map(|_| ())
+        .await?;
+    delivery.wait_for_completion().await
 }
 
 fn context_updates(events: &[ProvisionalOutput]) -> Vec<ContextUsageState> {
