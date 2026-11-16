@@ -1,6 +1,6 @@
 use hull_core::CreateWorkInput;
 use hull_core::{CommandId, ProjectId, Scope, SeatId, TaskId};
-use hull_store::Store;
+use hull_store::{NewRun, Store};
 use tempfile::TempDir;
 
 #[test]
@@ -10,25 +10,20 @@ fn active_work_lists_all_work_for_the_project() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let other_project = ProjectId::new();
-    let project_root = directory.path().join(format!("project-{project}"));
-    let other_root = directory.path().join(format!("project-{other_project}"));
+    let project_root = directory.path().join("project");
+    let other_root = directory.path().join("other");
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::create_dir_all(&other_root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Hull", &project_root)
-        .unwrap();
-    store
-        .create_project(CommandId::new(), other_project, "Other", &other_root)
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
-        .unwrap();
+    create_project(&store, project, "Hull", &project_root);
+    create_project(&store, other_project, "Other", &other_root);
+    create_seat(&store, project, seat, "Builder", "implementer");
 
+    let run_task = TaskId::new();
     for index in 0..9 {
         store
             .create_work(CreateWorkInput {
                 command_id: CommandId::new(),
-                task: TaskId::new(),
+                task: if index == 0 { run_task } else { TaskId::new() },
                 scope: Scope::new(project, None, None).unwrap(),
                 title: if index == 8 {
                     "é".repeat(300)
@@ -42,7 +37,15 @@ fn active_work_lists_all_work_for_the_project() {
             })
             .unwrap();
     }
-    assert_bounded_pages(&store, project, seat);
+    let run = begin_run(
+        &store,
+        hull_core::RunTarget::Project {
+            project,
+            task: run_task,
+        },
+        seat,
+    );
+    assert_bounded_pages(&store, (run, seat), project);
     let page = store.project_active_work(project).unwrap();
     assert_complete_projection(&page, project, seat);
     assert!(
@@ -56,8 +59,67 @@ fn active_work_lists_all_work_for_the_project() {
         &store,
         project,
         page.items.first().unwrap().task,
+        (run, seat),
         &directory,
     );
+}
+
+#[test]
+fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
+    let (directory, store, _connection, _source_project, owner) =
+        super::project_free_lead_fixture();
+    let project = ProjectId::new();
+    let root = directory.path().join("target-project");
+    std::fs::create_dir(&root).unwrap();
+    create_project(&store, project, "Target", &root);
+    let target_seat = SeatId::new();
+    create_seat(&store, project, target_seat, "Target seat", "worker");
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::of_project(project),
+            title: "Cross-project task".to_owned(),
+            outcome: "Complete it".to_owned(),
+            done_condition: "Verified".to_owned(),
+            owner: target_seat,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = begin_run(&store, hull_core::RunTarget::Host, owner);
+
+    let page = store
+        .project_tool_active_work_page_for_run_owner((run, owner), project, None, 10)
+        .unwrap();
+    assert_eq!(page.work.items.len(), 1);
+    assert_eq!(page.work.items[0].task, task);
+}
+
+fn create_project(store: &Store, id: ProjectId, name: &str, root: &std::path::Path) {
+    store
+        .create_project(CommandId::new(), id, name, root)
+        .unwrap();
+}
+
+fn create_seat(store: &Store, project: ProjectId, seat: SeatId, name: &str, role: &str) {
+    store
+        .create_seat(CommandId::new(), project, seat, name, role)
+        .unwrap();
+}
+
+fn begin_run(store: &Store, target: hull_core::RunTarget, seat: SeatId) -> hull_core::RunId {
+    let id = hull_core::RunId::new();
+    store
+        .begin_run(&NewRun {
+            id,
+            target,
+            seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    id
 }
 
 fn assert_complete_projection(
@@ -79,18 +141,18 @@ fn assert_complete_projection(
         })));
 }
 
-fn assert_bounded_pages(store: &Store, project: ProjectId, seat: SeatId) {
+fn assert_bounded_pages(store: &Store, caller: (hull_core::RunId, SeatId), project: ProjectId) {
     let first = store
-        .project_tool_active_work_page(project, None, 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 4)
         .unwrap();
     assert_eq!(first.work.items.len(), 4);
     let next = first.next_after.expect("more active work has a cursor");
     let second = store
-        .project_tool_active_work_page(project, Some(next), 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, Some(next), 4)
         .unwrap();
     assert_eq!(second.work.items.len(), 4);
     let last = store
-        .project_tool_active_work_page(project, second.next_after, 4)
+        .project_tool_active_work_page_for_run_owner(caller, project, second.next_after, 4)
         .unwrap();
     assert_eq!(last.work.items.len(), 1);
     assert_eq!(last.next_after, None);
@@ -120,13 +182,14 @@ fn assert_bounded_pages(store: &Store, project: ProjectId, seat: SeatId) {
         && item.pending_obligations
             == Ok(hull_core::PendingWorkObligations {
                 count: 1,
-                owner_seat_ids: vec![seat]
+                owner_seat_ids: vec![caller.1]
             })));
 }
 
 fn assert_embedded_nul_marked(
     connection: &rusqlite::Connection,
     store: &Store,
+    caller: (hull_core::RunId, SeatId),
     project: ProjectId,
     task: TaskId,
 ) {
@@ -137,7 +200,7 @@ fn assert_embedded_nul_marked(
         )
         .unwrap();
     let page = store
-        .project_tool_active_work_page(project, None, 100)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 100)
         .unwrap();
     let (item, (_, truncated)) = page
         .work
@@ -156,6 +219,7 @@ fn assert_embedded_nul_marked(
 fn assert_oversized_cancellation_scalar_rejected(
     connection: &rusqlite::Connection,
     store: &Store,
+    caller: (hull_core::RunId, SeatId),
     project: ProjectId,
     task: TaskId,
 ) {
@@ -180,7 +244,7 @@ fn assert_oversized_cancellation_scalar_rejected(
             .unwrap();
         assert!(
             matches!(
-                store.project_tool_active_work_page(project, None, 100),
+                store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
                 Err(hull_store::StoreError::LimitExceeded)
             ),
             "oversized {column} must fail closed"
@@ -195,14 +259,15 @@ fn assert_oversized_cancellation_rejected(
     store: &Store,
     project: ProjectId,
     task: TaskId,
+    caller: (hull_core::RunId, SeatId),
     directory: &TempDir,
 ) {
     let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
-    // Simulate oversized persisted data without creating a live run.
+    // Simulate oversized persisted data while retaining the authorized run.
     connection
         .pragma_update(None, "foreign_keys", false)
         .unwrap();
-    assert_embedded_nul_marked(&connection, store, project, task);
+    assert_embedded_nul_marked(&connection, store, caller, project, task);
     connection
         .execute(
             "UPDATE tasks SET cancellation_revision=1,cancellation_reason=?1,cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=1,cancellation_actor_json=?4,cancellation_declared_at='2025-01-01T00:00:00Z',cancellation_evidence_json='[]' WHERE id=?2",
@@ -215,7 +280,7 @@ fn assert_oversized_cancellation_rejected(
         )
         .unwrap();
     let page = store
-        .project_tool_active_work_page(project, None, 100)
+        .project_tool_active_work_page_for_run_owner(caller, project, None, 100)
         .unwrap();
     let item = page
         .work
@@ -228,7 +293,7 @@ fn assert_oversized_cancellation_rejected(
         "Cancelled for review"
     );
     assert!(item.pending_obligations.is_ok());
-    assert_oversized_cancellation_scalar_rejected(&connection, store, project, task);
+    assert_oversized_cancellation_scalar_rejected(&connection, store, caller, project, task);
     connection
         .execute(
             "UPDATE tasks SET cancellation_reason=?1 WHERE id=?2",
@@ -240,7 +305,7 @@ fn assert_oversized_cancellation_rejected(
         .unwrap();
     assert!(
         matches!(
-            store.project_tool_active_work_page(project, None, 100),
+            store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
             Err(hull_store::StoreError::LimitExceeded)
         ),
         "oversized cancellation details must fail rather than silently disappear"

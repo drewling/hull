@@ -30,12 +30,13 @@ pub(crate) async fn list_project_seats(
             message: "pass the previous project.list_seats next_cursor unchanged".into(),
         };
     };
-    seat_page_outcome(runtime, project, arguments.cursor, cancellation, false).await
+    seat_page_outcome(runtime, project, arguments.cursor, cancellation, None).await
 }
 
-/// Hull has no project of its own, so it names the project; the page and its cursor are the same.
+/// Any admitted seat may name an active project; the page and its cursor use that target.
 pub(crate) async fn list_seats_of_project(
     runtime: &Runtime,
+    caller: (RunId, SeatId),
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -61,7 +62,7 @@ pub(crate) async fn list_seats_of_project(
         arguments.project_id,
         arguments.cursor,
         cancellation,
-        true,
+        Some(caller),
     )
     .await
 }
@@ -71,14 +72,19 @@ async fn seat_page_outcome(
     project: ProjectId,
     cursor: Option<ProjectSeatCursor>,
     cancellation: CancellationToken,
-    active_only: bool,
+    caller: Option<(RunId, SeatId)>,
 ) -> ToolOutcome {
     // The turn that called this tool is already admitted, so read the Store directly instead of
     // taking public admission again, which shutdown Drain would reject mid-turn.
     let page = match runtime
         .store_call(move |store| {
-            if active_only {
-                store.active_project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
+            if let Some((run, owner)) = caller {
+                store.active_project_seat_page_for_run_owner(
+                    (run, owner),
+                    project,
+                    cursor.as_ref(),
+                    PROJECT_SEAT_LOOKUP_LIMIT,
+                )
             } else {
                 store.project_seat_page(project, cursor.as_ref(), PROJECT_SEAT_LOOKUP_LIMIT)
             }
@@ -88,7 +94,9 @@ async fn seat_page_outcome(
         Ok(page) => page,
         Err(error) => {
             let (code, message) = match error {
-                RuntimeError::Store(StoreError::ProjectNotFound) if active_only => {
+                RuntimeError::Store(
+                    StoreError::ProjectNotFound | StoreError::WrongOwner | StoreError::RunNotFound,
+                ) if caller.is_some() => {
                     ("project_unavailable", "The target project is unavailable.")
                 }
                 RuntimeError::Store(StoreError::InvalidProjectRosterCursor) => (
@@ -100,10 +108,7 @@ async fn seat_page_outcome(
                     "the current project roster is unavailable",
                 ),
             };
-            return ToolOutcome::Error {
-                code: code.into(),
-                message: message.into(),
-            };
+            return crate::tools::tool_error(code, message);
         }
     };
     if cancellation.is_cancelled() {
@@ -113,15 +118,7 @@ async fn seat_page_outcome(
     let seats = page
         .seats
         .into_iter()
-        .filter(|seat| seat.project == project)
-        .map(|seat| {
-            serde_json::json!({
-                "id": seat.id,
-                "name": seat.name,
-                "role": seat.role,
-                "pod_id": seat.pod
-            })
-        })
+        .map(|seat| serde_json::json!({"id": seat.id, "name": seat.name, "role": seat.role, "pod_id": seat.pod}))
         .collect::<Vec<_>>();
     let result = serde_json::json!({
         "seats": seats,
@@ -265,6 +262,7 @@ struct LocalActiveWorkCursor {
 pub(crate) async fn list_project_active_work(
     runtime: &Runtime,
     project: ProjectId,
+    caller: (RunId, SeatId),
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -300,7 +298,7 @@ pub(crate) async fn list_project_active_work(
         .cursor
         .map(|cursor| (cursor.running, cursor.after));
     let page = match runtime
-        .project_active_work_page_admitted(project, after, limit)
+        .project_active_work_page_admitted(project, caller, after, limit)
         .await
     {
         Ok(page) => page,
@@ -503,7 +501,7 @@ pub(crate) async fn read_project_seat_plan(
     let target = arguments.seat_id;
     let plan = runtime
         .store_call(move |store| {
-            store.get_seat_todo_plan_for_project_lead(run, actor, project, target)
+            store.get_seat_todo_plan_for_run_owner(run, actor, project, target)
         })
         .await;
     if cancellation.is_cancelled() {

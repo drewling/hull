@@ -395,7 +395,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         source_revision: None,
     };
     store
-        .create_project_lead_work(&hull_core::CreateProjectLeadWorkInput {
+        .create_work_for_run_owner(&hull_core::CreateProjectLeadWorkInput {
             work,
             execution_input: ArtifactRef {
                 path: ProjectRelativePath::new(format!(

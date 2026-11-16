@@ -91,11 +91,14 @@ impl Runtime {
     pub(crate) async fn project_active_work_page_admitted(
         &self,
         project: ProjectId,
+        caller: (RunId, SeatId),
         after: Option<(bool, TaskId)>,
         limit: usize,
     ) -> Result<LocalActiveWorkPage, RuntimeError> {
         let page = self
-            .store_call(move |store| store.project_tool_active_work_page(project, after, limit))
+            .store_call(move |store| {
+                store.project_tool_active_work_page_for_run_owner(caller, project, after, limit)
+            })
             .await?;
         let seat_snapshot = self
             .store_call(move |store| store.active_work_seats(project))

@@ -55,7 +55,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for an invalid run owner or target, or a storage/projection error.
-    pub fn get_seat_todo_plan_for_project_lead(
+    pub fn get_seat_todo_plan_for_run_owner(
         &self,
         run: RunId,
         owner: SeatId,
@@ -64,8 +64,7 @@ impl Store {
     ) -> Result<TodoPlan, StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            crate::validate_run_owner(&transaction, run, project, owner)?;
-            crate::validate_project_seat(&transaction, project, owner)?;
+            crate::runs::validate_live_run_owner(&transaction, run, owner)?;
             crate::validate_project_seat(&transaction, project, target_seat)?;
             let plan = load_plan(&transaction, project, target_seat)?;
             transaction.commit()?;

@@ -67,7 +67,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         user_root,
     ));
     tools.push(crate::web_fetch::registration());
-    tools.push(ToolRegistration::project_create_pod(project));
     tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_rename_seat(project));
@@ -261,9 +260,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectCreatePod {
-        project: ProjectId,
-    },
     ProjectCreateSeat {
         project: ProjectId,
     },
@@ -374,7 +370,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectGrep { project, .. }
             | ToolBackend::ProjectGlob { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
-            | ToolBackend::ProjectCreatePod { project }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectRenameSeat { project }
@@ -443,6 +438,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],

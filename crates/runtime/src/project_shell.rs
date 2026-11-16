@@ -12,7 +12,11 @@ impl Runtime {
     )]
     pub(super) async fn execute_project_shell(
         &self,
-        root: Option<PathBuf>,
+        selection: (
+            Option<PathBuf>,
+            hull_core::ProjectId,
+            super::bounded_process::ProcessAuthority,
+        ),
         context: &RunContext,
         call: &ToolCall,
         cancellation: CancellationToken,
@@ -22,9 +26,7 @@ impl Runtime {
             .get("action")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("run");
-        let Some(project) = context.project() else {
-            return crate::tools::no_project();
-        };
+        let (root, project, authority) = selection;
         match action {
             "run" => {
                 let Some(command) = arguments.get("command").and_then(serde_json::Value::as_str)
@@ -49,7 +51,7 @@ impl Runtime {
                 };
                 run_bounded_process_with_output(
                     ProcessRunConfig {
-                        authority: super::bounded_process::ProcessAuthority::Project(project),
+                        authority,
                         root,
                         executable: PathBuf::from("/bin/sh"),
                         fixed_args: vec!["-c".into(), command.to_owned()].into(),
@@ -116,10 +118,7 @@ impl Runtime {
                             Ok(()) => {
                                 run_bounded_process_with_output(
                                     ProcessRunConfig {
-                                        authority:
-                                            super::bounded_process::ProcessAuthority::Project(
-                                                project,
-                                            ),
+                                        authority,
                                         root,
                                         executable: PathBuf::from("/bin/sh"),
                                         fixed_args: vec!["-c".into(), command].into(),

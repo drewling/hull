@@ -256,7 +256,13 @@ impl Runtime {
             let collision = entry.catalog.tools.iter().any(|schema| {
                 matches!(
                     schema.name.as_str(),
-                    "list_projects" | "answer_decision" | "project.list_dir"
+                    "list_projects"
+                        | "answer_decision"
+                        | "project.list_dir"
+                        | "project.create_pod"
+                        | "project.create_seat"
+                        | "project.create_mission"
+                        | "project.create_slice"
                 ) || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner

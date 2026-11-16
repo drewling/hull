@@ -309,7 +309,7 @@ pub(crate) async fn create_routine(
         definition,
     };
     match runtime
-        .create_routine_for_lead(input, context.run.run, context.run.owner)
+        .create_routine_for_run_owner(input, context.run.run, context.run.owner)
         .await
     {
         Ok(()) => {

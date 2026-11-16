@@ -54,7 +54,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if run ownership or membership is invalid, or the command fails.
-    pub fn create_mission_for_lead(
+    pub fn create_mission_for_run_owner(
         &self,
         input: CreateMissionInput,
         run: RunId,
@@ -66,12 +66,12 @@ impl Store {
     fn create_mission_inner(
         &self,
         input: CreateMissionInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some((run, seat)) = lead_run {
+            if let Some((run, seat)) = run_owner {
                 super::team_composition::validate_seat_mutation(
                     &transaction,
                     input.project,
@@ -112,7 +112,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns an error if the run owner or parent mission is invalid, or persistence fails.
-    pub fn create_slice_for_lead(
+    pub fn create_slice_for_run_owner(
         &self,
         input: CreateSliceInput,
         run: RunId,
@@ -124,7 +124,7 @@ impl Store {
     fn create_slice_inner(
         &self,
         input: CreateSliceInput,
-        lead_run: Option<(RunId, SeatId)>,
+        run_owner: Option<(RunId, SeatId)>,
     ) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
             let transaction =
@@ -132,7 +132,7 @@ impl Store {
             if input.parent.mission().is_none() || input.parent.slice().is_some() {
                 return Err(StoreError::MissionNotFound);
             }
-            if let Some((run, seat)) = lead_run {
+            if let Some((run, seat)) = run_owner {
                 super::team_composition::validate_seat_mutation(
                     &transaction,
                     input.parent.project(),

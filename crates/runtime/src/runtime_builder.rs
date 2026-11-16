@@ -246,7 +246,16 @@ impl Runtime {
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || matches!(name.as_str(), "list_projects" | "answer_decision")
-                || name == "project.list_dir"
+                || matches!(name.as_str(), "project.list_dir" | "project.create_pod")
+                || (matches!(
+                    name.as_str(),
+                    "project.create_seat" | "project.create_mission" | "project.create_slice"
+                ) && !matches!(
+                    &tool.backend,
+                    ToolBackend::ProjectCreateSeat { .. }
+                        | ToolBackend::ProjectCreateMission { .. }
+                        | ToolBackend::ProjectCreateSlice { .. }
+                ))
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()

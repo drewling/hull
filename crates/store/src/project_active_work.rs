@@ -14,24 +14,43 @@ pub struct ProjectToolActiveWorkPage {
 }
 
 impl Store {
-    /// Reads a bounded live page without changing the complete Project Home projection.
+    /// Reads an active project's bounded work page for any live run owner.
     ///
-    /// Pages use separate snapshots; running-state changes can move items across the cursor.
+    /// Run ownership, target activity, and work data share one SQLite snapshot.
     ///
     /// # Errors
-    /// Returns an error for invalid bounds, missing projects, oversized cancellation data, or invalid records.
-    pub fn project_tool_active_work_page(
+    /// Returns an error for invalid run ownership, an archived/missing project, or invalid bounds.
+    pub fn project_tool_active_work_page_for_run_owner(
+        &self,
+        caller: (hull_core::RunId, SeatId),
+        project: ProjectId,
+        after: Option<(bool, TaskId)>,
+        limit: usize,
+    ) -> Result<ProjectToolActiveWorkPage, StoreError> {
+        self.project_tool_active_work_page_inner(project, after, limit, caller)
+    }
+
+    fn project_tool_active_work_page_inner(
         &self,
         project: ProjectId,
         after: Option<(bool, TaskId)>,
         limit: usize,
+        caller: (hull_core::RunId, SeatId),
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            validate_project_exists(&transaction, project)?;
+            crate::runs::validate_live_run_owner(&transaction, caller.0, caller.1)?;
+            let active: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !active {
+                return Err(StoreError::ProjectNotFound);
+            }
             let rows = {
                 let mut statement = transaction.prepare(
                     "WITH candidates AS (

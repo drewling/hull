@@ -173,19 +173,6 @@ impl Store {
         self.create_routine_inner(input, RoutineCreationAuthority::User)
     }
 
-    /// Persists a routine for a verified project run owner.
-    ///
-    /// # Errors
-    /// Returns an error when the routine, run owner or target is invalid, or persistence fails.
-    pub fn create_routine_for_lead(
-        &self,
-        input: CreateRoutineInput,
-        run: RunId,
-        seat: SeatId,
-    ) -> Result<(), StoreError> {
-        self.create_routine_inner(input, RoutineCreationAuthority::Seat { run, seat })
-    }
-
     /// Persists a routine created by a project member's live run.
     ///
     /// # Errors
@@ -213,8 +200,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let RoutineCreationAuthority::Seat { run, seat } = authority {
-                super::validate_run_owner(&transaction, run, project, seat)?;
-                validate_seat_membership(&transaction, project, seat)?;
+                super::runs::validate_live_run_owner(&transaction, run, seat)?;
             }
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
                 return Err(StoreError::InvalidRoutine);
