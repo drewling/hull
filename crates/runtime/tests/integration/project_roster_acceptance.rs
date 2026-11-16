@@ -480,7 +480,7 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         .await
         .unwrap();
     generate_work_inspection(&runtime, source, task, lead, route).await;
-    assert_local_and_target_pages(&provider, source, target_task);
+    assert_local_and_target_pages(&provider, source, target_task, lead);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -518,6 +518,7 @@ fn assert_local_and_target_pages(
     provider: &ScriptedProvider,
     source: ProjectId,
     target_task: TaskId,
+    lead: SeatId,
 ) {
     provider.requests(|requests| {
         for expected in ["invalid_active_work_cursor", "invalid_arguments"] {
@@ -545,6 +546,14 @@ fn assert_local_and_target_pages(
         assert_eq!(local["next_cursor"]["project"], source.to_string());
         assert_eq!(local["next_cursor"]["running"], true);
         assert!(local["items"][0].get("title_truncated").is_some());
+        assert_eq!(
+            local["items"][0]["observed_active_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
+        assert_eq!(
+            local["items"][0]["recorded_running_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
         let continuation = pages.get(1).unwrap();
         assert_eq!(continuation["has_more"], false);
         assert_eq!(continuation["next_cursor"], serde_json::Value::Null);
