@@ -138,16 +138,21 @@ async fn wait_for_clipboard(
             return;
         }
         if std::time::Instant::now() >= deadline {
-            let (labels, destination, diagnostic) = window.update(|window, cx| {
+            let (copy_button_count, hull_destination, diagnostic) = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
-                let labels = gpui_kit::base::test_support::snapshots(window)
+                let copy_button_count = gpui_kit::base::test_support::snapshots(window)
                     .iter()
-                    .filter_map(|item| item.label().map(|label| (label.to_owned(), item.bounds())))
-                    .collect::<Vec<_>>();
+                    .filter(|item| {
+                        item.visible()
+                            && item
+                                .label()
+                                .is_some_and(|label| label.starts_with("Copy message"))
+                    })
+                    .count();
                 let shell = shell.read(cx);
                 (
-                    labels,
-                    format!("{:?}", shell.destination),
+                    copy_button_count,
+                    shell.destination == crate::shell::AppDestination::HullConversation,
                     crate::seat_view::tests::diagnostic(
                         shell.hull_conversation.as_ref().unwrap().read(cx),
                         cx,
@@ -155,7 +160,7 @@ async fn wait_for_clipboard(
                 )
             });
             panic!(
-                "copy did not reach clipboard: category={category}; clipboard_matches_expected={}; destination={destination}; labels_and_bounds={labels:?}; diagnostic={diagnostic}",
+                "copy did not reach clipboard: category={category}; clipboard_matches_expected={}; visible_copy_button_count={copy_button_count}; hull_destination={hull_destination}; diagnostic={diagnostic}",
                 actual.as_deref() == Some(expected)
             );
         }
@@ -424,18 +429,23 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     let snapshots = match snapshots {
         Ok(snapshots) => snapshots,
         Err(_) => {
-            let (labels, host, destination, roster, diagnostic) = window.update(|window, cx| {
+            let (
+                lead_copy_target_visible,
+                hull_copy_target_visible,
+                hull_destination,
+                roster_count,
+                host,
+                diagnostic,
+            ) = window.update(|window, cx| {
                 window.draw(cx).clear(cx);
-                let labels = gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .filter_map(|item| item.label().map(str::to_owned))
-                    .collect::<Vec<_>>();
+                let snapshots = gpui_kit::base::test_support::snapshots(window);
                 let shell = shell.read(cx);
                 (
-                    labels,
+                    snapshots.iter().any(|item| is_target(item, &lead_id)),
+                    snapshots.iter().any(|item| is_target(item, &hull_id)),
+                    shell.destination == crate::shell::AppDestination::HullConversation,
+                    shell.snapshot.seats.len(),
                     shell.host_runtime_data().unwrap(),
-                    format!("{:?}", shell.destination),
-                    format!("{:?}", shell.snapshot.seats),
                     crate::seat_view::tests::diagnostic(
                         shell.hull_conversation.as_ref().unwrap().read(cx),
                         cx,
@@ -451,7 +461,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                 .ok()
                 .map(|runs| runs.len());
             panic!(
-                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_run_count={durable_run_count:?}; diagnostic={diagnostic}"
+                "live chain did not render: lead_copy_target_visible={lead_copy_target_visible}; hull_copy_target_visible={hull_copy_target_visible}; hull_destination={hull_destination}; roster_count={roster_count}; durable_hull_run_count={durable_run_count:?}; diagnostic={diagnostic}"
             );
         }
     };
