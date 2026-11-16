@@ -1,6 +1,83 @@
-use hull_core::{CommandId, ProjectId};
-use hull_runtime::{Runtime, ShutdownMode, commands::CommandError};
+use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    ToolRegistration,
+    commands::CommandError,
+    testing::{ScriptedProvider, text_turn},
+};
 use hull_store::Store;
+use std::sync::Arc;
+
+#[tokio::test]
+async fn host_sends_path_like_and_malformed_builtin_text_literally() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("first"),
+        text_turn("second"),
+    ]));
+    let route = RouteId::from("fixture");
+    let provider_id = ProviderId::from("fixture");
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "fixture".into(),
+            adapter: provider.clone(),
+        }],
+        vec![ToolRegistration::skill(root.path())],
+        None,
+    )
+    .unwrap();
+    for text in ["/Users/x/file look", "/compact 'free form"] {
+        let input = DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text { text: text.into() }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
+            },
+        };
+        runtime
+            .send_to_seat(input)
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+    }
+    provider.requests(|requests| {
+        for (request, expected) in requests
+            .iter()
+            .zip(["/Users/x/file look", "/compact 'free form"])
+        {
+            assert!(
+                request
+                    .messages
+                    .iter()
+                    .flat_map(Message::content)
+                    .any(|block| matches!(block, ContentBlock::Text { text } if text == expected))
+            );
+        }
+        assert_eq!(requests.len(), 2);
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
 #[tokio::test]
 async fn project_command_preparation_uses_project_precedence_and_keeps_invocation() {

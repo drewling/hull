@@ -24,7 +24,7 @@ fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
 }
 
 #[test]
-fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
+fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
     let fixture = ComposerStartFixture::new();
     let command_path = fixture.root.join(".agents/commands/review.md");
     std::fs::create_dir_all(command_path.parent().unwrap()).unwrap();
@@ -63,6 +63,25 @@ fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
         Err(error)
             if error == "Command arguments could not be read. Check the quoting and required arguments."
     ));
+    std::fs::write(&command_path, "Review $999999999999999999999999999999").unwrap();
+    let overflow = fixture.executor.block_on(async {
+        let seat = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .unwrap();
+        fixture
+            .data
+            .send_seat_message(seat, "/review file".into(), hull_core::RunId::new())
+            .await
+    });
+    assert!(
+        matches!(overflow, Err(error) if error == "The command could not be loaded. Check its file and any referenced project files, then try again.")
+    );
     assert_eq!(fixture.provider.request_count(), 0);
     fixture
         .executor

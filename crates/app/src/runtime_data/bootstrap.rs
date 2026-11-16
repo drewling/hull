@@ -214,20 +214,26 @@ impl RuntimeProjectData {
         let instruction = if text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
-            let result = self
+            let (result, invalid_invocation) = self
                 .executor
                 .spawn_blocking(move || {
                     let result = registry.expand_message(&original);
-                    if matches!(
+                    let invalid_invocation = matches!(
                         result,
                         Err(hull_runtime::commands::CommandError::InvalidArguments)
-                    ) && registry.matching_entry(&original).is_some_and(|entry| {
-                        entry.kind == hull_runtime::commands::CommandKind::BuiltIn
-                    }) {
+                    ) && matches!(
+                        registry.parse(&original),
+                        Err(hull_runtime::commands::CommandError::InvalidArguments)
+                    );
+                    let result = if invalid_invocation
+                        && registry.matching_entry(&original).is_some_and(|entry| {
+                            entry.kind == hull_runtime::commands::CommandKind::BuiltIn
+                        }) {
                         Err(hull_runtime::commands::CommandError::BuiltIn)
                     } else {
                         result
-                    }
+                    };
+                    (result, invalid_invocation)
                 })
                 .await
                 .map_err(|_| {
@@ -236,7 +242,7 @@ impl RuntimeProjectData {
             match result {
                 Ok(command) => command.map(|command| command.instruction_layer),
                 Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
-                Err(hull_runtime::commands::CommandError::InvalidArguments) => {
+                Err(hull_runtime::commands::CommandError::InvalidArguments) if invalid_invocation => {
                     return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
                 }
                 Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
