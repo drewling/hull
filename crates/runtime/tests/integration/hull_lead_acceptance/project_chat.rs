@@ -76,6 +76,9 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     let record = garden
         .runtime

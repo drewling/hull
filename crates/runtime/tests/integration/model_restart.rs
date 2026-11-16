@@ -128,9 +128,13 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         .unwrap()
         .selection;
     assert_eq!(saved.pending, Some(target.clone()));
+    let duplicate = reopened
+        .send_to_seat(host_model_message(seat, first))
+        .await
+        .unwrap();
     assert!(
         matches!(
-            reopened.send_to_seat(host_model_message(seat, first)).await,
+            duplicate.wait_for_start().await,
             Err(hull_runtime::RuntimeError::Store(
                 hull_store::StoreError::InvalidTransition
             ))
@@ -154,6 +158,9 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
     let next = RunId::new();
     reopened
         .send_to_seat(host_model_message(seat, next))
+        .await
+        .unwrap()
+        .wait_for_start()
         .await
         .unwrap();
     assert_eq!(

@@ -87,6 +87,9 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
     runtime
         .send_to_seat(input(&runtime, "Check work", run))
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     let page = runtime
         .transcript_content_page(None, run, None, 100, 65536)
@@ -112,6 +115,9 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "/review changes", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     let request = provider.requests(|requests| requests[0].messages.clone());
@@ -156,6 +162,9 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "/review", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     std::fs::write(
@@ -225,6 +234,9 @@ async fn host_model_can_load_user_skill_without_project_authority() {
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "Use the review skill", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     provider.requests(|requests| {

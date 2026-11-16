@@ -946,6 +946,9 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     assert_eq!(
         runtime

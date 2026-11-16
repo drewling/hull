@@ -52,6 +52,9 @@ async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
 }
 

@@ -30,6 +30,9 @@ async fn answered_host_wake(runtime: &Runtime) -> hull_runtime::WakeIntent {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     let context = DecisionReadContext::for_local_user_including_host(vec![]);
     let page = runtime

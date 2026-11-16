@@ -67,7 +67,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
         .await
         .unwrap();
     let runtime = opened.runtime;
-    let result = runtime
+    let result = match runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: runtime.hull_seat_id(),
@@ -85,7 +85,11 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
                 max_output_tokens: Some(64),
             },
         })
-        .await;
+        .await
+    {
+        Ok(delivery) => delivery.wait_for_completion().await,
+        Err(error) => Err(error),
+    };
     let page = runtime
         .transcript_content_page(None, run, None, 100, 65536)
         .await
@@ -137,6 +141,9 @@ async fn vetoed_host_tool_never_publishes_activity() {
                 max_output_tokens: Some(64),
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     let snapshot = activity.snapshot();
@@ -211,7 +218,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
     let run = RunId::new();
     let sending = runtime.clone();
     let task = tokio::spawn(async move {
-        sending
+        let delivery = sending
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
                 seat: sending.hull_seat_id(),
@@ -229,7 +236,8 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
                     max_output_tokens: Some(64),
                 },
             })
-            .await
+            .await?;
+        delivery.wait_for_completion().await
     });
     tokio::time::timeout(Duration::from_secs(5), marker.accept())
         .await

@@ -128,6 +128,7 @@ fn hex_name(name: &str) -> String {
 async fn wait_for_clipboard(
     window: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<AppShell>,
+    category: &'static str,
     expected: &str,
 ) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -154,7 +155,8 @@ async fn wait_for_clipboard(
                 )
             });
             panic!(
-                "copy did not reach clipboard: expected={expected:?}; actual={actual:?}; destination={destination}; labels_and_bounds={labels:?}; diagnostic={diagnostic}"
+                "copy did not reach clipboard: category={category}; clipboard_matches_expected={}; destination={destination}; labels_and_bounds={labels:?}; diagnostic={diagnostic}",
+                actual.as_deref() == Some(expected)
             );
         }
         window.run_until_parked();
@@ -440,14 +442,16 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                     ),
                 )
             });
-            let runs = host
+            let durable_run_count = host
                 .load_seat_transcript_runs(SeatViewTarget {
                     project: None,
                     seat: SeatId::HULL_LEAD,
                 })
-                .await;
+                .await
+                .ok()
+                .map(|runs| runs.len());
             panic!(
-                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_runs={runs:?}; diagnostic={diagnostic}"
+                "live chain did not render: destination={destination}; roster={roster}; labels={labels:?}; durable_hull_run_count={durable_run_count:?}; diagnostic={diagnostic}"
             );
         }
     };
@@ -457,7 +461,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         .unwrap()
         .bounds();
     window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
-    wait_for_clipboard(window, &shell, lead_text).await;
+    wait_for_clipboard(window, &shell, "lead report", lead_text).await;
     let snapshots = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -468,7 +472,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         .unwrap()
         .bounds();
     window.simulate_click(copy.center(), gpui::Modifiers::default());
-    wait_for_clipboard(window, &shell, hull_text).await;
+    wait_for_clipboard(window, &shell, "Hull response", hull_text).await;
     window
         .condition(&shell, |shell, _| {
             shell
