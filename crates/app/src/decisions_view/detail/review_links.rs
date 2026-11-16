@@ -527,41 +527,19 @@ mod review_link_display_tests {
     fn url_requires_confirmation_and_late_result_after_resize_is_discarded(
         test_cx: &mut gpui::TestAppContext,
     ) {
-        use crate::runtime_data::RuntimeProjectData;
+        use crate::runtime_data::test_support::{
+            create_host_project, shutdown_test_host, start_test_host,
+        };
         use gpui::{px, size};
-        use hull_core::{CommandId, ProjectId, ReviewLink, Scope};
-        use hull_runtime::{Runtime, Store};
+        use hull_core::{ReviewLink, Scope};
 
         test_cx.executor().allow_parking();
         test_cx.update(crate::theme::init_test_app);
 
         let root = tempfile::tempdir().expect("test data directory");
-        let project = ProjectId::new();
-        let runtime = Runtime::new(
-            Store::open(root.path().join("wide-review-link.sqlite")).expect("test store"),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-        )
-        .expect("test runtime");
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("test executor");
-        executor
-            .block_on(runtime.create_project(
-                CommandId::new(),
-                project,
-                "Wide review-link visibility test".into(),
-                root.path().to_owned(),
-            ))
-            .expect("test project");
-        let data = RuntimeProjectData::for_test(
-            runtime,
-            executor.handle().clone(),
-            project,
-            "Wide review-link visibility test",
-        );
+        let mut host = start_test_host(root.path().to_owned()).expect("test host starts");
+        let data = create_host_project(&host);
+        let project = data.project();
         let (view, window) = test_cx.add_window_view(move |window, cx| {
             DecisionsView::new(
                 &data,
@@ -669,6 +647,8 @@ mod review_link_display_tests {
         });
         assert_eq!(window.opened_url().as_deref(), Some(opened_url));
         assert!(window.update(|_, cx| { view.read(cx).review_link_activation_pending.is_none() }));
+        drop(view);
+        shutdown_test_host(&mut host);
     }
 
     #[test]
