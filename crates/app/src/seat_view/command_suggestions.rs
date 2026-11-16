@@ -46,7 +46,6 @@ impl SeatView {
         {
             return;
         }
-        self.command_registry = None;
         let project = self.project_seat.as_ref().map(|(data, _)| data.clone());
         let host = self.data.clone();
         self.command_task = Some(cx.spawn(async move |this, cx| {
@@ -57,11 +56,13 @@ impl SeatView {
             // A released seat view no longer needs the discovery result.
             this.update(cx, |view, cx| {
                 view.command_task = None;
-                view.command_registry = match result {
-                    Ok(registry) => Some(Ok(registry)),
-                    Err(message) => command_query(&view.editor.read(cx).value())
-                        .map(|query| Err(CommandDiscoveryError { message, query })),
-                };
+                let failed = result.is_err();
+                view.command_registry =
+                    Some(result.map_err(|message| CommandDiscoveryError { message, query }));
+                if failed {
+                    // An edit made while discovery was in flight still deserves one attempt.
+                    view.update_command_suggestions(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -75,6 +76,9 @@ impl SeatView {
         let text = self.editor.read(cx).value();
         let query = command_query(&text)?;
         if self.command_dismissed.as_deref() == Some(text.as_str()) {
+            return None;
+        }
+        if self.command_task.is_some() {
             return None;
         }
         let registry = self.command_registry.as_ref()?;

@@ -55,6 +55,15 @@ fn assert_discovery_error(window: &mut gpui::VisualTestContext, view: &Entity<Se
     });
 }
 
+fn replace_draft(window: &mut gpui::VisualTestContext, view: &Entity<SeatView>, text: &str) {
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all(text, window, cx))
+        })
+    });
+}
+
 #[gpui::test]
 async fn command_discovery_retries_after_busy_only_when_query_changes(
     cx: &mut gpui::TestAppContext,
@@ -76,7 +85,8 @@ async fn command_discovery_retries_after_busy_only_when_query_changes(
     window.simulate_input("/rev");
     window
         .condition(&view, |view, _| {
-            view.command_registry.as_ref().is_some_and(Result::is_err)
+            view.command_task.is_none()
+                && view.command_registry.as_ref().is_some_and(Result::is_err)
         })
         .await;
     assert_status(window, "Hull is busy. Try searching again.");
@@ -84,16 +94,72 @@ async fn command_discovery_retries_after_busy_only_when_query_changes(
     assert_discovery_error(window, &view);
     window.simulate_input(" argument");
     assert_discovery_error(window, &view);
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, cx| {
-                editor.replace_all("/REV argument", window, cx)
-            });
-        })
-    });
+    replace_draft(window, &view, "/REV argument");
     assert_discovery_error(window, &view);
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("/review");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label().is_some_and(|label| {
+                    label.contains("/review") && label.contains("User command")
+                })
+            })
+        },
+    )
+    .await;
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn query_changed_during_busy_discovery_is_retried(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(
+        commands.join("review.md"),
+        "---\ndescription: Review changes\n---\nReview work",
+    )
+    .unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    let guards = occupy_host_read_slots(&data, window).await;
+    replace_draft(window, &view, "/rev");
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).command_task.is_some(),
+            "first discovery is in flight"
+        )
+    });
+    replace_draft(window, &view, "/review");
+    for _ in 0..1000 {
+        if window.update(|_, cx| view.read(cx).command_registry.is_some()) {
+            break;
+        }
+        assert!(
+            window.executor().tick(),
+            "waiting for the initial discovery to fail"
+        );
+    }
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.command_registry.as_ref().is_some_and(Result::is_err),
+            "first discovery failed"
+        );
+        assert!(
+            view.command_task.is_some(),
+            "an explicit in-flight query change schedules one retry"
+        );
+    });
+    drop(guards);
     crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
