@@ -15,7 +15,6 @@ const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionInput {
-    pub command_id: hull_core::CommandId,
     pub actor: Actor,
     pub owner: SeatId,
     pub request: DecisionRequest,
@@ -24,7 +23,6 @@ pub struct CreateDecisionInput {
 /// Creates a decision from the exact active run attempt that asked the user.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionForRunInput {
-    pub command_id: hull_core::CommandId,
     pub source: DecisionSource,
     pub actor: Actor,
     pub owner: SeatId,

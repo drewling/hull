@@ -35,7 +35,6 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let source = run_decision_source(&store, run, attempt, request.id);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: Actor::Seat(owner),
             owner,
@@ -66,6 +65,57 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
 }
 
 #[test]
+fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let decision = request.id;
+    let source = run_decision_source(&store, run, attempt, decision);
+    let input = CreateDecisionForRunInput {
+        source,
+        actor: Actor::Seat(owner),
+        owner,
+        request,
+    };
+    store.create_decision_for_run(input.clone()).unwrap();
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    let history = store
+        .decision_history_page(
+            Actor::User,
+            &[project],
+            false,
+            Some(project),
+            decision,
+            None,
+            20,
+        )
+        .unwrap();
+    assert!(matches!(
+        store.create_decision_for_run(input),
+        Err(StoreError::DecisionAlreadyExists)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
+    assert_eq!(
+        store
+            .decision_history_page(
+                Actor::User,
+                &[project],
+                false,
+                Some(project),
+                decision,
+                None,
+                20
+            )
+            .unwrap()
+            .items,
+        history.items
+    );
+}
+
+#[test]
 fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -78,7 +128,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     let source = run_decision_source(&store, run, attempt, request.id);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: Actor::Seat(owner),
             owner,
@@ -207,7 +256,6 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
     let source = run_decision_source(&store, run.id, AttemptId::FIRST, request.id);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: Actor::Seat(owner),
             owner,
@@ -263,7 +311,6 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
     };
     assert!(matches!(
         store.create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source: forged_source,
             actor: Actor::Seat(owner),
             owner,
@@ -305,7 +352,6 @@ fn stale_tool_call_provenance_is_rejected_without_writing() {
     };
     assert!(matches!(
         store.create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source: stale_source,
             actor: Actor::Seat(owner),
             owner,
@@ -345,7 +391,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let request = run_decision_request(project, owner, foreign_task);
     let source = run_decision_source(&store, run, attempt, request.id);
     let input = CreateDecisionForRunInput {
-        command_id: CommandId::new(),
         source,
         actor: Actor::Seat(owner),
         owner,

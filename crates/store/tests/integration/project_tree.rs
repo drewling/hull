@@ -218,7 +218,6 @@ fn create_slice_decisions(
     let option = request.response_options[0].id;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(seat),
             owner: seat,
             request,
@@ -236,7 +235,6 @@ fn create_slice_decisions(
         .unwrap();
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(seat),
             owner: seat,
             request: decision_request(scope, seat, task, item),
