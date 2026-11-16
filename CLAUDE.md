@@ -35,7 +35,7 @@
 - For mounted project-list assertions, widen the test window and expose the full sidebar; narrow mode renders the rail instead of project rows.
 - In GPUI, assign a stateful element ID before applying accessibility role or label methods.
 - In mounted Hull chat tests, click the Send control when verifying reply lifecycle; simulated plain Enter may insert a newline without dispatching a send.
-- Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission.
+- Hull Chat provider-send fixtures need a scratch data directory; RuntimeHostData::for_test has none and provider recovery blocks submission. CLI help fixtures create directories but not the SQLite schema; run local `/help` before querying `durable_counts`.
 - Design: one FigCraft file for all of Hull (~/Documents/Hull-design/hull-composer-v2.figcraft), organized into sections; never create versioned or per-feature copies.
 - Project-home status copy is in `shell/project_home_rendering.rs`; locate symbols before guessing module paths.
 - Close handed-off queue work through `rig queue handoff` or `handoff-and-complete` to create a successor qitem; a PR URL is evidence, not a successor ID; check options on the exact queue verb before calling it.
