@@ -70,6 +70,90 @@ impl Fixture {
 }
 
 #[test]
+fn targeted_project_requires_current_source_owner_and_active_project() {
+    let fixture = Fixture::new();
+    let validate = |project, caller| {
+        fixture
+            .store
+            .validate_project_target_for_run_owner(project, caller)
+    };
+    validate(fixture.target, fixture.caller()).unwrap();
+    assert!(matches!(
+        validate(
+            fixture.target,
+            (fixture.run, AttemptId::FIRST, SeatId::new())
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        validate(
+            fixture.target,
+            (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner)
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        validate(
+            fixture.target,
+            (RunId::new(), AttemptId::FIRST, fixture.owner)
+        ),
+        Err(StoreError::RunNotFound)
+    ));
+    assert!(matches!(
+        validate(ProjectId::new(), fixture.caller()),
+        Err(StoreError::ProjectNotFound)
+    ));
+    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET archived_at='2026-01-01T00:00:00Z' WHERE id=?1",
+            [fixture.target.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        validate(fixture.target, fixture.caller()),
+        Err(StoreError::ProjectNotFound)
+    ));
+    connection
+        .execute(
+            "UPDATE projects SET archived_at=NULL WHERE id=?1",
+            [fixture.target.to_string()],
+        )
+        .unwrap();
+    fixture
+        .store
+        .finish_run(fixture.run, RunState::Completed, fixture.owner, None)
+        .unwrap();
+    assert!(matches!(
+        validate(fixture.target, fixture.caller()),
+        Err(StoreError::InvalidTransition)
+    ));
+}
+
+#[test]
+fn project_free_live_seat_can_select_an_active_project() {
+    let fixture = Fixture::new();
+    let seat = SeatId::new();
+    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    connection.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,NULL,'Host seat','worker',?2)", params![seat.to_string(), hull_core::Timestamp::now().to_string()]).unwrap();
+    let run = RunId::new();
+    fixture
+        .store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    fixture
+        .store
+        .validate_project_target_for_run_owner(fixture.target, (run, AttemptId::FIRST, seat))
+        .unwrap();
+}
+
+#[test]
 fn active_work_requires_a_live_source_owner_and_active_target() {
     let fixture = Fixture::new();
     let page = fixture
@@ -229,6 +313,30 @@ fn start_snapshot_writer(fixture: &Fixture) -> std::thread::JoinHandle<()> {
         })
         .unwrap();
     writer
+}
+
+#[test]
+fn target_validation_observes_source_and_project_in_one_snapshot() {
+    let fixture = Fixture::new();
+    let writer = start_snapshot_writer(&fixture);
+    fixture
+        .store
+        .validate_project_target_for_run_owner(fixture.target, fixture.caller())
+        .unwrap();
+    writer.join().unwrap();
+    fixture
+        .store
+        .with_connection(|connection| {
+            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .validate_project_target_for_run_owner(fixture.target, fixture.caller()),
+        Err(StoreError::InvalidTransition)
+    ));
 }
 
 #[test]

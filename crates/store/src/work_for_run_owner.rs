@@ -1,7 +1,4 @@
-use super::{
-    CreateWorkInput, Store, StoreError, validate_run_owner, validate_scope_parents,
-    validate_seat_membership,
-};
+use super::{CreateWorkInput, Store, StoreError, validate_scope_parents, validate_seat_membership};
 use hull_core::{ArtifactRef, CreateProjectLeadWorkInput, WakeId};
 use rusqlite::{Transaction, TransactionBehavior, params};
 
@@ -12,7 +9,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if run ownership, scope or target membership is invalid, or persistence fails.
-    pub fn create_project_lead_work(
+    pub fn create_work_for_run_owner(
         &self,
         input: &CreateProjectLeadWorkInput,
     ) -> Result<(), StoreError> {
@@ -30,18 +27,18 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_run_owner(&transaction, input.run, work.scope.project(), input.owner)?;
-            validate_seat_membership(&transaction, work.scope.project(), input.owner)?;
+            crate::runs::validate_live_run_owner(&transaction, input.run, input.owner)?;
+            crate::seat_view::ensure_project_active(&transaction, work.scope.project())?;
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
-            insert_lead_work_rows(&transaction, work, artifact, input.wake)?;
+            insert_run_owner_work_rows(&transaction, work, artifact, input.wake)?;
             transaction.commit()?;
             Ok(())
         })
     }
 }
 
-fn insert_lead_work_rows(
+fn insert_run_owner_work_rows(
     transaction: &Transaction<'_>,
     work: &CreateWorkInput,
     artifact: &ArtifactRef,
@@ -134,7 +131,7 @@ mod tests {
             owner: worker,
             wake: hull_core::WakeId::new(),
         };
-        store.create_project_lead_work(&input).unwrap();
+        store.create_work_for_run_owner(&input).unwrap();
         let wakes = store.pending_wakes(project).unwrap();
         assert_eq!(wakes.len(), 1);
         assert_eq!(wakes[0].id, input.wake);
@@ -155,7 +152,7 @@ mod tests {
         wrong_owner.work.task = TaskId::new();
         wrong_owner.work.command_id = CommandId::new();
         assert!(matches!(
-            store.create_project_lead_work(&wrong_owner),
+            store.create_work_for_run_owner(&wrong_owner),
             Err(StoreError::WrongOwner)
         ));
 

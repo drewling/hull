@@ -144,20 +144,21 @@ pub(super) fn invalidate_read(
 )]
 pub(super) async fn edit(
     runtime: &Runtime,
-    project: ProjectId,
+    selection: (ProjectId, bool),
     root: PathBuf,
     run: &RunContext,
     tool_round: u64,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let (project, validated_target) = selection;
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
             code: "outcome_unknown".into(),
             message: "edit was admitted but did not start".into(),
         };
     }
-    if run.project() != Some(project) {
+    if run.project() != Some(project) && !validated_target {
         return ToolOutcome::Denied {
             reason: "project edit is outside the authorized project".into(),
         };

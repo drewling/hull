@@ -22,13 +22,14 @@ const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
 pub(super) async fn grep(
-    project: ProjectId,
+    selection: (ProjectId, bool),
     root: PathBuf,
     context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if context.project() != Some(project) {
+    let (project, validated_target) = selection;
+    if context.project() != Some(project) && !validated_target {
         return denied();
     }
     if cancellation.is_cancelled() {
@@ -88,13 +89,14 @@ pub(super) async fn grep(
 }
 
 pub(super) async fn glob(
-    project: ProjectId,
+    selection: (ProjectId, bool),
     root: PathBuf,
     context: &RunContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if context.project() != Some(project) {
+    let (project, validated_target) = selection;
+    if context.project() != Some(project) && !validated_target {
         return denied();
     }
     if cancellation.is_cancelled() {

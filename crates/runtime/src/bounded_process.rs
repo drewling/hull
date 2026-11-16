@@ -11,6 +11,11 @@ use crate::shell;
 #[derive(Clone, Copy)]
 pub(super) enum ProcessAuthority {
     Project(ProjectId),
+    TargetedProject {
+        source: Option<ProjectId>,
+        run: hull_core::RunId,
+        owner: hull_core::SeatId,
+    },
     HostHook,
 }
 
@@ -50,6 +55,9 @@ pub(super) fn spawn_sanitized_process(
     if let ProcessScope::Run { authority, context } = scope {
         let authorized = match authority {
             ProcessAuthority::Project(project) => context.project() == Some(project),
+            ProcessAuthority::TargetedProject { source, run, owner } => {
+                context.project() == source && context.run == run && context.owner == owner
+            }
             ProcessAuthority::HostHook => context.project().is_none(),
         };
         if !authorized {
@@ -104,6 +112,9 @@ pub(super) async fn run_bounded_process_with_output(
     {
         let authorized = match authority {
             ProcessAuthority::Project(project) => context.project() == Some(project),
+            ProcessAuthority::TargetedProject { source, run, owner } => {
+                context.project() == source && context.run == run && context.owner == owner
+            }
             ProcessAuthority::HostHook => context.project().is_none(),
         };
         if cancellation.is_cancelled() || !authorized {

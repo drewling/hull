@@ -5,15 +5,15 @@ use hull_core::CreateProjectLeadWorkInput;
 use hull_core::{ArtifactRef, ContentHash, Message, ProjectRelativePath, SeatId, WakeId};
 
 impl Runtime {
-    /// Creates a lead-owned delegation with its authored execution input pinned before admission.
+    /// Creates a delegation with its authored execution input pinned before admission.
     ///
-    /// Store rechecks run ownership and project designation in the same transaction that
+    /// Store rechecks the source run owner and target project in the same transaction that
     /// creates the task and input pin.
     ///
     /// # Errors
     /// Returns an error for an invalid project/task/message payload, a wrong-owner or stale run, an
     /// invalid target seat/scope, artifact failure, or Store persistence failure.
-    pub(crate) async fn create_project_lead_work(
+    pub(crate) async fn create_work_for_run_owner(
         &self,
         work: CreateWorkInput,
         messages: Vec<Message>,
@@ -72,7 +72,7 @@ impl Runtime {
         .await?;
 
         self.store_change(Some(project), None, move |store| {
-            store.create_project_lead_work(&store_input)
+            store.create_work_for_run_owner(&store_input)
         })
         .await
         .map(|_| ())

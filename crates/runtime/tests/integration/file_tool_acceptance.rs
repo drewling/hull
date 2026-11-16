@@ -10,6 +10,88 @@ use hull_store::Store;
 use std::{fs, sync::Arc};
 
 #[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise a real read, project-root replacement, and subsequent authorized edit in one run."
+)]
+async fn explicit_target_absolute_edit_keeps_read_receipt_after_project_root_replacement() {
+    use std::os::unix::fs::symlink;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let file = outside.join("brief.txt");
+    fs::write(&file, "original").unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("read", "project.read_file", serde_json::json!({"project_id":project,"path":file})),
+        tool_turn("edit", "project.edit", serde_json::json!({"project_id":project,"path":file,"old_string":"original","new_string":"updated"})),
+        text_turn("done"),
+    ]).with_gate(started.clone(), release.clone()));
+    let route = RouteId::from("root-edit");
+    let provider_id = ProviderId::from("root-edit");
+    let runtime = Runtime::new_with_tools(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![
+            ToolRegistration::project_file_read(project, &root),
+            ToolRegistration::project_edit(project, &root),
+        ],
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
+    let generation = runtime.generate(
+        CommandId::new(),
+        owner,
+        hull_runtime::SeatMessageExecution {
+            run: RunId::new(),
+            work: Some((Scope::of_project(project), task)),
+            route,
+            max_output_tokens: Some(128),
+        },
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Read and edit".into(),
+            }],
+        )],
+        None,
+    );
+    let replace_root = async {
+        started.notified().await;
+        release.notify_one();
+        started.notified().await;
+        fs::rename(&root, scratch.path().join("original-project")).unwrap();
+        symlink(&outside, &root).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(generation, replace_root)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_eq!(fs::read_to_string(file).unwrap(), "updated");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
 fn file_read_provider() -> ScriptedProvider {
     ScriptedProvider::new(vec![
         tool_turn(
@@ -345,17 +427,17 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
             (
                 "write",
                 "project.write_file",
-                serde_json::json!({"path":write_path, "content":"escape", "expected_hash":null}),
+                serde_json::json!({"project_id":project, "path":write_path, "content":"escape", "expected_hash":null}),
             ),
             (
                 "patch",
                 "project.apply_patch",
-                serde_json::json!({"patch":format!("*** Begin Patch\n*** Add File: {patch_path}\n+escape\n*** End Patch")}),
+                serde_json::json!({"project_id":project, "patch":format!("*** Begin Patch\n*** Add File: {patch_path}\n+escape\n*** End Patch")}),
             ),
             (
                 "read",
                 "project.read_file",
-                serde_json::json!({"path":read_path}),
+                serde_json::json!({"project_id":project, "path":read_path}),
             ),
             (
                 "shell",
