@@ -3,6 +3,7 @@ use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision, Scope,
     SeatModelRoute, SeatModelTarget, Timestamp,
 };
+use std::{io::Write as _, process::Stdio};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -228,6 +229,75 @@ async fn explicit_cli_route_survives_default_change_and_process_restart() {
         SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap())
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn assert_pipe_user_message(request: &serde_json::Value, expected: &str) {
+    assert!(
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["role"] == "user" && message["content"] == expected),
+        "provider request did not contain user message {expected:?}: {request}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let home = root.path().join("home");
+    let project_root = root.path().join("project");
+    let mut provider = local_provider().await;
+    seed_workspace(&data, &home, &project_root).await;
+    write_routes(&data, Some("route-a"), &provider.endpoint);
+
+    let direct = hull_command(&data, &home)
+        .current_dir(&project_root)
+        .args(["-p", "Review this diff"])
+        .output()
+        .unwrap();
+    assert!(
+        direct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    let direct_request =
+        tokio::time::timeout(std::time::Duration::from_secs(5), provider.requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_pipe_user_message(&direct_request, "Review this diff");
+
+    let mut command = hull_command(&data, &home);
+    command
+        .current_dir(&project_root)
+        .args(["-p", "Review this diff"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"patch from stdin")
+        .unwrap();
+    let piped = child.wait_with_output().unwrap();
+    assert!(
+        piped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&piped.stderr)
+    );
+    let piped_request =
+        tokio::time::timeout(std::time::Duration::from_secs(5), provider.requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_pipe_user_message(
+        &piped_request,
+        "Context from stdin:\npatch from stdin\n\nReview this diff",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
