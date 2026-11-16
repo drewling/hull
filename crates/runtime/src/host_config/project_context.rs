@@ -2,43 +2,66 @@ use super::OpenHostRuntimeError;
 use crate::project_mcp_config::load_project_mcp_servers;
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
-#[cfg(test)]
-use std::sync::atomic::Ordering;
-use std::{collections::HashMap, path::Path, sync::Arc};
-use tokio::sync::Mutex as AsyncMutex;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::Notify;
 
 pub(crate) struct ProjectContextRegistrationGate {
-    lock: AsyncMutex<()>,
+    // why: same-project registrations must serialize MCP startup without holding a mutex across awaits.
+    registering: AtomicBool,
+    released: Notify,
     #[cfg(test)]
-    pub(super) contention_observed: std::sync::atomic::AtomicBool,
+    pub(super) contention_observed: AtomicBool,
 }
 
 impl ProjectContextRegistrationGate {
     fn new() -> Self {
         Self {
-            lock: AsyncMutex::new(()),
+            registering: AtomicBool::new(false),
+            released: Notify::new(),
             #[cfg(test)]
-            contention_observed: std::sync::atomic::AtomicBool::new(false),
+            contention_observed: AtomicBool::new(false),
         }
     }
 
-    #[cfg(test)]
-    async fn lock_and_observe_contention(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        let mut lock = Box::pin(self.lock.lock());
+    async fn reserve(&self) -> ProjectContextRegistrationReservation<'_> {
+        #[cfg(test)]
         let mut observed_contention = false;
-        std::future::poll_fn(
-            |context| match std::future::Future::poll(lock.as_mut(), context) {
-                std::task::Poll::Ready(guard) => std::task::Poll::Ready(guard),
-                std::task::Poll::Pending => {
-                    if !observed_contention {
-                        self.contention_observed.store(true, Ordering::Release);
-                        observed_contention = true;
-                    }
-                    std::task::Poll::Pending
-                }
-            },
-        )
-        .await
+        loop {
+            let notified = self.released.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self
+                .registering
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                return ProjectContextRegistrationReservation { gate: self };
+            }
+            #[cfg(test)]
+            if !observed_contention {
+                self.contention_observed.store(true, Ordering::Release);
+                observed_contention = true;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct ProjectContextRegistrationReservation<'a> {
+    gate: &'a ProjectContextRegistrationGate,
+}
+
+impl Drop for ProjectContextRegistrationReservation<'_> {
+    fn drop(&mut self) {
+        self.gate.registering.store(false, Ordering::Release);
+        self.gate.released.notify_one();
     }
 }
 
@@ -68,10 +91,7 @@ impl Runtime {
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
         let registration_gate = self.project_context_registration_gate(project).await;
-        #[cfg(test)]
-        let _registration = registration_gate.lock_and_observe_contention().await;
-        #[cfg(not(test))]
-        let _registration = registration_gate.lock.lock().await;
+        let _registration = registration_gate.reserve().await;
         let root = self
             .pin_registered_project_root(project)
             .await
