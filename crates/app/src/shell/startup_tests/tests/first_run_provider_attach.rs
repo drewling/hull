@@ -1,9 +1,11 @@
 use super::*;
+use futures_util::FutureExt as _;
 use gpui::Modifiers;
 use serde_json::Value;
 use std::{
     io::Write,
     net::TcpListener,
+    sync::mpsc,
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -17,6 +19,20 @@ const SECOND_REPLY: &str = "Second local response";
 async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    first_run_local_chat(test_cx, "ollama", true).await;
+}
+
+#[gpui::test]
+async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "ollama", false).await;
+}
+
+#[gpui::test]
+async fn keyless_lm_studio_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "lmstudio", false).await;
+}
+
+async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, keyed: bool) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -27,7 +43,7 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = serve_two_replies(listener.try_clone().unwrap());
-    write_local_route(root.path(), &listener);
+    write_local_route(root.path(), &listener, preset, keyed);
     super::emit_connection_completion(window, &shell);
 
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
@@ -39,7 +55,7 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     click_send_button(&shell, window).await;
     wait_for_reply(window, &transcript, SECOND_REPLY).await;
 
-    let requests = server.join().unwrap();
+    let requests = server.finish();
     assert_first_request(&requests[0]);
     assert_second_request_continues(&requests[1]);
     window.update(|_, cx| {
@@ -56,11 +72,12 @@ async fn wait_for_disconnected_hull(
     shell: &gpui::Entity<AppShell>,
     window: &mut gpui::VisualTestContext,
 ) {
-    window
-        .condition(shell, |shell, _| {
-            shell.destination_restore_finished && shell.hull_conversation.is_some()
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(shell, |shell, _| {
+        shell.destination_restore_finished && shell.hull_conversation.is_some()
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|_| panic!("first-run startup did not reach Hull chat"));
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
@@ -102,26 +119,29 @@ async fn open_provider_settings(
         .unwrap()
         .bounds();
     window.simulate_click(button.center(), Modifiers::default());
-    window
-        .condition(shell, |shell, _| {
-            shell.destination == crate::shell::AppDestination::Settings
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(shell, |shell, _| {
+        shell.destination == crate::shell::AppDestination::Settings
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|_| panic!("provider recovery did not open Settings"));
 }
 
-fn write_local_route(root: &std::path::Path, listener: &TcpListener) {
-    let route = serde_json::json!({
+fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
+    let mut route = serde_json::json!({
         "default_route": "local",
         "routes": [{
             "id": "local",
-            "provider_id": "ollama",
+            "provider_id": preset,
             "provider": "chat_completions",
-            "preset": "ollama",
+            "preset": preset,
             "endpoint": format!("http://{}/v1", listener.local_addr().unwrap()),
-            "api_key_env": "PATH",
             "model": "llama3.2:latest"
         }]
     });
+    if keyed {
+        route["routes"][0]["api_key_env"] = "PATH".into();
+    }
     std::fs::write(
         hull_runtime::host_provider_routes_path(root),
         serde_json::to_vec(&route).unwrap(),
@@ -171,23 +191,67 @@ async fn wait_for_reply(
     transcript: &gpui::Entity<crate::transcript::TranscriptView>,
     reply: &'static str,
 ) {
-    window
-        .condition(transcript, move |transcript, _| {
-            crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(transcript, move |transcript, _| {
+        crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|_| panic!("local fixture reply did not settle: {reply}"));
 }
 
-fn serve_two_replies(listener: TcpListener) -> JoinHandle<Vec<Value>> {
-    std::thread::spawn(move || {
+struct LocalServer {
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<Vec<Value>>>,
+}
+
+impl LocalServer {
+    fn finish(mut self) -> Vec<Value> {
+        self.thread.take().unwrap().join().unwrap()
+    }
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        // The server may already have served both replies and exited.
+        self.stop.send(()).ok();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+            && !std::thread::panicking()
+        {
+            panic!("local fixture server failed");
+        }
+    }
+}
+
+fn serve_two_replies(listener: TcpListener) -> LocalServer {
+    listener.set_nonblocking(true).unwrap();
+    let (stop, stopped) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
         let mut requests = Vec::with_capacity(2);
         for response in [FIRST_REPLY, SECOND_REPLY] {
-            let (mut socket, _) = listener.accept().unwrap();
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stopped.recv_timeout(Duration::from_millis(20)).is_ok() {
+                            return requests;
+                        }
+                    }
+                    Err(error) => panic!("local fixture accept failed: {error}"),
+                }
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
             requests.push(read_request(&mut socket));
             write_response(&mut socket, response);
         }
         requests
-    })
+    });
+    LocalServer {
+        stop,
+        thread: Some(thread),
+    }
 }
 
 fn write_response(socket: &mut std::net::TcpStream, response: &str) {

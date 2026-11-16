@@ -670,12 +670,22 @@ fn chat_completions_route_takes_endpoint_and_key_variable_from_a_preset() {
     assert_eq!(routes.routes.len(), 3);
     assert_eq!(routes.routes[0].endpoint(), "http://localhost:11434/v1");
     assert!(routes.routes[0].credential.is_none());
+    assert!(routes.route_summaries[0].allows_keyless);
+    assert!(!routes.route_summaries[1].allows_keyless);
+    assert!(!routes.route_summaries[2].allows_keyless);
     assert_eq!(
         routes.routes[1].endpoint(),
         "https://api.groq.com/openai/v1"
     );
     assert!(routes.routes[1].credential.is_some());
     assert_eq!(routes.route_summaries[0].provider_name, "OpenAI-compatible");
+
+    write(
+        r#"{"id":"remote","provider_id":"custom","provider":"chat_completions","endpoint":"https://llm.example.com/v1","model":"model"}"#,
+    );
+    let explicit_keyless = load_host_provider_routes(directory.path()).unwrap();
+    assert!(explicit_keyless.route_summaries[0].allows_keyless);
+    assert!(!explicit_keyless.route_summaries[0].has_credential_metadata);
 
     write(
         r#"{"id":"local","provider_id":"x","provider":"chat_completions","preset":"nonesuch","model":"m"}"#,
