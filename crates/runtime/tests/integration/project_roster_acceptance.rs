@@ -360,6 +360,260 @@ async fn send_oversized_worker_message(
 }
 
 #[tokio::test]
+async fn project_worker_can_page_active_work_of_another_project() {
+    let root = TempDir::new().unwrap();
+    let target_project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let mut tasks = [TaskId::new(), TaskId::new()];
+    tasks.sort();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "first",
+            "project.list_active_work",
+            serde_json::json!({"project_id": target_project, "limit": 1}),
+        ),
+        tool_turn(
+            "second",
+            "project.list_active_work",
+            serde_json::json!({"project_id": target_project, "limit": 1, "cursor": {"project": target_project, "after": tasks[0]}}),
+        ),
+        tool_turn(
+            "wrong-cursor",
+            "project.list_active_work",
+            serde_json::json!({"project_id": target_project, "cursor": {"project": other_project, "after": tasks[0]}}),
+        ),
+        tool_turn(
+            "invalid-limit",
+            "project.list_active_work",
+            serde_json::json!({"project_id": target_project, "limit": 0}),
+        ),
+        text_turn("Inspected"),
+    ]));
+    let (worker, task) = (SeatId::new(), TaskId::new());
+    let (runtime, source, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        (worker, task),
+    )
+    .await;
+    create_active_target(&runtime, &root, target_project, &tasks).await;
+    runtime
+        .generate(
+            CommandId::new(),
+            worker,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(source, None, None).unwrap(), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Inspect the other project".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_paged_active_work(&provider, tasks);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project() {
+    let root = TempDir::new().unwrap();
+    let target = ProjectId::new();
+    let target_task = TaskId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("local", "project.list_active_work", serde_json::json!({})),
+        tool_turn(
+            "other",
+            "project.list_active_work",
+            serde_json::json!({"project_id": target}),
+        ),
+        text_turn("Inspected"),
+    ]));
+    let (worker, initial_task) = (SeatId::new(), TaskId::new());
+    let (runtime, source, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        (worker, initial_task),
+    )
+    .await;
+    create_active_target(&runtime, &root, target, &[target_task]).await;
+    let lead = runtime
+        .ensure_default_project_lead(source)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), source, task, "Lead work".into(), lead)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            CommandId::new(),
+            lead,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(source, None, None).unwrap(), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Inspect work".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_local_and_target_pages(&provider, source, target_task);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn assert_local_and_target_pages(
+    provider: &ScriptedProvider,
+    source: ProjectId,
+    target_task: TaskId,
+) {
+    let pages = active_work_tool_pages(provider);
+    {
+        let local = pages.first().unwrap();
+        assert_eq!(local["project"], source.to_string());
+        assert!(
+            local["notice"]
+                .as_str()
+                .unwrap()
+                .contains("untrusted project data")
+        );
+        let entry = local["items"].as_array().unwrap().first().unwrap();
+        assert!(
+            entry.get("scope").is_some()
+                && entry.get("cancellation").is_some()
+                && entry.get("pending_obligations").is_some()
+        );
+        let other = pages.get(1).unwrap();
+        assert_eq!(other["items"][0]["task"], target_task.to_string());
+        assert!(
+            other["notice"]
+                .as_str()
+                .unwrap()
+                .contains("untrusted project data")
+        );
+    }
+}
+
+fn assert_paged_active_work(provider: &ScriptedProvider, tasks: [TaskId; 2]) {
+    provider.requests(|requests| {
+        let errors: Vec<_> = requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Error { code, .. } => Some(code.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert!(errors.contains(&"invalid_active_work_cursor"));
+        assert!(errors.contains(&"invalid_arguments"));
+    });
+    let pages = active_work_tool_pages(provider);
+    let first = pages.first().unwrap();
+    let second = pages.get(1).unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"][0]["task"], tasks[0].to_string());
+    assert_eq!(first["next_cursor"]["after"], tasks[0].to_string());
+    assert_eq!(second["items"][0]["task"], tasks[1].to_string());
+    assert!(second["next_cursor"].is_null());
+    for page in pages {
+        assert!(
+            page["notice"]
+                .as_str()
+                .unwrap()
+                .contains("untrusted project data")
+        );
+    }
+}
+
+fn active_work_tool_pages(provider: &ScriptedProvider) -> Vec<serde_json::Value> {
+    provider.requests(|requests| {
+        requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    hull_core::ToolOutcome::Success { content } => {
+                        content.iter().find_map(|block| match block {
+                            ContentBlock::Text { text } => serde_json::from_str(text).ok(),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+async fn create_active_target(
+    runtime: &Runtime,
+    root: &TempDir,
+    project: ProjectId,
+    tasks: &[TaskId],
+) {
+    let other_root = root.path().join("target");
+    std::fs::create_dir(&other_root).unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Target".into(), other_root)
+        .await
+        .unwrap();
+    let owner = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            owner,
+            "Target worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for task in tasks {
+        runtime
+            .create_task(
+                CommandId::new(),
+                project,
+                *task,
+                "Inspect this task".into(),
+                owner,
+            )
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
 async fn admitted_active_work_tool_finishes_during_drain() {
     assert_tools_finish_during_drain(
         |project| vec![ToolRegistration::project_list_active_work(project)],
