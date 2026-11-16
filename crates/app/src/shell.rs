@@ -36,6 +36,8 @@ mod chrome;
 mod chrome_tests;
 mod helpers;
 mod key_handling;
+#[cfg(test)]
+mod keymap_alias_tests;
 mod palette_events;
 #[cfg(test)]
 mod rail_focus_tests;
