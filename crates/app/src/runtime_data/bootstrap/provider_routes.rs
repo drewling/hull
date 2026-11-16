@@ -48,7 +48,7 @@ impl RuntimeHostData {
             .ok_or_else(|| {
                 "The default model is not available. Check provider settings.".to_owned()
             })?;
-        if !summary.has_credential_metadata {
+        if !summary.has_credential_metadata && !summary.allows_keyless {
             return Err(connect_reason(summary.provider_name));
         }
         let route = summary.id.clone();
@@ -67,6 +67,34 @@ mod tests {
     use super::*;
     use hull_core::ProjectId;
     use hull_runtime::{ConfiguredRouteSummary, RouteId, Runtime, ShutdownMode, Store};
+
+    #[test]
+    fn route_admission_allows_only_explicit_keyless_or_configured_credentials() {
+        let route = RouteId::from("route");
+        let mut settings = HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route.clone(),
+                provider_id: "test".into(),
+                credential_route: None,
+                model: "model".into(),
+                provider_name: "Provider",
+                oauth_provider: None,
+                allows_keyless: false,
+                has_credential_metadata: false,
+            }],
+            ..HostProviderRouteSettings::default()
+        };
+        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_err());
+        settings.route_summaries[0].oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_err());
+        settings.route_summaries[0].has_credential_metadata = true;
+        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_ok());
+        settings.route_summaries[0].oauth_provider = None;
+        settings.route_summaries[0].has_credential_metadata = false;
+        settings.route_summaries[0].allows_keyless = true;
+        assert!(RuntimeHostData::resolve_route_with_settings(&settings, &route).is_ok());
+    }
 
     #[test]
     fn active_empty_routes_override_stale_cached_routes() {
@@ -97,6 +125,7 @@ mod tests {
                 model: "stale-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
+                allows_keyless: false,
                 has_credential_metadata: true,
             }],
             ..HostProviderRouteSettings::default()
