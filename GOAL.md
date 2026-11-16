@@ -27,7 +27,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
    - Cost per seat and per mission is shown.
    - Claude by API key or Console credits; subscription use only through the user's own `claude` CLI, off by default.
 4. **UI and UX at the bar above.**
-   - Every screen has a spec in `docs/design/screens/`. A new or restructured screen scores 9+ on `docs/design/ui-review-rubric.md`; small fixes need a before/after screenshot.
+   - Every screen has a spec in `docs/design/screens/`. A new or restructured screen scores 9+ on `docs/design/ui-review-rubric.md`; focused fixes use proportionate visual or behavior evidence.
 5. **Full visibility of seats.** A view of all the seats of a project: see what each is doing live, open its
    chat (one view, like Claude Code) and message it like any chat.
    - A message sent mid-run goes in for the seat's next turn, and automatic messages never touch an unsent draft.
