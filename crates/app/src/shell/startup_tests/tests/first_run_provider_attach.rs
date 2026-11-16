@@ -177,11 +177,30 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     write_local_route(root.path(), &listener, preset, keyed);
     super::emit_connection_completion(window, &shell);
 
-    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    let seat = host.hull_seat_id();
+    let mut changes = host.subscribe_changes();
+    let (mut admitted, _) = host.subscribe_run_streams();
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
+    let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
+    if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
+        .catch_unwind()
+        .await
+    {
+        let evidence = window.update(|_, cx| {
+            first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes, &mut admitted)
+        });
+        eprintln!("first-response failure evidence: {evidence}");
+        std::panic::resume_unwind(error);
+    }
     let summary = window.update(|_, cx| {
         crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
     });
@@ -207,6 +226,61 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
             crate::shell::AppDestination::HullConversation
         );
     });
+}
+
+fn first_reply_failure_evidence(
+    chat: &crate::seat_view::SeatView,
+    cx: &gpui::App,
+    seat: hull_core::SeatId,
+    changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+    admitted: &mut tokio::sync::broadcast::Receiver<hull_runtime::RunAdmitted>,
+) -> String {
+    let submission = crate::seat_view::tests::submission_diagnostic(chat, cx);
+    let mut matching_running = 0;
+    let mut changes_lagged = 0_u64;
+    let mut changes_closed = false;
+    for _ in 0..64 {
+        match changes.try_recv() {
+            Ok(hull_runtime::RuntimeChange::Run(event))
+                if event.project.is_none()
+                    && event.owner == seat
+                    && event.state == Some(hull_core::RunState::Running) =>
+            {
+                matching_running += 1;
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(count)) => {
+                changes_lagged = changes_lagged.saturating_add(count);
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                changes_closed = true;
+                break;
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+        }
+    }
+    let mut matching_admitted = 0;
+    let mut admissions_lagged = 0_u64;
+    let mut admissions_closed = false;
+    for _ in 0..64 {
+        match admitted.try_recv() {
+            Ok(event) if event.project.is_none() && event.owner == seat => {
+                matching_admitted += 1;
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(count)) => {
+                admissions_lagged = admissions_lagged.saturating_add(count);
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                admissions_closed = true;
+                break;
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+        }
+    }
+    format!(
+        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; matching_admitted={matching_admitted}; admissions_lagged={admissions_lagged}; admissions_closed={admissions_closed}"
+    )
 }
 
 async fn wait_for_disconnected_hull(
