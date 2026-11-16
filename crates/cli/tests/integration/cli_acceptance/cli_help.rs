@@ -235,6 +235,29 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
 }
 
 #[test]
+fn explicit_help_with_piped_context_stays_local() {
+    let root = fixture();
+    succeeded(&command(root.path()).args(["-p", "/help"]).output().unwrap());
+    let before = durable_counts(root.path());
+    let mut explicit = command(root.path())
+        .args(["-p", "/help"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    explicit
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"context that local help must ignore")
+        .unwrap();
+    let output = explicit.wait_with_output().unwrap();
+    assert!(succeeded(&output).starts_with("Hull CLI slash commands"));
+    assert_eq!(durable_counts(root.path()), before);
+}
+
+#[test]
 fn slash_help_rejects_corrupt_project_identity_without_fallback() {
     let root = fixture();
     fs::write(root.path().join("data/project-id"), "not a project id").unwrap();
