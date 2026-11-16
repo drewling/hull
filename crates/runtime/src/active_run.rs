@@ -1,4 +1,4 @@
-use super::{ProjectId, RunId, RuntimeInner, SeatId, TaskId};
+use super::{ProjectId, RunId, RuntimeInner, SeatId};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -7,7 +7,6 @@ pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
-    pub(super) task: Option<TaskId>,
     pub(super) done: CancellationToken,
 }
 

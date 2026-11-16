@@ -109,7 +109,6 @@ impl Runtime {
             cancellation: tokio_util::sync::CancellationToken::new(),
             owner: input.owner,
             project: input.project(),
-            task: input.work.map(|(_, task)| task),
             done: done.clone(),
         });
         {
