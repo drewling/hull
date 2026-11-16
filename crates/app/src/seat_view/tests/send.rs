@@ -846,6 +846,7 @@ impl HullChatResponseFixture {
                 model: "fixture-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
+                allows_keyless: false,
                 has_credential_metadata: true,
             }],
             ..Default::default()

@@ -376,7 +376,7 @@ async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, 
     else {
         return Ok(None);
     };
-    if !summary.has_credential_metadata {
+    if !summary.has_credential_metadata && !summary.allows_keyless {
         return Ok(None);
     }
     let defaults = config
