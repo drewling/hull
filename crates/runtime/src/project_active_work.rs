@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 
 const ACTIVE_WORK_SEAT_LIMIT: usize = 500;
 
+pub(crate) struct LocalActiveWorkPage {
+    pub snapshot: ProjectActiveWorkSnapshot,
+    pub item_metadata: Vec<(bool, bool)>,
+    pub next_after: Option<(bool, TaskId)>,
+}
+
 /// Observation time for the separately read seat projection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ActiveWorkSeatFreshness {
@@ -78,6 +84,29 @@ impl Runtime {
     ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.project_active_work_snapshot_admitted(project).await
+    }
+
+    pub(crate) async fn project_active_work_page_admitted(
+        &self,
+        project: ProjectId,
+        after: Option<(bool, TaskId)>,
+        limit: usize,
+    ) -> Result<LocalActiveWorkPage, RuntimeError> {
+        let page = self
+            .store_call(move |store| store.project_tool_active_work_page(project, after, limit))
+            .await?;
+        let seat_snapshot = match self
+            .store_call(move |store| store.seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT))
+            .await
+        {
+            Ok(snapshot) => Ok(snapshot),
+            Err(_) => Err(ViewError::Unavailable),
+        };
+        Ok(LocalActiveWorkPage {
+            snapshot: project_active_work_snapshot(page.work, &seat_snapshot),
+            item_metadata: page.item_metadata,
+            next_after: page.next_after,
+        })
     }
 
     pub(crate) async fn project_active_work_snapshot_admitted(

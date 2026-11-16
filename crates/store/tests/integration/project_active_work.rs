@@ -30,7 +30,11 @@ fn active_work_lists_all_work_for_the_project() {
                 command_id: CommandId::new(),
                 task: TaskId::new(),
                 scope: Scope::new(project, None, None).unwrap(),
-                title: format!("Active task {index}"),
+                title: if index == 8 {
+                    "é".repeat(300)
+                } else {
+                    format!("Active task {index}")
+                },
                 outcome: "Complete the requested work".to_owned(),
                 done_condition: "The result is verified".to_owned(),
                 owner: seat,
@@ -38,7 +42,29 @@ fn active_work_lists_all_work_for_the_project() {
             })
             .unwrap();
     }
+    assert_bounded_pages(&store, project, seat);
     let page = store.project_active_work(project).unwrap();
+    assert_complete_projection(&page, project, seat);
+    assert!(
+        store
+            .project_active_work(other_project)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert_oversized_cancellation_rejected(
+        &store,
+        project,
+        page.items.first().unwrap().task,
+        &directory,
+    );
+}
+
+fn assert_complete_projection(
+    page: &hull_core::ProjectActiveWorkPage,
+    project: ProjectId,
+    seat: SeatId,
+) {
     assert_eq!(page.items.len(), 9);
     assert!(!page.has_more);
     assert!(
@@ -46,13 +72,138 @@ fn active_work_lists_all_work_for_the_project() {
             .iter()
             .all(|item| item.scope == Some(Scope::new(project, None, None).unwrap()))
     );
-    assert!(page.items.iter().all(|item| {
-        item.pending_obligations
+    assert!(page.items.iter().all(|item| item.pending_obligations
+        == Ok(hull_core::PendingWorkObligations {
+            count: 1,
+            owner_seat_ids: vec![seat]
+        })));
+}
+
+fn assert_bounded_pages(store: &Store, project: ProjectId, seat: SeatId) {
+    let first = store
+        .project_tool_active_work_page(project, None, 4)
+        .unwrap();
+    assert_eq!(first.work.items.len(), 4);
+    let next = first.next_after.expect("more active work has a cursor");
+    let second = store
+        .project_tool_active_work_page(project, Some(next), 4)
+        .unwrap();
+    assert_eq!(second.work.items.len(), 4);
+    let last = store
+        .project_tool_active_work_page(project, second.next_after, 4)
+        .unwrap();
+    assert_eq!(last.work.items.len(), 1);
+    assert_eq!(last.next_after, None);
+    let ids: std::collections::HashSet<_> = first
+        .work
+        .items
+        .iter()
+        .chain(&second.work.items)
+        .chain(&last.work.items)
+        .map(|item| item.task)
+        .collect();
+    assert_eq!(
+        ids.len(),
+        9,
+        "pages must not repeat or silently omit work in a stable project"
+    );
+    let pages = [&first, &second, &last];
+    let shortened = pages
+        .iter()
+        .flat_map(|page| page.work.items.iter().zip(&page.item_metadata))
+        .filter(|(_, (_, truncated))| *truncated)
+        .collect::<Vec<_>>();
+    assert_eq!(shortened.len(), 1);
+    assert_eq!(shortened.first().unwrap().0.title.chars().count(), 256);
+    assert!(first.work.items.iter().all(|item| item.scope
+        == Some(Scope::new(project, None, None).unwrap())
+        && item.pending_obligations
             == Ok(hull_core::PendingWorkObligations {
                 count: 1,
-                owner_seat_ids: vec![seat],
-            })
-    }));
-    let other_page = store.project_active_work(other_project).unwrap();
-    assert!(other_page.items.is_empty());
+                owner_seat_ids: vec![seat]
+            })));
+}
+
+fn assert_embedded_nul_marked(
+    connection: &rusqlite::Connection,
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+) {
+    connection
+        .execute(
+            "UPDATE tasks SET title=?1 WHERE id=?2",
+            rusqlite::params!["prefix\0hidden", task.to_string()],
+        )
+        .unwrap();
+    let page = store
+        .project_tool_active_work_page(project, None, 100)
+        .unwrap();
+    let (item, (_, truncated)) = page
+        .work
+        .items
+        .iter()
+        .zip(&page.item_metadata)
+        .find(|(item, _)| item.task == task)
+        .unwrap();
+    assert_eq!(item.title, "prefix");
+    assert!(
+        *truncated,
+        "embedded NUL must not silently hide title suffixes"
+    );
+}
+
+fn assert_oversized_cancellation_rejected(
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+    directory: &TempDir,
+) {
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    // Simulate oversized persisted data without creating a live run.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .unwrap();
+    assert_embedded_nul_marked(&connection, store, project, task);
+    connection
+        .execute(
+            "UPDATE tasks SET cancellation_revision=1,cancellation_reason=?1,cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=1,cancellation_actor_json=?4,cancellation_declared_at='2025-01-01T00:00:00Z',cancellation_evidence_json='[]' WHERE id=?2",
+            rusqlite::params![
+                "Cancelled for review",
+                task.to_string(),
+                hull_core::RunId::new().to_string(),
+                r#"{"kind":"system"}"#
+            ],
+        )
+        .unwrap();
+    let page = store
+        .project_tool_active_work_page(project, None, 100)
+        .unwrap();
+    let item = page
+        .work
+        .items
+        .iter()
+        .find(|item| item.task == task)
+        .unwrap();
+    assert_eq!(
+        item.cancellation.as_ref().unwrap().reason,
+        "Cancelled for review"
+    );
+    assert!(item.pending_obligations.is_ok());
+    connection
+        .execute(
+            "UPDATE tasks SET cancellation_reason=?1 WHERE id=?2",
+            rusqlite::params![
+                "x".repeat(hull_store::MAX_WORK_OUTCOME_BYTES + 1),
+                task.to_string()
+            ],
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            store.project_tool_active_work_page(project, None, 100),
+            Err(hull_store::StoreError::LimitExceeded)
+        ),
+        "oversized cancellation details must fail rather than silently disappear"
+    );
 }

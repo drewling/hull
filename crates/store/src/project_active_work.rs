@@ -5,7 +5,71 @@ use super::{
 use hull_core::{PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkPage};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
+/// One bounded tool page; work metadata remains in the same Store snapshot.
+pub struct ProjectToolActiveWorkPage {
+    pub work: ProjectActiveWorkPage,
+    /// Sort key and title-truncation flag, in the same order as `work.items`.
+    pub item_metadata: Vec<(bool, bool)>,
+    pub next_after: Option<(bool, TaskId)>,
+}
+
 impl Store {
+    /// Reads a bounded live page without changing the complete Project Home projection.
+    ///
+    /// Pages use separate snapshots; running-state changes can move items across the cursor.
+    ///
+    /// # Errors
+    /// Returns an error for invalid bounds, missing projects, oversized cancellation data, or invalid records.
+    pub fn project_tool_active_work_page(
+        &self,
+        project: ProjectId,
+        after: Option<(bool, TaskId)>,
+        limit: usize,
+    ) -> Result<ProjectToolActiveWorkPage, StoreError> {
+        if !(1..=100).contains(&limit) {
+            return Err(StoreError::LimitExceeded);
+        }
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_project_exists(&transaction, project)?;
+            let rows = {
+                let mut statement = transaction.prepare(
+                    "WITH candidates AS (
+                        SELECT t.id, substr(t.title,1,256) AS title,
+                            length(CAST(t.title AS BLOB))>length(CAST(substr(t.title,1,256) AS BLOB)) AS title_truncated,
+                            EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
+                            CASE WHEN t.cancellation_revision IS NOT NULL THEN COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) ELSE 0 END AS reason_bytes,
+                            CASE WHEN t.cancellation_revision IS NOT NULL THEN COALESCE(length(CAST(t.cancellation_actor_json AS BLOB)),0) ELSE 0 END AS actor_bytes
+                        FROM tasks t WHERE t.project_id=?1
+                          AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
+                    ) SELECT id,title,title_truncated,running,reason_bytes,actor_bytes FROM candidates
+                    WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
+                    ORDER BY running DESC,id ASC LIMIT ?4"
+                )?;
+                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, i64>(4)?, row.get::<_, i64>(5)?))
+                })?.collect::<Result<Vec<_>, _>>()?
+            };
+            let has_more = rows.len() > limit;
+            let mut items = Vec::new();
+            let mut item_metadata = Vec::new();
+            for (id, title, title_truncated, running, reason_bytes, actor_bytes) in rows.into_iter().take(limit) {
+                if reason_bytes > i64::try_from(super::MAX_WORK_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))? || actor_bytes > 1024 { return Err(StoreError::LimitExceeded); }
+                let task = parse_id::<TaskId>(&id)?;
+                items.push(ProjectActiveWorkCandidate {
+                    task, title,
+                    scope: load_scope(&transaction, project, task)?,
+                    cancellation: load_cancellation(&transaction, task)?,
+                    pending_obligations: Ok(load_pending_obligations(&transaction, task)?),
+                });
+                item_metadata.push((running, title_truncated));
+            }
+            let next_after = if has_more { items.last().zip(item_metadata.last()).map(|(item, (running, _))| (*running, item.task)) } else { None };
+            transaction.commit()?;
+            Ok(ProjectToolActiveWorkPage { work: ProjectActiveWorkPage { project, items, has_more }, item_metadata, next_after })
+        })
+    }
+
     /// Reads all project tasks with a pending obligation or a persisted running run.
     ///
     /// Scope, cancellation, and pending-obligation facts are
