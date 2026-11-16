@@ -54,7 +54,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 
 - Before adding, find what to delete. Replacements remove old code, UI, tests and docs in the same PR.
 - Delete outright; no archive folders, commented-out code or `legacy` paths. Delete tests guarding machinery deleted in the same PR.
-- Keep PRs cohesive around an end-to-end outcome; include the replaced code and tests in the same change rather than splitting to hit a line target.
+- Deletion PRs have no size cap; new behaviour aims for about 300 changed lines.
 - `scripts/check.baseline` counts only go down. After lowering one, run `scripts/check --update` and commit it; raising one requires a visible baseline diff explained in the PR.
 
 ## UI

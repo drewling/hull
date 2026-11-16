@@ -1,6 +1,6 @@
 # UI review rubric
 
-Gate: a new or restructured screen needs a cold score of 9 or more on each criterion below, from the running app beside its reference in [the app map](ia.md). Anyone who did not write the change may score it. Focused fixes use proportionate visual or behavior evidence instead.
+Gate: a new or restructured screen needs a cold score of 9 or more on each criterion below, from the running app beside its reference in [the app map](ia.md). Anyone who did not write the change may score it. Small fixes to an existing screen need a before and after screenshot instead.
 
 Do the user's job in the running app, then score 0 to 10 on what you observed (9 means level with the reference):
 
