@@ -13,6 +13,8 @@ use gpui_component::{
 };
 
 use super::{Dictation, replace_at_selection};
+
+mod key_release;
 use crate::voice_controls::VoiceControlState;
 
 /// Recognizes any recording as "fix".
