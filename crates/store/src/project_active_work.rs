@@ -38,24 +38,33 @@ impl Store {
                         SELECT t.id, substr(t.title,1,256) AS title,
                             length(CAST(t.title AS BLOB))>length(CAST(substr(t.title,1,256) AS BLOB)) AS title_truncated,
                             EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
-                            CASE WHEN t.cancellation_revision IS NOT NULL THEN COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) ELSE 0 END AS reason_bytes,
-                            CASE WHEN t.cancellation_revision IS NOT NULL THEN COALESCE(length(CAST(t.cancellation_actor_json AS BLOB)),0) ELSE 0 END AS actor_bytes
+                            (length(CAST(t.id AS BLOB)) > 64
+                             OR COALESCE(length(CAST(t.owner AS BLOB)),0) > 64
+                             OR COALESCE(length(CAST(t.mission_id AS BLOB)),0) > 64
+                             OR COALESCE(length(CAST(t.slice_id AS BLOB)),0) > 64
+                             OR (t.cancellation_revision IS NOT NULL AND (
+                                 COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) > ?5
+                                 OR COALESCE(length(CAST(t.cancellation_actor_json AS BLOB)),0) > 1024
+                                 OR COALESCE(length(CAST(t.cancellation_declared_at AS BLOB)),0) > 128
+                                 OR COALESCE(length(CAST(t.cancellation_source_task_id AS BLOB)),0) > 64
+                                 OR COALESCE(length(CAST(t.cancellation_source_run_id AS BLOB)),0) > 64
+                             ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
                           AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
-                    ) SELECT id,title,title_truncated,running,reason_bytes,actor_bytes FROM candidates
+                    ) SELECT CASE WHEN length(CAST(id AS BLOB)) <= 64 THEN id END,title,title_truncated,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
                 )?;
-                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, i64>(4)?, row.get::<_, i64>(5)?))
+                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?, i64::try_from(super::MAX_WORK_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?))
                 })?.collect::<Result<Vec<_>, _>>()?
             };
             let has_more = rows.len() > limit;
             let mut items = Vec::new();
             let mut item_metadata = Vec::new();
-            for (id, title, title_truncated, running, reason_bytes, actor_bytes) in rows.into_iter().take(limit) {
-                if reason_bytes > i64::try_from(super::MAX_WORK_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))? || actor_bytes > 1024 { return Err(StoreError::LimitExceeded); }
-                let task = parse_id::<TaskId>(&id)?;
+            for (id, title, title_truncated, running, oversized) in rows.into_iter().take(limit) {
+                if oversized { return Err(StoreError::LimitExceeded); }
+                let task = parse_id::<TaskId>(&id.ok_or(StoreError::LimitExceeded)?)?;
                 items.push(ProjectActiveWorkCandidate {
                     task, title,
                     scope: load_scope(&transaction, project, task)?,
