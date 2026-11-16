@@ -1,0 +1,75 @@
+use crate::away::{AwayEvent, AwayView};
+use gpui::AppContext as _;
+use hull_core::{
+    AwayInterval, AwayIntervalEnd, AwayIntervalId, AwayPolicyRevision, BriefingItem, BriefingKind,
+    DecisionId, Timestamp,
+};
+use std::{cell::RefCell, rc::Rc};
+
+const QUESTION: &str = "May I archive the completed task?";
+const ANSWER: &str = "Yes, archive it.";
+const BASIS: &str = "The task is complete and has no remaining dependencies.";
+
+#[gpui::test]
+fn answered_decision_briefing_opens_its_target(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let decision = DecisionId::new();
+    // Renderer-only fixture; this does not exercise Runtime persistence.
+    let mut fixture = AwayView::default();
+    fixture.interval = Some(AwayInterval {
+        id: AwayIntervalId::new(),
+        policy_revision: AwayPolicyRevision::FIRST,
+        started_at: Timestamp::now(),
+        ended: Some(AwayIntervalEnd {
+            returned_at: Timestamp::now(),
+            policy_revision: AwayPolicyRevision::FIRST,
+        }),
+    });
+    fixture.items = vec![BriefingItem {
+        id: "answered-decision".to_owned(),
+        occurred_at: Timestamp::now(),
+        project: None,
+        kind: BriefingKind::DecisionAnswered,
+        task: None,
+        decision: Some(decision),
+        run: None,
+        summary: Some(QUESTION.to_owned()),
+        detail: Some(ANSWER.to_owned()),
+        reason: Some(BASIS.to_owned()),
+        evidence: Vec::new(),
+    }];
+    let opened = Rc::new(RefCell::new(None::<DecisionId>));
+    let subscription = Rc::new(RefCell::new(None));
+    let (_view, window) = cx.add_window_view({
+        let opened = opened.clone();
+        let subscription = subscription.clone();
+        move |window, cx| {
+            let view = cx.new(|_| fixture);
+            *subscription.borrow_mut() =
+                Some(cx.subscribe(&view, move |_, _, event: &AwayEvent, _| {
+                    if let AwayEvent::OpenDecision {
+                        project,
+                        decision: target,
+                    } = event
+                    {
+                        assert_eq!(*project, None);
+                        *opened.borrow_mut() = Some(*target);
+                    }
+                }));
+            gpui_kit::base::Root::new(view, window, cx)
+        }
+    });
+
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
+    // Accessibility snapshots expose names, not all static text rendered by the view.
+    let open = snapshots
+        .iter()
+        .find(|snapshot| snapshot.label() == Some("Open decision"))
+        .expect("decision action is rendered")
+        .bounds();
+    window.simulate_click(open.center(), gpui::Modifiers::default());
+    assert_eq!(*opened.borrow(), Some(decision));
+}
