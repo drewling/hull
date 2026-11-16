@@ -491,7 +491,9 @@ pub(crate) fn matches_state(event: &KeyDownEvent, id: ActionId, state: &KeymapSt
         .take_while(|candidate| candidate.id != id)
         .any(|candidate| {
             contexts_overlap(candidate.context, action_context)
-                && state.chord(candidate.id) == Some(chord)
+                && state
+                    .chord(candidate.id)
+                    .is_some_and(|candidate_chord| chords_match(candidate_chord, chord))
         })
 }
 
