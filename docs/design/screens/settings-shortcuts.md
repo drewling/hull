@@ -21,7 +21,7 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | No filter match | Muted "No shortcuts match "{query}"." with a "Clear filter" link. |
 | File error | Banner: "Your keymap file has an error on line {line}. Hull is using the default shortcuts." plus "Open keymap file" (hidden from the heading meanwhile). Never claim an edit saved. |
 | Long content | Names and scope lines truncate with a tooltip; chip stays visible. |
-| Providers row | Shows "Signed in. Access is checked when a request runs.", "No saved sign-in" or "Checking saved credentials…", plus "Routes up to date" or "Couldn't refresh routes". Never says access is verified. |
+| Providers row | Shows "Signed in. Access is checked when a request runs.", "No saved sign-in" or "Checking saved credentials…", plus "Routes up to date" or "Couldn't refresh routes". Never says access is verified. Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
 | Providers partial | "Signed in, but Hull couldn't refresh its model routes." with ghost Retry (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
 | Providers failure | Cause when known (e.g. "Sign-in was not completed") with Try again; else "Sign in failed. Try again." Cancel changes nothing and shows no error. |
 
