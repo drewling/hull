@@ -19,6 +19,11 @@ impl Drop for FinalizationNotification {
     }
 }
 
+pub(super) struct SeatMessageGenerationReceipts {
+    pub admission: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
+    pub submission: Option<tokio::sync::oneshot::Sender<Result<(), RuntimeError>>>,
+}
+
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission.
@@ -56,6 +61,8 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
         })
         .await
     }
@@ -91,6 +98,8 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -103,6 +112,8 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         // Registration happens before the caller can stop waiting, and the active guard owns the
         // detached turn until finalization. Shutdown observes it after checking public operations.
+        let mut input = input;
+        let submission_receipt = input.submission_receipt.take();
         let run = input.run;
         let done = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
@@ -119,9 +130,15 @@ impl Runtime {
                 .lock()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             if runs.contains_key(&run) {
+                if let Some(receipt) = submission_receipt {
+                    drop(receipt.send(Err(RuntimeError::RunNotActive)));
+                }
                 return Err(RuntimeError::RunNotActive);
             }
             runs.insert(run, active.clone());
+        }
+        if let Some(receipt) = submission_receipt {
+            drop(receipt.send(Ok(())));
         }
         self.inner.run_registered.notify_waiters();
         // The detached turn keeps shutdown waiting even if its caller stops waiting.
@@ -162,6 +179,7 @@ impl Runtime {
         input: crate::DeliverSeatMessageInput,
         use_seat_model_selection: bool,
         pending_message: Option<hull_store::PendingMessage>,
+        receipts: SeatMessageGenerationReceipts,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
@@ -186,6 +204,8 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
+            admission_receipt: receipts.admission,
+            submission_receipt: receipts.submission,
         })
         .await
     }

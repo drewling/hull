@@ -203,7 +203,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
             .block_on(runtime.generate(CommandId::new(), seat, execution, vec![original], None))
             .unwrap();
     } else {
-        executor
+        let delivery = executor
             .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
                 seat: target.seat,
@@ -211,6 +211,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                 execution,
             }))
             .unwrap();
+        executor.block_on(delivery.wait_for_completion()).unwrap();
     }
     let context =
         DecisionReadContext::for_local_user_including_host(target.project.into_iter().collect());

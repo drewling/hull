@@ -192,6 +192,8 @@ fn chat_generation_input(
         seat_model_admission: route.2,
         persist_user_turn: true,
         pending_message: None,
+        admission_receipt: None,
+        submission_receipt: None,
     })
 }
 
@@ -417,6 +419,8 @@ impl Runtime {
             seat_model_admission: Some(seat_model_admission),
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
         })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })

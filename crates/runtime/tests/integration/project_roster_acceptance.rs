@@ -356,6 +356,9 @@ async fn send_oversized_worker_message(
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
 }
 
@@ -1331,6 +1334,9 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
                 max_output_tokens: Some(128),
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     std::fs::rename(&target_root, root.path().join("old-target")).unwrap();
