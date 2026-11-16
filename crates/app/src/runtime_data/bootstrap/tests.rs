@@ -1,7 +1,6 @@
 use self::fixtures::ComposerStartFixture;
 use super::{
-    MAX_ACTIVE_READS, ProjectLoadError, ProjectSelection, ReadAdmission,
-    expand_registered_prompt_command, is_prompt_command, message_blocks, routine_target_guidance,
+    MAX_ACTIVE_READS, ProjectLoadError, ProjectSelection, ReadAdmission, routine_target_guidance,
 };
 use hull_core::CreateWorkInput;
 use hull_core::{CommandId, ContentBlock, ProjectId, RunId, RunState, Scope, SeatId, TaskId};

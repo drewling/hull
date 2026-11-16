@@ -317,44 +317,48 @@ pub(super) async fn message_for_send(
     }
     let home = env::var_os("HOME").map(PathBuf::from);
     let registry = runtime.command_registry(project, home.as_deref()).await?;
-    let invocation = match registry.parse(text) {
-        Ok(Some(invocation)) => {
-            if let Some(source) = invocation.entry.source.as_deref()
-                && let Some(diagnostic) =
-                    matching_command_diagnostic(&registry, &invocation.entry.name, Some(source))
-            {
-                return Err(command_diagnostic_error(&invocation.entry.name, diagnostic));
-            }
-            invocation
-        }
-        Ok(None) => return Err(CliError("slash command could not be parsed".to_owned())),
-        Err(hull_runtime::commands::CommandError::NotFound) => {
-            if let Some(name) = trimmed_text
-                .strip_prefix('/')
-                .and_then(|command| command.split_whitespace().next())
-                && let Some(diagnostic) = matching_command_diagnostic(&registry, name, None)
-            {
-                return Err(command_diagnostic_error(name, diagnostic));
-            }
-            return Err(CliError("command is not available".to_owned()));
-        }
-        Err(error) => return Err(CliError(error.to_string())),
-    };
-    if invocation.entry.kind == hull_runtime::commands::CommandKind::BuiltIn {
-        return Err(CliError(format!(
-            "built-in command /{} is not supported by seat send; use /help for available CLI operations",
-            invocation.entry.name
-        )));
+    let entry = registry.matching_entry(text);
+    let name = entry.map(|entry| entry.name.clone()).or_else(|| {
+        trimmed_text
+            .strip_prefix('/')
+            .and_then(|command| command.split_whitespace().next())
+            .map(str::to_owned)
+    });
+    let original = text.to_owned();
+    let (registry, result) = tokio::task::spawn_blocking(move || {
+        let result = registry.expand_message(&original);
+        (registry, result)
+    })
+    .await
+    .map_err(|_| CliError("command expansion worker failed".to_owned()))?;
+    let entry = registry.matching_entry(text);
+    if !matches!(
+        result,
+        Ok(None)
+            | Err(hull_runtime::commands::CommandError::InvalidArguments
+                | hull_runtime::commands::CommandError::BuiltIn)
+    ) && let Some(name) = &name
+        && entry.is_none_or(|entry| entry.source.is_some())
+        && let Some(diagnostic) = matching_command_diagnostic(
+            &registry,
+            name,
+            entry.and_then(|entry| entry.source.as_deref()),
+        )
+    {
+        return Err(command_diagnostic_error(name, diagnostic));
     }
-    let expanded = registry
-        .expand(&invocation, registry.project_root())
-        .map_err(|error| match error {
+    let expanded = result.map_err(|error| match error {
+            hull_runtime::commands::CommandError::BuiltIn => CliError(format!(
+                "built-in command /{} is not supported by seat send; use /help for available CLI operations",
+                name.as_deref().unwrap_or_default()
+            )),
             hull_runtime::commands::CommandError::MissingArgument(index) => CliError(format!(
                 "command /{} is missing required positional argument ${index}; supply values through ${index} after the command",
-                invocation.entry.name
+                name.as_deref().unwrap_or_default()
             )),
             error => CliError(error.to_string()),
-        })?;
+        })?
+        .ok_or_else(|| CliError("slash command could not be parsed".to_owned()))?;
     Ok(Message::new(
         MessageId::new(),
         Role::User,
