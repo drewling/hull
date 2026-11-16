@@ -843,6 +843,7 @@ impl TranscriptView {
             self.provisional_attempt = None;
             self.tool_activity = None;
             self.tool_activity_task = None;
+            self.remeasure_provisional_row();
             cx.notify();
         }
     }
