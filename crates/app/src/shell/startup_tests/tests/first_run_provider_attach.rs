@@ -54,6 +54,11 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
     wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
+    let summary = window.update(|_, cx| {
+        crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
+    });
+    assert!(summary.contains("durable_match=true") && summary.contains("settled=true"));
+    assert!(!summary.contains(FIRST_REPLY));
     type_message(window, &chat, SECOND_PROMPT);
     click_send_button(&shell, window).await;
     wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
@@ -200,7 +205,12 @@ async fn wait_for_reply(
     }))
     .catch_unwind()
     .await
-    .unwrap_or_else(|error| server.report_condition_failure(error));
+    .unwrap_or_else(|error| {
+        let summary = window
+            .update(|_, cx| crate::transcript::tests::diagnostic(transcript.read(cx), Some(reply)));
+        eprintln!("fixture transcript condition failed: {summary}");
+        server.report_condition_failure(error)
+    });
 }
 
 struct LocalServer {
