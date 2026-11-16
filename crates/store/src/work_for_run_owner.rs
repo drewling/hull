@@ -1,7 +1,4 @@
-use super::{
-    CreateWorkInput, Store, StoreError, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
-};
+use super::{CreateWorkInput, Store, StoreError, validate_scope_parents, validate_seat_membership};
 use hull_core::{ArtifactRef, CreateProjectLeadWorkInput, WakeId};
 use rusqlite::{Transaction, TransactionBehavior, params};
 
@@ -31,7 +28,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             crate::runs::validate_live_run_owner(&transaction, input.run, input.owner)?;
-            validate_project_exists(&transaction, work.scope.project())?;
+            crate::seat_view::ensure_project_active(&transaction, work.scope.project())?;
             validate_scope_parents(&transaction, &work.scope)?;
             validate_seat_membership(&transaction, work.scope.project(), work.owner)?;
             insert_run_owner_work_rows(&transaction, work, artifact, input.wake)?;

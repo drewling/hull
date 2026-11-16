@@ -49,6 +49,230 @@ fn lead_slice_input(
     }
 }
 
+struct ArchivedTarget {
+    _directory: tempfile::TempDir,
+    store: Store,
+    target: ProjectId,
+    owner: SeatId,
+    worker: SeatId,
+    run: RunId,
+    mission: hull_core::MissionId,
+    pod: PodId,
+}
+
+fn archived_target() -> ArchivedTarget {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("archived.sqlite3")).unwrap();
+    let source = ProjectId::new();
+    let owner = SeatId::new();
+    create_lead_project(&store, directory.path(), source, owner);
+    let (target, worker) =
+        create_project_with_seat(&store, directory.path(), "Target", "Worker", "worker");
+    let mission = hull_core::MissionId::new();
+    create_test_mission(&store, target, mission, "Existing");
+    let pod = create_test_pod(&store, target, worker, "Existing pod");
+    let run = lead_run_authority(&store, source, owner).run;
+    store.set_project_archived(target, true).unwrap();
+    ArchivedTarget {
+        _directory: directory,
+        store,
+        target,
+        owner,
+        worker,
+        run,
+        mission,
+        pod,
+    }
+}
+
+#[test]
+fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
+    let f = archived_target();
+    let pod = PodId::new();
+    let seat = SeatId::new();
+    let pod_input = CreatePodInput {
+        project: f.target,
+        pod,
+        name: "Pod".into(),
+        actor: Actor::Seat(f.owner),
+    };
+    let seat_input = hull_core::CreateSeatInput {
+        command_id: CommandId::new(),
+        project: f.target,
+        seat,
+        name: "New worker".into(),
+        role: "worker".into(),
+        actor: Actor::Seat(f.owner),
+        initial_model: None,
+    };
+    assert!(matches!(
+        f.store
+            .create_pod_for_run_owner(pod_input.clone(), f.run, SeatId::new()),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        f.store.create_pod_for_run_owner(pod_input, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    assert!(matches!(
+        f.store.create_seat_for_run(seat_input, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    f.store
+        .with_connection(|connection| {
+            let pods: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM pods WHERE id=?1",
+                [pod.to_string()],
+                |row| row.get(0),
+            )?;
+            let seats: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM seats WHERE id=?1",
+                [seat.to_string()],
+                |row| row.get(0),
+            )?;
+            assert_eq!((pods, seats), (0, 0));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
+    let f = archived_target();
+    let mission = hull_core::MissionId::new();
+    let slice = hull_core::SliceId::new();
+    let mission_input = CreateMissionInput {
+        project: f.target,
+        mission,
+        name: "Mission".into(),
+        goal: None,
+        done_condition: None,
+    };
+    let slice_input = CreateSliceInput {
+        parent: Scope::new(f.target, Some(f.mission), None).unwrap(),
+        slice,
+        name: "Slice".into(),
+    };
+    assert!(matches!(
+        f.store
+            .create_mission_for_run_owner(mission_input, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    assert!(matches!(
+        f.store
+            .create_slice_for_run_owner(slice_input, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    f.store
+        .with_connection(|connection| {
+            let missions: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM missions WHERE id=?1",
+                [mission.to_string()],
+                |row| row.get(0),
+            )?;
+            let slices: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM slices WHERE id=?1",
+                [slice.to_string()],
+                |row| row.get(0),
+            )?;
+            assert_eq!((missions, slices), (0, 0));
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn live_run_cannot_change_roster_in_an_archived_target() {
+    let f = archived_target();
+    let seat = hull_core::RenameSeatInput {
+        command_id: CommandId::new(),
+        project: f.target,
+        seat: f.worker,
+        name: "Changed".into(),
+        actor: Actor::Seat(f.owner),
+    };
+    let pod = hull_core::RenamePodInput {
+        project: f.target,
+        pod: f.pod,
+        name: "Changed".into(),
+        actor: Actor::Seat(f.owner),
+    };
+    let assignment = hull_core::SetSeatPodInput {
+        project: f.target,
+        seat: f.worker,
+        pod: Some(f.pod),
+        actor: Actor::Seat(f.owner),
+    };
+    assert!(matches!(
+        f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    assert!(matches!(
+        f.store.rename_pod_for_run_owner(pod, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    assert!(matches!(
+        f.store
+            .set_seat_pod_for_run_owner(assignment, f.run, f.owner),
+        Err(StoreError::ProjectArchived)
+    ));
+    let roster = f.store.project_roster(f.target, 10).unwrap();
+    assert_eq!(roster.seats[0].name, "Worker");
+    assert_eq!(roster.seats[0].pod, None);
+    assert_eq!(roster.pods[0].name, "Existing pod");
+}
+
+#[test]
+fn live_run_cannot_delegate_work_to_an_archived_target() {
+    let f = archived_target();
+    let task = hull_core::TaskId::new();
+    let wake = hull_core::WakeId::new();
+    let input = hull_core::CreateProjectLeadWorkInput {
+        work: hull_core::CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::of_project(f.target),
+            title: "First instructions".into(),
+            outcome: "Do the work".into(),
+            done_condition: "Done".into(),
+            owner: f.worker,
+            source_revision: None,
+        },
+        execution_input: hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new(format!(
+                "{}/work-execution-inputs/{task}/input.json",
+                f.target
+            ))
+            .unwrap(),
+            content_hash: hull_core::ContentHash::sha256(b"instructions"),
+            media_type: Some("application/json".into()),
+        },
+        run: f.run,
+        owner: f.owner,
+        wake,
+    };
+    assert!(matches!(
+        f.store.create_work_for_run_owner(&input),
+        Err(StoreError::ProjectArchived)
+    ));
+    f.store
+        .with_connection(|connection| {
+            let tasks: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get(0),
+            )?;
+            let wakes: i64 = connection.query_row(
+                "SELECT COUNT(*) FROM wake_intents WHERE id=?1",
+                [wake.to_string()],
+                |row| row.get(0),
+            )?;
+            assert_eq!((tasks, wakes), (0, 0));
+            Ok(())
+        })
+        .unwrap();
+}
+
 #[test]
 fn non_designated_member_can_create_a_pod() {
     let directory = tempfile::tempdir().unwrap();

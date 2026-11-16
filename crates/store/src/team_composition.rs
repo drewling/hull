@@ -318,7 +318,7 @@ pub(super) fn validate_seat_mutation(
         return Err(StoreError::WrongOwner);
     }
     super::runs::validate_live_run_owner(transaction, run, seat)?;
-    super::validate_project_exists(transaction, project)
+    super::seat_view::ensure_project_active(transaction, project)
 }
 
 fn valid_team_name(name: &str) -> bool {
