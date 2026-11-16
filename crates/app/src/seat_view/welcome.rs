@@ -1,10 +1,12 @@
 //! Empty Hull chat and its draft-only example prompts.
 
 use super::SeatView;
-use crate::theme::{ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, PAGE_TITLE_SIZE, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, META_SIZE, PAGE_TITLE_SIZE, spacing,
+};
 use gpui::{Context, Render, Window, div, prelude::*, px, svg};
-use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
@@ -96,6 +98,13 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .children(EXAMPLES.into_iter().enumerate().map(
                         |(index, (title, prompt, icon))| {
+                            let icon = Icon::new(icon).small().text_color(theme.text_muted);
+                            let title_line =
+                                div().font_weight(gpui::FontWeight::SEMIBOLD).child(title);
+                            let prompt_line = div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(prompt);
                             Button::new(format!("hull-welcome-example-{index}"))
                                 .debug_selector(move || format!("hull-welcome-example-{index}"))
                                 .ghost()
@@ -111,14 +120,14 @@ impl SeatView {
                                         .flex()
                                         .items_start()
                                         .gap(px(spacing::XS))
-                                        .child(Icon::new(icon))
+                                        .child(icon.flex_shrink_0())
                                         .child(
                                             div()
                                                 .flex()
                                                 .flex_col()
                                                 .items_start()
-                                                .child(title)
-                                                .child(prompt),
+                                                .child(title_line)
+                                                .child(prompt_line),
                                         ),
                                 )
                                 .on_click(cx.listener(move |this, _, window, cx| {

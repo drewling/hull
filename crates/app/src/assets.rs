@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
-gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle]);
+gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle, ListChecks, Files, Target]);
 
 pub struct AppAssets;
 
@@ -53,6 +53,20 @@ impl AssetSource for AppAssets {
             Ok(icons)
         } else {
             Ok(Vec::new())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::assets::IconName;
+
+    #[test]
+    fn welcome_prompt_icons_are_available_to_the_application() {
+        for icon in [IconName::ListChecks, IconName::Files, IconName::Target] {
+            let path = icon.path();
+            assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
         }
     }
 }
