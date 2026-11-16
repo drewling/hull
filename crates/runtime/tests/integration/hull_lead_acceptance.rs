@@ -1445,9 +1445,10 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
             .await
             .unwrap();
     }
+    let lead_run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
-            id: RunId::new(),
+            id: lead_run,
             target: hull_core::RunTarget::Project {
                 project,
                 task: tasks[0],
@@ -1487,7 +1488,12 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         .unwrap();
     runtime.archive_project(archived, true).await.unwrap();
     assert!(matches!(
-        store.active_project_work_page(archived, None, 1),
+        store.active_project_work_page(
+            archived,
+            None,
+            1,
+            (lead_run, hull_core::AttemptId::FIRST, lead)
+        ),
         Err(hull_store::StoreError::ProjectNotFound)
     ));
     tell_hull(&runtime, "Inspect work").await;

@@ -1,25 +1,36 @@
-use super::{ProjectId, Store, StoreError, TaskId, parse_id};
+use super::{AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, parse_id};
 use rusqlite::params;
+
+#[cfg(test)]
+mod tests;
 
 impl Store {
     /// Reads one live keyset page of active work for an unarchived project.
     ///
-    /// The project visibility check and task rows share one snapshot. Pages are separate reads;
-    /// concurrent changes can affect later pages. Titles are limited to 256 characters and marked.
+    /// Caller authority, project visibility and task rows share one snapshot. Pages are separate
+    /// reads; concurrent changes can affect later pages. Titles are limited to 256 characters.
     ///
     /// # Errors
-    /// Returns an error for an unavailable project, invalid limit, or malformed data.
+    /// Returns an error for an invalid live caller, unavailable project, invalid limit, or malformed data.
     pub fn active_project_work_page(
         &self,
         project: ProjectId,
         after: Option<TaskId>,
         limit: usize,
+        caller: (RunId, AttemptId, SeatId),
     ) -> Result<hull_core::ProjectActiveWorkListPage, StoreError> {
         if limit == 0 || limit > 100 {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
+            let (run, attempt, owner) = caller;
+            let source = crate::runs::load_run(&transaction, run)?;
+            crate::runs::validate_live_run(&transaction, &source, owner)?;
+            if source.attempt != attempt {
+                return Err(StoreError::WrongOwner);
+            }
+            crate::seat_view::validate_seat_scope(&transaction, source.context.project(), owner)?;
             let visible: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
                 [project.to_string()],
