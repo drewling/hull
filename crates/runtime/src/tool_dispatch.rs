@@ -272,9 +272,17 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
+            let description = if matches!(
+                &registration.backend,
+                ToolBackend::Host(_) | ToolBackend::BoundedProcess { .. }
+            ) {
+                None
+            } else {
+                crate::tool_activity::description(call.name())
+            };
             self.inner
                 .tool_activity
-                .begin(context.run, attempt, call.id())
+                .begin(context.run, attempt, call.id(), description)
         };
         let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {
@@ -622,7 +630,7 @@ impl Runtime {
                 deadline,
             );
             mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-                activity_registry.begin(activity_run, attempt, activity_call)
+                activity_registry.begin(activity_run, attempt, activity_call, None)
             })
             .await?
         } else {

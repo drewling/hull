@@ -181,6 +181,12 @@ async fn execute(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
+    let _activity = runtime.inner.tool_activity.begin(
+        context.run.run,
+        context.attempt,
+        call.id(),
+        crate::tool_activity::description(call.name()),
+    );
     match call.name() {
         "list_projects" => list_projects(runtime).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
