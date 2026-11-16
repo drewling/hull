@@ -191,7 +191,13 @@ async fn execute(
             crate::team_composition::list_seats_of_project(runtime, call, cancellation).await
         }
         "project.list_active_work" => {
-            crate::team_composition::list_active_work_of_project(runtime, call, cancellation).await
+            crate::team_composition::list_active_work_of_project(
+                runtime,
+                (context.run.run, context.attempt, context.run.owner),
+                call,
+                cancellation,
+            )
+            .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "project.ask_user" => {
