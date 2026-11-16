@@ -29,6 +29,15 @@ impl DeliverSeatMessageInput {
     }
 }
 
+struct SeatMessageRun {
+    input: DeliverSeatMessageInput,
+    use_seat_model_selection: bool,
+    pending_message: Option<hull_store::PendingMessage>,
+    started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
+    completion: oneshot::Sender<Result<(), RuntimeError>>,
+    submission: Option<oneshot::Sender<Result<(), RuntimeError>>>,
+}
+
 /// Result of a seat-message send.
 pub enum SeatMessageDelivery {
     Submitted {
@@ -282,21 +291,33 @@ impl Runtime {
                 });
             }
         }
+        self.submit_seat_message(input, use_seat_model_selection, pending_message, _operation)
+            .await
+    }
+
+    async fn submit_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+        use_seat_model_selection: bool,
+        pending_message: Option<hull_store::PendingMessage>,
+        operation: crate::runtime_lifecycle::RuntimeOperationGuard,
+    ) -> Result<SeatMessageDelivery, RuntimeError> {
+        let run = input.execution.run;
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
         let (submission, mut submission_receiver) = oneshot::channel();
         let runtime = self.clone();
         let mut generation = Box::pin(async move {
-            let _operation = _operation;
+            let _operation = operation;
             runtime
-                .run_seat_message(
+                .run_seat_message(SeatMessageRun {
                     input,
                     use_seat_model_selection,
                     pending_message,
                     started,
                     completion,
-                    Some(submission),
-                )
+                    submission: Some(submission),
+                })
                 .await;
         });
         let continue_in_background = tokio::select! {
@@ -374,36 +395,38 @@ impl Runtime {
             started,
             completion,
         } = queued;
-        self.run_seat_message(
+        self.run_seat_message(SeatMessageRun {
             input,
             use_seat_model_selection,
             pending_message,
             started,
             completion,
-            None,
-        )
+            submission: None,
+        })
         .await;
     }
 
-    async fn run_seat_message(
-        &self,
-        input: DeliverSeatMessageInput,
-        use_seat_model_selection: bool,
-        pending_message: Option<hull_store::PendingMessage>,
-        started_sender: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
-        completion: oneshot::Sender<Result<(), RuntimeError>>,
-        submission_receipt: Option<oneshot::Sender<Result<(), RuntimeError>>>,
-    ) {
+    async fn run_seat_message(&self, request: SeatMessageRun) {
+        let SeatMessageRun {
+            input,
+            use_seat_model_selection,
+            pending_message,
+            started,
+            completion,
+            submission,
+        } = request;
         let (admission_sender, mut admission) = oneshot::channel();
         let generation = self.generate_for_seat_message(
             input,
             use_seat_model_selection,
             pending_message,
-            Some(admission_sender),
-            submission_receipt,
+            crate::generation_commands::SeatMessageGenerationReceipts {
+                admission: Some(admission_sender),
+                submission,
+            },
         );
         tokio::pin!(generation);
-        let mut started_sender = Some(started_sender);
+        let mut started_sender = Some(started);
         let mut start_notified = false;
         let (result, admitted) = tokio::select! {
             result = &mut generation => (result, admission.try_recv().ok()),
