@@ -250,19 +250,16 @@ fn host_runtime_startup_error(error: hull_runtime::OpenHostRuntimeError) -> Host
         }
         error => error,
     };
-    let issue = match error.store_error_kind() {
-        Some(hull_runtime::RuntimeStoreErrorKind::CoordinatorAlreadyRunning) => {
+    let issue = match error {
+        hull_runtime::OpenHostRuntimeError::CoordinatorBusy { .. } => {
             HostStartupIssue::CoordinatorBusy
         }
-        Some(hull_runtime::RuntimeStoreErrorKind::SqliteTooOld) => HostStartupIssue::SqliteTooOld,
-        Some(hull_runtime::RuntimeStoreErrorKind::Other) => HostStartupIssue::StoreOpen,
-        _ => match error {
-            hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,
-            hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => HostStartupIssue::ProjectRoot,
-            hull_runtime::OpenHostRuntimeError::Runtime(_) => HostStartupIssue::Runtime,
-            hull_runtime::OpenHostRuntimeError::Store(_)
-            | hull_runtime::OpenHostRuntimeError::DataReset { .. } => HostStartupIssue::StoreOpen,
-        },
+        hull_runtime::OpenHostRuntimeError::SqliteTooOld { .. } => HostStartupIssue::SqliteTooOld,
+        hull_runtime::OpenHostRuntimeError::DataUnavailable { .. }
+        | hull_runtime::OpenHostRuntimeError::DataReset { .. } => HostStartupIssue::StoreOpen,
+        hull_runtime::OpenHostRuntimeError::McpConfig(_) => HostStartupIssue::McpConfig,
+        hull_runtime::OpenHostRuntimeError::ProjectRoot(_) => HostStartupIssue::ProjectRoot,
+        hull_runtime::OpenHostRuntimeError::Runtime(_) => HostStartupIssue::Runtime,
     };
     issue.into()
 }
@@ -371,7 +368,7 @@ fn load_saved_project_id(root: &Path) -> Option<ProjectId> {
 mod tests {
 
     use super::*;
-    use hull_runtime::{OpenHostRuntimeError, StoreError};
+    use hull_runtime::OpenHostRuntimeError;
 
     #[test]
     fn second_hull_start_distinguishes_busy_coordinator_from_other_store_errors() {
@@ -386,27 +383,31 @@ mod tests {
         assert_eq!(error.issue, HostStartupIssue::CoordinatorBusy);
         drop(existing_store);
 
-        let sqlite_error = OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
-            found: "private-version-detail".to_owned(),
-        });
+        let sqlite_error = OpenHostRuntimeError::SqliteTooOld {
+            source: Box::new(std::io::Error::other("private-version-detail")),
+        };
         let error = host_runtime_startup_error(sqlite_error);
         assert_eq!(error.issue, HostStartupIssue::SqliteTooOld);
         assert!(!format!("{error:?}").contains("private-version-detail"));
 
         let reset_error = OpenHostRuntimeError::DataReset {
             backup: "hull.sqlite.v91.bak".to_owned(),
-            source: Box::new(OpenHostRuntimeError::Store(StoreError::SqliteTooOld {
-                found: "private-version-detail".to_owned(),
-            })),
+            source: Box::new(OpenHostRuntimeError::SqliteTooOld {
+                source: Box::new(std::io::Error::other("private-version-detail")),
+            }),
         };
-        let error = host_runtime_startup_error(reset_error);
+        let nested = OpenHostRuntimeError::DataReset {
+            backup: "outer-backup".into(),
+            source: Box::new(reset_error),
+        };
+        let error = host_runtime_startup_error(nested);
         assert_eq!(error.issue, HostStartupIssue::SqliteTooOld);
-        assert_eq!(error.backup.as_deref(), Some("hull.sqlite.v91.bak"));
+        assert_eq!(error.backup.as_deref(), Some("outer-backup"));
         assert!(!format!("{error:?}").contains("private-version-detail"));
 
-        let unknown_store_error = OpenHostRuntimeError::Store(StoreError::Io(
-            std::io::Error::other("/private/data/path"),
-        ));
+        let unknown_store_error = OpenHostRuntimeError::DataUnavailable {
+            source: Box::new(std::io::Error::other("/private/data/path")),
+        };
         let error = host_runtime_startup_error(unknown_store_error);
         assert_eq!(error.issue, HostStartupIssue::StoreOpen);
         assert!(!format!("{error:?}").contains("/private/data/path"));

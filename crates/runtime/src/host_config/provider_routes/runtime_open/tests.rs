@@ -151,6 +151,73 @@ async fn open_invalid_runtime(root: &Path, project: ProjectId) -> OpenHostRuntim
 }
 
 #[tokio::test]
+async fn public_host_open_reports_coordinator_contention_with_original_source() {
+    use std::error::Error;
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let error =
+        match open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+            .await
+        {
+            Ok(_) => panic!("the existing coordinator must block a second open"),
+            Err(error) => error,
+        };
+    assert!(matches!(
+        error,
+        OpenHostRuntimeError::CoordinatorBusy { direct: true, .. }
+    ));
+    assert!(matches!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<hull_store::StoreError>()),
+        Some(hull_store::StoreError::CoordinatorAlreadyRunning)
+    ));
+    drop(store);
+}
+
+#[test]
+fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
+    use std::error::Error;
+    let wrapped = hull_store::StoreError::caused(
+        hull_store::StoreError::CoordinatorAlreadyRunning,
+        std::io::Error::other("wrapped-busy"),
+    );
+    let error = OpenHostRuntimeError::from_store_open(hull_store::StoreError::DataReset {
+        backup: "hull.sqlite.v91.bak".to_owned(),
+        source: Box::new(wrapped),
+    });
+    let OpenHostRuntimeError::DataReset { backup, source } = error else {
+        panic!("backup must be preserved")
+    };
+    assert_eq!(backup, "hull.sqlite.v91.bak");
+    assert!(matches!(
+        *source,
+        OpenHostRuntimeError::CoordinatorBusy { direct: false, .. }
+    ));
+    let cause = source
+        .source()
+        .and_then(|error| error.downcast_ref::<hull_store::StoreError>())
+        .unwrap();
+    assert!(matches!(cause, hull_store::StoreError::Caused { .. }));
+    let sqlite = OpenHostRuntimeError::data_open(hull_store::StoreError::caused(
+        hull_store::StoreError::SqliteTooOld {
+            found: "private-version-detail".into(),
+        },
+        std::io::Error::other("wrapped-sqlite"),
+    ));
+    assert!(matches!(sqlite, OpenHostRuntimeError::SqliteTooOld { .. }));
+    assert!(!sqlite.to_string().contains("private-version-detail"));
+    let context_error = OpenHostRuntimeError::data_open(hull_store::StoreError::DataReset {
+        backup: "context-backup".into(),
+        source: Box::new(hull_store::StoreError::CoordinatorAlreadyRunning),
+    });
+    assert!(matches!(
+        context_error,
+        OpenHostRuntimeError::DataUnavailable { .. }
+    ));
+}
+
+#[tokio::test]
 async fn malformed_routes_allow_start_without_rewriting_config_or_replacing_data() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hull.sqlite");
