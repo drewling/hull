@@ -308,17 +308,17 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
         .unwrap();
     assert!(projects.projects.iter().any(|record| record.id == project));
     let seats = store
-        .active_project_seat_page_for_run_owner(run, owner, project, None, 10)
+        .active_project_seat_page_for_run_owner((run, owner), project, None, 10)
         .unwrap();
     assert_eq!(seats.seats.len(), 1);
     assert_eq!(seats.seats[0].id, target_seat);
     assert!(matches!(
-        store.active_project_seat_page_for_run_owner(run, SeatId::new(), project, None, 10),
+        store.active_project_seat_page_for_run_owner((run, SeatId::new()), project, None, 10),
         Err(StoreError::WrongOwner)
     ));
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
-        store.active_project_seat_page_for_run_owner(run, owner, project, None, 10),
+        store.active_project_seat_page_for_run_owner((run, owner), project, None, 10),
         Err(StoreError::ProjectNotFound)
     ));
 }
