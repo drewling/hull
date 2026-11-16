@@ -2,7 +2,7 @@ use crate::{ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, Runtim
 
 pub(super) struct RoutePreparationInput<'a> {
     pub(super) route_id: &'a RouteId,
-    pub(super) route_registry: Option<&'a RouteRegistry>,
+    pub(super) route_registry: &'a RouteRegistry,
 }
 
 pub(super) struct PreparedGenerationRoutes {
@@ -21,18 +21,15 @@ impl Runtime {
         &self,
         input: RoutePreparationInput<'_>,
     ) -> Result<PreparedGenerationRoutes, RuntimeError> {
-        let registry = match input.route_registry {
-            Some(registry) => registry.clone(),
-            None => self.route_registry_snapshot()?,
-        };
-        let primary = resolve_primary_route(&registry, &input)?;
+        let registry = input.route_registry;
+        let primary = resolve_primary_route(registry, &input)?;
         primary
             .provider
             .adapter
             .preflight_route(&primary.route)
             .map_err(RuntimeError::ProviderRoutePreflight)?;
         Ok(PreparedGenerationRoutes {
-            fallbacks: fallback_routes(&registry, input.route_id).into_iter(),
+            fallbacks: fallback_routes(registry, input.route_id).into_iter(),
             route: primary.route,
             provider: primary.provider,
         })
