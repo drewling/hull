@@ -189,7 +189,7 @@ impl SettingsView {
             )),
             None => cx.global_mut::<KeymapState>().set(id, chord),
         };
-        self.notice = result.err().map(|error| (id, error));
+        self.notice = result.err().map(|error| (Some(id), error));
         self.recording = None;
         cx.notify();
     }
@@ -259,7 +259,7 @@ impl SettingsView {
 
     pub(super) fn reset(&mut self, id: ActionId, cx: &mut Context<Self>) {
         let result = cx.global_mut::<KeymapState>().reset(id);
-        self.set_save_error(id, result);
+        self.set_save_error(Some(id), result);
         cx.notify();
     }
 
@@ -267,16 +267,11 @@ impl SettingsView {
         let path = cx.global::<KeymapState>().file_path.clone();
         self.notice = crate::platform::reveal_file_in_file_manager(&path)
             .err()
-            .map(|error| {
-                (
-                    ActionId::OpenCommandPalette,
-                    format!("Could not open keymap file: {error}"),
-                )
-            });
+            .map(|error| (None, format!("Could not open keymap file: {error}")));
         cx.notify();
     }
 
-    pub(super) fn set_save_error(&mut self, action: ActionId, result: Result<(), String>) {
+    pub(super) fn set_save_error(&mut self, action: Option<ActionId>, result: Result<(), String>) {
         self.notice = result
             .err()
             .map(|error| (action, format!("Could not save keymap: {error}")));

@@ -71,12 +71,12 @@ impl SettingsView {
             .when(keymap.customized(), |page| {
                 page.child(render_restore_defaults(cx))
             })
-            // A notice about a visible row shows in that row only; the page-level copy appears when
-            // the filter hides the row, so a save or refusal message is never lost.
+            // A notice about a visible row shows in that row only; one about the page, or about a row
+            // the filter hides, shows here, so a save or refusal message is never lost.
             .when_some(
                 self.notice
                     .clone()
-                    .filter(|(id, _)| !self.visible_actions(cx).contains(id)),
+                    .filter(|(id, _)| id.is_none_or(|id| !self.visible_actions(cx).contains(&id))),
                 |page, (id, text)| page.child(render_shortcut_notice(id, text, cx)),
             )
             .into_any_element()
@@ -142,7 +142,7 @@ pub(super) fn render_shortcut_groups(
                         notice: view
                             .notice
                             .as_ref()
-                            .filter(|(notice_id, _)| *notice_id == binding.id)
+                            .filter(|(notice_id, _)| *notice_id == Some(binding.id))
                             .map(|(_, notice)| notice.as_str()),
                         separator_before,
                     },
@@ -245,13 +245,13 @@ pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl In
         .ghost()
         .on_click(cx.listener(move |this, _, _, cx| {
             let result = cx.global_mut::<KeymapState>().restore_defaults();
-            this.set_save_error(ActionId::OpenCommandPalette, result);
+            this.set_save_error(None, result);
             cx.notify();
         }))
 }
 
 pub(super) fn render_shortcut_notice(
-    id: ActionId,
+    id: Option<ActionId>,
     text: String,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
@@ -260,7 +260,10 @@ pub(super) fn render_shortcut_notice(
         .debug_selector(|| "settings-notice".to_owned())
         .text_color(theme.text)
         .child(text)
-        .id(format!("shortcut-notice-{}", id.key()))
+        .id(format!(
+            "shortcut-notice-{}",
+            id.map_or("page", ActionId::key)
+        ))
 }
 
 fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpui::Div {

@@ -43,7 +43,8 @@ pub(crate) struct SettingsView {
     _focus_out: Subscription,
     recording: Option<ActionId>,
     selected: Option<ActionId>,
-    notice: Option<(ActionId, String)>,
+    /// A message and the shortcut row it is about; `None` means it concerns the page, not a row.
+    notice: Option<(Option<ActionId>, String)>,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
@@ -252,7 +253,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                                     .global_mut::<crate::voice_preferences::VoicePreferences>()
                                     .set_hold_to_talk(*checked);
                                 view.notice = result.err().map(|error| {
-                                    (ActionId::Dictate, format!("Could not save Hold to talk: {error}"))
+                                    (None, format!("Could not save Hold to talk: {error}"))
                                 });
                                 cx.notify();
                             }).ok();
@@ -572,10 +573,7 @@ mod accessibility_tests {
         window.update(|_, cx| {
             settings.update(cx, |view, cx| {
                 view.select_page(SettingsPage::Voice, cx);
-                view.notice = Some((
-                    ActionId::Dictate,
-                    "Could not save Hold to talk: disk full".to_owned(),
-                ));
+                view.notice = Some((None, "Could not save Hold to talk: disk full".to_owned()));
                 cx.notify();
             });
         });
@@ -596,7 +594,7 @@ mod accessibility_tests {
             settings.update(cx, |view, cx| {
                 view.select_page(SettingsPage::Shortcuts, cx);
                 view.notice = Some((
-                    ActionId::OpenCommandPalette,
+                    Some(ActionId::OpenCommandPalette),
                     "Already used by Open lead chat".to_owned(),
                 ));
                 cx.notify();
@@ -618,6 +616,30 @@ mod accessibility_tests {
         assert!(
             window.debug_bounds("settings-notice").is_some(),
             "the filter hid the row, so the page shows the message"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_page_wide_shortcut_error_is_not_pinned_to_any_row(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Shortcuts, cx);
+                // The restore-defaults and open-keymap-file errors are about the page, not a row.
+                view.notice = Some((None, "Could not save keymap: disk full".to_owned()));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            window.debug_bounds("settings-notice").is_some(),
+            "a page-wide message shows on the page even while every row is visible"
         );
     }
 }
