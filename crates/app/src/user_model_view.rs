@@ -62,6 +62,8 @@ pub(crate) struct UserModelView {
     change_task: Option<Task<()>>,
     /// The Forget button to focus once it is drawn again after its confirmation was cancelled.
     restore_forget_focus: Option<EventId>,
+    /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
+    reload_error: Option<String>,
 }
 
 impl UserModelView {
@@ -86,6 +88,7 @@ impl UserModelView {
             load_task: None,
             change_task: None,
             restore_forget_focus: None,
+            reload_error: None,
         };
         view.reload(None, cx);
         view
@@ -98,11 +101,6 @@ impl UserModelView {
             self.confirmation = None;
             self.reload(None, cx);
         }
-    }
-
-    /// A read that failed leaves no profile and its notice, so the page offers Retry instead of a profile.
-    fn load_failed(&self) -> bool {
-        self.profile.is_none() && !self.loading && self.notice.is_some()
     }
 
     pub(crate) fn focus_scope(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -161,10 +159,16 @@ impl UserModelView {
                                     }
                                 });
                             }
+                            this.reload_error = None;
                             this.profile = Some(profile);
                         }
                         Err(_) => {
-                            this.notice = Some("Could not load the profile. Try again.".into())
+                            this.reload_error = Some(if this.profile.is_some() {
+                                "Could not refresh the profile. This is the last one that loaded."
+                                    .into()
+                            } else {
+                                "Could not load the profile. Try again.".into()
+                            });
                         }
                     }
                     cx.notify();

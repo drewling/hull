@@ -132,11 +132,33 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
-    // Put the view in the state a failed read leaves it in.
+    // A refresh that fails after a change keeps the change's own notice and the last profile, and still offers Retry.
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            view.notice = Some("Learning paused.".into());
+            view.reload_error = Some("Could not refresh the profile.".into());
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label == "Update now"),
+            "stale profile stays visible"
+        );
+        assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
+    });
+    // Put the view in the state a failed first read leaves it in.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.notice = None;
             view.profile = None;
-            view.notice = Some("Could not load the profile. Try again.".into());
+            view.reload_error = Some("Could not load the profile. Try again.".into());
             cx.notify();
         });
     });

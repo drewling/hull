@@ -46,16 +46,28 @@ impl Render for UserModelView {
                     .child(notice.clone()),
             );
         }
-        if self.load_failed() {
+        if let Some(error) = self.reload_error.clone().filter(|_| !self.loading) {
             content = content.child(
-                Button::new("profile-load-retry")
-                    .label("Retry")
-                    .small()
-                    .outline()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        this.reload(None, cx);
-                    })),
+                div()
+                    .id("profile-reload-error")
+                    .role(gpui::Role::Status)
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_color(theme.text)
+                    .text_size(px(BODY_SIZE))
+                    .child(error)
+                    .child(
+                        Button::new("profile-load-retry")
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reload_error = None;
+                                this.reload(None, cx);
+                            })),
+                    ),
             );
         }
         if self.loading || self.busy {
