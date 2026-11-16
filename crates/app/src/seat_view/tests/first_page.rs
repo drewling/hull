@@ -1,8 +1,5 @@
 use super::*;
-use futures_util::{
-    StreamExt,
-    future::{Either, select},
-};
+use futures_util::future::{Either, select};
 use std::time::Duration;
 
 #[gpui::test]
@@ -62,13 +59,12 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
         .await;
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     let transcript = window.update(|_, cx| view.read(cx).transcript.clone());
-    let mut updates = window.notifications(&transcript);
     release_descriptors.send(()).unwrap();
-    let timeout = window.executor().timer(Duration::from_secs(5));
-    match select(updates.next(), Box::pin(timeout)).await {
-        Either::Left((Some(()), _)) => {}
-        _ => panic!("descriptor result did not update the transcript"),
-    }
+    window
+        .condition(&transcript, |transcript, _| {
+            crate::transcript::tests::has_load_error(transcript)
+        })
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -78,10 +74,12 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
                 .any(|item| item.label() == Some("Message Hull"))
         );
         assert!(
-            !items
-                .iter()
-                .any(|item| item.label().is_some_and(|label| label.starts_with("Send"))),
-            "first page is still blocked; send must not be offered"
+            items.iter().any(|item| item.disabled() == Some(true)
+                && item
+                    .label()
+                    .is_some_and(|label| label.contains("Load Hull chat history before sending"))),
+            "busy first page must visibly disable send: {}; snapshots: {items:?}",
+            diagnostic(view.read(cx), cx)
         );
         view.update(cx, |view, cx| view.focus_composer(window, cx));
     });
@@ -103,30 +101,14 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
         1,
         "descriptor success must not admit another run"
     );
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-    drop(guards);
-    let snapshots = crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            items.iter().any(|item| item.label() == Some("Retry"))
-                && items.iter().any(|item| {
-                    item.disabled() == Some(true)
-                        && item.label().is_some_and(|label| {
-                            label.contains("Load Hull chat history before sending")
-                        })
-                })
-        },
-    )
-    .await;
-    let retry = snapshots
-        .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .unwrap()
-        .bounds();
-    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
     window.simulate_click(retry.center(), Modifiers::default());
     window.run_until_parked();
     window.update(|window, cx| {
@@ -148,4 +130,39 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
         );
     });
     drop(guards);
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(retry.center(), Modifiers::default());
+    window
+        .condition(&transcript, |transcript, _| {
+            crate::transcript::tests::settled_copy_target(transcript, "Prior answer").is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        assert!(!transcript.read(cx).is_hull_history_unresolved());
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .contains("Do not send yet")
+        );
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |_, _| provider.request_count() == 2)
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
