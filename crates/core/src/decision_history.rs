@@ -1,4 +1,4 @@
-use crate::{DecisionAnswer, DecisionSnapshot, Timestamp, WakeStopReason};
+use crate::{DecisionAnswer, DecisionId, DecisionSnapshot, Timestamp, WakeStopReason};
 use serde::{Deserialize, Serialize};
 
 /// A compact decision-history kind, not a copy of decision state.
@@ -35,6 +35,22 @@ pub struct DecisionRecord {
     pub answer: Option<DecisionAnswer>,
     pub overrides: Vec<DecisionOverride>,
     pub continuation_stop: Option<WakeStopReason>,
+}
+
+/// Which decisions are shown in the user's inbox.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionInboxFilter {
+    WaitingOnYou,
+    InProgressElsewhere,
+    Answered,
+}
+
+/// A bounded page of decisions and its continuation cursor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DecisionInboxPage {
+    pub decisions: Vec<DecisionSnapshot>,
+    pub next_after_id: Option<DecisionId>,
 }
 
 /// A bounded page of decision activity in chronological display order.

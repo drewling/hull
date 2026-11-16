@@ -244,6 +244,116 @@ fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
 }
 
 #[tokio::test]
+async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
+    use hull_core::{
+        AnswerOrigin, DecisionAnswer, DecisionInboxFilter, DecisionResponsePayload, DecisionValue,
+    };
+    use hull_runtime::AnswerDecisionInput;
+
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("inbox.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (task, _, owner) = create_work(&store, project, requester);
+    let in_progress = decision_request(project, requester, task, Timestamp::now());
+    store
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(requester),
+            owner,
+            request: in_progress.clone(),
+        })
+        .unwrap();
+    let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![waiting.id]
+    );
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::InProgressElsewhere, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![in_progress.id]
+    );
+    runtime
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: waiting.id,
+                expected_revision: DecisionRevision::FIRST.next().unwrap(),
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: waiting.response_options[0].id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text("Yes".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
+        })
+        .await
+        .unwrap();
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::Answered, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![waiting.id]
+    );
+}
+
+#[tokio::test]
+async fn inbox_rejects_invalid_page_limits_and_cursors() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, _) = make_runtime(&directory, &directory.path().join("inbox-errors.sqlite3"));
+    let project = ProjectId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        SeatId::new(),
+        directory.path().join("project"),
+    )
+    .await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let filter = hull_core::DecisionInboxFilter::WaitingOnYou;
+    assert!(matches!(
+        runtime.decision_inbox_page(&context, filter, None, 0).await,
+        Err(RuntimeError::Store(StoreError::LimitExceeded))
+    ));
+    assert!(matches!(
+        runtime
+            .decision_inbox_page(&context, filter, Some(DecisionId::new()), 10)
+            .await,
+        Err(RuntimeError::Store(StoreError::InvalidDecisionCursor))
+    ));
+}
+
+#[tokio::test]
 async fn runtime_review_url_activation_revalidates_authorized_current_link() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("review-links.sqlite3");
@@ -367,7 +477,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let first_page = runtime
         .decision_inbox_page(
             &context,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             1,
         )
@@ -387,7 +497,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let second_page = runtime
         .decision_inbox_page(
             &context,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             Some(after_id),
             10,
         )
