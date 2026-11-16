@@ -63,8 +63,13 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             matches!(&row.kind, TranscriptRowKind::Block(block)
                 if transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
         });
+        let matched_page_loaded = view.rows.iter().any(|row| {
+            matches!(&row.kind, TranscriptRowKind::Block(block)
+                if transcript_display_message(&block.message).is_some_and(|(_, text)| text == expected))
+                && view.loaded_runs.iter().any(|run| run.metadata.run == row.run && run.page_load_state == TranscriptPageLoadState::Loaded)
+        });
         return format!(
-            "run_present={}; history={:?}; page_loaded={}; page_loading={}; pending_refresh={}; reload_pending={}; load_active={}; stream_active={}; error_present={}; provisional_match={}; durable_match={}; settled={}",
+            "run_present={}; history={:?}; page_loaded={}; page_loading={}; pending_refresh={}; reload_pending={}; load_active={}; stream_active={}; error_present={}; provisional_match={}; durable_match={}; matched_page_loaded={}; settled={}",
             view.run.is_some(),
             view.history_load_state,
             view.loaded_runs
@@ -82,6 +87,7 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
             view.error.is_some(),
             view.provisional_text == expected,
             durable,
+            matched_page_loaded,
             settled_copy_target(view, expected).is_some(),
         );
     }
