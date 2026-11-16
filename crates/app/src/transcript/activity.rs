@@ -47,6 +47,7 @@ impl TranscriptView {
         if self.target == target && self.run == Some(run) {
             self.tool_activity = None;
             self.active_run_waiting = false;
+            self.remeasure_provisional_row();
             cx.notify();
         }
     }
@@ -88,6 +89,7 @@ impl TranscriptView {
         self.active_run_waiting =
             snapshot.phase == ToolActivityPhase::Pending && self.provisional_text.is_empty();
         self.tool_activity = (snapshot.phase != ToolActivityPhase::Finished).then_some(snapshot);
+        self.remeasure_provisional_row();
         cx.notify();
     }
 }

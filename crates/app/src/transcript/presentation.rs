@@ -128,11 +128,13 @@ impl TranscriptView {
             {
                 return Self::render_initial_loading_content(cx);
             }
-            if self.run_waiting() {
-                return Self::render_run_waiting(cx);
-            }
-            if self.tool_activity_active() {
-                return Self::render_tool_waiting(cx);
+            if self.provisional_text.is_empty() {
+                if self.run_waiting() {
+                    return Self::render_run_waiting(cx);
+                }
+                if self.tool_activity_active() {
+                    return Self::render_tool_waiting(cx);
+                }
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
                 return div()
@@ -221,7 +223,9 @@ impl TranscriptView {
                 div()
                     .id("transcript-run-waiting-status")
                     .role(gpui::Role::Status)
-                    .child("Working…"),
+                    .aria_label("Hull is working")
+                    .child("Working…")
+                    .test_support(),
             )
     }
 
@@ -264,7 +268,9 @@ impl TranscriptView {
                 div()
                     .id("transcript-tool-activity-status")
                     .role(gpui::Role::Status)
-                    .child("Using a tool…"),
+                    .aria_label("Hull is working")
+                    .child("Using a tool…")
+                    .test_support(),
             )
     }
 
@@ -308,6 +314,11 @@ impl TranscriptView {
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
         let rows = self.rows.clone();
         let provisional_text = self.provisional_text.clone();
+        let activity_visible = self.run_waiting()
+            || self.tool_activity.as_ref().is_some_and(|activity| {
+                self.run == Some(activity.run)
+                    && activity.phase != hull_runtime::ToolActivityPhase::Finished
+            });
         let hull_chat =
             self.target.project.is_none() && self.target.seat == self.data.hull_seat_id();
         if rows.is_empty() && !provisional_text.is_empty() {
@@ -317,7 +328,15 @@ impl TranscriptView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(chat_column().child(render_provisional(&provisional_text, hull_chat, cx)));
+                .child(
+                    chat_column()
+                        .flex()
+                        .flex_col()
+                        .child(render_provisional(&provisional_text, hull_chat, cx))
+                        .when(activity_visible, |column| {
+                            column.child(render_inline_activity(cx))
+                        }),
+                );
         }
         let weak = weak.clone();
         let copied_target = self.copied_target;
@@ -448,17 +467,20 @@ impl TranscriptView {
                                         .into_any()
                                 },
                             );
-                            if index.checked_add(1) == Some(rows.len())
-                                && !provisional_text.is_empty()
-                            {
+                            if index.checked_add(1) == Some(rows.len()) {
                                 div()
                                     .w_full()
                                     .child(rendered)
-                                    .child(render_provisional(
-                                        &provisional_text,
-                                        hull_chat,
-                                        render_context.cx,
-                                    ))
+                                    .when(!provisional_text.is_empty(), |row| {
+                                        row.child(render_provisional(
+                                            &provisional_text,
+                                            hull_chat,
+                                            render_context.cx,
+                                        ))
+                                    })
+                                    .when(activity_visible, |row| {
+                                        row.child(render_inline_activity(render_context.cx))
+                                    })
                                     .into_any()
                             } else {
                                 rendered
@@ -561,6 +583,28 @@ impl Render for TranscriptView {
             .child(self.render_toolbar(cx))
             .child(self.render_content(cx, &weak))
     }
+}
+
+fn render_inline_activity(cx: &gpui::App) -> impl IntoElement + use<> {
+    div()
+        .id("transcript-inline-activity-status")
+        .debug_selector(|| "transcript-inline-activity-status".to_owned())
+        .role(gpui::Role::Status)
+        .aria_label("Hull is working")
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::ICON_GAP))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::XS))
+        .text_size(px(crate::theme::META_SIZE))
+        .text_color(cx.hull_theme().text_muted)
+        .child(crate::hull_spinner::hull_spinner(
+            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            true,
+            cx,
+        ))
+        .child("Working")
+        .test_support()
 }
 
 fn render_message_row(
