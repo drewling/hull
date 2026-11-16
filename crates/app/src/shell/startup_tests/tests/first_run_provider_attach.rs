@@ -6,6 +6,7 @@ use std::{
     io::Write,
     net::TcpListener,
     sync::{
+        Arc,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -57,13 +58,18 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let summary = window.update(|_, cx| {
         crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
     });
-    assert!(summary.contains("durable_match=true") && summary.contains("settled=true"));
+    assert!(
+        summary.contains("durable_match=true")
+            && summary.contains("matched_page_loaded=true")
+            && summary.contains("settled=true")
+    );
     assert!(!summary.contains(FIRST_REPLY));
     type_message(window, &chat, SECOND_PROMPT);
     click_send_button(&shell, window).await;
     wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
 
-    let requests = server.finish();
+    let (requests, phase) = server.finish();
+    assert_eq!(phase, 8, "both responses were written");
     assert_first_request(&requests[0]);
     assert_second_request_continues(&requests[1]);
     window.update(|_, cx| {
@@ -214,6 +220,8 @@ async fn wait_for_reply(
 }
 
 struct LocalServer {
+    phase: Arc<AtomicUsize>,
+    failure_phase: AtomicUsize,
     condition_failure_state: AtomicUsize,
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<Vec<Value>>>,
@@ -222,6 +230,8 @@ struct LocalServer {
 impl LocalServer {
     fn report_condition_failure(&self, error: Box<dyn std::any::Any + Send>) -> ! {
         let finished = self.thread.as_ref().is_some_and(JoinHandle::is_finished);
+        self.failure_phase
+            .store(self.phase.load(Ordering::SeqCst), Ordering::SeqCst);
         self.condition_failure_state
             .store(if finished { 1 } else { 2 }, Ordering::SeqCst);
         std::panic::resume_unwind(error)
@@ -229,13 +239,14 @@ impl LocalServer {
 
     fn join_on_drop(&mut self) -> Option<bool> {
         let failed = self.thread.take()?.join().is_err();
+        let phase = self.failure_phase.load(Ordering::SeqCst);
         match self.condition_failure_state.load(Ordering::SeqCst) {
             1 => eprintln!(
-                "fixture condition failed: server finished; join {}",
+                "fixture condition failed: phase={phase}; server finished; join {}",
                 if failed { "panicked" } else { "returned" }
             ),
             2 => eprintln!(
-                "fixture condition failed: server unfinished; join {} (timing ambiguous)",
+                "fixture condition failed: phase={phase}; server unfinished; join {} (timing ambiguous)",
                 if failed { "panicked" } else { "returned" }
             ),
             _ => {}
@@ -243,8 +254,9 @@ impl LocalServer {
         Some(failed)
     }
 
-    fn finish(mut self) -> Vec<Value> {
-        self.thread.take().unwrap().join().unwrap()
+    fn finish(mut self) -> (Vec<Value>, usize) {
+        let requests = self.thread.take().unwrap().join().unwrap();
+        (requests, self.phase.load(Ordering::SeqCst))
     }
 }
 
@@ -263,6 +275,8 @@ fn condition_failure_reports_a_server_that_already_panicked() {
     let (stop, _stopped) = mpsc::channel();
     let thread = std::thread::spawn(|| -> Vec<Value> { panic!("fixed fixture failure") });
     let mut server = LocalServer {
+        phase: Arc::new(AtomicUsize::new(2)),
+        failure_phase: AtomicUsize::new(0),
         condition_failure_state: AtomicUsize::new(0),
         stop,
         thread: Some(thread),
@@ -282,6 +296,7 @@ fn condition_failure_reports_a_server_that_already_panicked() {
         Some(&"fixed predicate failure")
     );
     assert_eq!(server.condition_failure_state.load(Ordering::SeqCst), 1);
+    assert_eq!(server.failure_phase.load(Ordering::SeqCst), 2);
     assert_eq!(server.join_on_drop(), Some(true));
 }
 
@@ -341,9 +356,14 @@ fn accepted_fixture_socket_can_wait_for_delayed_client_data() {
 fn serve_two_replies(listener: TcpListener) -> LocalServer {
     listener.set_nonblocking(true).unwrap();
     let (stop, stopped) = mpsc::channel();
+    let phase = Arc::new(AtomicUsize::new(0));
+    let server_phase = phase.clone();
     let thread = std::thread::spawn(move || {
         let mut requests = Vec::with_capacity(2);
-        for response in [FIRST_REPLY, SECOND_REPLY] {
+        for (index, response) in [FIRST_REPLY, SECOND_REPLY].into_iter().enumerate() {
+            // Each reply uses four phases: accepting, accepted, request read, response written.
+            let base = index * 4;
+            server_phase.store(base + 1, Ordering::SeqCst);
             let mut socket = loop {
                 match accept_fixture_socket(&listener) {
                     Ok(socket) => break socket,
@@ -355,15 +375,20 @@ fn serve_two_replies(listener: TcpListener) -> LocalServer {
                     Err(error) => panic!("local fixture accept failed: {error}"),
                 }
             };
+            server_phase.store(base + 2, Ordering::SeqCst);
             socket
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             requests.push(read_request(&mut socket));
+            server_phase.store(base + 3, Ordering::SeqCst);
             write_response(&mut socket, response);
+            server_phase.store(base + 4, Ordering::SeqCst);
         }
         requests
     });
     LocalServer {
+        phase,
+        failure_phase: AtomicUsize::new(0),
         condition_failure_state: AtomicUsize::new(0),
         stop,
         thread: Some(thread),
