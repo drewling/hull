@@ -654,7 +654,6 @@ fn seed_questions(
             .ok_or("question asker is not a seeded seat")?;
         let request = seed_question(store, project, seat, question, options)?;
         store.advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
             decision: request.id,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(seat),

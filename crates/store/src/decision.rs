@@ -42,7 +42,6 @@ pub struct StopRunWithDecisionInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdvanceDecisionRouteInput {
-    pub command_id: hull_core::CommandId,
     pub decision: DecisionId,
     pub expected_revision: DecisionRevision,
     pub actor: Actor,
