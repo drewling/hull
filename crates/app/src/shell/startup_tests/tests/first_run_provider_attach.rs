@@ -67,7 +67,7 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     let mut changes = host.subscribe_changes();
     let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let _send_disabled_at_click = click_send_button(&shell, window).await;
     let timeout = window.executor().timer(Duration::from_secs(5));
     let outcome = match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => None,
@@ -188,8 +188,10 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
     let (mut admitted, _) = host.subscribe_run_streams();
+    let send_event_observer = (preset == "ollama" && keyed)
+        .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let send_disabled_at_click = click_send_button(&shell, window).await;
     let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
     if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
         .catch_unwind()
@@ -198,9 +200,15 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
         let evidence = window.update(|_, cx| {
             first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes, &mut admitted)
         });
-        eprintln!("first-response failure evidence: {evidence}");
+        let send_event_count = send_event_observer
+            .as_ref()
+            .map(|(_, count)| count.load(Ordering::Relaxed));
+        eprintln!(
+            "first-response failure evidence: {evidence}; composer_send_events={send_event_count:?}; send_disabled_at_click={send_disabled_at_click:?}"
+        );
         std::panic::resume_unwind(error);
     }
+    drop(send_event_observer);
     finish_local_chat(window, &shell, &chat, &transcript, server).await;
 }
 
@@ -221,7 +229,7 @@ async fn finish_local_chat(
     );
     assert!(!summary.contains(FIRST_REPLY));
     type_message(window, chat, SECOND_PROMPT);
-    click_send_button(shell, window).await;
+    let _send_disabled_at_click = click_send_button(shell, window).await;
     wait_for_reply(window, transcript, &server, SECOND_REPLY).await;
 
     let (requests, phase) = server.finish();
@@ -384,24 +392,27 @@ fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &st
     .unwrap();
 }
 
-async fn click_send_button(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext) {
+async fn click_send_button(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) -> Option<bool> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let (position, status) = window.update(|window, cx| {
+        let (target, status) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let position = gpui_kit::base::test_support::snapshots(window)
-                .iter()
+            let target = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
                 .find(|item| item.label() == Some("Send message"))
-                .map(|item| item.bounds().center());
+                .map(|item| (item.bounds().center(), item.disabled()));
             let status = shell
                 .read(cx)
                 .host_runtime_data()
                 .map(|data| data.provider_recovery_status());
-            (position, status)
+            (target, status)
         });
-        if let Some(position) = position {
+        if let Some((position, disabled)) = target {
             window.simulate_click(position, Modifiers::default());
-            return;
+            return disabled;
         }
         assert!(
             Instant::now() < deadline,
