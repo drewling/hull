@@ -1,6 +1,93 @@
 use super::*;
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Both answer origins and switching share one mounted Inbox journey."
+)]
+async fn answered_inbox_attributes_only_away_answers_to_hull(cx: &mut gpui::TestAppContext) {
+    use crate::runtime_data::test_support;
+    use hull_core::{
+        Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, SetPresenceInput,
+    };
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let mut automatic = test_support::create_routed_question(&data, &store);
+    let manual = test_support::create_routed_question(&data, &store);
+    let automatic_id = automatic.answer.decision;
+    let manual_id = manual.answer.decision;
+    executor.block_on(async {
+        let policy = runtime.away_policy().await.unwrap();
+        runtime
+            .set_presence(SetPresenceInput {
+                command_id: CommandId::new(),
+                actor: Actor::System,
+                expected_revision: policy.revision,
+                mode: PresenceMode::Away,
+                interval: Some(AwayIntervalId::new()),
+            })
+            .await
+            .unwrap();
+        automatic.answer.actor = Actor::System;
+        automatic.answer.origin = AnswerOrigin::Automatic {
+            delegating_authority: Actor::User,
+        };
+        runtime.answer_decision(automatic).await.unwrap();
+        runtime.answer_decision(manual).await.unwrap();
+    });
+    let (view, window) = cx.add_window_view(move |window, cx| {
+        DecisionsView::new(&data, DecisionInboxFilter::Answered, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            has_row(view, automatic_id) && has_row(view, manual_id)
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| select_row(view, automatic_id, window, cx))
+    });
+    window
+        .condition(&view, |view, _| {
+            view.history_for == Some(automatic_id) && !view.history.is_empty()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .history
+                .iter()
+                .any(|entry| entry.contains("Answered by Hull while you were away"))
+        );
+        view.update(cx, |view, cx| select_row(view, manual_id, window, cx));
+    });
+    window
+        .condition(&view, |view, _| {
+            view.history_for == Some(manual_id)
+                && view
+                    .history
+                    .iter()
+                    .any(|entry| entry.starts_with("Answered ·"))
+        })
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .history
+                .iter()
+                .all(|entry| !entry.contains("Answered by Hull while you were away"))
+        )
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
