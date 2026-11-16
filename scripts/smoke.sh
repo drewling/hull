@@ -77,11 +77,16 @@ if [ "$mode" = "--real-model" ]; then
   cp "$auth_file" "$D/data/provider-auth.json"
   commit=$(git -C "$REPO" rev-parse HEAD)
   host=$(uname -srm)
-  if timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err" &&
-    grep -Fq 'HULL-P4-03-SMOKE-OK' "$D/model.out"; then
-    echo "PASS real-model smoke commit=$commit model=$model host=$host effort=low max_output_tokens=64"
+  if timeout 180 "$H" -p 'Reply with exactly HULL-P4-03-SMOKE-OK.' > "$D/model.out" 2> "$D/model.err"; then
+    if grep -Fq 'HULL-P4-03-SMOKE-OK' "$D/model.out"; then
+      echo "PASS real-model smoke commit=$commit model=$model host=$host effort=low max_output_tokens=64"
+    else
+      echo "FAIL real-model smoke: marker_missing; provider receipt unknown; not retried" >&2
+      exit 1
+    fi
   else
-    echo "FAIL real-model smoke; this request is not retried automatically" >&2
+    status=$?
+    echo "FAIL real-model smoke: wrapper_status=$status; provider receipt unknown; not retried" >&2
     exit 1
   fi
   exit 0
