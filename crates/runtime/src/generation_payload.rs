@@ -1,4 +1,4 @@
-use crate::{RouteRegistry, RuntimeError, ToolDispatchMode};
+use crate::{RouteRegistry, RuntimeError};
 use hull_core::{Message, ProjectId, RunId, RunTarget, Scope, SeatId, TaskId};
 use hull_providers::{ProviderEffort, RouteId};
 use hull_store::{SeatModelAdmission, WakeGenerateAdmission};
@@ -17,7 +17,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) wake_admission: Option<WakeGenerateAdmission>,
-    pub(super) tool_dispatch: ToolDispatchMode,
     pub(super) route_registry: Option<RouteRegistry>,
     pub(super) use_seat_model_selection: bool,
     pub(super) seat_model_admission: Option<SeatModelAdmission>,
@@ -41,11 +40,4 @@ impl GenerateInnerInput {
             None => RunTarget::Host,
         }
     }
-}
-
-pub(super) fn validate(input: &GenerateInnerInput) -> Result<(), RuntimeError> {
-    if input.tool_dispatch == ToolDispatchMode::Disabled && input.wake_admission.is_some() {
-        return Err(RuntimeError::InvalidRouteSet);
-    }
-    Ok(())
 }

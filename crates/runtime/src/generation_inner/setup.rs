@@ -67,25 +67,18 @@ pub(super) async fn prepare(
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-    has_tools: bool,
     dispatch_ready: bool,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let Some(project) = project else {
-        let mut schemas = if has_tools {
-            crate::tools::host::tool_schemas()
-        } else {
-            Vec::new()
-        };
-        if has_tools
-            && let Some(tool) = runtime
-                .inner
-                .tools
-                .get(&(None, "project.ask_user".to_owned()))
+        let mut schemas = crate::tools::host::tool_schemas();
+        if let Some(tool) = runtime
+            .inner
+            .tools
+            .get(&(None, "project.ask_user".to_owned()))
         {
             schemas.push(tool.schema().clone());
         }
-        if has_tools
-            && let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
+        if let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
             && matches!(
                 tool.backend,
                 crate::ToolBackend::Skill {
@@ -114,7 +107,6 @@ pub(super) async fn prepare_tool_schemas(
         .inner
         .tools
         .iter()
-        .filter(|_| has_tools)
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
             !(project_has_skill && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
@@ -122,8 +114,7 @@ pub(super) async fn prepare_tool_schemas(
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
         .collect::<Vec<_>>();
-    if has_tools
-        && let Ok(contexts) = runtime.inner.project_host_contexts.read()
+    if let Ok(contexts) = runtime.inner.project_host_contexts.read()
         && let Some(context) = contexts.get(&project)
     {
         tool_schemas.extend(
@@ -133,21 +124,18 @@ pub(super) async fn prepare_tool_schemas(
                 .map(|registration| registration.schema().clone()),
         );
     }
-    if has_tools {
-        for schema in crate::tools::host::tool_schemas()
-            .into_iter()
-            .filter(|schema| schema.name != "send_message")
+    for schema in crate::tools::host::tool_schemas()
+        .into_iter()
+        .filter(|schema| schema.name != "send_message")
+    {
+        if !tool_schemas
+            .iter()
+            .any(|existing| existing.name == schema.name)
         {
-            if !tool_schemas
-                .iter()
-                .any(|existing| existing.name == schema.name)
-            {
-                tool_schemas.push(schema);
-            }
+            tool_schemas.push(schema);
         }
     }
     if dispatch_ready
-        && has_tools
         && !tool_schemas.iter().any(|schema| schema.name == "skill")
         && let Some(registration) = runtime.project_skill_registration(project).await
     {
