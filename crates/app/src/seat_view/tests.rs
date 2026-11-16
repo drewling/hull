@@ -10,11 +10,27 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 
 pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
+    let current_run = match &view.current_run {
+        Ok(Some(_)) => "present",
+        Ok(None) => "absent",
+        Err(_) => "error",
+    };
     format!(
-        "stream_run={:?}; current_run={:?}; transcript={}",
-        view.stream_run,
-        view.current_run,
-        crate::transcript::tests::diagnostic(view.transcript.read(cx))
+        "stream_run_present={}; current_run={current_run}; transcript={}",
+        view.stream_run.is_some(),
+        crate::transcript::tests::diagnostic(view.transcript.read(cx), None)
+    )
+}
+
+pub(crate) fn submission_diagnostic(view: &SeatView, cx: &gpui::App) -> String {
+    format!(
+        "sending={}; pending_drafts={}; failed_drafts={}; send_task={}; editor_nonempty={}; composer_error_present={}",
+        view.composer_sending,
+        view.pending_sent_drafts.len(),
+        view.failed_sent_drafts.len(),
+        view.message_task.is_some(),
+        !view.editor.read(cx).value().is_empty(),
+        view.composer_error.is_some(),
     )
 }
 
@@ -33,6 +49,7 @@ impl Render for SeatViewFocusHarness {
 }
 
 mod catalog;
+mod commands;
 mod drafts;
 mod first_page;
 mod initial_layout;

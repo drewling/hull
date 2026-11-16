@@ -162,7 +162,6 @@ fn create_routed_decision(
     let decision = request.id;
     store
         .create_decision(hull_runtime::CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner: requester,
             request,
@@ -230,7 +229,6 @@ fn create_inbox_count_fixture_decision(
     let decision = request.id;
     store
         .create_decision(hull_runtime::CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner: requester,
             request,

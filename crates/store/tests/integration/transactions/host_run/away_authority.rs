@@ -142,7 +142,6 @@ fn reject_project_authority(
     request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
     store
         .create_decision(hull_store::CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(project_owner),
             owner: project_owner,
             request,
@@ -173,7 +172,6 @@ fn another_host_question(
     let source = host_tool_call_source(store, first.run, id);
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: Actor::Seat(first.owner),
             owner: first.owner,

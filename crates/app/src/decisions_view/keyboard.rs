@@ -267,8 +267,6 @@ pub(super) enum InboxChoiceKey {
     None,
     Digit,
     Local,
-    RowNext,
-    RowPrevious,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -303,22 +301,6 @@ pub(super) fn inbox_key_route(context: InboxKeyRoutingContext) -> InboxKeyRoute 
     }
     if input_state == InboxKeyInputState::Held && named_action == Some(InboxKeyAction::Retry) {
         return InboxKeyRoute::PassThrough;
-    }
-    if input_state == InboxKeyInputState::Plain
-        && detail_open
-        && focus == InboxFocusStop::Row
-        && matches!(
-            choice_key,
-            InboxChoiceKey::RowNext | InboxChoiceKey::RowPrevious
-        )
-    {
-        return InboxKeyRoute::Action(InboxKeyAction::MoveSelection(
-            if choice_key == InboxChoiceKey::RowNext {
-                1
-            } else {
-                -1
-            },
-        ));
     }
     if input_state == InboxKeyInputState::Plain
         && detail_open
@@ -385,8 +367,6 @@ pub(super) fn inbox_choice_key(
         {
             InboxChoiceKey::Local
         }
-        (InboxFocusStop::Row, "j" | "down") => InboxChoiceKey::RowNext,
-        (InboxFocusStop::Row, "k" | "up") => InboxChoiceKey::RowPrevious,
         _ => InboxChoiceKey::None,
     }
 }

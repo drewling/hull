@@ -1,7 +1,7 @@
 use crate::{
     ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
-    ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
-    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
+    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
+    generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId, Scope, SeatId,
@@ -18,8 +18,6 @@ pub(super) struct GenerationActivation {
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
-    pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) has_tools: bool,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
@@ -55,14 +53,13 @@ pub(super) fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        tool_dispatch,
+        admission_receipt,
         ..
     } = input;
     let scope = work.map(|(scope, _)| scope);
     let task = work.map(|(_, task)| task);
     let PreparedGenerationRoutes {
         route,
-        has_tools,
         provider,
         fallbacks,
         ..
@@ -76,13 +73,18 @@ pub(super) fn activate_prepared(
     let attempt = AttemptId::FIRST;
     runtime.inner.tool_activity.set_attempt(run, attempt);
     // A recipient can cancel immediately after this notification.
-    drop(runtime.inner.admitted.send(RunAdmitted {
+    let admitted = RunAdmitted {
         project: scope.as_ref().map(Scope::project),
         task,
         run,
         attempt,
         owner,
-    }));
+    };
+    if let Some(receipt) = admission_receipt {
+        // A dropped observer must not affect the admitted run.
+        let _send_result = receipt.send(admitted);
+    }
+    drop(runtime.inner.admitted.send(admitted));
 
     Box::new(GenerationActivation {
         run,
@@ -92,8 +94,6 @@ pub(super) fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        tool_dispatch,
-        has_tools,
         route,
         provider,
         fallbacks,

@@ -10,6 +10,9 @@ use hull_store::Store;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+mod archived_target;
+mod common_catalog;
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -356,6 +359,9 @@ async fn send_oversized_worker_message(
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
 }
 
@@ -428,8 +434,29 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     let root = TempDir::new().unwrap();
     let target = ProjectId::new();
     let target_task = TaskId::new();
+    let source = ProjectId::new();
+    let task = TaskId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("local", "project.list_active_work", serde_json::json!({})),
+        tool_turn(
+            "local",
+            "project.list_active_work",
+            serde_json::json!({"limit":1}),
+        ),
+        tool_turn(
+            "local-next",
+            "project.list_active_work",
+            serde_json::json!({"limit":1,"cursor":{"project":source,"running":true,"after":task}}),
+        ),
+        tool_turn(
+            "wrong-local-cursor",
+            "project.list_active_work",
+            serde_json::json!({"cursor":{"project":target,"running":true,"after":task}}),
+        ),
+        tool_turn(
+            "bad-local-limit",
+            "project.list_active_work",
+            serde_json::json!({"limit":0}),
+        ),
         tool_turn(
             "other",
             "project.list_active_work",
@@ -438,14 +465,18 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         text_turn("Inspected"),
     ]));
     let (worker, initial_task) = (SeatId::new(), TaskId::new());
-    let (runtime, source, route) = drain_fixture(
+    let (runtime, source, route) = drain_fixture_at(
         &root,
         provider.clone(),
         |project| vec![ToolRegistration::project_list_active_work(project)],
         (worker, initial_task),
+        source,
     )
     .await;
     create_active_target(&runtime, &root, target, &[target_task]).await;
+    seed_usage_that_cannot_be_aggregated(&root, source, worker);
+    let home = runtime.project_active_work_snapshot(source).await.unwrap();
+    assert_eq!(home.seat_snapshot, Err(hull_core::ViewError::Unavailable));
     let lead = runtime
         .ensure_default_project_lead(source)
         .await
@@ -453,18 +484,84 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         .designation
         .seat
         .unwrap();
-    let task = TaskId::new();
     runtime
         .create_task(CommandId::new(), source, task, "Lead work".into(), lead)
         .await
         .unwrap();
+    generate_work_inspection(&runtime, source, task, lead, route).await;
+    assert_local_and_target_pages(&provider, source, target_task, lead);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn active_work_tool_keeps_work_when_seat_projection_exceeds_limit() {
+    let root = TempDir::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("local", "project.list_active_work", serde_json::json!({})),
+        text_turn("Inspected"),
+    ]));
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        (seat, task),
+    )
+    .await;
+    for index in 0..500 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                SeatId::new(),
+                format!("Worker {index}"),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+    generate_work_inspection(&runtime, project, task, seat, route).await;
+    let pages = active_work_tool_pages(&provider);
+    let local = pages.first().unwrap();
+    assert_eq!(local["seat_snapshot"]["Err"], "unavailable");
+    assert_eq!(
+        local["items"][0]["observed_active_seat_ids"]["Err"],
+        "unavailable"
+    );
+    assert_eq!(
+        local["items"][0]["recorded_running_seat_ids"]["Err"],
+        "unavailable"
+    );
+    assert!(local["items"][0]["pending_obligations"].get("Ok").is_some());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn seed_usage_that_cannot_be_aggregated(root: &TempDir, project: ProjectId, seat: SeatId) {
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    // Synthetic unrelated history makes the full usage aggregate fail without touching user data.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .unwrap();
+    for _ in 0..2 {
+        connection.execute("INSERT INTO usage(run_id,attempt,seat_id,project_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,at) VALUES(?1,1,?2,?3,'fixture',?4,0,0,0,'2025-01-01T00:00:00Z')",
+            rusqlite::params![RunId::new().to_string(), seat.to_string(), project.to_string(), i64::MAX]).unwrap();
+    }
+}
+
+async fn generate_work_inspection(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+    route: RouteId,
+) {
     runtime
         .generate(
             CommandId::new(),
-            lead,
+            seat,
             SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(source, None, None).unwrap(), task)),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route,
                 max_output_tokens: Some(128),
             },
@@ -479,15 +576,20 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         )
         .await
         .unwrap();
-    assert_local_and_target_pages(&provider, source, target_task);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn assert_local_and_target_pages(
     provider: &ScriptedProvider,
     source: ProjectId,
     target_task: TaskId,
+    lead: SeatId,
 ) {
+    provider.requests(|requests| {
+        for expected in ["invalid_active_work_cursor", "invalid_arguments"] {
+            assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block|
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == expected))));
+        }
+    });
     let pages = active_work_tool_pages(provider);
     {
         let local = pages.first().unwrap();
@@ -504,7 +606,23 @@ fn assert_local_and_target_pages(
                 && entry.get("cancellation").is_some()
                 && entry.get("pending_obligations").is_some()
         );
-        let other = pages.get(1).unwrap();
+        assert_eq!(local["has_more"], true);
+        assert_eq!(local["next_cursor"]["project"], source.to_string());
+        assert_eq!(local["next_cursor"]["running"], true);
+        assert!(local["items"][0].get("title_truncated").is_some());
+        assert_eq!(
+            local["items"][0]["observed_active_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
+        assert_eq!(
+            local["items"][0]["recorded_running_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
+        let continuation = pages.get(1).unwrap();
+        assert_eq!(continuation["has_more"], false);
+        assert_eq!(continuation["next_cursor"], serde_json::Value::Null);
+        assert_ne!(continuation["items"][0]["task"], local["items"][0]["task"]);
+        let other = pages.get(2).unwrap();
         assert_eq!(other["items"][0]["task"], target_task.to_string());
         assert!(
             other["notice"]
@@ -741,9 +859,18 @@ async fn drain_fixture(
     tools: fn(ProjectId) -> Vec<ToolRegistration>,
     (seat, task): (SeatId, TaskId),
 ) -> (Runtime, ProjectId, RouteId) {
+    drain_fixture_at(root, provider, tools, (seat, task), ProjectId::new()).await
+}
+
+async fn drain_fixture_at(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+    project: ProjectId,
+) -> (Runtime, ProjectId, RouteId) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let project = ProjectId::new();
     let runtime = Runtime::new_with_tools(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
@@ -843,10 +970,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![
-            ToolRegistration::project_list_seats(project),
-            ToolRegistration::project_create_pod(project),
-        ],
+        vec![ToolRegistration::project_list_seats(project)],
         None,
     )
     .unwrap();
@@ -908,7 +1032,15 @@ async fn worker_and_project_lead_both_use_team_tools() {
 #[test]
 fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
-    for name in ["list_projects", "answer_decision", "project.list_dir"] {
+    for name in [
+        "list_projects",
+        "answer_decision",
+        "project.list_dir",
+        "project.create_pod",
+        "project.create_seat",
+        "project.create_mission",
+        "project.create_slice",
+    ] {
         let registration = ToolRegistration::bounded_process(
             ProjectId::new(),
             root.path(),
@@ -1210,6 +1342,9 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
                 max_output_tokens: Some(128),
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     std::fs::rename(&target_root, root.path().join("old-target")).unwrap();

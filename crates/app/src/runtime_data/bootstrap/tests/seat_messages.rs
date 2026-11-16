@@ -24,75 +24,7 @@ fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
 }
 
 #[test]
-fn seat_prompt_command_expansion_precedes_the_preserved_invocation() {
-    let invocation = "  /review src/main.rs";
-    assert!(is_prompt_command(invocation));
-    assert!(!is_prompt_command("Please review src/main.rs"));
-
-    assert_eq!(
-        message_blocks(
-            Some("<hull-command name=\"/review\">Review this file</hull-command>".into()),
-            invocation.to_owned(),
-        ),
-        vec![
-            ContentBlock::Text {
-                text: "<hull-command name=\"/review\">Review this file</hull-command>".into(),
-            },
-            ContentBlock::Text {
-                text: invocation.to_owned(),
-            },
-        ]
-    );
-}
-
-#[test]
-fn built_in_slash_commands_and_path_like_text_skip_prompt_expansion() {
-    let registry = hull_runtime::commands::CommandRegistry::discover(
-        None,
-        None,
-        &hull_runtime::skills::SkillRegistry::default(),
-    );
-
-    assert_eq!(
-        expand_registered_prompt_command(&registry, "/compact").unwrap(),
-        None,
-        "/compact should reach seat-message built-in handling"
-    );
-    assert_eq!(
-        expand_registered_prompt_command(&registry, "/Users/x/file.rs look").unwrap(),
-        None,
-        "path-like slash text should remain an ordinary seat message"
-    );
-}
-
-#[test]
-fn malformed_registered_prompt_arguments_are_distinguished_from_builtins() {
-    let temp = tempfile::tempdir().unwrap();
-    let command_path = temp.path().join(".agents/commands/review.md");
-    std::fs::create_dir_all(command_path.parent().unwrap()).unwrap();
-    std::fs::write(&command_path, "Review $1").unwrap();
-    let registry = hull_runtime::commands::CommandRegistry::discover(
-        Some(temp.path()),
-        None,
-        &hull_runtime::skills::SkillRegistry::default(),
-    );
-
-    assert_eq!(
-        expand_registered_prompt_command(&registry, "  /review 'unclosed"),
-        Err(
-            "Command arguments could not be read. Check the quoting and required arguments."
-                .to_owned()
-        )
-    );
-    assert_eq!(
-        expand_registered_prompt_command(&registry, "/compact 'free form"),
-        Ok(None),
-        "built-in free-form guidance is not parsed as a prompt command"
-    );
-}
-
-#[test]
-fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
+fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
     let fixture = ComposerStartFixture::new();
     let command_path = fixture.root.join(".agents/commands/review.md");
     std::fs::create_dir_all(command_path.parent().unwrap()).unwrap();
@@ -131,6 +63,25 @@ fn malformed_registered_prompt_arguments_do_not_reach_the_provider() {
         Err(error)
             if error == "Command arguments could not be read. Check the quoting and required arguments."
     ));
+    std::fs::write(&command_path, "Review $999999999999999999999999999999").unwrap();
+    let overflow = fixture.executor.block_on(async {
+        let seat = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .unwrap();
+        fixture
+            .data
+            .send_seat_message(seat, "/review file".into(), hull_core::RunId::new())
+            .await
+    });
+    assert!(
+        matches!(overflow, Err(error) if error == "The command could not be loaded. Check its file and any referenced project files, then try again.")
+    );
     assert_eq!(fixture.provider.request_count(), 0);
     fixture
         .executor

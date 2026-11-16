@@ -46,6 +46,50 @@ fn project_free_lead_model_is_pinned_and_persists_across_reopen() {
 }
 
 #[test]
+fn model_changes_reject_a_seat_outside_the_requested_scope() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("wrong-scope.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let other_project = ProjectId::new();
+    let seat = SeatId::new();
+    for (id, name) in [(project, "Source"), (other_project, "Other")] {
+        store
+            .create_project(CommandId::new(), id, name, directory.path())
+            .unwrap();
+    }
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let target = SeatModelTarget::Explicit(route("selected"));
+    assert!(matches!(
+        store.request_seat_model_change(CommandId::new(), other_project, seat, 0, target.clone()),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(matches!(
+        store.fail_pending_seat_model_change(other_project, seat, 0, &target),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(matches!(
+        store.request_seat_model_change(
+            CommandId::new(),
+            project,
+            SeatId::new(),
+            0,
+            target.clone()
+        ),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(matches!(
+        store.fail_pending_seat_model_change(project, SeatId::new(), 0, &target),
+        Err(StoreError::SeatNotFound)
+    ));
+    let current = store.seat_model_selection(project, seat).unwrap();
+    assert_eq!(current.revision, 0);
+    assert_eq!(current.current, SeatModelTarget::HostDefault);
+    assert_eq!(current.pending, None);
+}
+
+#[test]
 fn repeating_current_idle_selection_is_applied_and_persists() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -199,7 +243,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
         .with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            apply_pending_for_admission(
+            validate_and_apply_admission(
                 &transaction,
                 Some(project),
                 seat,

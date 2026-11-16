@@ -271,3 +271,54 @@ fn project_list_persists_roots_and_mutations() {
     assert_eq!(persisted.projects[2].id, second);
     assert!(persisted.projects[2].archived_at.is_some());
 }
+
+#[test]
+fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
+    let (directory, store, _connection, _source_project, owner) =
+        super::project_free_lead_fixture();
+    let project = ProjectId::new();
+    let root = directory.path().join("workspace");
+    std::fs::create_dir(&root).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Target", &root)
+        .unwrap();
+    let target_seat = SeatId::new();
+    store
+        .create_seat(
+            CommandId::new(),
+            project,
+            target_seat,
+            "Target seat",
+            "worker",
+        )
+        .unwrap();
+    let run = hull_core::RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: owner,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+
+    let projects = store
+        .list_projects_for_run_owner(run, owner, 0, 10)
+        .unwrap();
+    assert!(projects.projects.iter().any(|record| record.id == project));
+    let seats = store
+        .active_project_seat_page_for_run_owner((run, owner), project, None, 10)
+        .unwrap();
+    assert_eq!(seats.seats.len(), 1);
+    assert_eq!(seats.seats[0].id, target_seat);
+    assert!(matches!(
+        store.active_project_seat_page_for_run_owner((run, SeatId::new()), project, None, 10),
+        Err(StoreError::WrongOwner)
+    ));
+    store.set_project_archived(project, true).unwrap();
+    assert!(matches!(
+        store.active_project_seat_page_for_run_owner((run, owner), project, None, 10),
+        Err(StoreError::ProjectNotFound)
+    ));
+}

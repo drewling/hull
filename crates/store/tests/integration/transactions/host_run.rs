@@ -91,7 +91,6 @@ fn create_host_tool_decision(store: &Store) -> HostDecision {
     let source = host_tool_call_source(store, run.id, id);
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: hull_core::Actor::Seat(owner),
             owner,
@@ -166,7 +165,7 @@ fn host_decisions_are_readable_with_no_project_authorization() {
             hull_core::Actor::User,
             &[],
             true,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )
@@ -230,7 +229,7 @@ fn host_decision_scope_rejects_implicit_authority() {
             hull_core::Actor::Seat(decision.owner),
             &[],
             true,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         ),

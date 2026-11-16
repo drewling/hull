@@ -81,10 +81,38 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, StoreError> {
+        self.list_projects_inner(None, offset, limit)
+    }
+
+    /// Reads projects for a live run owner, including a project-free Hull run.
+    ///
+    /// Run ownership and the project page use one SQLite snapshot.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid run owner, invalid bounds, or a failed query.
+    pub fn list_projects_for_run_owner(
+        &self,
+        run: hull_core::RunId,
+        owner: SeatId,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, StoreError> {
+        self.list_projects_inner(Some((run, owner)), offset, limit)
+    }
+
+    fn list_projects_inner(
+        &self,
+        authority: Option<(hull_core::RunId, SeatId)>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, StoreError> {
         let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            if let Some((run, owner)) = authority {
+                super::runs::validate_live_run_owner(&transaction, run, owner)?;
+            }
             let page = Self::read_project_list_page(
                 &transaction,
                 query_limit,

@@ -12,10 +12,14 @@ use super::rows::status_dot;
 use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 use crate::theme::{
-    ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, SEAT_ROW_HEIGHT, SEAT_SYMBOL_SIZE,
-    SIDEBAR_RAIL_AVATAR_SIZE, SIDEBAR_RAIL_BUTTON, SIDEBAR_RAIL_WIDTH, spacing,
+    ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, spacing,
 };
 use crate::view_model::AppSeatStatus;
+
+const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
+const SIDEBAR_RAIL_AVATAR_SIZE: f32 = 24.0;
+/// Seat symbols draw at 14px inside their 20px (list) or 24px (rail) slot, as in the FigCraft frames.
+const SEAT_SYMBOL_SIZE: f32 = 14.0;
 
 #[cfg(test)]
 mod tests;

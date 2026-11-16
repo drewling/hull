@@ -115,7 +115,9 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     command_task: Option<Task<()>>,
-    command_registry: Option<Result<hull_runtime::commands::CommandRegistry, String>>,
+    command_registry: Option<
+        Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
+    >,
     command_dismissed: Option<String>,
     transcript: Entity<crate::transcript::TranscriptView>,
     _transcript_subscription: Subscription,

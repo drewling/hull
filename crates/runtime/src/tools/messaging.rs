@@ -1,7 +1,7 @@
 use super::{ToolBackend, ToolRegistration, schema, tool_error};
 use crate::{
-    CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageDelivery,
-    SeatMessageExecution, ToolExecutionContext,
+    CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
+    ToolExecutionContext,
 };
 use hull_core::CreateWorkInput;
 use hull_core::{
@@ -10,7 +10,6 @@ use hull_core::{
 };
 use hull_store::PendingMessage;
 use serde::Deserialize;
-use tokio::sync::broadcast;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SendMessageFailure {
@@ -202,7 +201,7 @@ impl Runtime {
                     }
                 }
                 None => self
-                    .project_lead_named(to)
+                    .project_lead_named(to, run.map(|run| (run, from_seat)))
                     .await?
                     .map(|(project, seat)| (Some(project), seat)),
             }
@@ -362,7 +361,7 @@ impl Runtime {
             message: initial_message,
             execution,
         };
-        self.wait_for_handoff(input, run, message).await
+        self.wait_for_handoff(input, message).await
     }
 
     /// Who a message is from, in words the receiving seat can answer.
@@ -375,45 +374,16 @@ impl Runtime {
             .await
     }
 
-    /// Starts the seat's turn and returns once the message is part of it.
+    /// Starts the seat's turn and waits until its request completes.
     async fn wait_for_handoff(
         &self,
         input: DeliverSeatMessageInput,
-        run: RunId,
         pending_message: PendingMessage,
     ) -> Result<(), RuntimeError> {
-        let mut admitted = self.subscribe_run_admitted();
-        let runtime = self.clone();
-        let mut delivery = tokio::spawn(async move {
-            match runtime
-                .send_to_seat_with_pending(input, Some(pending_message))
-                .await?
-            {
-                SeatMessageDelivery::Queued {
-                    started,
-                    completion,
-                    ..
-                } => {
-                    started.await.map_err(|_| RuntimeError::RunNotActive)??;
-                    completion.await.map_err(|_| RuntimeError::RunNotActive)?
-                }
-                SeatMessageDelivery::Submitted { .. } => Ok(()),
-            }
-        });
-        loop {
-            tokio::select! {
-                event = admitted.recv() => match event {
-                    Ok(event) if event.run == run => break,
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => return Err(RuntimeError::RunNotActive),
-                },
-                result = &mut delivery => {
-                    result.map_err(|_| RuntimeError::StoreWorkerFailed)??;
-                    break;
-                }
-            }
-        }
-        Ok(())
+        self.send_to_seat_with_pending(input, Some(pending_message))
+            .await?
+            .wait_for_completion()
+            .await
     }
 }
 

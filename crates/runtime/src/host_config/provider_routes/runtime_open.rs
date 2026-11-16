@@ -43,7 +43,7 @@ pub async fn open_project_free_host_runtime(
     let (store, host_routes, provider_config_unavailable) =
         tokio::task::spawn_blocking(move || {
             let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
-            let store = Store::open(store_path).map_err(OpenHostRuntimeError::from)?;
+            let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
             Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable))
         })
         .await
@@ -107,11 +107,11 @@ pub async fn open_host_runtime(
     // cancelled startup may therefore finish opening/querying in the background. A retry may wait
     // on the Store's exclusive coordinator lock and, if opening has progressed far enough, SQLite.
     let (store, project_root) = tokio::task::spawn_blocking(move || {
-        let store = Store::open(store_path).map_err(OpenHostRuntimeError::from)?;
+        let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
         let project_root = match store.project_roster(project, 1) {
             Ok(roster) => Ok((roster.project.root, true)),
             Err(hull_store::StoreError::ProjectNotFound) => Ok((fallback_project_root, false)),
-            Err(error) => Err(OpenHostRuntimeError::Store(error)),
+            Err(error) => Err(OpenHostRuntimeError::data_open(error)),
         };
         Ok::<_, OpenHostRuntimeError>((store, project_root))
     })

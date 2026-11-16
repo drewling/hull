@@ -119,7 +119,7 @@ pub use provider_connection::{
     ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
-pub use runtime_error::{ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
+pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
 pub use seat_credentials::{
     SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
@@ -139,11 +139,11 @@ pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySub
 mod tools;
 mod wake_runtime;
 
+pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DecisionInboxFilter,
-    DecisionInboxPage, DueWakePage, MAX_DUE_WAKE_PAGE_SIZE, NewRun,
-    PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision, ReplaceSeatTodoPlanInput, Store,
-    StoreError, WakeFailure, WakeIntent, validate_project_root,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,
+    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ProjectLeadProvision,
+    ReplaceSeatTodoPlanInput, Store, StoreError, WakeFailure, WakeIntent, validate_project_root,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
@@ -317,12 +317,6 @@ pub struct ProviderRegistration {
     pub id: ProviderId,
     pub name: String,
     pub adapter: Arc<dyn Provider>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ToolDispatchMode {
-    Enabled,
-    Disabled,
 }
 
 struct RuntimeInner {

@@ -2,9 +2,8 @@
 #[cfg(test)]
 use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
-use crate::decisions::AnswerRejection;
 use hull_core::{CommandId, DecisionHistoryPage, DecisionId, ProjectId};
-use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
+use hull_runtime::{AnswerDecisionInput, AnswerRejection, DecisionInboxFilter, DecisionInboxPage};
 use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
 
 #[derive(Debug)]
@@ -16,23 +15,8 @@ impl From<RuntimeError> for AnswerSubmissionError {
     fn from(error: RuntimeError) -> Self {
         // These answer_decision errors exit before transaction commit. Replay is checked first.
         // Everything else, including future Runtime errors, retains the original command.
-        let rejection = match error.store_error_kind() {
-            Some(hull_runtime::RuntimeStoreErrorKind::DecisionInvalid) => {
-                AnswerRejection::InvalidAnswer
-            }
-            Some(hull_runtime::RuntimeStoreErrorKind::DecisionRevisionConflict) => {
-                AnswerRejection::QuestionChanged
-            }
-            Some(hull_runtime::RuntimeStoreErrorKind::DecisionNotFound) => {
-                AnswerRejection::QuestionUnavailable
-            }
-            Some(hull_runtime::RuntimeStoreErrorKind::DecisionNotAuthorized) => {
-                AnswerRejection::NotAuthorized
-            }
-            Some(hull_runtime::RuntimeStoreErrorKind::DecisionBlockerChanged) => {
-                AnswerRejection::BlockerChanged
-            }
-            _ => return Self::RetrySameCommand(ProjectLoadError::from(error)),
+        let Some(rejection) = error.answer_rejection() else {
+            return Self::RetrySameCommand(ProjectLoadError::from(error));
         };
         Self::Rejected(rejection)
     }
@@ -440,7 +424,6 @@ pub(super) mod tests {
             let id = snapshot.request.id;
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,
@@ -559,7 +542,6 @@ pub(super) mod tests {
             snapshot.request.route[0].holder = Actor::Seat(seat);
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,

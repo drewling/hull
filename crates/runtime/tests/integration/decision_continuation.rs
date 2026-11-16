@@ -144,7 +144,6 @@ async fn create_and_route_to_user_with_review_links(
     request.review_links = review_links;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),
@@ -161,6 +160,195 @@ async fn create_and_route_to_user_with_review_links(
         })
         .unwrap();
     (request, owner)
+}
+
+#[tokio::test]
+async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
+    use hull_runtime::AnswerRejection;
+
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("answers.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut input = manual_answer(&request, DecisionRevision::FIRST);
+    let stale = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        stale.answer_rejection(),
+        Some(AnswerRejection::QuestionChanged)
+    );
+    input.answer.expected_revision = DecisionRevision::FIRST.next().unwrap();
+    input.answer.selected_option = DecisionOptionId::new();
+    let invalid = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        invalid.answer_rejection(),
+        Some(AnswerRejection::InvalidAnswer)
+    );
+    input.answer.decision = DecisionId::new();
+    let missing = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        missing.answer_rejection(),
+        Some(AnswerRejection::QuestionUnavailable)
+    );
+    input.answer.decision = request.id;
+    input.answer.selected_option = request.response_options[0].id;
+    runtime.answer_decision(input.clone()).await.unwrap();
+    runtime.answer_decision(input.clone()).await.unwrap();
+    input.answer.note = Some("different payload".into());
+    let conflict = runtime.answer_decision(input).await.unwrap_err();
+    assert_eq!(
+        conflict.answer_rejection(),
+        None,
+        "ambiguous command conflicts retain the command"
+    );
+}
+
+#[test]
+fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
+    let error = RuntimeError::Store(StoreError::caused(
+        StoreError::InvalidDecision,
+        std::io::Error::other("sensitive-path-sentinel"),
+    ));
+    assert_eq!(
+        error.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::InvalidAnswer)
+    );
+    assert_eq!(
+        error.store_error_kind(),
+        Some(hull_runtime::RuntimeStoreErrorKind::Other)
+    );
+}
+
+#[tokio::test]
+async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
+    use hull_core::DecisionInboxFilter;
+
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("inbox.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (task, _, owner) = create_work(&store, project, requester);
+    let in_progress = decision_request(project, requester, task, Timestamp::now());
+    store
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(requester),
+            owner,
+            request: in_progress.clone(),
+        })
+        .unwrap();
+    let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::WaitingOnYou,
+        waiting.id,
+    )
+    .await;
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::InProgressElsewhere,
+        in_progress.id,
+    )
+    .await;
+    runtime
+        .answer_decision(manual_answer(
+            &waiting,
+            DecisionRevision::FIRST.next().unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::Answered,
+        waiting.id,
+    )
+    .await;
+}
+
+fn manual_answer(
+    request: &DecisionRequest,
+    revision: DecisionRevision,
+) -> hull_runtime::AnswerDecisionInput {
+    hull_runtime::AnswerDecisionInput {
+        answer: hull_core::DecisionAnswer {
+            decision: request.id,
+            expected_revision: revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: request.response_options[0].id,
+            payload: hull_core::DecisionResponsePayload::Choose {
+                value: hull_core::DecisionValue::Text("Yes".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: None,
+    }
+}
+
+async fn assert_inbox_filter(
+    runtime: &Runtime,
+    context: &DecisionReadContext,
+    filter: hull_core::DecisionInboxFilter,
+    expected: DecisionId,
+) {
+    let page = runtime
+        .decision_inbox_page(context, filter, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![expected],
+        "filter {filter:?}"
+    );
+}
+
+#[tokio::test]
+async fn inbox_rejects_invalid_page_limits_and_cursors() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, _) = make_runtime(&directory, &directory.path().join("inbox-errors.sqlite3"));
+    let project = ProjectId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        SeatId::new(),
+        directory.path().join("project"),
+    )
+    .await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let filter = hull_core::DecisionInboxFilter::WaitingOnYou;
+    assert!(matches!(
+        runtime.decision_inbox_page(&context, filter, None, 0).await,
+        Err(RuntimeError::Store(StoreError::LimitExceeded))
+    ));
+    assert!(matches!(
+        runtime
+            .decision_inbox_page(&context, filter, Some(DecisionId::new()), 10)
+            .await,
+        Err(RuntimeError::Store(StoreError::InvalidDecisionCursor))
+    ));
 }
 
 #[tokio::test]
@@ -287,7 +475,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let first_page = runtime
         .decision_inbox_page(
             &context,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             1,
         )
@@ -307,7 +495,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let second_page = runtime
         .decision_inbox_page(
             &context,
-            hull_store::DecisionInboxFilter::WaitingOnYou,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
             Some(after_id),
             10,
         )

@@ -12,6 +12,8 @@ use hull_runtime::{
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
+mod restart;
+
 struct RoutineProofFixture {
     _directory: tempfile::TempDir,
     executor: tokio::runtime::Runtime,
@@ -184,6 +186,7 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
             model: "fixture-model".into(),
             provider_name: "OpenAI",
             oauth_provider: None,
+            allows_keyless: false,
             has_credential_metadata: true,
         }],
         provider_config_unavailable: false,

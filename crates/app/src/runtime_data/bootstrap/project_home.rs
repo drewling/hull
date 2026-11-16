@@ -404,7 +404,6 @@ mod tests {
             let decision = snapshot.request.id;
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,

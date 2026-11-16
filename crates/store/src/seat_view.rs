@@ -8,6 +8,7 @@ use hull_core::{
     ViewError,
 };
 
+pub(crate) mod active_work;
 mod queries;
 mod run_queries;
 mod start;

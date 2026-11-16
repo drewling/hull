@@ -132,6 +132,8 @@ pub struct ConfiguredRouteSummary {
     pub model: String,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
+    /// Whether the configured adapter explicitly accepts requests without a credential.
+    pub allows_keyless: bool,
     pub has_credential_metadata: bool,
 }
 
@@ -152,8 +154,23 @@ pub enum OpenHostRuntimeError {
         #[source]
         source: Box<OpenHostRuntimeError>,
     },
-    #[error("could not open the Hull Store: {0}")]
-    Store(#[source] hull_store::StoreError),
+    #[error("could not open the Hull Store: {source}")]
+    CoordinatorBusy {
+        /// The CLI offers its specific recovery message only for direct coordinator contention.
+        direct: bool,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("could not open the Hull Store: {source}")]
+    SqliteTooOld {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    #[error("could not open the Hull Store: {source}")]
+    DataUnavailable {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("project MCP configuration could not be loaded")]
     McpConfig(#[source] HostMcpConfigError),
     #[error("project root is unavailable")]
@@ -163,37 +180,33 @@ pub enum OpenHostRuntimeError {
 }
 
 impl OpenHostRuntimeError {
-    /// Classifies Store startup failures without requiring application callers to match Store.
-    #[must_use]
-    pub fn store_error_kind(&self) -> Option<crate::RuntimeStoreErrorKind> {
-        match self {
-            Self::DataReset { source, .. } => source.store_error_kind(),
-            Self::Store(error)
-                if error.is_kind(&hull_store::StoreError::CoordinatorAlreadyRunning) =>
-            {
-                Some(crate::RuntimeStoreErrorKind::CoordinatorAlreadyRunning)
+    pub(super) fn data_open(error: hull_store::StoreError) -> Self {
+        let direct = matches!(error, hull_store::StoreError::CoordinatorAlreadyRunning);
+        if error.is_kind(&hull_store::StoreError::CoordinatorAlreadyRunning) {
+            Self::CoordinatorBusy {
+                direct,
+                source: Box::new(error),
             }
-            Self::Store(error)
-                if error.is_kind(&hull_store::StoreError::SqliteTooOld {
-                    found: String::new(),
-                }) =>
-            {
-                Some(crate::RuntimeStoreErrorKind::SqliteTooOld)
+        } else if error.is_kind(&hull_store::StoreError::SqliteTooOld {
+            found: String::new(),
+        }) {
+            Self::SqliteTooOld {
+                source: Box::new(error),
             }
-            Self::Store(_) => Some(crate::RuntimeStoreErrorKind::Other),
-            _ => None,
+        } else {
+            Self::DataUnavailable {
+                source: Box::new(error),
+            }
         }
     }
-}
 
-impl From<hull_store::StoreError> for OpenHostRuntimeError {
-    fn from(error: hull_store::StoreError) -> Self {
+    fn from_store_open(error: hull_store::StoreError) -> Self {
         match error {
             hull_store::StoreError::DataReset { backup, source } => Self::DataReset {
                 backup,
-                source: Box::new(Self::Store(*source)),
+                source: Box::new(Self::data_open(*source)),
             },
-            error => Self::Store(error),
+            error => Self::data_open(error),
         }
     }
 }
@@ -362,6 +375,8 @@ fn load_host_provider_routes_with_sources(
                 ProviderKind::ChatCompletions => "OpenAI-compatible",
             },
             oauth_provider,
+            allows_keyless: matches!(entry.provider, ProviderKind::ChatCompletions)
+                && entry.api_key_env.is_none(),
             has_credential_metadata,
         });
         providers.push(ProviderRegistration {

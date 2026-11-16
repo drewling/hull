@@ -336,6 +336,7 @@ async fn held_descriptor_read_reloads_new_run(
         }],
     )
     .unwrap();
+    let mut prior_changes = runtime.subscribe_changes();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -392,6 +393,24 @@ async fn held_descriptor_read_reloads_new_run(
                 )
                 .await
                 .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    match prior_changes.recv().await {
+                        Ok(hull_runtime::RuntimeChange::Run(event))
+                            if event.run == prior_run
+                                && event.state == Some(hull_core::RunState::Completed) =>
+                        {
+                            break;
+                        }
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            panic!("runtime changes closed before the prior run completed")
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("prior scripted run completes before the next response");
         }
         runtime
             .create_task(CommandId::new(), project, task, "Work".into(), seat)
@@ -485,31 +504,56 @@ async fn held_descriptor_read_reloads_new_run(
             None,
         ))
         .unwrap();
-    assert!(std::iter::from_fn(|| changes.try_recv().ok()).any(
-        |change| matches!(change, hull_runtime::RuntimeChange::Run(event) if event.run == run)
-    ));
-    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    // Await this run's terminal event before releasing the descriptor gate.
+    let completed = async {
+        loop {
+            match changes.recv().await {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.run == run && event.state == Some(hull_core::RunState::Completed) =>
+                {
+                    return true;
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+            }
+        }
+    };
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(completed), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((true, _))
+        ),
+        "the Runtime turn completes before the descriptor gate is released"
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| view.refresh_from_durable_event(cx));
+        assert!(settled_copy_target(view.read(cx), "late result").is_none());
+    });
     release.send(()).unwrap();
     let timeout = window.executor().timer(std::time::Duration::from_secs(5));
     let visible = window.condition(&view, |view, _| {
-        if with_prior_run {
-            view.run == Some(prior_run)
-                && view.run_descriptors.iter().any(|item| item.run == run)
-                && view.loaded_runs.iter().any(|loaded| {
-                    loaded.metadata.run == prior_run
-                        && loaded.page_load_state == super::super::TranscriptPageLoadState::Loaded
-                })
-                && view.rows.iter().any(|row| {
-                    row.run == prior_run && message_text(row.message()).contains("earlier result")
-                })
-                && view.rows.iter().any(|row| {
+        settled_copy_target(view, "late result").is_some()
+            && if with_prior_run {
+                view.run == Some(prior_run)
+                    && view.run_descriptors.iter().any(|item| item.run == run)
+                    && view.loaded_runs.iter().any(|loaded| {
+                        loaded.metadata.run == prior_run
+                            && loaded.page_load_state
+                                == super::super::TranscriptPageLoadState::Loaded
+                    })
+                    && view.rows.iter().any(|row| {
+                        row.run == prior_run
+                            && message_text(row.message()).contains("earlier result")
+                    })
+                    && view.rows.iter().any(|row| {
+                        row.run == run && message_text(row.message()).contains("late result")
+                    })
+            } else {
+                view.rows.iter().any(|row| {
                     row.run == run && message_text(row.message()).contains("late result")
                 })
-        } else {
-            view.rows
-                .iter()
-                .any(|row| row.run == run && message_text(row.message()).contains("late result"))
-        }
+            }
     });
     assert!(
         matches!(

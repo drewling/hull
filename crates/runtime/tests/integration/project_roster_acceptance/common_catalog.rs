@@ -1,0 +1,314 @@
+use super::*;
+use hull_runtime::DeliverSeatMessageInput;
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One end-to-end multi-seat path keeps read-before-edit ordering and target effects together."
+)]
+async fn every_seat_can_use_common_tools_in_an_explicit_project() {
+    let root = TempDir::new().unwrap();
+    let source_root = root.path().join("source");
+    let target_root = root.path().join("target");
+    std::fs::create_dir_all(&source_root).unwrap();
+    std::fs::create_dir_all(&target_root).unwrap();
+    let target_root = std::fs::canonicalize(target_root).unwrap();
+    for index in 0..3 {
+        std::fs::write(
+            target_root.join(format!("brief-{index}.txt")),
+            "Target project brief",
+        )
+        .unwrap();
+    }
+    let source = ProjectId::new();
+    let target = ProjectId::new();
+    let missing = ProjectId::new();
+    let mission = hull_core::MissionId::new();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_project(CommandId::new(), target, "Target", &target_root)
+        .unwrap();
+    store
+        .create_mission(hull_core::CreateMissionInput {
+            project: target,
+            mission,
+            name: "Existing mission".into(),
+            goal: None,
+            done_condition: None,
+        })
+        .unwrap();
+    let target_seat = SeatId::new();
+    let worker = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(
+        (0..3)
+            .flat_map(|index| {
+                [
+                    tool_turn(
+                        &format!("seats-{index}"),
+                        "project.list_seats",
+                        serde_json::json!({"project_id": target}),
+                    ),
+                    tool_turn(
+                        &format!("work-{index}"),
+                        "project.list_active_work",
+                        serde_json::json!({"project_id": target}),
+                    ),
+                    tool_turn(
+                        &format!("pod-{index}"),
+                        "project.create_pod",
+                        serde_json::json!({"project_id": target, "name": format!("Pod {index}")}),
+                    ),
+                    tool_turn(
+                        &format!("mission-{index}"),
+                        "project.create_mission",
+                        serde_json::json!({"project_id": target, "name": format!("Mission {index}")}),
+                    ),
+                    tool_turn(
+                        &format!("new-seat-{index}"),
+                        "project.create_seat",
+                        serde_json::json!({"project_id": target, "name": format!("New seat {index}"), "instructions": "Read the project brief"}),
+                    ),
+                    tool_turn(
+                        &format!("slice-{index}"),
+                        "project.create_slice",
+                        serde_json::json!({"project_id": target, "mission_id": mission, "name": format!("Slice {index}")}),
+                    ),
+                    tool_turn(
+                        &format!("read-{index}"),
+                        "project.read_file",
+                        serde_json::json!({"project_id": target, "path": format!("brief-{index}.txt")}),
+                    ),
+                    tool_turn(
+                        &format!("edit-{index}"),
+                        "project.edit",
+                        serde_json::json!({"project_id": target, "path": format!("brief-{index}.txt"), "old_string": "Target project brief", "new_string": "edited by seat"}),
+                    ),
+                    tool_turn(
+                        &format!("missing-{index}"),
+                        "project.read_file",
+                        serde_json::json!({"project_id": missing, "path": "brief.txt"}),
+                    ),
+                    tool_turn(
+                        &format!("write-{index}"),
+                        "project.write_file",
+                        serde_json::json!({"project_id": target, "path": format!("created-{index}.txt"), "content": "written by seat", "expected_hash": null}),
+                    ),
+                    tool_turn(
+                        &format!("shell-{index}"),
+                        "shell",
+                        serde_json::json!({"project_id": target, "command": "pwd"}),
+                    ),
+                    tool_turn(
+                        &format!("grep-{index}"),
+                        "project.grep",
+                        serde_json::json!({"project_id": target, "pattern": "written", "path": format!("created-{index}.txt")}),
+                    ),
+                    tool_turn(
+                        &format!("glob-{index}"),
+                        "project.glob",
+                        serde_json::json!({"project_id": target, "pattern": "created-*.txt"}),
+                    ),
+                    tool_turn(
+                        &format!("patch-{index}"),
+                        "project.apply_patch",
+                        serde_json::json!({"project_id": target, "patch": format!("*** Begin Patch\n*** Add File: patch-{index}.txt\n+patched by seat\n*** End Patch")}),
+                    ),
+                    text_turn("Read and updated the target project"),
+                ]
+            })
+            .collect(),
+    ));
+    let provider_id = ProviderId::from("common-catalog-provider");
+    let route = RouteId::from("common-catalog-route");
+    let shell_environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), root.path().as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = Runtime::new_with_tools(
+        store,
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        vec![
+            ToolRegistration::project_list_seats(source),
+            ToolRegistration::project_list_active_work(source),
+            ToolRegistration::project_create_mission(source),
+            ToolRegistration::project_create_seat(source),
+            ToolRegistration::project_create_slice(source),
+            ToolRegistration::project_file_read(source, source_root.clone()),
+            ToolRegistration::project_file_write(source, source_root.clone()),
+            ToolRegistration::project_edit(source, source_root.clone()),
+            ToolRegistration::project_apply_patch(source, source_root.clone()),
+            ToolRegistration::project_grep(source, source_root.clone()),
+            ToolRegistration::project_glob(source, source_root.clone()),
+            ToolRegistration::project_shell(),
+        ],
+        Some(shell_environment),
+    )
+    .unwrap();
+    runtime
+        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .await
+        .unwrap();
+    runtime.pin_project_roots().await.unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            source,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            target,
+            target_seat,
+            "Target worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(source)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    send_host(&runtime, &route).await;
+    for seat in [lead, worker] {
+        run_team_request(&runtime, source, seat, &route).await;
+    }
+    assert_catalog_and_results(&provider, target, target_seat, &target_root);
+    let roster = runtime.project_roster(target, 100).await.unwrap();
+    for index in 0..3 {
+        assert!(
+            roster
+                .pods
+                .iter()
+                .any(|pod| pod.name == format!("Pod {index}"))
+        );
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|seat| seat.name == format!("New seat {index}"))
+        );
+        assert_eq!(
+            std::fs::read_to_string(target_root.join(format!("created-{index}.txt"))).unwrap(),
+            "written by seat"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target_root.join(format!("brief-{index}.txt"))).unwrap(),
+            "edited by seat"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target_root.join(format!("patch-{index}.txt"))).unwrap(),
+            "patched by seat\n"
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn send_host(runtime: &Runtime, route: &RouteId) {
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Inspect the target project".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+fn assert_catalog_and_results(
+    provider: &ScriptedProvider,
+    target: ProjectId,
+    target_seat: SeatId,
+    target_root: &std::path::Path,
+) {
+    provider.requests(|requests| {
+        let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
+        for name in ["project.list_seats", "project.list_active_work", "project.create_pod", "project.create_mission", "project.create_seat", "project.create_slice", "project.read_file", "project.write_file", "project.edit", "project.apply_patch", "project.grep", "project.glob", "shell"] {
+            assert_eq!(schema(0, name), schema(15, name));
+            assert_eq!(schema(0, name), schema(30, name));
+        }
+        for index in [1, 16, 31] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
+                        if text.contains(&target_seat.to_string())))))));
+        }
+        for index in [2, 17, 32] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
+                        if text.contains(&target.to_string()) || text.contains("items")))))));
+        }
+        for index in [4, 19, 34] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created mission")))))));
+        }
+        for index in [5, 20, 35] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created seat")))))));
+        }
+        for index in [6, 21, 36] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created slice")))))));
+        }
+        for index in [7, 22, 37] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Target project brief")))))));
+        }
+        for index in [9, 24, 39] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"))));
+        }
+        for index in [11, 26, 41] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains(target_root.to_str().unwrap())))))));
+        }
+        for index in [12, 27, 42, 13, 28, 43] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("created-")))))));
+        }
+    });
+}

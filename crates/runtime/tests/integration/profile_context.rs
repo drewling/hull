@@ -106,6 +106,9 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     for seat in [lead, worker] {
         let task = TaskId::new();
@@ -153,6 +156,9 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     let revision = runtime.user_profile().await.unwrap().revision;
     runtime.set_profile_learning(revision, true).await.unwrap();
@@ -182,6 +188,9 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
                 max_output_tokens: None,
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     provider.requests(|requests| {

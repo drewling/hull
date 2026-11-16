@@ -157,28 +157,28 @@ fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
     store.ensure_project_lead(project, lead, None).unwrap();
     let lead_run = active_run(&store, project, lead);
     let plan = store
-        .get_seat_todo_plan_for_project_lead(lead_run, lead, project, worker)
+        .get_seat_todo_plan_for_run_owner(lead_run, lead, project, worker)
         .unwrap();
     assert_eq!(plan.seat, worker);
     assert_eq!(plan.items, [] as [hull_core::TodoItem; 0]);
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(lead_run, lead, project, foreign_seat),
+        store.get_seat_todo_plan_for_run_owner(lead_run, lead, project, foreign_seat),
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(lead_run, lead, project, SeatId::new()),
+        store.get_seat_todo_plan_for_run_owner(lead_run, lead, project, SeatId::new()),
         Err(StoreError::SeatNotFound)
     ));
     let worker_run = active_run(&store, project, worker);
     assert_eq!(
         store
-            .get_seat_todo_plan_for_project_lead(worker_run, worker, project, lead)
+            .get_seat_todo_plan_for_run_owner(worker_run, worker, project, lead)
             .unwrap()
             .seat,
         lead
     );
     assert!(matches!(
-        store.get_seat_todo_plan_for_project_lead(worker_run, lead, project, worker),
+        store.get_seat_todo_plan_for_run_owner(worker_run, lead, project, worker),
         Err(StoreError::WrongOwner)
     ));
 }

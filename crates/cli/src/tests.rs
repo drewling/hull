@@ -278,6 +278,20 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
         &message.content()[1],
         ContentBlock::Text { text } if text == "/review inspect logging"
     ));
+    assert_eq!(
+        message_for_send(&runtime, project, "/compact 'unclosed")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "command arguments are malformed"
+    );
+    assert_eq!(
+        message_for_send(&runtime, project, "/help")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "built-in command /help is not supported by seat send; use /help for available CLI operations"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

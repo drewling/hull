@@ -464,6 +464,7 @@ pub(super) fn scripted_model_fixture(
                     model: "fixture-model".to_owned(),
                     provider_name: "OpenAI-compatible",
                     oauth_provider: None,
+                    allows_keyless: false,
                     has_credential_metadata: true,
                 },
                 hull_runtime::ConfiguredRouteSummary {
@@ -473,6 +474,7 @@ pub(super) fn scripted_model_fixture(
                     model: "alternate-model".to_owned(),
                     provider_name: "OpenAI-compatible",
                     oauth_provider: None,
+                    allows_keyless: false,
                     has_credential_metadata: true,
                 },
             ],

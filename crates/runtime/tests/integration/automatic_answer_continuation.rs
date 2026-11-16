@@ -182,7 +182,6 @@ fn create_routed_block(
     let request = decision_request(&fixture);
     store
         .create_decision_for_run(CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source: hull_core::DecisionSource::ToolCall {
                 run,
                 attempt: AttemptId::FIRST,
@@ -946,6 +945,9 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
                 max_output_tokens: None,
             },
         })
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     assert_eq!(

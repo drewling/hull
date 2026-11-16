@@ -318,6 +318,15 @@ pub(crate) fn validate_live_run(
     validate_source_lineage(transaction, task, source.as_deref(), owner)
 }
 
+pub(crate) fn validate_live_run_owner(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    owner: SeatId,
+) -> Result<(), StoreError> {
+    let record = load_run(transaction, run)?;
+    validate_live_run(transaction, &record, owner)
+}
+
 pub(crate) fn validate_run_owner(
     transaction: &Transaction<'_>,
     run: RunId,

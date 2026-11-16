@@ -119,9 +119,7 @@ pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
 };
-use prompt_commands::{
-    expand_registered_prompt_command, is_prompt_command, message_blocks, user_message,
-};
+use prompt_commands::{message_blocks, user_message};
 
 impl RuntimeProjectData {
     pub fn project(&self) -> ProjectId {
@@ -213,10 +211,42 @@ impl RuntimeProjectData {
         text: String,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if is_prompt_command(&text) {
+        let instruction = if text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
-            expand_registered_prompt_command(&registry, &text)?
-                .map(|command| command.instruction_layer)
+            let original = text.clone();
+            let (result, invalid_invocation) = self
+                .executor
+                .spawn_blocking(move || {
+                    let result = registry.expand_message(&original);
+                    let invalid_invocation = matches!(
+                        result,
+                        Err(hull_runtime::commands::CommandError::InvalidArguments)
+                    ) && matches!(
+                        registry.parse(&original),
+                        Err(hull_runtime::commands::CommandError::InvalidArguments)
+                    );
+                    let result = if invalid_invocation
+                        && registry.matching_entry(&original).is_some_and(|entry| {
+                            entry.kind == hull_runtime::commands::CommandKind::BuiltIn
+                        }) {
+                        Err(hull_runtime::commands::CommandError::BuiltIn)
+                    } else {
+                        result
+                    };
+                    (result, invalid_invocation)
+                })
+                .await
+                .map_err(|_| {
+                    "Commands could not be loaded. Reopen Hull and try again.".to_owned()
+                })?;
+            match result {
+                Ok(command) => command.map(|command| command.instruction_layer),
+                Err(hull_runtime::commands::CommandError::NotFound | hull_runtime::commands::CommandError::BuiltIn) => None,
+                Err(hull_runtime::commands::CommandError::InvalidArguments) if invalid_invocation => {
+                    return Err("Command arguments could not be read. Check the quoting and required arguments.".to_owned());
+                }
+                Err(_) => return Err("The command could not be loaded. Check its file and any referenced project files, then try again.".to_owned()),
+            }
         } else {
             None
         };
@@ -597,31 +627,26 @@ impl RuntimeProjectData {
         plan: WorkStartPlan,
         guard: ReadGuard,
     ) -> Result<StartedRun, String> {
-        let mut admitted = runtime.subscribe_run_admitted();
         let provisional = runtime.subscribe_provisional();
-        let project = self.project;
         let task = plan.create.task;
         let owner = plan.create.owner;
         let run = plan.run;
-        let attempt = AttemptId::FIRST;
         let tool_activity = runtime
             .prepare_tool_activity(run)
             .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
             .ok();
-        let message = plan.authored_message.clone();
-        let (completion_tx, mut completion) = oneshot::channel();
+        let (admission_tx, admission) = oneshot::channel();
+        let (completion_tx, completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
         self.executor.spawn(async move {
             let _guard = guard;
             let result = runtime
-                .generate_with_seat_model_selection(
+                .generate_prepared_work_with_admission_receipt(
                     run,
-                    task,
-                    plan.create.scope,
+                    (plan.create.scope, task),
                     owner,
-                    vec![message],
-                    None,
-                    None,
+                    vec![plan.authored_message],
+                    admission_tx,
                 )
                 .await;
             // The run may have created due seat work. Recheck it before the polling interval ends.
@@ -629,40 +654,32 @@ impl RuntimeProjectData {
             // A closed view no longer needs the completion.
             drop(completion_tx.send(result.map(|()| RunState::Completed)));
         });
-        loop {
-            tokio::select! {
-                event = admitted.recv() => match event {
-                    Ok(event) if event.project == Some(project) && event.task == Some(task) && event.run == run && event.attempt == attempt && event.owner == owner => {
-                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
-                    }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return Err(String::from(
-                        "The run could not be observed after dispatch.",
+        let admitted = match admission.await {
+            Ok(admitted) => admitted,
+            Err(_) => {
+                return match completion.await {
+                    Ok(Err(_)) => Err(String::from(
+                        "The work was saved, but the provider run did not start. Retry the same work.",
                     )),
-                },
-                result = &mut completion => {
-                    let Ok(result) = result else {
-                        return Err(String::from(
-                            "Hull stopped before the run could be confirmed.",
-                        ));
-                    };
-                    if result.is_ok() || has_matching_admission(&mut admitted, project, task, run, attempt, owner) {
-                        let (completion_tx, completion) = oneshot::channel();
-                        // The returned receiver observes the completed run.
-                        drop(completion_tx.send(result));
-                        return Ok(StartedRun { project: Some(project), task: Some(task), owner, run, attempt, tool_activity, provisional, completion });
-                    }
-                    match result {
-                        Err(_) => return Err(String::from(
-                            "The work was saved, but the provider run did not start. Retry the same work.",
-                        )),
-                        Ok(_) => return Err(String::from(
-                            "The run could not be confirmed for this work. Reload the seat and check its transcript.",
-                        )),
-                    }
-                }
+                    Ok(Ok(_)) => Err(String::from(
+                        "The run could not be confirmed for this work. Reload the seat and check its transcript.",
+                    )),
+                    Err(_) => Err(String::from(
+                        "Hull stopped before the run could be confirmed.",
+                    )),
+                };
             }
-        }
+        };
+        Ok(StartedRun {
+            project: admitted.project,
+            task: admitted.task,
+            owner: admitted.owner,
+            run: admitted.run,
+            attempt: admitted.attempt,
+            tool_activity,
+            provisional,
+            completion,
+        })
     }
 }
 
@@ -701,33 +718,6 @@ fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
         || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
         |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
     )
-}
-
-fn has_matching_admission(
-    receiver: &mut broadcast::Receiver<hull_runtime::RunAdmitted>,
-    project: ProjectId,
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-) -> bool {
-    loop {
-        match receiver.try_recv() {
-            Ok(event)
-                if event.project == Some(project)
-                    && event.task == Some(task)
-                    && event.run == run
-                    && event.attempt == attempt
-                    && event.owner == owner =>
-            {
-                return true;
-            }
-            Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => {}
-            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
-                return false;
-            }
-        }
-    }
 }
 
 fn map_join_error(error: JoinError) -> ProjectLoadError {

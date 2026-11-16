@@ -67,7 +67,7 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
         .await
         .unwrap();
     let runtime = opened.runtime;
-    let result = runtime
+    let result = match runtime
         .send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: runtime.hull_seat_id(),
@@ -85,7 +85,11 @@ async fn run(root: &std::path::Path, run: RunId) -> (RuntimeResult, Vec<hull_cor
                 max_output_tokens: Some(64),
             },
         })
-        .await;
+        .await
+    {
+        Ok(delivery) => delivery.wait_for_completion().await,
+        Err(error) => Err(error),
+    };
     let page = runtime
         .transcript_content_page(None, run, None, 100, 65536)
         .await
@@ -106,6 +110,48 @@ async fn user_pre_tool_veto_prevents_host_tool_dispatch() {
     let (result, messages) = run(root.path(), RunId::new()).await;
     assert!(result.is_ok(), "{result:?}");
     assert!(messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. }))));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn vetoed_host_tool_never_publishes_activity() {
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture(root.path(), "PreToolUse", "exit 2", 2);
+    let opened = open_project_free_host_runtime(root.path(), environment(root.path()).await)
+        .await
+        .unwrap();
+    let runtime = opened.runtime;
+    let run = RunId::new();
+    let activity = runtime.prepare_tool_activity(run).unwrap();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "List projects".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run,
+                work: None,
+                route: RouteId::from("local"),
+                max_output_tokens: Some(64),
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let snapshot = activity.snapshot();
+    assert_eq!(snapshot.phase, hull_runtime::ToolActivityPhase::Finished);
+    assert_eq!(snapshot.description, None);
+    // Only the terminal transition was published, so no active label preceded the veto.
+    assert_eq!(snapshot.sequence, 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.join().unwrap();
 }
 
@@ -172,7 +218,7 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
     let run = RunId::new();
     let sending = runtime.clone();
     let task = tokio::spawn(async move {
-        sending
+        let delivery = sending
             .send_to_seat(DeliverSeatMessageInput {
                 command_id: CommandId::new(),
                 seat: sending.hull_seat_id(),
@@ -190,7 +236,8 @@ async fn cancelling_user_pre_tool_hook_prevents_host_dispatch() {
                     max_output_tokens: Some(64),
                 },
             })
-            .await
+            .await?;
+        delivery.wait_for_completion().await
     });
     tokio::time::timeout(Duration::from_secs(5), marker.accept())
         .await

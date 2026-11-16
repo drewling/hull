@@ -78,14 +78,15 @@ impl Runtime {
     )]
     pub(crate) async fn apply_project_patch(
         &self,
-        project: ProjectId,
+        selection: (ProjectId, bool),
         root: PathBuf,
         run: &RunContext,
         tool_round: u64,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> ToolOutcome {
-        if run.project() != Some(project) {
+        let (project, validated_target) = selection;
+        if run.project() != Some(project) && !validated_target {
             return patch_error("project_denied", "patch is outside the authorized project");
         }
         if cancellation.is_cancelled() {

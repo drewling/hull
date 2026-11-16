@@ -23,14 +23,16 @@ const MAX_INLINE_PROJECT_READ_BYTES: u64 = (MAX_PROJECT_FILE_BYTES / 8) as u64;
 impl Runtime {
     pub(super) async fn project_file_read(
         &self,
-        project: ProjectId,
+        selection: (ProjectId, bool),
         root: PathBuf,
         context: &RunContext,
         tool_round: u64,
         call: &ToolCall,
         cancellation: CancellationToken,
     ) -> Result<ToolOutcome, RuntimeError> {
-        if context.project() != Some(project) || cancellation.is_cancelled() {
+        let (project, validated_target) = selection;
+        if (context.project() != Some(project) && !validated_target) || cancellation.is_cancelled()
+        {
             return Ok(ToolOutcome::Denied {
                 reason: "project file read is outside the authorized project".into(),
             });

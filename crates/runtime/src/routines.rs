@@ -409,7 +409,7 @@ impl Runtime {
     }
 
     /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
-    pub(crate) async fn create_routine_for_lead(
+    pub(crate) async fn create_routine_for_run_owner(
         &self,
         mut input: CreateRoutineInput,
         run: RunId,
@@ -424,7 +424,7 @@ impl Runtime {
         .await?;
         let project = input.definition.scope.project();
         self.store_change(Some(project), None, move |store| {
-            store.create_routine_for_lead(input, run, owner)
+            store.create_routine_for_seat(input, run, owner)
         })
         .await?;
         Ok(())

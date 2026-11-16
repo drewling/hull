@@ -1,0 +1,218 @@
+use super::*;
+use std::time::Duration;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::mpsc,
+};
+
+async fn fixture() -> (
+    TempDir,
+    ProjectId,
+    SeatId,
+    String,
+    mpsc::UnboundedReceiver<()>,
+) {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    fs::create_dir_all(&data).unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir(&project_root).unwrap();
+    let project = ProjectId::new();
+    fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
+    let runtime = Runtime::new(
+        Store::open(data.join("hull.sqlite")).unwrap(),
+        data.join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Scratch".into(), project_root)
+        .await
+        .unwrap();
+    let seat = SeatId::new();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (sender, received) = mpsc::unbounded_channel();
+    tokio::spawn(serve(listener, sender));
+    (root, project, seat, endpoint, received)
+}
+
+async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<()>) {
+    while let Ok((mut socket, _)) = listener.accept().await {
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            let mut headers = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !headers.ends_with(b"\r\n\r\n") {
+                if socket.read_exact(&mut byte).await.is_err() {
+                    return;
+                }
+                headers.push(byte[0]);
+            }
+            let text = String::from_utf8_lossy(&headers);
+            let length = text
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; length];
+            if socket.read_exact(&mut body).await.is_err() {
+                return;
+            }
+            sender.send(()).unwrap();
+            let payload = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+    }
+}
+
+fn configured(root: &TempDir, endpoint: &str, key_env: Option<&str>) {
+    let mut route = serde_json::json!({"id":"local","provider_id":"ollama","provider":"chat_completions","endpoint":endpoint,"model":"test"});
+    if let Some(key_env) = key_env {
+        route["api_key_env"] = key_env.into();
+    }
+    fs::write(
+        root.path().join("data/provider-routes.json"),
+        serde_json::json!({"default_route":"local","routes":[route]}).to_string(),
+    )
+    .unwrap();
+}
+
+async fn command(root: &TempDir, args: &[&str]) -> std::process::Output {
+    let home = root.path().join("home");
+    let repository = root.path().join("empty-repository");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(repository.join("crates/runtime")).unwrap();
+    fs::write(repository.join("Cargo.toml"), "[workspace]\n").unwrap();
+    fs::write(repository.join("crates/runtime/Cargo.toml"), "[package]\n").unwrap();
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"));
+    command
+        .kill_on_drop(true)
+        .current_dir(root.path().join("project"))
+        .args(args)
+        .env("HULL_DATA_DIR", root.path().join("data"))
+        .env("HULL_REPO_ROOT", repository)
+        .env(
+            "HULL_KEYCHAIN_SERVICE_SUFFIX",
+            root.path().file_name().unwrap(),
+        )
+        .env("HOME", home)
+        .env("SHELL", "/bin/sh")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .env_remove("HULL_TEST_MISSING_KEY_FOR_ROUTE");
+    tokio::time::timeout(Duration::from_secs(20), command.output())
+        .await
+        .expect("CLI fixture timed out")
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pipe_sends_to_explicit_keyless_route() {
+    let (root, _, _, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, None);
+    let output = command(&root, &["-p", "Hello"]).await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("local reply"));
+    tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_create_runs_with_explicit_keyless_route() {
+    let (root, project, seat, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, None);
+    let output = command(
+        &root,
+        &[
+            "work",
+            "create",
+            "--project",
+            &project.to_string(),
+            "--seat",
+            &seat.to_string(),
+            "Do work",
+            "--json",
+        ],
+    )
+    .await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["run_status"], "completed");
+    tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configured_missing_environment_key_never_sends_pipe_request() {
+    let (root, _, _, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
+    let output = command(&root, &["-p", "Hello"]).await;
+    assert!(!output.status.success());
+    assert!(matches!(
+        received.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn configured_missing_environment_key_never_sends_work_request() {
+    let (root, project, seat, endpoint, mut received) = fixture().await;
+    configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
+    let output = command(
+        &root,
+        &[
+            "work",
+            "create",
+            "--project",
+            &project.to_string(),
+            "--seat",
+            &seat.to_string(),
+            "Do work",
+            "--json",
+        ],
+    )
+    .await;
+    assert!(!output.status.success());
+    assert!(matches!(
+        received.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}

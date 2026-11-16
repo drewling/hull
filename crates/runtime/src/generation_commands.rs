@@ -1,4 +1,4 @@
-use super::{Runtime, RuntimeError, ToolDispatchMode};
+use super::{Runtime, RuntimeError};
 use crate::generation_payload;
 use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
@@ -17,6 +17,11 @@ impl Drop for FinalizationNotification {
         // A dropped or panicking caller still invalidates observers without claiming a barrier.
         drop(self.sender.send(crate::RuntimeChange::Run(self.change)));
     }
+}
+
+pub(super) struct SeatMessageGenerationReceipts {
+    pub admission: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
+    pub submission: Option<tokio::sync::oneshot::Sender<Result<(), RuntimeError>>>,
 }
 
 impl Runtime {
@@ -50,12 +55,50 @@ impl Runtime {
             max_output_tokens,
             effort,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection: true,
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
+        })
+        .await
+    }
+
+    /// Generates work for a persisted project task and reports this run's durable admission.
+    ///
+    /// The receipt is sent before provider execution. If this call fails before admission, its
+    /// sender is dropped; an error after a receipt does not mean the run was never started.
+    ///
+    /// # Errors
+    /// Returns an error if route resolution, request preparation, Store admission, provider
+    /// execution, or finalization fails.
+    pub async fn generate_prepared_work_with_admission_receipt(
+        &self,
+        run: RunId,
+        work: (Scope, TaskId),
+        owner: SeatId,
+        messages: Vec<Message>,
+        admission_receipt: tokio::sync::oneshot::Sender<crate::RunAdmitted>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.generate_operation(generation_payload::GenerateInnerInput {
+            run,
+            work: Some(work),
+            owner,
+            route_id: None,
+            messages,
+            max_output_tokens: None,
+            effort: None,
+            wake_admission: None,
+            route_registry: None,
+            use_seat_model_selection: true,
+            seat_model_admission: None,
+            persist_user_turn: false,
+            pending_message: None,
+            admission_receipt: Some(admission_receipt),
+            submission_receipt: None,
         })
         .await
     }
@@ -85,12 +128,13 @@ impl Runtime {
             max_output_tokens: execution.max_output_tokens,
             effort,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection: false,
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -103,12 +147,15 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         // Registration happens before the caller can stop waiting, and the active guard owns the
         // detached turn until finalization. Shutdown observes it after checking public operations.
+        let mut input = input;
+        let submission_receipt = input.submission_receipt.take();
         let run = input.run;
         let done = tokio_util::sync::CancellationToken::new();
         let active = std::sync::Arc::new(crate::ActiveRun {
             cancellation: tokio_util::sync::CancellationToken::new(),
             owner: input.owner,
             project: input.project(),
+            task: input.work.map(|(_, task)| task),
             done: done.clone(),
         });
         {
@@ -118,9 +165,15 @@ impl Runtime {
                 .lock()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
             if runs.contains_key(&run) {
+                if let Some(receipt) = submission_receipt {
+                    drop(receipt.send(Err(RuntimeError::RunNotActive)));
+                }
                 return Err(RuntimeError::RunNotActive);
             }
             runs.insert(run, active.clone());
+        }
+        if let Some(receipt) = submission_receipt {
+            drop(receipt.send(Ok(())));
         }
         self.inner.run_registered.notify_waiters();
         // The detached turn keeps shutdown waiting even if its caller stops waiting.
@@ -161,6 +214,7 @@ impl Runtime {
         input: crate::DeliverSeatMessageInput,
         use_seat_model_selection: bool,
         pending_message: Option<hull_store::PendingMessage>,
+        receipts: SeatMessageGenerationReceipts,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
@@ -179,12 +233,13 @@ impl Runtime {
             max_output_tokens: execution.max_output_tokens,
             effort: None,
             wake_admission: None,
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: None,
             use_seat_model_selection,
             seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
+            admission_receipt: receipts.admission,
+            submission_receipt: receipts.submission,
         })
         .await
     }

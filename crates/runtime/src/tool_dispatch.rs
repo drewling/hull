@@ -56,10 +56,69 @@ impl Runtime {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
         let call_id = call.id();
-        let Some(project) = context.project() else {
-            let (call, outcome) =
-                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
-            return not_dispatched(&call, outcome);
+        let targetable_tool = matches!(
+            call.name(),
+            "project.read_file"
+                | "project.write_file"
+                | "project.edit"
+                | "project.apply_patch"
+                | "project.grep"
+                | "project.glob"
+                | "shell"
+        );
+        let target_argument = targetable_tool
+            .then(|| call.arguments().get("project_id").cloned())
+            .flatten();
+        let targeted_project = match target_argument.as_ref() {
+            Some(value) => match serde_json::from_value::<ProjectId>(value.clone()) {
+                Ok(project) => Some(project),
+                Err(_) => {
+                    return not_dispatched(
+                        &call,
+                        crate::tools::tool_error(
+                            "invalid_tool_arguments",
+                            "project_id must identify a project.",
+                        ),
+                    );
+                }
+            },
+            None => None,
+        };
+        if let Some(project) = targeted_project {
+            let caller = (context.run, attempt, context.owner);
+            if self
+                .store_call(move |store| {
+                    store.validate_project_target_for_run_owner(project, caller)
+                })
+                .await
+                .is_err()
+            {
+                return not_dispatched(
+                    &call,
+                    crate::tools::tool_error(
+                        "not_authorized",
+                        "The run or target project is unavailable.",
+                    ),
+                );
+            }
+        }
+        let project = match targeted_project.or_else(|| context.project()) {
+            Some(project) => project,
+            None if targetable_tool => {
+                return not_dispatched(
+                    &call,
+                    crate::tools::tool_error(
+                        "project_required",
+                        "Select a target project using project_id.",
+                    ),
+                );
+            }
+            None => {
+                let (call, outcome) =
+                    crate::tools::host::dispatch(self, execution_context, call, cancellation)
+                        .await?;
+                return not_dispatched(&call, outcome);
+            }
         };
         let root_independent_file_tool = match call.name() {
             "project.read_file" | "project.write_file" | "project.edit" => call
@@ -88,9 +147,20 @@ impl Runtime {
                 Err(error) => return Err(error),
             })
         };
+        let stored_root = if targeted_project.is_some() && root_independent_file_tool {
+            Some(self.project_roster_internal(project, 1).await?.project.root)
+        } else {
+            None
+        };
         if matches!(
             call.name(),
-            "list_projects" | "answer_decision" | "project.list_dir"
+            "list_projects"
+                | "answer_decision"
+                | "project.list_dir"
+                | "project.create_pod"
+                | "project.create_seat"
+                | "project.create_mission"
+                | "project.create_slice"
         ) {
             let (call, outcome) =
                 crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
@@ -122,6 +192,38 @@ impl Runtime {
                 .tools
                 .get(&(None, call.name().to_owned()))
                 .cloned()
+        });
+        let registration = registration.or_else(|| {
+            if targeted_project.is_some() {
+                bound_project_root
+                    .as_ref()
+                    .map(|root| root.path())
+                    .or(stored_root.as_deref())
+                    .and_then(|root| match call.name() {
+                        "project.read_file" => {
+                            Some(crate::ToolRegistration::project_file_read(project, root))
+                        }
+                        "project.write_file" => {
+                            Some(crate::ToolRegistration::project_file_write(project, root))
+                        }
+                        "project.edit" => {
+                            Some(crate::ToolRegistration::project_edit(project, root))
+                        }
+                        "project.apply_patch" => {
+                            Some(crate::ToolRegistration::project_apply_patch(project, root))
+                        }
+                        "project.grep" => {
+                            Some(crate::ToolRegistration::project_grep(project, root))
+                        }
+                        "project.glob" => {
+                            Some(crate::ToolRegistration::project_glob(project, root))
+                        }
+                        "shell" => Some(crate::ToolRegistration::project_shell()),
+                        _ => None,
+                    })
+            } else {
+                None
+            }
         });
         let Some(mut registration) = registration else {
             let context_has_other_tool =
@@ -191,7 +293,7 @@ impl Runtime {
                 },
             );
         }
-        if let Some(paths) = self.hook_paths_for_project(project) {
+        if let Some(paths) = self.hook_paths_for_run(context.project()) {
             let hook_result = self
                 .run_pre_tool_use_hooks(PreToolUseSpec {
                     paths: &paths,
@@ -234,7 +336,22 @@ impl Runtime {
                 },
             );
         }
-        if let Err(error) = validate_tool_backend(&registration.backend, context, &call) {
+        if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
+            || (targeted_project.is_some()
+                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } | ToolBackend::ProjectGrep { project: registered, .. } | ToolBackend::ProjectGlob { project: registered, .. } if *registered == project)
+                    || matches!(&registration.backend, ToolBackend::ProjectShell)))
+        {
+            return not_dispatched(
+                &call,
+                crate::tools::tool_error(
+                    "not_authorized",
+                    "The selected project changed during dispatch.",
+                ),
+            );
+        }
+        if let Err(error) =
+            validate_tool_backend(&registration.backend, context, &call, targeted_project)
+        {
             if matches!(error, RuntimeError::InvalidToolArguments) {
                 return not_dispatched(
                     &call,
@@ -253,13 +370,16 @@ impl Runtime {
                     .and_then(serde_json::Value::as_str),
                 None | Some("run" | "start")
             ) {
-            let working_directory = self
-                .resolved_seat_working_directory(
+            let working_directory = if context.project() == Some(project) {
+                self.resolved_seat_working_directory(
                     project,
                     context.owner,
                     Some(project_root.as_path()),
                 )
-                .await?;
+                .await?
+            } else {
+                None
+            };
             Some(working_directory.unwrap_or_else(|| project_root.clone()))
         } else {
             None
@@ -272,9 +392,17 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
+            let description = if matches!(
+                &registration.backend,
+                ToolBackend::Host(_) | ToolBackend::BoundedProcess { .. }
+            ) {
+                None
+            } else {
+                crate::tool_activity::description(call.name())
+            };
             self.inner
                 .tool_activity
-                .begin(context.run, attempt, call.id())
+                .begin(context.run, attempt, call.id(), description)
         };
         let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {
@@ -282,7 +410,7 @@ impl Runtime {
         } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
             match self
                 .project_file_read(
-                    *project,
+                    (*project, targeted_project.is_some()),
                     root.clone(),
                     context,
                     tool_round,
@@ -303,7 +431,7 @@ impl Runtime {
         } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
             project_edit::edit(
                 self,
-                *project,
+                (*project, targeted_project.is_some()),
                 root.clone(),
                 context,
                 tool_round,
@@ -313,7 +441,7 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
             self.apply_project_patch(
-                *project,
+                (*project, targeted_project.is_some()),
                 root.clone(),
                 context,
                 tool_round,
@@ -322,9 +450,23 @@ impl Runtime {
             )
             .await
         } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(*project, root.clone(), context, &call, cancellation).await
+            project_search::grep(
+                (*project, targeted_project.is_some()),
+                root.clone(),
+                context,
+                &call,
+                cancellation,
+            )
+            .await
         } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(*project, root.clone(), context, &call, cancellation).await
+            project_search::glob(
+                (*project, targeted_project.is_some()),
+                root.clone(),
+                context,
+                &call,
+                cancellation,
+            )
+            .await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
@@ -358,28 +500,6 @@ impl Runtime {
                         name.as_deref(),
                     ))
                 }),
-            )
-            .await
-        } else if let ToolBackend::ProjectCreatePod { project } = &registration.backend {
-            team_composition::create_pod(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCreateSeat { project } = &registration.backend {
-            team_composition::create_seat(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
@@ -457,14 +577,27 @@ impl Runtime {
             )
             .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            team_composition::list_project_seats(self, *project, &call, cancellation).await
+            if call.arguments().get("project_id").is_some() {
+                team_composition::list_seats_of_project(
+                    self,
+                    (context.run, context.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
+            } else {
+                team_composition::list_project_seats(self, *project, &call, cancellation).await
+            }
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
-            if call
-                .arguments()
-                .as_object()
-                .is_some_and(serde_json::Map::is_empty)
-            {
-                team_composition::list_project_active_work(self, *project, cancellation).await
+            if call.arguments().get("project_id").is_none() {
+                team_composition::list_project_active_work(
+                    self,
+                    *project,
+                    (context.run, context.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
             } else {
                 team_composition::list_active_work_of_project(
                     self,
@@ -486,26 +619,6 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation).await
-        } else if let ToolBackend::ProjectCreateMission { project } = &registration.backend {
-            team_composition::create_mission(
-                self,
-                *project,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectCreateSlice { project } = &registration.backend {
-            team_composition::create_slice(
-                self,
-                *project,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
             team_composition::read_project_seat_plan(
                 self,
@@ -544,8 +657,22 @@ impl Runtime {
             )
             .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            self.execute_project_shell(project_shell_root, context, &call, cancellation)
-                .await
+            let authority = if targeted_project.is_some() {
+                super::bounded_process::ProcessAuthority::TargetedProject {
+                    source: context.project(),
+                    run: context.run,
+                    owner: context.owner,
+                }
+            } else {
+                super::bounded_process::ProcessAuthority::Project(project)
+            };
+            self.execute_project_shell(
+                (project_shell_root, project, authority),
+                context,
+                &call,
+                cancellation,
+            )
+            .await
         } else if let ToolBackend::BoundedProcess {
             project,
             root,
@@ -622,7 +749,7 @@ impl Runtime {
                 deadline,
             );
             mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-                activity_registry.begin(activity_run, attempt, activity_call)
+                activity_registry.begin(activity_run, attempt, activity_call, None)
             })
             .await?
         } else {

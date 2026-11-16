@@ -1,7 +1,7 @@
 use super::{
     CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId,
-    Runtime, RuntimeError, StoreError, Timestamp, ToolDispatchMode, WakeFailure, WakeId,
-    WakeIntent, WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
+    Runtime, RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent,
+    WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
@@ -186,12 +186,13 @@ fn chat_generation_input(
             wake: input.wake.id,
             target,
         }),
-        tool_dispatch: ToolDispatchMode::Enabled,
         route_registry: Some(route.1),
         use_seat_model_selection: true,
         seat_model_admission: route.2,
         persist_user_turn: true,
         pending_message: None,
+        admission_receipt: None,
+        submission_receipt: None,
     })
 }
 
@@ -411,12 +412,13 @@ impl Runtime {
             max_output_tokens: input.max_output_tokens,
             effort: input.effort,
             wake_admission: Some(wake_admission),
-            tool_dispatch: ToolDispatchMode::Enabled,
             route_registry: Some(route_registry),
             use_seat_model_selection: true,
             seat_model_admission: Some(seat_model_admission),
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
+            submission_receipt: None,
         })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })

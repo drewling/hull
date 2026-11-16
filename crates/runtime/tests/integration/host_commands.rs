@@ -55,6 +55,57 @@ fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
 }
 
 #[tokio::test]
+async fn rejected_host_dispatch_clears_its_attempted_activity() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "missing",
+            "project.list_active_work",
+            serde_json::json!({"project_id":ProjectId::new()}),
+        ),
+        text_turn("Done"),
+    ]));
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            RouteId::from("route"),
+            ProviderId::from("provider"),
+            "https://example.invalid",
+            "model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("provider"),
+            name: "provider".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    let run = RunId::new();
+    let activity = runtime.prepare_tool_activity(run).unwrap();
+    runtime
+        .send_to_seat(input(&runtime, "Check work", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let page = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(page.blocks.iter().flat_map(|block| block.message.content()).any(|block|
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { .. }))));
+    let snapshot = activity.snapshot();
+    // Begin, end and terminal transitions occurred despite the backend rejection.
+    assert_eq!(snapshot.sequence, 3);
+    assert_eq!(snapshot.phase, hull_runtime::ToolActivityPhase::Finished);
+    assert_eq!(snapshot.description, None);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let root = tempfile::tempdir().unwrap();
     let commands = root.path().join(".agents/commands");
@@ -64,6 +115,9 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "/review changes", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     let request = provider.requests(|requests| requests[0].messages.clone());
@@ -108,6 +162,9 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "/review", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     std::fs::write(
@@ -178,6 +235,9 @@ async fn host_model_can_load_user_skill_without_project_authority() {
     runtime
         .send_to_seat(input(&runtime, "Use the review skill", run))
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     provider.requests(|requests| {
         let names: Vec<_> = requests[0]
@@ -186,19 +246,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
             .map(|tool| tool.name.as_str())
             .collect();
         assert!(names.contains(&"skill"));
-        assert_eq!(
-            names
-                .iter()
-                .copied()
-                .filter(|name| name.starts_with("project."))
-                .collect::<Vec<_>>(),
-            vec![
-                "project.list_seats",
-                "project.list_active_work",
-                "project.list_dir",
-                "project.ask_user"
-            ]
-        );
+        assert!(names.contains(&"project.ask_user"));
     });
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)

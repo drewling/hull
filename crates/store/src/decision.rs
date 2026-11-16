@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
-    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState,
-    DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
+    Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionInboxFilter,
+    DecisionInboxPage, DecisionRequest, DecisionRevision, DecisionScope, DecisionSnapshot,
+    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,6 @@ const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionInput {
-    pub command_id: hull_core::CommandId,
     pub actor: Actor,
     pub owner: SeatId,
     pub request: DecisionRequest,
@@ -24,7 +23,6 @@ pub struct CreateDecisionInput {
 /// Creates a decision from the exact active run attempt that asked the user.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateDecisionForRunInput {
-    pub command_id: hull_core::CommandId,
     pub source: DecisionSource,
     pub actor: Actor,
     pub owner: SeatId,
@@ -55,20 +53,6 @@ pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
     pub owner: Option<SeatId>,
     pub continuation_wake: Option<WakeId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionInboxFilter {
-    WaitingOnYou,
-    InProgressElsewhere,
-    Answered,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxPage {
-    pub decisions: Vec<DecisionSnapshot>,
-    pub next_after_id: Option<DecisionId>,
 }
 
 /// Authorization and target scope for one decision read.

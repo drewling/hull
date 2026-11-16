@@ -27,7 +27,6 @@ mod project_active_work;
 mod project_completed_work;
 mod project_definition;
 mod project_lead;
-mod project_lead_work;
 mod project_paths;
 mod project_reads;
 mod project_tree;
@@ -49,14 +48,14 @@ mod wake_commands;
 mod wake_queries;
 mod work_activity;
 mod work_creation;
+mod work_for_run_owner;
 mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
-    DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
-    StopRunWithDecisionInput,
+    DecisionHistoryPage, DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
 };
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
@@ -67,6 +66,7 @@ use hull_core::{
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
+pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
@@ -82,6 +82,7 @@ pub(crate) use runs::{
     validate_run_owner,
 };
 pub use seat_model::SeatModelAdmission;
+pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;

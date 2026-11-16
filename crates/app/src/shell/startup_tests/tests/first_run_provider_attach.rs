@@ -1,9 +1,15 @@
 use super::*;
+use futures_util::FutureExt as _;
 use gpui::Modifiers;
 use serde_json::Value;
 use std::{
     io::Write,
     net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -17,6 +23,147 @@ const SECOND_REPLY: &str = "Second local response";
 async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    first_run_local_chat(test_cx, "ollama", true).await;
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The first-run action, held descriptor and exact Runtime completion are one journey."
+)]
+async fn first_reply_settles_after_a_held_host_descriptor_is_released(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    wait_for_disconnected_hull(&shell, window).await;
+    open_provider_settings(&shell, window).await;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = serve_two_replies(listener.try_clone().unwrap());
+    write_local_route(root.path(), &listener, "ollama", true);
+    super::emit_connection_completion(window, &shell);
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    window
+        .condition(&transcript, |view, _| {
+            let state = crate::transcript::tests::diagnostic(view, Some(FIRST_REPLY));
+            state.contains("history=Loaded")
+                && state.contains("pending_refresh=false")
+                && state.contains("reload_pending=false")
+                && state.contains("load_active=false")
+                && state.contains("page_loading=false")
+        })
+        .await;
+    let seat = host.hull_seat_id();
+    let mut changes = host.subscribe_changes();
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
+    type_message(window, &chat, FIRST_PROMPT);
+    click_send_button(&shell, window).await;
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    let outcome = match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
+        futures_util::future::Either::Left((Ok(()), _)) => None,
+        futures_util::future::Either::Left((Err(_), _)) => Some("sender_closed"),
+        futures_util::future::Either::Right(_) => Some("timer_won"),
+    };
+    if let Some(category) = outcome {
+        let phase = server.phase.load(Ordering::SeqCst);
+        let mut run = None;
+        let mut completed = false;
+        let mut lagged = false;
+        let mut closed = false;
+        let mut scan_limit = true;
+        for _ in 0..256 {
+            match changes.try_recv() {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.project.is_none() && event.owner == seat =>
+                {
+                    if event.state == Some(hull_core::RunState::Running) {
+                        run = Some(event.run);
+                    } else if event.state == Some(hull_core::RunState::Completed)
+                        && run == Some(event.run)
+                    {
+                        completed = true;
+                    }
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    closed = true;
+                    scan_limit = false;
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                    scan_limit = false;
+                    break;
+                }
+            }
+        }
+        let summary = window.update(|_, cx| {
+            crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
+        });
+        panic!(
+            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; {summary}",
+            run.is_some()
+        );
+    }
+    let completed = async {
+        let mut started = None;
+        loop {
+            match changes.recv().await {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.project.is_none() && event.owner == seat =>
+                {
+                    if event.state == Some(hull_core::RunState::Running) {
+                        started = Some(event.run);
+                    } else if event.state == Some(hull_core::RunState::Completed)
+                        && started == Some(event.run)
+                    {
+                        break true;
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break false,
+            }
+        }
+    };
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(completed), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((true, _))
+        ),
+        "the same host run completed while the descriptor was held"
+    );
+    window.update(|_, cx| {
+        assert!(
+            crate::transcript::tests::settled_copy_target(transcript.read(cx), FIRST_REPLY)
+                .is_none()
+        )
+    });
+    release.send(()).unwrap();
+    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
+}
+
+#[gpui::test]
+async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "ollama", false).await;
+}
+
+#[gpui::test]
+async fn keyless_lm_studio_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "lmstudio", false).await;
+}
+
+async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, keyed: bool) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -27,19 +174,58 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = serve_two_replies(listener.try_clone().unwrap());
-    write_local_route(root.path(), &listener);
+    write_local_route(root.path(), &listener, preset, keyed);
     super::emit_connection_completion(window, &shell);
 
-    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    let seat = host.hull_seat_id();
+    let mut changes = host.subscribe_changes();
+    let (mut admitted, _) = host.subscribe_run_streams();
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, FIRST_REPLY).await;
-    type_message(window, &chat, SECOND_PROMPT);
-    click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, SECOND_REPLY).await;
+    let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
+    if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
+        .catch_unwind()
+        .await
+    {
+        let evidence = window.update(|_, cx| {
+            first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes, &mut admitted)
+        });
+        eprintln!("first-response failure evidence: {evidence}");
+        std::panic::resume_unwind(error);
+    }
+    finish_local_chat(window, &shell, &chat, &transcript, server).await;
+}
 
-    let requests = server.join().unwrap();
+async fn finish_local_chat(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    chat: &gpui::Entity<crate::seat_view::SeatView>,
+    transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    server: LocalServer,
+) {
+    let summary = window.update(|_, cx| {
+        crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
+    });
+    assert!(
+        summary.contains("durable_match=true")
+            && summary.contains("matched_page_loaded=true")
+            && summary.contains("settled=true")
+    );
+    assert!(!summary.contains(FIRST_REPLY));
+    type_message(window, chat, SECOND_PROMPT);
+    click_send_button(shell, window).await;
+    wait_for_reply(window, transcript, &server, SECOND_REPLY).await;
+
+    let (requests, phase) = server.finish();
+    assert_eq!(phase, 8, "both responses were written");
     assert_first_request(&requests[0]);
     assert_second_request_continues(&requests[1]);
     window.update(|_, cx| {
@@ -52,15 +238,81 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     });
 }
 
+fn first_reply_failure_evidence(
+    chat: &crate::seat_view::SeatView,
+    cx: &gpui::App,
+    seat: hull_core::SeatId,
+    changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
+    admitted: &mut tokio::sync::broadcast::Receiver<hull_runtime::RunAdmitted>,
+) -> String {
+    let submission = crate::seat_view::tests::submission_diagnostic(chat, cx);
+    let mut matching_running = 0;
+    let mut changes_lagged = 0_u64;
+    let mut changes_closed = false;
+    let mut changes_scan_limit_reached = true;
+    for _ in 0..64 {
+        match changes.try_recv() {
+            Ok(hull_runtime::RuntimeChange::Run(event))
+                if event.project.is_none()
+                    && event.owner == seat
+                    && event.state == Some(hull_core::RunState::Running) =>
+            {
+                matching_running += 1;
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(count)) => {
+                changes_lagged = changes_lagged.saturating_add(count);
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                changes_closed = true;
+                changes_scan_limit_reached = false;
+                break;
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                changes_scan_limit_reached = false;
+                break;
+            }
+        }
+    }
+    let mut matching_admitted = 0;
+    let mut admissions_lagged = 0_u64;
+    let mut admissions_closed = false;
+    let mut admissions_scan_limit_reached = true;
+    for _ in 0..64 {
+        match admitted.try_recv() {
+            Ok(event) if event.project.is_none() && event.owner == seat => {
+                matching_admitted += 1;
+            }
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(count)) => {
+                admissions_lagged = admissions_lagged.saturating_add(count);
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                admissions_closed = true;
+                admissions_scan_limit_reached = false;
+                break;
+            }
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                admissions_scan_limit_reached = false;
+                break;
+            }
+        }
+    }
+    format!(
+        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; changes_scan_limit_reached={changes_scan_limit_reached}; matching_admitted={matching_admitted}; admissions_lagged={admissions_lagged}; admissions_closed={admissions_closed}; admissions_scan_limit_reached={admissions_scan_limit_reached}"
+    )
+}
+
 async fn wait_for_disconnected_hull(
     shell: &gpui::Entity<AppShell>,
     window: &mut gpui::VisualTestContext,
 ) {
-    window
-        .condition(shell, |shell, _| {
-            shell.destination_restore_finished && shell.hull_conversation.is_some()
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(shell, |shell, _| {
+        shell.destination_restore_finished && shell.hull_conversation.is_some()
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|_| panic!("first-run startup did not reach Hull chat"));
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
@@ -102,26 +354,29 @@ async fn open_provider_settings(
         .unwrap()
         .bounds();
     window.simulate_click(button.center(), Modifiers::default());
-    window
-        .condition(shell, |shell, _| {
-            shell.destination == crate::shell::AppDestination::Settings
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(shell, |shell, _| {
+        shell.destination == crate::shell::AppDestination::Settings
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|_| panic!("provider recovery did not open Settings"));
 }
 
-fn write_local_route(root: &std::path::Path, listener: &TcpListener) {
-    let route = serde_json::json!({
+fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
+    let mut route = serde_json::json!({
         "default_route": "local",
         "routes": [{
             "id": "local",
-            "provider_id": "ollama",
+            "provider_id": preset,
             "provider": "chat_completions",
-            "preset": "ollama",
+            "preset": preset,
             "endpoint": format!("http://{}/v1", listener.local_addr().unwrap()),
-            "api_key_env": "PATH",
             "model": "llama3.2:latest"
         }]
     });
+    if keyed {
+        route["routes"][0]["api_key_env"] = "PATH".into();
+    }
     std::fs::write(
         hull_runtime::host_provider_routes_path(root),
         serde_json::to_vec(&route).unwrap(),
@@ -169,25 +424,196 @@ fn type_message(
 async fn wait_for_reply(
     window: &mut gpui::VisualTestContext,
     transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    server: &LocalServer,
     reply: &'static str,
 ) {
-    window
-        .condition(transcript, move |transcript, _| {
-            crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
-        })
-        .await;
+    std::panic::AssertUnwindSafe(window.condition(transcript, move |transcript, _| {
+        crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
+    }))
+    .catch_unwind()
+    .await
+    .unwrap_or_else(|error| {
+        let summary = window
+            .update(|_, cx| crate::transcript::tests::diagnostic(transcript.read(cx), Some(reply)));
+        eprintln!("fixture transcript condition failed: {summary}");
+        server.report_condition_failure(error)
+    });
 }
 
-fn serve_two_replies(listener: TcpListener) -> JoinHandle<Vec<Value>> {
-    std::thread::spawn(move || {
+struct LocalServer {
+    phase: Arc<AtomicUsize>,
+    failure_phase: AtomicUsize,
+    condition_failure_state: AtomicUsize,
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<Vec<Value>>>,
+}
+
+impl LocalServer {
+    fn report_condition_failure(&self, error: Box<dyn std::any::Any + Send>) -> ! {
+        let finished = self.thread.as_ref().is_some_and(JoinHandle::is_finished);
+        self.failure_phase
+            .store(self.phase.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.condition_failure_state
+            .store(if finished { 1 } else { 2 }, Ordering::SeqCst);
+        std::panic::resume_unwind(error)
+    }
+
+    fn join_on_drop(&mut self) -> Option<bool> {
+        let failed = self.thread.take()?.join().is_err();
+        let phase = self.failure_phase.load(Ordering::SeqCst);
+        match self.condition_failure_state.load(Ordering::SeqCst) {
+            1 => eprintln!(
+                "fixture condition failed: phase={phase}; server finished; join {}",
+                if failed { "panicked" } else { "returned" }
+            ),
+            2 => eprintln!(
+                "fixture condition failed: phase={phase}; server unfinished; join {} (timing ambiguous)",
+                if failed { "panicked" } else { "returned" }
+            ),
+            _ => {}
+        }
+        Some(failed)
+    }
+
+    fn finish(mut self) -> (Vec<Value>, usize) {
+        let requests = self.thread.take().unwrap().join().unwrap();
+        (requests, self.phase.load(Ordering::SeqCst))
+    }
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        // The server may already have served both replies and exited.
+        self.stop.send(()).ok();
+        if self.join_on_drop() == Some(true) && !std::thread::panicking() {
+            panic!("local fixture server failed");
+        }
+    }
+}
+
+#[test]
+fn condition_failure_reports_a_server_that_already_panicked() {
+    let (stop, _stopped) = mpsc::channel();
+    let thread = std::thread::spawn(|| -> Vec<Value> { panic!("fixed fixture failure") });
+    let mut server = LocalServer {
+        phase: Arc::new(AtomicUsize::new(2)),
+        failure_phase: AtomicUsize::new(0),
+        condition_failure_state: AtomicUsize::new(0),
+        stop,
+        thread: Some(thread),
+    };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !server.thread.as_ref().unwrap().is_finished() {
+        assert!(Instant::now() < deadline, "fixture server did not finish");
+        std::thread::yield_now();
+    }
+    let condition_panic = std::panic::catch_unwind(|| panic!("fixed predicate failure"));
+    let error = condition_panic.unwrap_err();
+    let propagated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        server.report_condition_failure(error)
+    }));
+    assert_eq!(
+        propagated.unwrap_err().downcast_ref::<&str>(),
+        Some(&"fixed predicate failure")
+    );
+    assert_eq!(server.condition_failure_state.load(Ordering::SeqCst), 1);
+    assert_eq!(server.failure_phase.load(Ordering::SeqCst), 2);
+    assert_eq!(server.join_on_drop(), Some(true));
+}
+
+fn accept_fixture_socket(listener: &TcpListener) -> std::io::Result<std::net::TcpStream> {
+    let (socket, _) = listener.accept()?;
+    socket.set_nonblocking(false)?;
+    Ok(socket)
+}
+
+#[test]
+fn accepted_fixture_socket_can_wait_for_delayed_client_data() {
+    use std::os::fd::AsRawFd as _;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut socket = loop {
+        match accept_fixture_socket(&listener) {
+            Ok(socket) => break socket,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("fixture accept failed: {error}"),
+        }
+    };
+    // SAFETY: F_GETFL inspects the live socket without changing it.
+    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(flags & libc::O_NONBLOCK, 0);
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let (done, completed) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut byte = [0];
+        done.send(socket.read(&mut byte).map(|count| (count, byte[0])))
+            .unwrap();
+    });
+    let early = completed.recv_timeout(Duration::from_millis(250));
+    client.write_all(b"x").unwrap();
+    let waited = matches!(early, Err(mpsc::RecvTimeoutError::Timeout));
+    let result = match early {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            completed.recv_timeout(Duration::from_secs(3)).unwrap()
+        }
+        Err(error) => panic!("fixture reader ended without a result: {error}"),
+    };
+    reader.join().unwrap();
+    assert!(waited, "reader returned before client data");
+    assert_eq!(result.unwrap(), (1, b'x'));
+}
+
+fn serve_two_replies(listener: TcpListener) -> LocalServer {
+    listener.set_nonblocking(true).unwrap();
+    let (stop, stopped) = mpsc::channel();
+    let phase = Arc::new(AtomicUsize::new(0));
+    let server_phase = phase.clone();
+    let thread = std::thread::spawn(move || {
         let mut requests = Vec::with_capacity(2);
-        for response in [FIRST_REPLY, SECOND_REPLY] {
-            let (mut socket, _) = listener.accept().unwrap();
+        for (index, response) in [FIRST_REPLY, SECOND_REPLY].into_iter().enumerate() {
+            // Each reply uses four phases: accepting, accepted, request read, response written.
+            let base = index * 4;
+            server_phase.store(base + 1, Ordering::SeqCst);
+            let mut socket = loop {
+                match accept_fixture_socket(&listener) {
+                    Ok(socket) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stopped.recv_timeout(Duration::from_millis(20)).is_ok() {
+                            return requests;
+                        }
+                    }
+                    Err(error) => panic!("local fixture accept failed: {error}"),
+                }
+            };
+            server_phase.store(base + 2, Ordering::SeqCst);
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
             requests.push(read_request(&mut socket));
+            server_phase.store(base + 3, Ordering::SeqCst);
             write_response(&mut socket, response);
+            server_phase.store(base + 4, Ordering::SeqCst);
         }
         requests
-    })
+    });
+    LocalServer {
+        phase,
+        failure_phase: AtomicUsize::new(0),
+        condition_failure_state: AtomicUsize::new(0),
+        stop,
+        thread: Some(thread),
+    }
 }
 
 fn write_response(socket: &mut std::net::TcpStream, response: &str) {

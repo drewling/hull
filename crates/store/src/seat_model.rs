@@ -84,7 +84,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -161,7 +160,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat(&transaction, project, seat)?;
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(target)
@@ -238,7 +236,7 @@ fn load_selection(
     })
 }
 
-pub(super) fn validate_admission(
+pub(super) fn validate_and_apply_admission(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,
@@ -264,46 +262,9 @@ pub(super) fn validate_admission(
     {
         return Err(StoreError::RevisionConflict);
     }
-    Ok(())
-}
-
-fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
-    SeatModelRoute::new(route.route_id.clone())
-        .map(|_| ())
-        .map_err(|_| StoreError::InvalidSeatModelRoute)
-}
-
-fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
-    if let SeatModelTarget::Explicit(route) = target {
-        validate_route(route)?;
-    }
-    Ok(())
-}
-
-pub(super) fn apply_pending_for_admission(
-    transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
-    seat: SeatId,
-    admission: &SeatModelAdmission,
-) -> Result<(), StoreError> {
-    if !admission.apply_pending {
-        return Ok(());
-    }
-    let selection = load_selection(transaction, project, seat)?;
     let Some(pending) = selection.pending else {
         return Ok(());
     };
-    if selection.outcome == Some(SeatModelSelectionOutcome::Failed) {
-        return Err(StoreError::RevisionConflict);
-    }
-    if pending != admission.target {
-        return Err(StoreError::RevisionConflict);
-    }
-    if let SeatModelTarget::Explicit(route) = &pending
-        && route != &admission.route
-    {
-        return Err(StoreError::RevisionConflict);
-    }
     let revision = selection
         .revision
         .checked_add(1)
@@ -317,6 +278,19 @@ pub(super) fn apply_pending_for_admission(
         None,
         SeatModelSelectionOutcome::Applied,
     )?;
+    Ok(())
+}
+
+fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
+    SeatModelRoute::new(route.route_id.clone())
+        .map(|_| ())
+        .map_err(|_| StoreError::InvalidSeatModelRoute)
+}
+
+fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
+    if let SeatModelTarget::Explicit(route) = target {
+        validate_route(route)?;
+    }
     Ok(())
 }
 
@@ -334,23 +308,6 @@ fn seat_has_active_work(
             |row| row.get(0),
         )
         .map_err(StoreError::from)
-}
-
-fn validate_seat(
-    transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
-    seat: SeatId,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seats WHERE project_id IS ?1 AND id=?2)",
-        params![project.map(|id| id.to_string()), seat.to_string()],
-        |row| row.get(0),
-    )?;
-    if exists {
-        Ok(())
-    } else {
-        Err(StoreError::SeatNotFound)
-    }
 }
 
 #[expect(

@@ -1,6 +1,6 @@
 use hull_core::{AttemptId, RunId, ToolCallId};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{Arc, Mutex, Weak},
 };
 use tokio::sync::watch;
@@ -9,7 +9,7 @@ use tokio::sync::watch;
 pub enum ToolActivityPhase {
     /// The run is observed and no tool invocation is active yet.
     Pending,
-    /// At least one authorized tool invocation is active.
+    /// At least one invocation passed dispatch checks and is in progress.
     Active,
     /// The run reached a terminal outcome.
     Finished,
@@ -17,19 +17,21 @@ pub enum ToolActivityPhase {
 
 /// Redacted, authoritative tool activity for one run generation.
 ///
-/// This intentionally contains no tool identity, arguments, results, paths, or errors.
+/// Descriptions are fixed allowlisted text, never arguments, paths, results, or errors.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToolActivitySnapshot {
     pub run: RunId,
     pub attempt: AttemptId,
     pub sequence: u64,
     pub active_call_count: usize,
+    /// A fixed description for one known dispatched tool; absent for unknown or overlapping calls.
+    pub description: Option<&'static str>,
     pub phase: ToolActivityPhase,
 }
 
 struct ActivityState {
     snapshot: ToolActivitySnapshot,
-    active_calls: HashSet<ToolCallId>,
+    active_calls: HashMap<ToolCallId, Option<&'static str>>,
 }
 
 struct ActivitySession {
@@ -44,6 +46,7 @@ impl ActivitySession {
             attempt,
             sequence: 0,
             active_call_count: 0,
+            description: None,
             phase: ToolActivityPhase::Pending,
         };
         let (sender, _) = watch::channel(snapshot.clone());
@@ -51,12 +54,12 @@ impl ActivitySession {
             sender,
             state: Mutex::new(ActivityState {
                 snapshot,
-                active_calls: HashSet::new(),
+                active_calls: HashMap::new(),
             }),
         }
     }
 
-    fn begin(&self, attempt: AttemptId, call: ToolCallId) {
+    fn begin(&self, attempt: AttemptId, call: ToolCallId, description: Option<&'static str>) {
         let mut state = lock_state(&self.state);
         if state.snapshot.phase == ToolActivityPhase::Finished {
             return;
@@ -65,13 +68,20 @@ impl ActivitySession {
             state.snapshot.attempt = attempt;
             state.active_calls.clear();
             state.snapshot.active_call_count = 0;
+            state.snapshot.description = None;
             state.snapshot.phase = ToolActivityPhase::Pending;
             publish(&self.sender, &mut state.snapshot);
         }
-        if !state.active_calls.insert(call) {
+        if state.active_calls.contains_key(&call) {
             return;
         }
+        state.active_calls.insert(call, description);
         state.snapshot.active_call_count = state.active_calls.len();
+        state.snapshot.description = if state.active_calls.len() == 1 {
+            description
+        } else {
+            None
+        };
         state.snapshot.phase = ToolActivityPhase::Active;
         publish(&self.sender, &mut state.snapshot);
     }
@@ -85,6 +95,7 @@ impl ActivitySession {
         state.snapshot.attempt = attempt;
         state.active_calls.clear();
         state.snapshot.active_call_count = 0;
+        state.snapshot.description = None;
         state.snapshot.phase = ToolActivityPhase::Pending;
         publish(&self.sender, &mut state.snapshot);
     }
@@ -95,10 +106,15 @@ impl ActivitySession {
         {
             return;
         }
-        if !state.active_calls.remove(&call) {
+        if state.active_calls.remove(&call).is_none() {
             return;
         }
         state.snapshot.active_call_count = state.active_calls.len();
+        state.snapshot.description = if state.active_calls.len() == 1 {
+            state.active_calls.values().next().copied().flatten()
+        } else {
+            None
+        };
         state.snapshot.phase = if state.active_calls.is_empty() {
             ToolActivityPhase::Pending
         } else {
@@ -114,8 +130,26 @@ impl ActivitySession {
         }
         state.active_calls.clear();
         state.snapshot.active_call_count = 0;
+        state.snapshot.description = None;
         state.snapshot.phase = ToolActivityPhase::Finished;
         publish(&self.sender, &mut state.snapshot);
+    }
+}
+
+pub(crate) fn description(name: &str) -> Option<&'static str> {
+    match name {
+        "list_projects" => Some("Listing projects"),
+        "project.list_seats" => Some("Listing seats"),
+        "project.list_active_work" => Some("Checking active work"),
+        "project.read_task_result" => Some("Reading a task result"),
+        "send_message" => Some("Sending a message"),
+        "project.ask_user" => Some("Asking a question"),
+        "answer_decision" => Some("Answering a question"),
+        "project.read_file" => Some("Reading a file"),
+        "project.write_file" | "project.edit" | "project.apply_patch" => Some("Updating files"),
+        "project.grep" | "project.glob" => Some("Searching files"),
+        "project.list_dir" => Some("Listing files"),
+        _ => None,
     }
 }
 
@@ -196,9 +230,10 @@ impl ToolActivityRegistry {
         run: RunId,
         attempt: AttemptId,
         call: ToolCallId,
+        description: Option<&'static str>,
     ) -> Option<ToolActivityGuard> {
         let session = self.session(run)?;
-        session.begin(attempt, call);
+        session.begin(attempt, call, description);
         Some(ToolActivityGuard {
             session,
             attempt,

@@ -3,6 +3,7 @@
 mod automatic_answer_continuation;
 mod away_bridge;
 mod cancel_partial;
+mod command_preparation;
 mod decision_continuation;
 mod file_tool_acceptance;
 mod host_commands;
@@ -21,6 +22,7 @@ mod profile_shutdown;
 mod project_creation;
 mod project_roster_acceptance;
 mod route_fallback;
+mod routine_dst_acceptance;
 mod routine_work_acceptance;
 mod seat_view_facade;
 mod user_profile;
