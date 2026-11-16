@@ -176,6 +176,143 @@ fn chat_history_returns_input_and_messages_until_context_is_cleared() {
 }
 
 #[test]
+fn chat_history_reads_one_snapshot_during_a_concurrent_commit() {
+    let fixture = source_fixture(true);
+    assert_history_snapshot(
+        &fixture.store,
+        fixture._directory.path(),
+        fixture.run,
+        &fixture.messages[0],
+        || {
+            fixture
+                .store
+                .completed_chat_history(fixture.project, fixture.seat)
+                .unwrap()
+        },
+    );
+}
+
+#[test]
+fn host_history_reads_one_snapshot_during_a_concurrent_commit() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("store.sqlite3")).unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Before commit".to_owned(),
+        }],
+    );
+    store
+        .append_transcript(run, AttemptId::FIRST, &message)
+        .unwrap();
+    store
+        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    assert_history_snapshot(&store, directory.path(), run, &message, || {
+        store.host_chat_history().unwrap()
+    });
+}
+
+fn assert_history_snapshot(
+    store: &Store,
+    directory: &std::path::Path,
+    run: RunId,
+    original: &Message,
+    history: impl Fn() -> Vec<ChatHistory>,
+) {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let replacement = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "Committed concurrently".to_owned(),
+        }],
+    );
+    let database = directory.join("store.sqlite3");
+    let run = run.to_string();
+    let encoded = serde_json::to_string(&replacement).unwrap();
+    let (start_tx, start_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        let connection = rusqlite::Connection::open(database).unwrap();
+        connection.busy_timeout(Duration::from_secs(5)).unwrap();
+        start_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        connection
+            .execute(
+                "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND sequence=0",
+                params![encoded, run],
+            )
+            .unwrap();
+        done_tx.send(()).unwrap();
+    });
+    let mut triggered = false;
+    store
+        .with_connection(|connection| {
+            connection.authorizer(Some(move |context: AuthContext<'_>| {
+                if !triggered
+                    && matches!(
+                        context.action,
+                        AuthAction::Read {
+                            table_name: "transcripts",
+                            column_name: "sequence"
+                        }
+                    )
+                {
+                    triggered = true;
+                    start_tx.send(()).unwrap();
+                    done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                Authorization::Allow
+            }))?;
+            Ok(())
+        })
+        .unwrap();
+    let before = history();
+    writer.join().unwrap();
+    store
+        .with_connection(|connection| {
+            connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(&before[0].1[0].message, original);
+    let later = history();
+    assert_eq!(later[0].1[0].message, replacement);
+}
+
+#[test]
+fn chat_history_rejects_malformed_persisted_messages() {
+    let fixture = source_fixture(true);
+    let connection =
+        rusqlite::Connection::open(fixture._directory.path().join("store.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE transcripts SET message_json='not json' WHERE run_id=?1 AND sequence=0",
+            [fixture.run.to_string()],
+        )
+        .unwrap();
+    assert!(
+        fixture
+            .store
+            .completed_chat_history(fixture.project, fixture.seat)
+            .is_err()
+    );
+}
+
+#[test]
 fn clearing_or_compacting_waits_for_an_active_run() {
     let fixture = source_fixture(false);
     assert!(matches!(
