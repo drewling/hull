@@ -12,6 +12,8 @@ use hull_runtime::{
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
+mod restart;
+
 struct RoutineProofFixture {
     _directory: tempfile::TempDir,
     executor: tokio::runtime::Runtime,
