@@ -822,6 +822,7 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
             model: "configured-model".to_owned(),
             provider_name: "OpenAI",
             oauth_provider: None,
+            allows_keyless: false,
             has_credential_metadata: true,
         }],
         configured_routes: vec![route_id.clone()],
