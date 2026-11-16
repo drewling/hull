@@ -164,8 +164,7 @@ async fn create_and_route_to_user_with_review_links(
 
 #[tokio::test]
 async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
-    use hull_core::{AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue};
-    use hull_runtime::{AnswerDecisionInput, AnswerRejection};
+    use hull_runtime::AnswerRejection;
 
     let directory = TempDir::new().unwrap();
     let (runtime, store) = make_runtime(&directory, &directory.path().join("answers.sqlite3"));
@@ -179,23 +178,7 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     )
     .await;
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
-    let mut input = AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision: request.id,
-            expected_revision: DecisionRevision::FIRST,
-            command: CommandId::new(),
-            actor: Actor::User,
-            origin: AnswerOrigin::Manual,
-            selected_option: request.response_options[0].id,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text("Yes".into()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    };
+    let mut input = manual_answer(&request, DecisionRevision::FIRST);
     let stale = runtime.answer_decision(input.clone()).await.unwrap_err();
     assert_eq!(
         stale.answer_rejection(),
@@ -245,10 +228,7 @@ fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
 
 #[tokio::test]
 async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
-    use hull_core::{
-        AnswerOrigin, DecisionAnswer, DecisionInboxFilter, DecisionResponsePayload, DecisionValue,
-    };
-    use hull_runtime::AnswerDecisionInput;
+    use hull_core::DecisionInboxFilter;
 
     let directory = TempDir::new().unwrap();
     let (runtime, store) = make_runtime(&directory, &directory.path().join("inbox.sqlite3"));
@@ -272,45 +252,67 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
         .unwrap();
     let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    for (filter, expected) in [
-        (DecisionInboxFilter::WaitingOnYou, waiting.id),
-        (DecisionInboxFilter::InProgressElsewhere, in_progress.id),
-    ] {
-        let page = runtime
-            .decision_inbox_page(&context, filter, None, 10)
-            .await
-            .unwrap();
-        assert_eq!(
-            page.decisions
-                .iter()
-                .map(|item| item.request.id)
-                .collect::<Vec<_>>(),
-            vec![expected],
-            "filter {filter:?}"
-        );
-    }
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::WaitingOnYou,
+        waiting.id,
+    )
+    .await;
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::InProgressElsewhere,
+        in_progress.id,
+    )
+    .await;
     runtime
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision: waiting.id,
-                expected_revision: DecisionRevision::FIRST.next().unwrap(),
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: AnswerOrigin::Manual,
-                selected_option: waiting.response_options[0].id,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text("Yes".into()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: None,
-        })
+        .answer_decision(manual_answer(
+            &waiting,
+            DecisionRevision::FIRST.next().unwrap(),
+        ))
         .await
         .unwrap();
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        DecisionInboxFilter::Answered,
+        waiting.id,
+    )
+    .await;
+}
+
+fn manual_answer(
+    request: &DecisionRequest,
+    revision: DecisionRevision,
+) -> hull_runtime::AnswerDecisionInput {
+    hull_runtime::AnswerDecisionInput {
+        answer: hull_core::DecisionAnswer {
+            decision: request.id,
+            expected_revision: revision,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: hull_core::AnswerOrigin::Manual,
+            selected_option: request.response_options[0].id,
+            payload: hull_core::DecisionResponsePayload::Choose {
+                value: hull_core::DecisionValue::Text("Yes".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: None,
+    }
+}
+
+async fn assert_inbox_filter(
+    runtime: &Runtime,
+    context: &DecisionReadContext,
+    filter: hull_core::DecisionInboxFilter,
+    expected: DecisionId,
+) {
     let page = runtime
-        .decision_inbox_page(&context, DecisionInboxFilter::Answered, None, 10)
+        .decision_inbox_page(context, filter, None, 10)
         .await
         .unwrap();
     assert_eq!(
@@ -318,7 +320,8 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
             .iter()
             .map(|item| item.request.id)
             .collect::<Vec<_>>(),
-        vec![waiting.id]
+        vec![expected],
+        "filter {filter:?}"
     );
 }
 
