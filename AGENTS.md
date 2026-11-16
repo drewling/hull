@@ -69,7 +69,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 
 - Open focused PRs against `main`, with a conventional-commit title describing the user-visible change. Follow `.github/pull_request_template.md`, including `## Deleted`.
 - The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`) and any screen addition/restructure scores 9+ on the cold rubric. Review is advisory.
-- If main goes red, revert the change and its tests. Every pushed branch ends merged or deleted.
+- If main goes red, stop integration and preserve the failure evidence. Revert a causally implicated change and its tests; for a previously observed unrelated failure, investigate and recover without oscillating unrelated changes or bypassing required checks. Every pushed branch ends merged or deleted.
 
 ## Documentation
 
