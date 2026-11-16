@@ -289,6 +289,7 @@ async fn held_descriptor_read_reloads_new_run(
         }],
     )
     .unwrap();
+    let mut prior_changes = runtime.subscribe_changes();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -345,6 +346,24 @@ async fn held_descriptor_read_reloads_new_run(
                 )
                 .await
                 .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    match prior_changes.recv().await {
+                        Ok(hull_runtime::RuntimeChange::Run(event))
+                            if event.run == prior_run
+                                && event.state == Some(hull_core::RunState::Completed) =>
+                        {
+                            break;
+                        }
+                        Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            panic!("runtime changes closed before the prior run completed")
+                        }
+                    }
+                }
+            })
+            .await
+            .expect("prior scripted run completes before the next response");
         }
         runtime
             .create_task(CommandId::new(), project, task, "Work".into(), seat)
@@ -401,6 +420,22 @@ async fn held_descriptor_read_reloads_new_run(
         ),
         "descriptor snapshot was held"
     );
+    if finish_during_read {
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| view.finish_run_stream(target, prior_run, cx))
+        });
+        release.send(()).unwrap();
+        window
+            .condition(&view, |view, _| {
+                view.history_load_state == super::super::TranscriptHistoryLoadState::Loaded
+                    && view.rows.iter().any(|row| {
+                        row.run == prior_run
+                            && message_text(row.message()).contains("earlier result")
+                    })
+            })
+            .await;
+        return;
+    }
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
