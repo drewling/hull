@@ -345,17 +345,17 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
             (
                 "write",
                 "project.write_file",
-                serde_json::json!({"path":write_path, "content":"escape", "expected_hash":null}),
+                serde_json::json!({"project_id":project, "path":write_path, "content":"escape", "expected_hash":null}),
             ),
             (
                 "patch",
                 "project.apply_patch",
-                serde_json::json!({"patch":format!("*** Begin Patch\n*** Add File: {patch_path}\n+escape\n*** End Patch")}),
+                serde_json::json!({"project_id":project, "patch":format!("*** Begin Patch\n*** Add File: {patch_path}\n+escape\n*** End Patch")}),
             ),
             (
                 "read",
                 "project.read_file",
-                serde_json::json!({"path":read_path}),
+                serde_json::json!({"project_id":project, "path":read_path}),
             ),
             (
                 "shell",

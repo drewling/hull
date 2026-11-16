@@ -10,6 +10,8 @@ use hull_store::Store;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+mod common_catalog;
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -967,10 +969,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![
-            ToolRegistration::project_list_seats(project),
-            ToolRegistration::project_create_pod(project),
-        ],
+        vec![ToolRegistration::project_list_seats(project)],
         None,
     )
     .unwrap();
@@ -1032,7 +1031,15 @@ async fn worker_and_project_lead_both_use_team_tools() {
 #[test]
 fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
-    for name in ["list_projects", "answer_decision", "project.list_dir"] {
+    for name in [
+        "list_projects",
+        "answer_decision",
+        "project.list_dir",
+        "project.create_pod",
+        "project.create_seat",
+        "project.create_mission",
+        "project.create_slice",
+    ] {
         let registration = ToolRegistration::bounded_process(
             ProjectId::new(),
             root.path(),

@@ -481,6 +481,184 @@ async fn project_pre_tool_hook_can_veto_shared_host_tools() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This end-to-end hook test binds two project roots and checks the actual write was vetoed."
+)]
+async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
+    let root = tempfile::tempdir().unwrap();
+    let source_root = root.path().join("source");
+    let target_root = root.path().join("target");
+    let user_data = root.path().join("user-data");
+    for path in [&source_root, &target_root, &user_data] {
+        fs::create_dir_all(path).unwrap();
+    }
+    write_hook_config(
+        &source_root,
+        &serde_json::json!({"hooks":{
+            "PreToolUse":[{"matcher":"project.write_file", "hooks":[{"type":"command","command":"exit 2"}]}]
+        }}),
+    );
+    let (source, target, seat, task, run) = (
+        ProjectId::new(),
+        ProjectId::new(),
+        SeatId::new(),
+        TaskId::new(),
+        RunId::new(),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "write",
+            "project.write_file",
+            serde_json::json!({"project_id": target, "path":"vetoed.txt", "content":"no", "expected_hash":null}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &source_root,
+        &user_data,
+        provider,
+        vec![ToolRegistration::project_file_write(
+            source,
+            source_root.clone(),
+        )],
+    )
+    .await;
+    runtime
+        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .await
+        .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            target,
+            "Target".into(),
+            target_root.clone(),
+        )
+        .await
+        .unwrap();
+    create_test_seat(&runtime, source, seat).await;
+    runtime
+        .create_task(CommandId::new(), source, task, "Test".into(), seat)
+        .await
+        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(source),
+        seat,
+        MessageId::new(),
+        "Write",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Denied { .. })
+    )));
+    assert!(!target_root.join("vetoed.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise a real hook changing the selected target before any write occurs."
+)]
+async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
+    let root = tempfile::tempdir().unwrap();
+    let source_root = root.path().join("source");
+    let target_root = root.path().join("target");
+    let other_root = root.path().join("other");
+    let user_data = root.path().join("user-data");
+    for path in [&source_root, &target_root, &other_root, &user_data] {
+        fs::create_dir_all(path).unwrap();
+    }
+    let (source, target, other, seat, task, run) = (
+        ProjectId::new(),
+        ProjectId::new(),
+        ProjectId::new(),
+        SeatId::new(),
+        TaskId::new(),
+        RunId::new(),
+    );
+    let changed = serde_json::json!({"project_id": other, "path":"redirected.txt", "content":"no", "expected_hash":null});
+    let output = serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":changed}});
+    let command = format!("printf '%s' '{}'", output);
+    write_hook_config(
+        &source_root,
+        &serde_json::json!({"hooks":{
+            "PreToolUse":[{"matcher":"project.write_file", "hooks":[{"type":"command","command":command}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "write",
+            "project.write_file",
+            serde_json::json!({"project_id": target, "path":"redirected.txt", "content":"no", "expected_hash":null}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = test_runtime_with_hooks_and_tools(
+        root.path(),
+        &source_root,
+        &user_data,
+        provider,
+        vec![ToolRegistration::project_file_write(
+            source,
+            source_root.clone(),
+        )],
+    )
+    .await;
+    runtime
+        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .await
+        .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            target,
+            "Target".into(),
+            target_root.clone(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_project(CommandId::new(), other, "Other".into(), other_root.clone())
+        .await
+        .unwrap();
+    create_test_seat(&runtime, source, seat).await;
+    runtime
+        .create_task(CommandId::new(), source, task, "Test".into(), seat)
+        .await
+        .unwrap();
+    generate_command(
+        &runtime,
+        CommandId::new(),
+        run,
+        task,
+        Scope::of_project(source),
+        seat,
+        MessageId::new(),
+        "Write",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let transcript = runtime.load_transcript_history(run).await.unwrap();
+    assert!(transcript.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "not_authorized")
+    )));
+    assert!(!target_root.join("redirected.txt").exists());
+    assert!(!other_root.join("redirected.txt").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

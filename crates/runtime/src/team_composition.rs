@@ -21,6 +21,8 @@ pub(super) use reads::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateMissionArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     name: String,
     goal: Option<String>,
     done_condition: Option<String>,
@@ -29,6 +31,8 @@ struct CreateMissionArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateSliceArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     mission_id: MissionId,
     name: String,
 }
@@ -36,6 +40,8 @@ struct CreateSliceArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateSeatArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     name: String,
     instructions: Option<String>,
     instructions_path: Option<String>,
@@ -99,7 +105,7 @@ pub(super) async fn create_mission(
     };
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.create_mission_for_lead(input, run, owner)
+            store.create_mission_for_run_owner(input, run, owner)
         })
         .await
     {
@@ -146,7 +152,7 @@ pub(super) async fn create_slice(
     };
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.create_slice_for_lead(input, run, owner)
+            store.create_slice_for_run_owner(input, run, owner)
         })
         .await
     {
@@ -248,7 +254,7 @@ pub(super) async fn create_seat(
         };
         if runtime
             .store_change(Some(project), None, move |store| {
-                store.set_seat_pod_for_lead(assignment, run, owner)
+                store.set_seat_pod_for_run_owner(assignment, run, owner)
             })
             .await
             .is_err()
@@ -374,7 +380,7 @@ async fn create_first_instruction_work(
         return Err(invalid_seat_arguments());
     };
     let work = runtime
-        .create_project_lead_work(
+        .create_work_for_run_owner(
             CreateWorkInput {
                 command_id: task_command,
                 task,
@@ -448,7 +454,7 @@ pub(super) async fn create_pod(
     let name = name.to_owned();
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.create_pod_for_lead(
+            store.create_pod_for_run_owner(
                 CreatePodInput {
                     project,
                     pod,
@@ -490,7 +496,7 @@ pub(super) async fn set_seat_pod(
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.set_seat_pod_for_lead(
+            store.set_seat_pod_for_run_owner(
                 SetSeatPodInput {
                     project,
                     seat: arguments.seat,
@@ -530,7 +536,7 @@ pub(super) async fn rename_pod(
     let pod = arguments.pod;
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.rename_pod_for_lead(
+            store.rename_pod_for_run_owner(
                 RenamePodInput {
                     project,
                     pod,
@@ -571,7 +577,7 @@ pub(super) async fn rename_seat(
     let seat = arguments.seat;
     match runtime
         .store_change(Some(project), None, move |store| {
-            store.rename_seat_for_lead(
+            store.rename_seat_for_run_owner(
                 RenameSeatInput {
                     command_id,
                     project,
