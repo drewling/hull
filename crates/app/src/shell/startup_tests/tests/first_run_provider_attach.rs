@@ -5,7 +5,11 @@ use serde_json::Value;
 use std::{
     io::Write,
     net::TcpListener,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -50,10 +54,10 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     type_message(window, &chat, FIRST_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, FIRST_REPLY).await;
+    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
     type_message(window, &chat, SECOND_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, SECOND_REPLY).await;
+    wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
 
     let requests = server.finish();
     assert_first_request(&requests[0]);
@@ -189,6 +193,7 @@ fn type_message(
 async fn wait_for_reply(
     window: &mut gpui::VisualTestContext,
     transcript: &gpui::Entity<crate::transcript::TranscriptView>,
+    server: &LocalServer,
     reply: &'static str,
 ) {
     std::panic::AssertUnwindSafe(window.condition(transcript, move |transcript, _| {
@@ -196,10 +201,16 @@ async fn wait_for_reply(
     }))
     .catch_unwind()
     .await
-    .unwrap_or_else(|_| panic!("local fixture reply did not settle: {reply}"));
+    .unwrap_or_else(|_| {
+        let transcript =
+            window.update(|_, cx| crate::transcript::tests::diagnostic(transcript.read(cx)));
+        let stage = server.stage.load(Ordering::SeqCst);
+        panic!("local fixture reply did not settle: {reply}; server_stage={stage}; {transcript}")
+    });
 }
 
 struct LocalServer {
+    stage: Arc<AtomicUsize>,
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<Vec<Value>>>,
 }
@@ -226,6 +237,8 @@ impl Drop for LocalServer {
 fn serve_two_replies(listener: TcpListener) -> LocalServer {
     listener.set_nonblocking(true).unwrap();
     let (stop, stopped) = mpsc::channel();
+    let stage = Arc::new(AtomicUsize::new(0));
+    let server_stage = stage.clone();
     let thread = std::thread::spawn(move || {
         let mut requests = Vec::with_capacity(2);
         for response in [FIRST_REPLY, SECOND_REPLY] {
@@ -240,15 +253,19 @@ fn serve_two_replies(listener: TcpListener) -> LocalServer {
                     Err(error) => panic!("local fixture accept failed: {error}"),
                 }
             };
+            server_stage.fetch_add(1, Ordering::SeqCst);
             socket
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             requests.push(read_request(&mut socket));
+            server_stage.fetch_add(1, Ordering::SeqCst);
             write_response(&mut socket, response);
+            server_stage.fetch_add(1, Ordering::SeqCst);
         }
         requests
     });
     LocalServer {
+        stage,
         stop,
         thread: Some(thread),
     }
