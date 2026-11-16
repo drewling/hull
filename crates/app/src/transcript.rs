@@ -437,6 +437,12 @@ impl TranscriptView {
             && self.initial_history == InitialHistory::Pending
     }
 
+    pub(crate) fn is_hull_history_unresolved(&self) -> bool {
+        self.target.project.is_none()
+            && self.history_lookup_allowed
+            && self.initial_history != InitialHistory::Loaded
+    }
+
     pub(crate) fn is_empty_hull_chat(&self) -> bool {
         self.target.project.is_none()
             && self.run.is_none()

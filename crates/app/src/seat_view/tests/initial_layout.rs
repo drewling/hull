@@ -196,6 +196,13 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
     });
+    assert!(
+        snapshots.iter().any(|item| item.disabled() == Some(true)
+            && item
+                .label()
+                .is_some_and(|label| label.contains("Load Hull chat history before sending"))),
+        "history failure must explain why sending is unavailable"
+    );
     let editor = snapshots
         .iter()
         .find(|item| item.label() == Some("Message Hull"))
@@ -203,6 +210,11 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         .bounds();
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("keep this draft");
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+        assert!(!view.read(cx).composer_sending);
+    });
     let retry = snapshots
         .iter()
         .find(|item| item.label() == Some("Retry"))
@@ -227,9 +239,53 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             editor,
             "retry does not relocate the composer"
         );
-        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+        assert!(
+            items.iter().any(|item| item.disabled() == Some(true)
+                && item
+                    .label()
+                    .is_some_and(|label| label.contains("Load Hull chat history before sending"))),
+            "retry must keep sending unavailable until success"
+        );
     });
     drop(guards);
+    let transcript = window.update(|_, cx| view.read(cx).transcript.clone());
+    window
+        .condition(&transcript, |transcript, _| {
+            crate::transcript::tests::has_load_error(transcript)
+        })
+        .await;
+    let (_recovered_root, recovered_executor, recovered_runtime, recovered_data) = fixture();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(recovered_data.host_data(), target, None, window, cx)
+                .unwrap();
+        })
+    });
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(retry.center(), Modifiers::default());
+    window
+        .condition(&transcript, |transcript, _| transcript.is_empty_hull_chat())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("Load Hull chat history before sending"))
+        }));
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+    });
+    recovered_executor
+        .block_on(recovered_runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]

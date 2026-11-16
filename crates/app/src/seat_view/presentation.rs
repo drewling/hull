@@ -332,7 +332,9 @@ impl SeatView {
                 }
             }),
             error,
-            send_disabled_reason: if let Some(reason) = self.schedule_block_reason() {
+            send_disabled_reason: if self.transcript.read(cx).is_hull_history_unresolved() {
+                Some("Load Hull chat history before sending".to_owned())
+            } else if let Some(reason) = self.schedule_block_reason() {
                 Some(reason.to_owned())
             } else if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)

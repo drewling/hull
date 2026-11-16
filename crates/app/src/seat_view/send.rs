@@ -12,7 +12,7 @@ impl SeatView {
         if message.is_empty()
             || self.composer_sending
             || self.dictation_active(cx)
-            || self.transcript.read(cx).is_initial_hull_history_pending()
+            || self.transcript.read(cx).is_hull_history_unresolved()
         {
             return;
         }
