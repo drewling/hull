@@ -139,6 +139,7 @@ pub(crate) enum ComposerGlow {
 #[derive(Clone, Default)]
 pub(crate) struct ComposerStatus {
     pub input_label: String,
+    pub initial_history_pending: bool,
     pub show_open_folder: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
@@ -372,18 +373,27 @@ impl Render for Composer {
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
         let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
-        let focus_order = self.focus_order(&presentation, cx);
+        let focus_order = if status.initial_history_pending {
+            vec![self.editor.read(cx).focus_handle(cx)]
+        } else {
+            self.focus_order(&presentation, cx)
+        };
         let status_messages = self.status_messages(window, cx);
-        let recovery_notice = self.recovery_notice_element(cx);
+        let recovery_notice = (!status.initial_history_pending)
+            .then(|| self.recovery_notice_element(cx))
+            .flatten();
         let theme = cx.hull_theme();
         let pill = self
             .surface(editor_height, voice_busy, cx)
             .when(editor_focused, |pill| {
                 pill.shadow(crate::theme::composer_focus_ring(theme.focus, theme.bg))
             })
-            .child(toolbar)
-            .children(status_messages);
-        let open_folder = self.open_folder_element(cx);
+            .when(!status.initial_history_pending, |pill| {
+                pill.child(toolbar).children(status_messages)
+            });
+        let open_folder = (!status.initial_history_pending)
+            .then(|| self.open_folder_element(cx))
+            .flatten();
         let composer = self.container(recovery_notice, open_folder, pill);
         self.attach_focus_handlers(composer, focus_order, cx)
     }

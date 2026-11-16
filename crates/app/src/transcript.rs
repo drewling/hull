@@ -63,6 +63,8 @@ pub(crate) struct TranscriptView {
     rows: Vec<TranscriptRow>,
     next_older_run_index: usize,
     history_load_state: TranscriptHistoryLoadState,
+    // Reloads reuse history_load_state, but must not withdraw an already available composer.
+    initial_history: InitialHistory,
     older_run_load_state: OlderRunLoadState,
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
@@ -109,6 +111,14 @@ enum TranscriptHistoryLoadState {
     #[default]
     NotLoaded,
     Loading,
+    Loaded,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum InitialHistory {
+    #[default]
+    Pending,
+    Failed,
     Loaded,
 }
 
@@ -423,12 +433,18 @@ impl TranscriptView {
         self.find.is_some()
     }
 
+    pub(crate) fn is_initial_hull_history_pending(&self) -> bool {
+        self.target.project.is_none()
+            && self.history_lookup_allowed
+            && self.initial_history == InitialHistory::Pending
+    }
+
     pub(crate) fn is_empty_hull_chat(&self) -> bool {
         self.target.project.is_none()
             && self.run.is_none()
             && self.rows.is_empty()
             && self.error.is_none()
-            && self.history_load_state == TranscriptHistoryLoadState::Loaded
+            && self.initial_history == InitialHistory::Loaded
     }
 
     pub(crate) fn new(
@@ -455,6 +471,7 @@ impl TranscriptView {
             rows: Vec::new(),
             next_older_run_index: 0,
             history_load_state: TranscriptHistoryLoadState::NotLoaded,
+            initial_history: InitialHistory::Pending,
             older_run_load_state: OlderRunLoadState::Idle,
             pending_run_refresh: None,
             history_reload_pending: false,
@@ -521,6 +538,9 @@ impl TranscriptView {
         self.expanded_tool_calls.clear();
         self.question_answers.clear();
         self.data = data;
+        if self.target != target {
+            self.initial_history = InitialHistory::Pending;
+        }
         self.target = target;
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.seat_name = seat_name;

@@ -306,6 +306,7 @@ impl SeatView {
             });
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
+            initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
             routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
             glow: self.transcript.read(cx).composer_glow(),

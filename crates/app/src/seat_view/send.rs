@@ -9,7 +9,11 @@ impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
         let message = submitted_draft.trim().to_owned();
-        if message.is_empty() || self.composer_sending || self.dictation_active(cx) {
+        if message.is_empty()
+            || self.composer_sending
+            || self.dictation_active(cx)
+            || self.transcript.read(cx).is_initial_hull_history_pending()
+        {
             return;
         }
         if let Some(reason) = self.schedule_block_reason() {

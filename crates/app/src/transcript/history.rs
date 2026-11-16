@@ -25,6 +25,7 @@ impl TranscriptView {
                 this.load_task = None;
                 match result {
                     Ok(descriptors) => {
+                        this.initial_history = InitialHistory::Loaded;
                         this.apply_run_descriptors(descriptors, cx);
                         let selected = this
                             .run
@@ -80,6 +81,9 @@ impl TranscriptView {
                         }
                     }
                     Err(error) => {
+                        if this.initial_history == InitialHistory::Pending {
+                            this.initial_history = InitialHistory::Failed;
+                        }
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }

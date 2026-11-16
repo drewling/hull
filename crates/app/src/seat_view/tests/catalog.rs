@@ -214,7 +214,10 @@ async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::Te
         })
         .await;
     window
-        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
         .await;
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

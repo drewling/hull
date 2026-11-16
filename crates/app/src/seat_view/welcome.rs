@@ -142,6 +142,7 @@ impl Render for SeatView {
         self.sync_composer(window, cx);
         let transcript = self.transcript.read(cx);
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
+        let initial_history_pending = transcript.is_initial_hull_history_pending();
         div()
             .key_context("SeatChat")
             .on_action(
@@ -202,7 +203,9 @@ impl Render for SeatView {
                             .px(px(spacing::MD))
                             .py(px(spacing::SM))
                             .when_some(
-                                self.render_command_suggestions(cx),
+                                (!initial_history_pending)
+                                    .then(|| self.render_command_suggestions(cx))
+                                    .flatten(),
                                 gpui::ParentElement::child,
                             )
                             .child(self.composer.clone()),

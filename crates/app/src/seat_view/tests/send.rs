@@ -116,7 +116,9 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
-        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None)) && view.transcript.read(cx).is_empty_hull_chat()
+        })
         .await;
     assert_eq!(
         data_for_assertion
@@ -457,6 +459,11 @@ async fn hull_chat_context_ring_appears_only_when_usage_gives_a_percentage(
         SeatViewFocusHarness { view }
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, cx| {
+            !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
+        .await;
 
     window.update(|window, cx| assert!(!ring_present(window, cx)));
     // Chat Completions style usage without cache counts has no computable percentage.
