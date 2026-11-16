@@ -199,7 +199,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
         .with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            apply_pending_for_admission(
+            validate_and_apply_admission(
                 &transaction,
                 Some(project),
                 seat,
