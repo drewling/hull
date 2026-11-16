@@ -14,21 +14,6 @@ pub struct ProjectToolActiveWorkPage {
 }
 
 impl Store {
-    /// Reads a bounded live page without changing the complete Project Home projection.
-    ///
-    /// Pages use separate snapshots; running-state changes can move items across the cursor.
-    ///
-    /// # Errors
-    /// Returns an error for invalid bounds, missing projects, oversized cancellation data, or invalid records.
-    pub fn project_tool_active_work_page(
-        &self,
-        project: ProjectId,
-        after: Option<(bool, TaskId)>,
-        limit: usize,
-    ) -> Result<ProjectToolActiveWorkPage, StoreError> {
-        self.project_tool_active_work_page_inner(project, after, limit, None)
-    }
-
     /// Reads an active project's bounded work page for any live run owner.
     ///
     /// Run ownership, target activity, and work data share one SQLite snapshot.
@@ -43,7 +28,7 @@ impl Store {
         after: Option<(bool, TaskId)>,
         limit: usize,
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
-        self.project_tool_active_work_page_inner(project, after, limit, Some((run, owner)))
+        self.project_tool_active_work_page_inner(project, after, limit, run, owner)
     }
 
     fn project_tool_active_work_page_inner(
@@ -51,25 +36,22 @@ impl Store {
         project: ProjectId,
         after: Option<(bool, TaskId)>,
         limit: usize,
-        authority: Option<(hull_core::RunId, SeatId)>,
+        run: hull_core::RunId,
+        owner: SeatId,
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            if let Some((run, owner)) = authority {
-                crate::runs::validate_live_run_owner(&transaction, run, owner)?;
-                let active: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
-                    [project.to_string()],
-                    |row| row.get(0),
-                )?;
-                if !active {
-                    return Err(StoreError::ProjectNotFound);
-                }
-            } else {
-                validate_project_exists(&transaction, project)?;
+            crate::runs::validate_live_run_owner(&transaction, run, owner)?;
+            let active: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+                [project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !active {
+                return Err(StoreError::ProjectNotFound);
             }
             let rows = {
                 let mut statement = transaction.prepare(

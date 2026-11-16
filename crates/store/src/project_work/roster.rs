@@ -225,19 +225,6 @@ impl Store {
         self.project_seat_page_inner(project, after, limit, false, None)
     }
 
-    /// Reads a page only when the project is active, in the same snapshot as the roster.
-    ///
-    /// # Errors
-    /// Returns `ProjectNotFound` for missing or archived projects, or a paging error.
-    pub fn active_project_seat_page(
-        &self,
-        project: ProjectId,
-        after: Option<&ProjectSeatCursor>,
-        limit: usize,
-    ) -> Result<ProjectSeatPage, StoreError> {
-        self.project_seat_page_inner(project, after, limit, true, None)
-    }
-
     /// Reads an active target project's seat page for any live run owner.
     ///
     /// Run ownership, target-project validation, and the page share one SQLite snapshot.
