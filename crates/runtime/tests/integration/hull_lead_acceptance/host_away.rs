@@ -196,13 +196,14 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let runtime = configured(root.path(), provider.clone());
     let mut changes = runtime.subscribe_changes();
     let policy = runtime.away_policy().await.unwrap();
+    let interval = AwayIntervalId::new();
     runtime
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
+            interval: Some(interval),
         })
         .await
         .unwrap();
@@ -242,6 +243,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     };
     dispatch_once(&runtime, input).await;
     let after = runtime.seat_transcript_runs(None, seat).await.unwrap();
+    assert_eq!(after.len(), existing.len() + 1, "one continuation run");
     let continuation = after
         .iter()
         .find(|run| !existing.iter().any(|old| old.run == run.run))
@@ -256,6 +258,51 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         "host-away-alternate"
     );
     assert_eq!(provider.request_count(), 3);
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    assert!(
+        runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+            .await
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await
+        .unwrap();
+    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    let items = briefing
+        .items
+        .iter()
+        .filter(|item| item.decision == Some(decision))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        items.len(),
+        1,
+        "the briefing reports the answered question once"
+    );
+    let item = items[0];
+    assert_eq!(item.project, None);
+    assert_eq!(item.kind, hull_core::BriefingKind::DecisionAnswered);
+    assert_eq!(item.summary.as_deref(), Some("Which direction?"));
+    assert_eq!(item.detail.as_deref(), Some("North"));
+    assert_eq!(item.reason.as_deref(), Some("Matches the user's choice"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
