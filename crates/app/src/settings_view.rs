@@ -647,13 +647,18 @@ mod accessibility_tests {
     async fn a_row_matched_by_add_shortcut_is_navigable_and_keeps_one_notice(
         test_cx: &mut gpui::TestAppContext,
     ) {
+        // The keymap writes to disk on every change, so this state lives in a temporary directory that
+        // outlives the test body and never touches the real user keymap.
+        let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
+        let mut keymap =
+            crate::keymap::KeymapState::with_path(keymap_dir.path().join("keymap.json"));
+        // Unbind one action: its chip now reads "Add shortcut".
+        keymap
+            .set(ActionId::OpenCommandPalette, None)
+            .expect("unbinding saves");
         test_cx.update(|cx| {
             crate::theme::init_test_app(cx);
-            cx.set_global(crate::keymap::KeymapState::default());
-            // Unbind one action: its chip now reads "Add shortcut".
-            cx.global_mut::<crate::keymap::KeymapState>()
-                .set(ActionId::OpenCommandPalette, None)
-                .expect("unbinding saves");
+            cx.set_global(keymap);
         });
         let (settings, window) = test_cx.add_window_view(SettingsView::new);
         window.update(|window, cx| {
