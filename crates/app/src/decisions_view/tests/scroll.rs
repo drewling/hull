@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "Exercises Escape priority during voice capture and the actual compact close-detail key route."
 )]
-fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext) {
+async fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| {
         cx.set_global(crate::keymap::KeymapState::default());
@@ -15,25 +15,11 @@ fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext
             Some("Inbox && detail_open == true && !Input"),
         )]);
     });
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("scratch data");
-    let runtime = hull_runtime::Runtime::new(
-        hull_runtime::Store::open(root.path().join("inbox.sqlite")).expect("store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("runtime");
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("executor");
-    let project = ProjectId::new();
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "Scroll test",
-    );
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
+        .expect("test host");
+    let data = crate::runtime_data::test_support::create_host_project(&host);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let mut view = DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx);
         let (dictation, _) =
@@ -42,6 +28,7 @@ fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext
         view
     });
     window.simulate_resize(gpui::size(px(800.), px(450.)));
+    window.run_until_parked();
     let selected = window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
@@ -89,4 +76,5 @@ fn compact_back_reveals_the_selected_question(test_cx: &mut gpui::TestAppContext
             "selected row must be scrolled into view"
         );
     });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
