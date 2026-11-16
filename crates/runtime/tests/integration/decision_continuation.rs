@@ -272,28 +272,23 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
         .unwrap();
     let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let page = runtime
-        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(
-        page.decisions
-            .iter()
-            .map(|item| item.request.id)
-            .collect::<Vec<_>>(),
-        vec![waiting.id]
-    );
-    let page = runtime
-        .decision_inbox_page(&context, DecisionInboxFilter::InProgressElsewhere, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(
-        page.decisions
-            .iter()
-            .map(|item| item.request.id)
-            .collect::<Vec<_>>(),
-        vec![in_progress.id]
-    );
+    for (filter, expected) in [
+        (DecisionInboxFilter::WaitingOnYou, waiting.id),
+        (DecisionInboxFilter::InProgressElsewhere, in_progress.id),
+    ] {
+        let page = runtime
+            .decision_inbox_page(&context, filter, None, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            page.decisions
+                .iter()
+                .map(|item| item.request.id)
+                .collect::<Vec<_>>(),
+            vec![expected],
+            "filter {filter:?}"
+        );
+    }
     runtime
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
