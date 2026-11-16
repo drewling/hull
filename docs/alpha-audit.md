@@ -288,11 +288,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: build the answer block on `gpui_component::questionnaire` if it fits, otherwise move it to `components/answer.rs`. Render it under the question row in both chats, submitting through the same decision command. The Inbox stays as the aggregate view.
 - Depends on: P2-09.
 
+**P3-04 Show edits as diffs**, high, fix, S
+- Merges: UX-18.
+- Evidence: main has no diff rendering: edit and apply_patch remain generic tool cards, and no applied-diff bytes reach the UI. gpui-component ships `diff`.
+- How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit (~80 LOC). Depends on: applied-diff bytes; fragments do not prove what was applied and deletes lack before-content.
+
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
-- How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows, Inbox, palette. Put the build SHA in the caption.
-- Depends on: P3-01 to P3-03 and P3-05.
+- How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
+- Depends on: P3-01 to P3-05.
 
 **P3-17 Rail items reachable by keyboard with a visible focus ring**, medium, fix, S
 - Evidence: rail item, Away-on dot, footer inset and switcher placement changes merged in #3188 (`fb4f9527`). I inspected `/tmp/hd-core/dd01c.png` and `df01c.png`; both show the toggle tooltip, not seat roving. The lead supplied a 02:51Z designer report for build commit `d043fb5b` (artifact `a39e20a8`) describing a 4-seat fixture with collapsed rail at light 1280: Builder focus, Down x5 to Lead and clamp, Up x5 back to Builder, immediate first movement, and focus-ring tracking. This interaction is reported, not independently observed here, and the screenshots do not corroborate it. Still unverified: dark mode, 760px Escape/Tab/Space on a bundle launched via `open`, and the running-seat dot (no running fixture was observed).
