@@ -11,9 +11,9 @@ use std::{sync::Arc, time::Duration};
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercises zero-project Inbox, inline answer, and the production wake consumer together."
+    reason = "Exercises a failed inline answer, exact-command retry, and the production Host wake consumer together."
 )]
-async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
+async fn inline_host_question_retries_same_command_and_host_consumer_continues_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -173,8 +173,33 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
     };
     window.simulate_click(editor.center(), gpui::Modifiers::default());
     window.simulate_input("North");
+    let blocked_reads = test_support::occupy_host_read_slots(&data, window).await;
     window.simulate_keystrokes("secondary-enter");
     let context = DecisionReadContext::for_local_user_including_host(vec![]);
+    window
+        .condition(&answer, |view, _| {
+            crate::decisions_view::tests::answer_retry_state(view).is_some()
+        })
+        .await;
+    let (pending_command, answer_focus) = window
+        .update(|_, cx| crate::decisions_view::tests::answer_retry_state(answer.read(cx)))
+        .expect("failed Host answer retains its exact command and retry focus");
+    assert!(
+        executor
+            .block_on(runtime.get_decision(&context, None, decision))
+            .unwrap()
+            .is_some_and(|record| record.snapshot.request.state == DecisionState::Open)
+    );
+    let mut admitted = runtime.subscribe_run_admitted();
+    let mut changes = runtime.subscribe_changes();
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    let (stop, consumer) = test_support::start_wake_consumer(&data, route);
+    drop(blocked_reads);
+    window.update(|window, cx| answer_focus.focus(window, cx));
+    window.simulate_keystrokes("r");
     let mut timeout = Box::pin(window.executor().timer(Duration::from_secs(3)));
     loop {
         if executor
@@ -187,7 +212,7 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
         match select(updates.next(), timeout).await {
             Either::Left((Some(()), remaining)) => timeout = remaining,
             Either::Left((None, _)) => panic!("inline answer view was dropped"),
-            Either::Right(_) => panic!("inline answer was not saved"),
+            Either::Right(_) => panic!("retried inline answer was not saved"),
         }
     }
     let answer_record = executor
@@ -197,6 +222,10 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
     assert_eq!(
         answer_record.snapshot.request.state,
         DecisionState::Answered
+    );
+    assert_eq!(
+        answer_record.answer.expect("answer is durable").command,
+        pending_command
     );
     let answered = executor
         .block_on(data.load_inbox(
@@ -225,11 +254,8 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
             .unwrap(),
         0
     );
-    let mut admitted = runtime.subscribe_run_admitted();
-    let mut changes = runtime.subscribe_changes();
-    let (stop, consumer) = test_support::start_wake_consumer(&data, route);
     let continuation = executor.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 if let Ok(event) = admitted.recv().await
                     && event.project.is_none()
@@ -244,7 +270,7 @@ async fn hull_question_is_answered_inline_and_host_consumer_continues_once(
     });
     assert_ne!(continuation.run, run);
     executor.block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 match changes.recv().await {
                     Ok(hull_runtime::RuntimeChange::Run(change))
