@@ -16,8 +16,15 @@ pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
         Err(_) => "error",
     };
     format!(
-        "stream_run_present={}; current_run={current_run}; transcript={}",
+        "stream_run_present={}; current_run={current_run}; send_generation_nonzero={}; pending_drafts={}; send_task={}; editor_bytes={}; send_blocked_placeholder={}; provider_recovery_busy={}; composer_error_present={}; transcript={}",
         view.stream_run.is_some(),
+        view.composer_send_generation != 0,
+        view.pending_sent_drafts.len(),
+        view.message_task.is_some(),
+        view.editor.read(cx).value().len(),
+        view.send_blocked_placeholder,
+        view.provider_recovery_busy,
+        view.composer_error.is_some(),
         crate::transcript::tests::diagnostic(view.transcript.read(cx), None)
     )
 }
