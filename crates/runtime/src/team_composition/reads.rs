@@ -306,11 +306,11 @@ pub(crate) async fn read_project_task_result(
         };
     };
     let task = arguments.task_id;
-    let record = match runtime
-        .store_call(move |store| store.latest_task_run_for_project_lead(run, owner, project, task))
+    let (record, result) = match runtime
+        .store_call(move |store| store.latest_task_result_for_owner(run, owner, project, task))
         .await
     {
-        Ok(Some(record)) => record,
+        Ok(Some(result)) => result,
         Ok(None) => {
             return ToolOutcome::Error {
                 code: "task_result_unavailable".into(),
@@ -339,25 +339,15 @@ pub(crate) async fn read_project_task_result(
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    let result = if record.state == RunState::Completed {
-        match runtime
-            .final_assistant_text(project, record.context.run)
-            .await
-        {
-            Ok(result) => result,
-            Err(_) => {
-                return ToolOutcome::Error {
-                    code: "task_result_unavailable".into(),
-                    message: "the completed task transcript could not be read".into(),
-                };
-            }
+    let result = match result {
+        Ok(result) => result,
+        Err(_) => {
+            return ToolOutcome::Error {
+                code: "task_result_unavailable".into(),
+                message: "the completed task transcript could not be read".into(),
+            };
         }
-    } else {
-        None
     };
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
     let guidance = match (record.state, result.is_some()) {
         (RunState::Completed, true) => None,
         (RunState::Running, _) => {
