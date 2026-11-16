@@ -4,6 +4,7 @@ mod cli_missing_profile;
 mod cli_transcript_fragments;
 mod cli_truncation;
 mod compact_cli;
+mod keyless_routes;
 
 use std::{fs, path::Path, process::Command, sync::Arc};
 

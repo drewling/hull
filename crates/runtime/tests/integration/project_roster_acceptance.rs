@@ -428,8 +428,29 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     let root = TempDir::new().unwrap();
     let target = ProjectId::new();
     let target_task = TaskId::new();
+    let source = ProjectId::new();
+    let task = TaskId::new();
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn("local", "project.list_active_work", serde_json::json!({})),
+        tool_turn(
+            "local",
+            "project.list_active_work",
+            serde_json::json!({"limit":1}),
+        ),
+        tool_turn(
+            "local-next",
+            "project.list_active_work",
+            serde_json::json!({"limit":1,"cursor":{"project":source,"running":true,"after":task}}),
+        ),
+        tool_turn(
+            "wrong-local-cursor",
+            "project.list_active_work",
+            serde_json::json!({"cursor":{"project":target,"running":true,"after":task}}),
+        ),
+        tool_turn(
+            "bad-local-limit",
+            "project.list_active_work",
+            serde_json::json!({"limit":0}),
+        ),
         tool_turn(
             "other",
             "project.list_active_work",
@@ -438,11 +459,12 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         text_turn("Inspected"),
     ]));
     let (worker, initial_task) = (SeatId::new(), TaskId::new());
-    let (runtime, source, route) = drain_fixture(
+    let (runtime, source, route) = drain_fixture_at(
         &root,
         provider.clone(),
         |project| vec![ToolRegistration::project_list_active_work(project)],
         (worker, initial_task),
+        source,
     )
     .await;
     create_active_target(&runtime, &root, target, &[target_task]).await;
@@ -453,18 +475,29 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         .designation
         .seat
         .unwrap();
-    let task = TaskId::new();
     runtime
         .create_task(CommandId::new(), source, task, "Lead work".into(), lead)
         .await
         .unwrap();
+    generate_work_inspection(&runtime, source, task, lead, route).await;
+    assert_local_and_target_pages(&provider, source, target_task);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn generate_work_inspection(
+    runtime: &Runtime,
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+    route: RouteId,
+) {
     runtime
         .generate(
             CommandId::new(),
-            lead,
+            seat,
             SeatMessageExecution {
                 run: RunId::new(),
-                work: Some((Scope::new(source, None, None).unwrap(), task)),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
                 route,
                 max_output_tokens: Some(128),
             },
@@ -479,8 +512,6 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         )
         .await
         .unwrap();
-    assert_local_and_target_pages(&provider, source, target_task);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn assert_local_and_target_pages(
@@ -488,6 +519,12 @@ fn assert_local_and_target_pages(
     source: ProjectId,
     target_task: TaskId,
 ) {
+    provider.requests(|requests| {
+        for expected in ["invalid_active_work_cursor", "invalid_arguments"] {
+            assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block|
+                matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == expected))));
+        }
+    });
     let pages = active_work_tool_pages(provider);
     {
         let local = pages.first().unwrap();
@@ -504,7 +541,15 @@ fn assert_local_and_target_pages(
                 && entry.get("cancellation").is_some()
                 && entry.get("pending_obligations").is_some()
         );
-        let other = pages.get(1).unwrap();
+        assert_eq!(local["has_more"], true);
+        assert_eq!(local["next_cursor"]["project"], source.to_string());
+        assert_eq!(local["next_cursor"]["running"], true);
+        assert!(local["items"][0].get("title_truncated").is_some());
+        let continuation = pages.get(1).unwrap();
+        assert_eq!(continuation["has_more"], false);
+        assert_eq!(continuation["next_cursor"], serde_json::Value::Null);
+        assert_ne!(continuation["items"][0]["task"], local["items"][0]["task"]);
+        let other = pages.get(2).unwrap();
         assert_eq!(other["items"][0]["task"], target_task.to_string());
         assert!(
             other["notice"]
@@ -741,9 +786,18 @@ async fn drain_fixture(
     tools: fn(ProjectId) -> Vec<ToolRegistration>,
     (seat, task): (SeatId, TaskId),
 ) -> (Runtime, ProjectId, RouteId) {
+    drain_fixture_at(root, provider, tools, (seat, task), ProjectId::new()).await
+}
+
+async fn drain_fixture_at(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+    project: ProjectId,
+) -> (Runtime, ProjectId, RouteId) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let project = ProjectId::new();
     let runtime = Runtime::new_with_tools(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
