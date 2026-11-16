@@ -66,6 +66,43 @@ impl Runtime {
         .await
     }
 
+    /// Generates work for a persisted project task and reports this run's durable admission.
+    ///
+    /// The receipt is sent before provider execution. If this call fails before admission, its
+    /// sender is dropped; an error after a receipt does not mean the run was never started.
+    ///
+    /// # Errors
+    /// Returns an error if route resolution, request preparation, Store admission, provider
+    /// execution, or finalization fails.
+    pub async fn generate_prepared_work_with_admission_receipt(
+        &self,
+        run: RunId,
+        work: (Scope, TaskId),
+        owner: SeatId,
+        messages: Vec<Message>,
+        admission_receipt: tokio::sync::oneshot::Sender<crate::RunAdmitted>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        self.generate_operation(generation_payload::GenerateInnerInput {
+            run,
+            work: Some(work),
+            owner,
+            route_id: None,
+            messages,
+            max_output_tokens: None,
+            effort: None,
+            wake_admission: None,
+            route_registry: None,
+            use_seat_model_selection: true,
+            seat_model_admission: None,
+            persist_user_turn: false,
+            pending_message: None,
+            admission_receipt: Some(admission_receipt),
+            submission_receipt: None,
+        })
+        .await
+    }
+
     /// Generates a work turn using an explicitly selected route.
     ///
     /// # Errors
