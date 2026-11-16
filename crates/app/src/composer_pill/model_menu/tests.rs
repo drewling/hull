@@ -547,6 +547,79 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
 }
 
 #[gpui::test]
+fn shift_tab_dismisses_model_search_without_selecting(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_model_menu(&view, window);
+    window.simulate_keystrokes("shift-tab");
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(!view.read(cx).props.model_menu_open);
+        assert!(view.read(cx).selected.is_none());
+        assert!(!view.read(cx).provider_settings_opened);
+    });
+}
+
+#[gpui::test]
+fn model_search_filters_and_selects_the_matching_route(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_model_menu(&view, window);
+    window.simulate_input("haiku");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("Claude Haiku"))
+        }));
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label.starts_with("Auto,")))
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(explicit_target())));
+}
+
+#[gpui::test]
+fn no_model_search_match_does_not_open_settings(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_model_menu(&view, window);
+    window.simulate_input("no-such-model");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::Status)
+                    && item.label() == Some("No models match."))
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(view.read(cx).props.model_menu_open);
+        assert!(!view.read(cx).provider_settings_opened);
+        assert!(view.read(cx).selected.is_none());
+    });
+    window.simulate_keystrokes("cmd-a backspace");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
+        );
+    });
+}
+
+#[gpui::test]
 fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
     cx: &mut TestAppContext,
 ) {

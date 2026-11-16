@@ -106,14 +106,37 @@ impl SeatView {
             }
             Ok(registry) => {
                 let mut found = false;
-                for (index, entry) in registry
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.name.to_lowercase().starts_with(&query))
-                    .enumerate()
-                {
-                    found = true;
-                    panel = panel.child(Self::render_command_entry(index, entry, cx));
+                for source in [
+                    "Hull",
+                    "Project command",
+                    "User command",
+                    "Project skill",
+                    "User skill",
+                    "Command",
+                ] {
+                    let mut heading = false;
+                    for (index, entry) in
+                        registry.entries().iter().enumerate().filter(|(_, entry)| {
+                            command_source(entry) == source
+                                && entry.name.to_lowercase().starts_with(&query)
+                        })
+                    {
+                        if !heading {
+                            panel = panel.child(
+                                div()
+                                    .id(format!("command-heading-{source}"))
+                                    .role(gpui::Role::Heading)
+                                    .aria_label(source)
+                                    .text_size(px(META_SIZE))
+                                    .text_color(cx.hull_theme().text_muted)
+                                    .child(source)
+                                    .test_support(),
+                            );
+                            heading = true;
+                        }
+                        found = true;
+                        panel = panel.child(Self::render_command_entry(index, entry, cx));
+                    }
                 }
                 if !found {
                     panel = panel.child(
@@ -145,14 +168,7 @@ impl SeatView {
     }
 
     fn render_command_entry(index: usize, entry: &CommandEntry, cx: &mut Context<Self>) -> Button {
-        let source = match (entry.kind, entry.scope) {
-            (CommandKind::BuiltIn, _) => "Hull",
-            (CommandKind::Custom, Some(CommandScope::Project)) => "Project command",
-            (CommandKind::Custom, Some(CommandScope::User)) => "User command",
-            (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
-            (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
-            _ => "Command",
-        };
+        let source = command_source(entry);
         let value = format!("/{} ", entry.name);
         let label = format!("/{} · {} · {}", entry.name, source, entry.description);
         let source_path = entry.source.as_ref().map_or_else(
@@ -183,6 +199,17 @@ impl SeatView {
         });
         self.focus_composer(window, cx);
         cx.notify();
+    }
+}
+
+fn command_source(entry: &CommandEntry) -> &'static str {
+    match (entry.kind, entry.scope) {
+        (CommandKind::BuiltIn, _) => "Hull",
+        (CommandKind::Custom, Some(CommandScope::Project)) => "Project command",
+        (CommandKind::Custom, Some(CommandScope::User)) => "User command",
+        (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
+        (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
+        _ => "Command",
     }
 }
 
