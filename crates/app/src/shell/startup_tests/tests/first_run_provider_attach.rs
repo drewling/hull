@@ -78,17 +78,32 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
         let phase = server.phase.load(Ordering::SeqCst);
         let mut run = None;
         let mut completed = false;
-        while let Ok(change) = changes.try_recv() {
-            if let hull_runtime::RuntimeChange::Run(event) = change
-                && event.project.is_none()
-                && event.owner == seat
-            {
-                if event.state == Some(hull_core::RunState::Running) {
-                    run = Some(event.run);
-                } else if event.state == Some(hull_core::RunState::Completed)
-                    && run == Some(event.run)
+        let mut lagged = false;
+        let mut closed = false;
+        let mut scan_limit = true;
+        for _ in 0..256 {
+            match changes.try_recv() {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.project.is_none() && event.owner == seat =>
                 {
-                    completed = true;
+                    if event.state == Some(hull_core::RunState::Running) {
+                        run = Some(event.run);
+                    } else if event.state == Some(hull_core::RunState::Completed)
+                        && run == Some(event.run)
+                    {
+                        completed = true;
+                    }
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => lagged = true,
+                Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
+                    closed = true;
+                    scan_limit = false;
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
+                    scan_limit = false;
+                    break;
                 }
             }
         }
@@ -96,7 +111,7 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
             crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
         });
         panic!(
-            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; {summary}",
+            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; {summary}",
             run.is_some()
         );
     }
