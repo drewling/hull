@@ -84,14 +84,9 @@ fn key_up(window: &mut gpui::VisualTestContext, key: &str) {
     window.run_until_parked();
 }
 
-fn modifiers(window: &mut gpui::VisualTestContext, control: bool, shift: bool, platform: bool) {
+fn modifiers(window: &mut gpui::VisualTestContext, modifiers: gpui::Modifiers) {
     window.simulate_event(gpui::ModifiersChangedEvent {
-        modifiers: gpui::Modifiers {
-            control,
-            shift,
-            platform,
-            ..Default::default()
-        },
+        modifiers,
         ..Default::default()
     });
     window.run_until_parked();
@@ -115,8 +110,21 @@ fn remapped_hold_ignores_unrelated_release_and_stops_on_original_key_after_remap
         is_capturing(&harness, window),
         "hold starts the fake microphone"
     );
-    modifiers(window, true, true, false);
-    modifiers(window, true, false, false);
+    modifiers(
+        window,
+        gpui::Modifiers {
+            control: true,
+            shift: true,
+            ..Default::default()
+        },
+    );
+    modifiers(
+        window,
+        gpui::Modifiers {
+            control: true,
+            ..Default::default()
+        },
+    );
     assert!(
         is_capturing(&harness, window),
         "unrelated modifier must not stop the hold"
@@ -146,7 +154,7 @@ fn remapped_hold_stops_when_its_control_modifier_is_released(cx: &mut TestAppCon
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     assert!(is_capturing(&harness, window));
-    modifiers(window, false, false, false);
+    modifiers(window, gpui::Modifiers::default());
     assert!(
         !is_capturing(&harness, window),
         "releasing the active chord modifier must stop recording"
@@ -181,7 +189,7 @@ fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut T
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     assert!(is_capturing(&harness, window));
-    modifiers(window, false, false, false);
+    modifiers(window, gpui::Modifiers::default());
     assert!(
         is_capturing(&harness, window),
         "modifier changes must not cancel pointer holds"
@@ -209,7 +217,7 @@ fn default_chord_stops_when_its_shift_modifier_is_released(cx: &mut TestAppConte
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
     assert!(is_capturing(&harness, window));
-    modifiers(window, false, false, true);
+    modifiers(window, gpui::Modifiers::command());
     assert!(
         !is_capturing(&harness, window),
         "default Shift release stops recording"
