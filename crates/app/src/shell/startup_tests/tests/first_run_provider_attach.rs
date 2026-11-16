@@ -223,6 +223,59 @@ impl Drop for LocalServer {
     }
 }
 
+fn accept_fixture_socket(listener: &TcpListener) -> std::io::Result<std::net::TcpStream> {
+    let (socket, _) = listener.accept()?;
+    socket.set_nonblocking(false)?;
+    Ok(socket)
+}
+
+#[test]
+fn accepted_fixture_socket_can_wait_for_delayed_client_data() {
+    use std::os::fd::AsRawFd as _;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut socket = loop {
+        match accept_fixture_socket(&listener) {
+            Ok(socket) => break socket,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("fixture accept failed: {error}"),
+        }
+    };
+    // SAFETY: F_GETFL inspects the live socket without changing it.
+    let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(flags & libc::O_NONBLOCK, 0);
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let (done, completed) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut byte = [0];
+        done.send(socket.read(&mut byte).map(|count| (count, byte[0])))
+            .unwrap();
+    });
+    let early = completed.recv_timeout(Duration::from_millis(250));
+    client.write_all(b"x").unwrap();
+    let waited = matches!(early, Err(mpsc::RecvTimeoutError::Timeout));
+    let result = match early {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            completed.recv_timeout(Duration::from_secs(3)).unwrap()
+        }
+        Err(error) => panic!("fixture reader ended without a result: {error}"),
+    };
+    reader.join().unwrap();
+    assert!(waited, "reader returned before client data");
+    assert_eq!(result.unwrap(), (1, b'x'));
+}
+
 fn serve_two_replies(listener: TcpListener) -> LocalServer {
     listener.set_nonblocking(true).unwrap();
     let (stop, stopped) = mpsc::channel();
@@ -230,8 +283,8 @@ fn serve_two_replies(listener: TcpListener) -> LocalServer {
         let mut requests = Vec::with_capacity(2);
         for response in [FIRST_REPLY, SECOND_REPLY] {
             let mut socket = loop {
-                match listener.accept() {
-                    Ok((socket, _)) => break socket,
+                match accept_fixture_socket(&listener) {
+                    Ok(socket) => break socket,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         if stopped.recv_timeout(Duration::from_millis(20)).is_ok() {
                             return requests;
