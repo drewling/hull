@@ -459,7 +459,21 @@ impl Runtime {
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             team_composition::list_project_seats(self, *project, &call, cancellation).await
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
-            team_composition::list_project_active_work(self, *project, cancellation).await
+            if call
+                .arguments()
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty)
+            {
+                team_composition::list_project_active_work(self, *project, cancellation).await
+            } else {
+                team_composition::list_active_work_of_project(
+                    self,
+                    (context.run, attempt, context.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
+            }
         } else if let ToolBackend::ProjectReadTaskResult { project } = &registration.backend {
             team_composition::read_project_task_result(
                 self,
