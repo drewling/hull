@@ -150,7 +150,7 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
         )
     });
     release.send(()).unwrap();
-    wait_for_reply(window, &transcript, &server, FIRST_REPLY, None).await;
+    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
 }
 
 #[gpui::test]
@@ -186,34 +186,40 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     });
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     // Subscribe before the existing click; only emit these bounded signals on failure.
-    let diagnostic = keyed.then(|| {
+    let mut diagnostic = keyed.then(|| {
         let seat = host.hull_seat_id();
-        let mut changes = host.subscribe_changes();
-        let (mut admissions, _) = host.subscribe_run_streams();
-        let chat = chat.clone();
-        Box::new(move |window: &mut gpui::VisualTestContext| {
+        let changes = host.subscribe_changes();
+        let (admissions, _) = host.subscribe_run_streams();
+        (seat, changes, admissions)
+    });
+    type_message(window, &chat, FIRST_PROMPT);
+    click_send_button(&shell, window).await;
+    let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
+    if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
+        .catch_unwind()
+        .await
+    {
+        if let Some((seat, changes, admissions)) = diagnostic.as_mut() {
             let seat_state =
                 window.update(|_, cx| crate::seat_view::tests::diagnostic(chat.read(cx), cx));
-            let running = observe_signal(&mut changes, |event| {
+            let running = observe_signal(changes, |event| {
                 matches!(
                     event,
                     hull_runtime::RuntimeChange::Run(event)
                         if event.project.is_none()
-                            && event.owner == seat
+                            && event.owner == *seat
                             && event.state == Some(hull_core::RunState::Running)
                 )
             });
-            let admitted = observe_signal(&mut admissions, |event| {
-                event.project.is_none() && event.owner == seat
+            let admitted = observe_signal(admissions, |event| {
+                event.project.is_none() && event.owner == *seat
             });
-            format!(
-                "seat_state={seat_state}; durable_running_observed={running:?}; run_admitted_observed={admitted:?}"
-            )
-        }) as Box<dyn FnMut(&mut gpui::VisualTestContext) -> String>
-    });
-    type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, &server, FIRST_REPLY, diagnostic).await;
+            eprintln!(
+                "first-run action/admission evidence: seat_state={seat_state}; durable_running_observed={running:?}; run_admitted_observed={admitted:?}"
+            );
+        }
+        std::panic::resume_unwind(error);
+    }
     let summary = window.update(|_, cx| {
         crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
     });
@@ -225,7 +231,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     assert!(!summary.contains(FIRST_REPLY));
     type_message(window, &chat, SECOND_PROMPT);
     click_send_button(&shell, window).await;
-    wait_for_reply(window, &transcript, &server, SECOND_REPLY, None).await;
+    wait_for_reply(window, &transcript, &server, SECOND_REPLY).await;
 
     let (requests, phase) = server.finish();
     assert_eq!(phase, 8, "both responses were written");
@@ -382,7 +388,6 @@ async fn wait_for_reply(
     transcript: &gpui::Entity<crate::transcript::TranscriptView>,
     server: &LocalServer,
     reply: &'static str,
-    mut diagnostic: Option<Box<dyn FnMut(&mut gpui::VisualTestContext) -> String>>,
 ) {
     std::panic::AssertUnwindSafe(window.condition(transcript, move |transcript, _| {
         crate::transcript::tests::settled_copy_target(transcript, reply).is_some()
@@ -393,12 +398,6 @@ async fn wait_for_reply(
         let summary = window
             .update(|_, cx| crate::transcript::tests::diagnostic(transcript.read(cx), Some(reply)));
         eprintln!("fixture transcript condition failed: {summary}");
-        if let Some(diagnostic) = diagnostic.as_mut() {
-            eprintln!(
-                "first-run action/admission evidence: {}",
-                diagnostic(window)
-            );
-        }
         server.report_condition_failure(error)
     });
 }
