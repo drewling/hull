@@ -29,15 +29,20 @@ impl std::error::Error for ContextSourceCause {
     }
 }
 
+/// Definitive answer rejections that permit a new command rather than retrying the old one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AnswerRejection {
+    QuestionChanged,
+    QuestionUnavailable,
+    NotAuthorized,
+    BlockerChanged,
+    InvalidAnswer,
+}
+
 /// Store failure categories the application needs to distinguish.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RuntimeStoreErrorKind {
-    DecisionInvalid,
-    DecisionRevisionConflict,
-    DecisionNotFound,
-    DecisionNotAuthorized,
-    DecisionBlockerChanged,
     CoordinatorAlreadyRunning,
     SqliteTooOld,
     OwnerBusy,
@@ -155,8 +160,8 @@ impl RuntimeError {
         let Self::Store(error) = self else {
             return None;
         };
-        if error.is_kind(&StoreError::InvalidDecision) {
-            return Some(RuntimeStoreErrorKind::DecisionInvalid);
+        if self.answer_rejection().is_some() {
+            return Some(RuntimeStoreErrorKind::Other);
         }
         let mut cause = error;
         while let StoreError::Caused { context, .. } = cause {
@@ -172,15 +177,30 @@ impl RuntimeError {
             return Some(kind);
         }
         Some(match error {
-            StoreError::RevisionConflict => RuntimeStoreErrorKind::DecisionRevisionConflict,
-            StoreError::DecisionNotFound => RuntimeStoreErrorKind::DecisionNotFound,
-            StoreError::DecisionNotAuthorized => RuntimeStoreErrorKind::DecisionNotAuthorized,
-            StoreError::DecisionBlockerChanged => RuntimeStoreErrorKind::DecisionBlockerChanged,
             StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
             StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
             _ => RuntimeStoreErrorKind::Other,
         })
+    }
+
+    /// Classifies answer failures known to have occurred before the command committed.
+    /// All other failures may have an unknown outcome and must retain the same command for retry.
+    #[must_use]
+    pub fn answer_rejection(&self) -> Option<AnswerRejection> {
+        let Self::Store(error) = self else {
+            return None;
+        };
+        if error.is_kind(&StoreError::InvalidDecision) {
+            return Some(AnswerRejection::InvalidAnswer);
+        }
+        match error {
+            StoreError::RevisionConflict => Some(AnswerRejection::QuestionChanged),
+            StoreError::DecisionNotFound => Some(AnswerRejection::QuestionUnavailable),
+            StoreError::DecisionNotAuthorized => Some(AnswerRejection::NotAuthorized),
+            StoreError::DecisionBlockerChanged => Some(AnswerRejection::BlockerChanged),
+            _ => None,
+        }
     }
 
     /// Returns whether this error means the target project is archived.

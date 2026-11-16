@@ -3,20 +3,11 @@ use hull_core::{
     Actor, CommandId, DecisionConstraint, DecisionId, DecisionOption, DecisionResponseKind,
     DecisionResponsePayload, DecisionSnapshot, DecisionState, DecisionValue, ProjectId, SeatId,
 };
-use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter, DecisionInboxPage};
+use hull_runtime::{AnswerDecisionInput, AnswerRejection, DecisionInboxFilter, DecisionInboxPage};
 use std::{
     collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum AnswerRejection {
-    QuestionChanged,
-    QuestionUnavailable,
-    NotAuthorized,
-    BlockerChanged,
-    InvalidAnswer,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxStatus {
