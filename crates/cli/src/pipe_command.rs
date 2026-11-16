@@ -31,8 +31,10 @@ pub(super) async fn run_pipe(
     let json_output = false;
     let _lock =
         cli::PipeRunLock::acquire(data_dir).map_err(|error| (error.to_string(), json_output))?;
+    let local_prompt =
+        prompt.is_some_and(|prompt| cli::is_help_request(prompt) || cli::is_init_request(prompt));
     let mut stdin = String::new();
-    if prompt.is_none() && !std::io::stdin().is_terminal() {
+    if !local_prompt && !std::io::stdin().is_terminal() {
         stdin = read_pipe_stdin(std::io::stdin())
             .map_err(|error| (format!("read pipe input: {error}"), json_output))?;
     }
