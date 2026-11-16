@@ -264,10 +264,10 @@ impl ModelPicker {
         };
         view.route_settings.as_ref().is_some_and(|settings| {
             !settings.provider_config_unavailable
-                && settings.route_summaries.iter().any(|summary| {
-                    &summary.id == route_id
-                        && (summary.has_credential_metadata || summary.allows_keyless)
-                })
+                && settings
+                    .route_summaries
+                    .iter()
+                    .any(|summary| &summary.id == route_id && summary.has_credential_metadata)
         })
     }
 
@@ -550,7 +550,6 @@ mod tests {
                 model: "gpt-test".to_owned(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
-                allows_keyless: false,
                 has_credential_metadata: false,
             }],
             ..HostProviderRouteSettings::default()

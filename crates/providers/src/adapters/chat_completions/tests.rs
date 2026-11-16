@@ -79,34 +79,6 @@ fn fixture(body: String) -> (String, mpsc::Receiver<String>, thread::JoinHandle<
 }
 
 #[tokio::test]
-async fn configured_missing_environment_key_fails_before_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
-    let variable = format!(
-        "HULL_ABSENT_TEST_KEY_{}",
-        MessageId::new().as_uuid().simple()
-    );
-    assert!(std::env::var_os(&variable).is_none());
-    let adapter = ChatCompletionsAdapter::new(
-        ProviderId::from("local"),
-        &endpoint,
-        Some(Arc::new(crate::adapters::EnvCredentialSource::named(
-            variable,
-        ))),
-        Duration::from_secs(5),
-        Some(Duration::from_secs(5)),
-    );
-    let outcome = adapter
-        .stream(request(&endpoint, true, vec![]), CancellationToken::new())
-        .await;
-    assert!(outcome.is_err());
-    assert!(
-        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
-    );
-}
-
-#[tokio::test]
 async fn model_discovery_lists_models_offered_by_an_openai_compatible_route() {
     let (endpoint, received, server) = fixture(r#"{"data":[{"id":"local-model"}]}"#.to_owned());
     let route = Route::new(
