@@ -295,7 +295,7 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
     clippy::too_many_lines,
     reason = "Exercises compact row navigation, opening, and focus restoration together."
 )]
-fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
+async fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| {
         cx.set_global(crate::keymap::KeymapState::default());
@@ -305,25 +305,11 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
             Some("Inbox && detail_open == true && !Input"),
         )]);
     });
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
-    let project = hull_core::ProjectId::new();
-    let runtime = hull_runtime::Runtime::new(
-        hull_runtime::Store::open(root.path().join("inbox-compact.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "Inbox compact test",
-    );
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
+        .expect("test host");
+    let data = crate::runtime_data::test_support::create_host_project(&host);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
             &data,
@@ -333,6 +319,7 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
         )
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.load_task = None;
@@ -396,6 +383,7 @@ fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::TestAppC
         assert!(!view.detail_open);
         assert!(view.row_focus_handle.is_focused(window));
     });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]
