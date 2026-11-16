@@ -254,6 +254,112 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
 }
 
 #[tokio::test]
+async fn task_result_survives_an_unrelated_oversized_user_message() {
+    let root = TempDir::new().unwrap();
+    let worker_task = TaskId::new();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("A small completed result."),
+            tool_turn(
+                "read-result",
+                "project.read_task_result",
+                serde_json::json!({"task_id":worker_task}),
+            ),
+            text_turn("Read complete."),
+        ])
+        .with_input_tokens(1),
+    );
+    let (lead, lead_task) = (SeatId::new(), TaskId::new());
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_read_task_result(project)],
+        (lead, lead_task),
+    )
+    .await;
+    let worker = SeatId::new();
+    send_oversized_worker_message(&runtime, project, worker, worker_task, route.clone()).await;
+    runtime
+        .generate(
+            CommandId::new(),
+            lead,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), lead_task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Read the worker result".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        let results: Vec<_> = requests.last().unwrap().messages.iter().flat_map(Message::content)
+            .filter_map(|block| match block { ContentBlock::ToolResult(result) => Some(result.outcome()), _ => None }).collect();
+        assert!(results.iter().any(|outcome| matches!(outcome, hull_core::ToolOutcome::Success { content }
+            if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("A small completed result."))))),
+            "the worker's small assistant result should be readable despite an unrelated large user message: {results:?}");
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn send_oversized_worker_message(
+    runtime: &Runtime,
+    project: ProjectId,
+    worker: SeatId,
+    task: TaskId,
+    route: RouteId,
+) {
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(
+            CommandId::new(),
+            project,
+            task,
+            "Worker task".into(),
+            worker,
+        )
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: worker,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "X".repeat(1_048_577),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn admitted_active_work_tool_finishes_during_drain() {
     assert_tools_finish_during_drain(
         |project| vec![ToolRegistration::project_list_active_work(project)],
