@@ -582,4 +582,42 @@ mod accessibility_tests {
         window.update(|window, cx| window.draw(cx).clear(cx));
         assert!(window.debug_bounds("settings-notice").is_some());
     }
+
+    #[gpui::test]
+    async fn a_shortcut_refusal_shows_in_its_row_and_on_the_page_only_when_the_row_is_hidden(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::default());
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Shortcuts, cx);
+                view.notice = Some((
+                    ActionId::OpenCommandPalette,
+                    "Already used by Open lead chat".to_owned(),
+                ));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            window.debug_bounds("settings-notice").is_none(),
+            "the row is visible, so the message lives in the row only"
+        );
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.filter
+                    .update(cx, |filter, cx| filter.set_value("zzzzzq", window, cx));
+                cx.notify();
+            });
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            window.debug_bounds("settings-notice").is_some(),
+            "the filter hid the row, so the page shows the message"
+        );
+    }
 }

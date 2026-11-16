@@ -10,7 +10,9 @@ use gpui_component::{
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT, SURFACE_RADIUS, spacing,
+    },
 };
 
 use super::{SettingsView, shortcuts_input::normalize_query};
@@ -69,9 +71,14 @@ impl SettingsView {
             .when(keymap.customized(), |page| {
                 page.child(render_restore_defaults(cx))
             })
-            .when_some(self.notice.clone(), |page, (id, text)| {
-                page.child(render_shortcut_notice(id, text, cx))
-            })
+            // A notice about a visible row shows in that row only; the page-level copy appears when
+            // the filter hides the row, so a save or refusal message is never lost.
+            .when_some(
+                self.notice
+                    .clone()
+                    .filter(|(id, _)| !self.visible_actions(cx).contains(id)),
+                |page, (id, text)| page.child(render_shortcut_notice(id, text, cx)),
+            )
             .into_any_element()
     }
 }
@@ -269,7 +276,14 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
                 .text_color(theme.text_muted)
                 .child(title.to_owned()),
         )
-        .child(div().border_1().border_color(theme.border).children(rows))
+        .child(
+            div()
+                .rounded(px(SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .overflow_hidden()
+                .children(rows),
+        )
 }
 
 struct ShortcutRow<'a> {
@@ -338,7 +352,17 @@ fn render_row(
     } else {
         row
     };
-    let mut result = row.child(render_row_description(binding, id, conflict, notice, cx));
+    // The recording hint sits in the row's text column, under the label, where the row grows to fit it.
+    let mut result = row.child(
+        render_row_description(binding, id, conflict, notice, cx).when(recording, |text| {
+            text.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Press Escape to cancel. Backspace or Delete clears."),
+            )
+        }),
+    );
     if customized && !recording {
         let weak = (*weak).clone();
         result = result.child(
@@ -469,8 +493,9 @@ fn render_shortcut_chip(
             format!("Change shortcut for {}: {display}", binding.label)
         })
         .tooltip(format!("Change shortcut for {}", binding.label));
+    // Recording is shown by the focus ring and the "Type shortcut" label, never an inverted fill.
     let button = if recording {
-        button.primary().on_click(click)
+        button.outline().on_click(click)
     } else {
         button.ghost().on_click(click)
     };
@@ -486,12 +511,4 @@ fn render_shortcut_chip(
         .items_end()
         .gap(px(spacing::XXXS))
         .child(button)
-        .when(recording, |column| {
-            column.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Press Escape to cancel. Backspace or Delete clears."),
-            )
-        })
 }
