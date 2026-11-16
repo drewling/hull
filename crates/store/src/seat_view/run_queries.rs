@@ -212,6 +212,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             crate::validate_run_owner(&transaction, run, project, owner)?;
+            super::ensure_project_active(&transaction, project)?;
             crate::validate_project_seat(&transaction, project, owner)?;
             let record = transaction
                 .query_row(

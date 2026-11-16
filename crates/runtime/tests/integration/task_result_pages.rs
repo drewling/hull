@@ -275,6 +275,61 @@ fn assert_pages(provider: &ScriptedProvider, target: Target, result: &str) {
 }
 
 #[tokio::test]
+async fn task_result_continuation_rejects_project_archived_between_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(115_000));
+    let (target, _worker, lead, lead_task) = setup(root.path(), &result).await;
+    let continuation = cursor(target, &result, pages(&result)[0].len());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "first",
+                "project.read_task_result",
+                serde_json::json!({"task_id":target.task}),
+            ),
+            tool_turn(
+                "next",
+                "project.read_task_result",
+                serde_json::json!({"task_id":target.task,"cursor":continuation}),
+            ),
+            text_turn("done"),
+        ])
+        .with_input_tokens(1)
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = runtime(root.path(), target.project, provider.clone());
+    runtime.pin_project_roots().await.unwrap();
+    let running = runtime.clone();
+    let turn = tokio::spawn(async move {
+        send(
+            &running,
+            target.project,
+            (lead, lead_task, RunId::new()),
+            "Read result",
+        )
+        .await
+    });
+    let wait = || tokio::time::timeout(std::time::Duration::from_secs(10), started.notified());
+    wait().await.unwrap();
+    release.notify_one();
+    wait().await.unwrap();
+    runtime.archive_project(target.project, true).await.unwrap();
+    release.notify_one();
+    wait().await.unwrap();
+    release.notify_one();
+    turn.await.unwrap();
+    provider.requests(|requests| {
+        let outcomes: Vec<_> = requests.last().unwrap().messages.iter().flat_map(Message::content).filter_map(|block| match block { ContentBlock::ToolResult(result) => Some(result.outcome()), _ => None }).collect();
+        assert_eq!(outcomes.len(), 2);
+        assert!(matches!(outcomes.first(), Some(ToolOutcome::Success { .. })));
+        assert!(matches!(outcomes.get(1), Some(ToolOutcome::Error { code, .. }) if code == "task_result_unavailable"));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_stale_cursors() {
     let root = tempfile::tempdir().unwrap();
     let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(115_000));
