@@ -643,12 +643,15 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     let call_log = root.path().join("calls.jsonl");
     let registered_project = ProjectId::new();
     let run_project = ProjectId::new();
+    let exit_marker = root.path().join("exit");
+    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_notification.local_addr().unwrap().to_string();
     let registration = stdio_registration(
         registered_project,
         &project_root,
         &call_log,
-        &root.path().join("exit"),
-        None,
+        &exit_marker,
+        Some(&exit_address),
     );
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider("denied");
@@ -669,12 +672,14 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
             .await;
     let result = generate_command(&runtime, run_project, task, owner).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    crate::eventually(
-        Duration::from_secs(60),
-        "Runtime shutdown should close the denied-path stdio session",
-        || root.path().join("exit").exists(),
-    )
-    .await;
+    tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
+        .await
+        .expect("Runtime shutdown should close the denied-path stdio session")
+        .expect("fixture should connect its shutdown notification");
+    assert!(
+        exit_marker.exists(),
+        "fixture writes its shutdown marker before notifying"
+    );
     assert!(
         result.is_ok(),
         "scope mismatch should be durably returned as a denied ToolResult, got {:?}",
@@ -714,8 +719,22 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let exit_b = root.path().join("project-b-exit");
     let start_a = log_a.with_extension("started");
     let start_b = log_b.with_extension("started");
-    let server_a = stdio_registration(project_a, &project_a_root, &log_a, &exit_a, None);
-    let server_b = stdio_registration(project_b, &project_b_root, &log_b, &exit_b, None);
+    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit_address = exit_notification.local_addr().unwrap().to_string();
+    let server_a = stdio_registration(
+        project_a,
+        &project_a_root,
+        &log_a,
+        &exit_a,
+        Some(&exit_address),
+    );
+    let server_b = stdio_registration(
+        project_b,
+        &project_b_root,
+        &log_b,
+        &exit_b,
+        Some(&exit_address),
+    );
     let runtime_dir = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider);
@@ -795,12 +814,16 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     );
 
     drop(runtime);
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
+            .await
+            .expect("Runtime drop should close each owned stdio session")
+            .expect("fixture should connect its shutdown notification");
+    }
     for marker in [&exit_a, &exit_b] {
-        crate::eventually(
-            Duration::from_secs(60),
-            "Runtime drop should close each owned stdio session",
-            || marker.exists(),
-        )
-        .await;
+        assert!(
+            marker.exists(),
+            "fixture writes its shutdown marker before notifying"
+        );
     }
 }
