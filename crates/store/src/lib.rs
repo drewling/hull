@@ -83,6 +83,7 @@ pub(crate) use runs::{
     validate_run_owner,
 };
 pub use seat_model::SeatModelAdmission;
+pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
 pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
