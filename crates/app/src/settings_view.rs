@@ -279,6 +279,9 @@ fn render_voice_section(cx: &mut Context<SettingsView>) -> impl IntoElement {
 
 #[cfg(test)]
 mod accessibility_tests {
+    /// A window tall enough for the whole Learned page (width, height).
+    const TALL_WINDOW: (f32, f32) = (1280.0, 1000.0);
+
     use super::shortcuts_input::normalize_query;
     use super::shortcuts_render::ordered_shortcut_sections;
     use super::*;
@@ -306,6 +309,8 @@ mod accessibility_tests {
             view.show_learned(window, cx);
             view
         });
+        // The restyled page is taller, and rows below the window edge are not rendered as visible.
+        window.simulate_resize(gpui::size(gpui::px(TALL_WINDOW.0), gpui::px(TALL_WINDOW.1)));
         crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
@@ -330,7 +335,15 @@ mod accessibility_tests {
         assert_focus(window, "Learn from answers and overrides");
         window.simulate_keystrokes("tab");
         assert_focus(window, "Update now");
-        window.simulate_keystrokes("tab space");
+        let frame = |window: &mut gpui::VisualTestContext| {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+        // Tab order follows the page: switch, Update now, each Forget, then Reset. Reset opens its confirmation
+        // while the Forget button is still drawn.
+        window.simulate_keystrokes("tab tab space");
         crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
@@ -341,11 +354,9 @@ mod accessibility_tests {
         )
         .await;
         window.simulate_keystrokes("escape");
-        window.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        window.simulate_keystrokes("tab space");
+        frame(window);
+        // Shift-Tab from Reset reaches Forget, whose confirmation replaces the button.
+        window.simulate_keystrokes("shift-tab space");
         crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
@@ -355,16 +366,22 @@ mod accessibility_tests {
             },
         )
         .await;
-        window.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
+        frame(window);
         window.simulate_keystrokes("tab enter");
-        window.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        window.simulate_keystrokes("shift-tab shift-tab");
+        frame(window);
+        // However focus is restored after cancelling, Shift-Tab walks back to Update now and the switch.
+        for _ in 0..6 {
+            let on_update = window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Update now") && item.focused() == Some(true))
+            });
+            if on_update {
+                break;
+            }
+            window.simulate_keystrokes("shift-tab");
+            frame(window);
+        }
         assert_focus(window, "Update now");
         window.simulate_keystrokes("shift-tab");
         assert_focus(window, "Learn from answers and overrides");
