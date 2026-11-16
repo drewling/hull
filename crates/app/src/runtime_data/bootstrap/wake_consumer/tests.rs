@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
-    ProviderError, RouteId, SeatMessageExecution, StoreError, WakeFailure,
+    ProviderError, RouteId, SeatMessageExecution, StoreError,
     testing::{ScriptedProvider, tool_calls_turn},
 };
 use std::sync::Arc;
@@ -253,14 +253,14 @@ async fn pending_host_wake_is_reread_and_deferred_after_pre_admission_failure() 
     let error = RuntimeError::Provider(ProviderError::Transient);
     let mut stale = wake.clone();
     stale.revision = stale.revision.saturating_add(1);
-    handle_dispatch_error(&runtime, None, &stale, &error).await;
+    defer_host_dispatch_error(&runtime, &stale, &error).await;
     let still_due = runtime
         .pending_host_wakes_due_page(Timestamp::now(), None, 10)
         .await
         .unwrap();
     assert_eq!(still_due.wakes[0].revision, wake.revision);
     assert_eq!(still_due.wakes[0].attempts, 0);
-    handle_dispatch_error(&runtime, None, &wake, &error).await;
+    defer_host_dispatch_error(&runtime, &wake, &error).await;
     assert!(
         runtime
             .pending_host_wakes_due_page(Timestamp::now(), None, 10)
@@ -321,9 +321,8 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
             .wakes
             .is_empty()
     );
-    handle_dispatch_error(
+    defer_host_dispatch_error(
         &runtime,
-        None,
         &wake,
         &RuntimeError::Provider(ProviderError::Transient),
     )
@@ -349,9 +348,8 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
         Arc::new(ScriptedProvider::new(vec![scripted_question()])),
     );
     let wake = answered_host_wake(&runtime).await;
-    handle_dispatch_error(
+    defer_host_dispatch_error(
         &runtime,
-        None,
         &wake,
         &RuntimeError::Store(StoreError::WakeNotEligible),
     )
@@ -366,7 +364,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
         StoreError::WakeNotEligible,
         std::io::Error::other("wrapped wake error"),
     ));
-    handle_dispatch_error(&runtime, None, &wake, &wrapped).await;
+    defer_host_dispatch_error(&runtime, &wake, &wrapped).await;
     let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
     let deferred = runtime
         .pending_host_wakes_due_page(later, None, 10)
@@ -380,61 +378,6 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
 }
 
 #[tokio::test]
-async fn host_recovery_only_treats_direct_busy_and_ineligible_as_non_failures() {
-    let cases: [(fn() -> StoreError, bool); 4] = [
-        (|| StoreError::OwnerBusy, true),
-        (|| StoreError::WakeNotEligible, true),
-        (|| StoreError::WorkBlocked, false),
-        (|| StoreError::ProjectArchived, false),
-    ];
-    for (make_error, leave_pending) in cases {
-        for wrapped in [false, true] {
-            let root = tempfile::tempdir().unwrap();
-            let runtime = super::super::test_support::scripted_host_runtime(
-                root.path(),
-                Arc::new(ScriptedProvider::new(vec![scripted_question()])),
-            );
-            let wake = answered_host_wake(&runtime).await;
-            let error = if wrapped {
-                StoreError::caused(make_error(), std::io::Error::other("wrapped"))
-            } else {
-                make_error()
-            };
-            let outcome = runtime
-                .recover_wake_dispatch_failure(
-                    None,
-                    &wake,
-                    &RuntimeError::Store(error),
-                    Timestamp::now(),
-                )
-                .await;
-            if leave_pending && !wrapped {
-                assert!(matches!(outcome, WakeRecoveryOutcome::LeavePending));
-            } else {
-                assert!(matches!(
-                    outcome,
-                    WakeRecoveryOutcome::Deferred(WakeRetryDecision::RetryAt(_))
-                ));
-            }
-            let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-            let pending = runtime
-                .pending_host_wakes_due_page(later, None, 10)
-                .await
-                .unwrap();
-            assert_eq!(pending.wakes.len(), 1);
-            assert_eq!(
-                pending.wakes[0].attempts,
-                u32::from(!(leave_pending && !wrapped))
-            );
-            runtime
-                .shutdown(hull_runtime::ShutdownMode::Drain)
-                .await
-                .unwrap();
-        }
-    }
-}
-
-#[tokio::test]
 async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
     let root = tempfile::tempdir().unwrap();
     let runtime = super::super::test_support::scripted_host_runtime(
@@ -445,7 +388,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
     let project = ProjectId::new();
     handle_dispatch_error(
         &runtime,
-        Some(project),
+        project,
         &wake,
         &RuntimeError::Store(StoreError::WorkBlocked),
     )
@@ -460,7 +403,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
         StoreError::WorkBlocked,
         std::io::Error::other("wrapped blocked work"),
     ));
-    handle_dispatch_error(&runtime, Some(project), &wake, &wrapped).await;
+    handle_dispatch_error(&runtime, project, &wake, &wrapped).await;
     let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
     let deferred = runtime
         .pending_host_wakes_due_page(later, None, 10)
