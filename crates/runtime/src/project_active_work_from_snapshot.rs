@@ -26,7 +26,6 @@ impl Runtime {
         Ok(project_active_work_snapshot_with_seat_view(
             work,
             seat_snapshot,
-            &self.observed_project_runs(project),
         ))
     }
 }
