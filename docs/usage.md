@@ -38,6 +38,10 @@ Open **Routines**, choose **New routine**, then set a name, frequency, time, tim
 
 Open **Settings > What Hull has learned** to see the global profile and its evidence, pause learning, or forget evidence.
 
+## Review file changes
+
+For a workspace-wide view of file changes, use the existing local Git client or editor workspace diff. This is not a per-tool Hull diff. Non-Git folders may not provide a diff; untracked files and files omitted by that client's workspace view may not appear. Hull does not keep snapshots, stage changes, or upload file contents for diffing.
+
 ## Use prompt commands and skills
 
 Commands and skills from your project and user folders show up in ⌘K and as `/name` in the composer.
