@@ -153,6 +153,44 @@ fn assert_embedded_nul_marked(
     );
 }
 
+fn assert_oversized_cancellation_scalar_rejected(
+    connection: &rusqlite::Connection,
+    store: &Store,
+    project: ProjectId,
+    task: TaskId,
+) {
+    for column in [
+        "cancellation_declared_at",
+        "cancellation_source_task_id",
+        "cancellation_source_run_id",
+    ] {
+        let sql = format!("UPDATE tasks SET {column}=?1 WHERE id=?2");
+        let old: String = connection
+            .query_row(
+                &format!("SELECT {column} FROM tasks WHERE id=?1"),
+                [task.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        connection
+            .execute(
+                &sql,
+                rusqlite::params!["x".repeat(10_000), task.to_string()],
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                store.project_tool_active_work_page(project, None, 100),
+                Err(hull_store::StoreError::LimitExceeded)
+            ),
+            "oversized {column} must fail closed"
+        );
+        connection
+            .execute(&sql, rusqlite::params![old, task.to_string()])
+            .unwrap();
+    }
+}
+
 fn assert_oversized_cancellation_rejected(
     store: &Store,
     project: ProjectId,
@@ -190,6 +228,7 @@ fn assert_oversized_cancellation_rejected(
         "Cancelled for review"
     );
     assert!(item.pending_obligations.is_ok());
+    assert_oversized_cancellation_scalar_rejected(&connection, store, project, task);
     connection
         .execute(
             "UPDATE tasks SET cancellation_reason=?1 WHERE id=?2",
