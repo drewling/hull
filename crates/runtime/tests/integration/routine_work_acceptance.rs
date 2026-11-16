@@ -5,8 +5,12 @@ use hull_core::{
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_core::{CreateRoutineInput, RunRoutineNowInput};
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::{
+    ProviderError, ProviderId, ProviderRegistration, Route, RouteId, Runtime, RuntimeError,
+    ShutdownMode, WakeDispatchInput, WakeRecoveryOutcome, testing::ScriptedProvider,
+};
 use hull_store::Store;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -136,6 +140,148 @@ async fn create_one_off(
         })
         .await?;
     Ok(id)
+}
+
+#[tokio::test]
+async fn project_wake_recovery_preserves_control_errors_and_revision_fence()
+-> Result<(), Box<dyn std::error::Error>> {
+    use hull_runtime::StoreError;
+
+    let cases: [fn() -> StoreError; 4] = [
+        || StoreError::OwnerBusy,
+        || StoreError::WakeNotEligible,
+        || StoreError::WorkBlocked,
+        || StoreError::ProjectArchived,
+    ];
+    for make_error in cases {
+        let directory = TempDir::new()?;
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let runtime = Runtime::new(
+            Store::open(directory.path().join("hull.sqlite3"))?,
+            directory.path().join("artifacts"),
+            vec![],
+            vec![],
+        )?;
+        let wake = routine_wake(&runtime, &directory, project, seat).await?;
+        let wake_id = wake.id;
+        let past = Timestamp::from_utc("2001-09-09T01:46:40Z".parse()?).unwrap();
+        let direct = RuntimeError::Store(make_error());
+        assert!(matches!(
+            runtime
+                .recover_wake_dispatch_failure(Some(project), &wake, &direct, past)
+                .await,
+            WakeRecoveryOutcome::LeavePending
+        ));
+        let mut stale = wake.clone();
+        stale.revision = stale.revision.saturating_add(1);
+        let other = RuntimeError::Provider(hull_runtime::ProviderError::Transient);
+        assert!(matches!(
+            runtime
+                .recover_wake_dispatch_failure(Some(project), &stale, &other, past)
+                .await,
+            WakeRecoveryOutcome::PersistFailed(_)
+        ));
+        let wrapped = RuntimeError::Store(StoreError::caused(
+            make_error(),
+            std::io::Error::other("wrapped"),
+        ));
+        assert!(matches!(
+            runtime
+                .recover_wake_dispatch_failure(Some(project), &wake, &wrapped, past)
+                .await,
+            WakeRecoveryOutcome::Deferred(hull_runtime::WakeRetryDecision::RetryAt(_))
+        ));
+        let pending = runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await?;
+        let updated = pending.iter().find(|item| item.id == wake_id).unwrap();
+        assert_eq!(updated.attempts, 1);
+        assert!(updated.revision > wake.revision);
+        runtime.shutdown(ShutdownMode::Drain).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_wake_provider_failure_after_admission_is_not_requeued()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Err(
+        ProviderError::Transient,
+    )]]));
+    let provider_id = ProviderId::from("wake-recovery-provider");
+    let route = RouteId::from("wake-recovery-route");
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3"))?,
+        directory.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "test",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+    )?;
+    let wake = routine_wake(&runtime, &directory, project, seat).await?;
+    let input = WakeDispatchInput {
+        project: Some(project),
+        wake: wake.clone(),
+        generate_command_id: CommandId::new(),
+        route: Some(route),
+        effort: None,
+        max_output_tokens: None,
+    };
+    let result = runtime.dispatch_wake(input.clone()).await;
+    let error = result.expect_err("the scripted provider fails after wake admission");
+    assert!(matches!(
+        error,
+        RuntimeError::Provider(ProviderError::Transient)
+    ));
+    assert_eq!(provider.request_count(), 1);
+    assert!(matches!(
+        runtime
+            .recover_wake_dispatch_failure(Some(project), &wake, &error, Timestamp::now())
+            .await,
+        WakeRecoveryOutcome::PersistFailed(_)
+    ));
+    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
+    assert!(
+        runtime
+            .pending_wakes_due(project, later, 10)
+            .await?
+            .is_empty()
+    );
+    assert!(!matches!(
+        runtime.dispatch_wake(input).await,
+        Ok(hull_runtime::WakeDispatchOutcome::Dispatched { .. })
+    ));
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+async fn routine_wake(
+    runtime: &Runtime,
+    directory: &TempDir,
+    project: ProjectId,
+    seat: SeatId,
+) -> Result<hull_runtime::WakeIntent, Box<dyn std::error::Error>> {
+    create_project_and_seat(runtime, directory, project, seat).await?;
+    let (_, wake_id) = admit_routine_task(runtime, project, seat).await?;
+    Ok(runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await?
+        .into_iter()
+        .find(|wake| wake.id == wake_id)
+        .unwrap())
 }
 
 async fn create_project_and_seat(

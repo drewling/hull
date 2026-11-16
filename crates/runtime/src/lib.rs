@@ -152,7 +152,9 @@ pub use tools::{
     ToolRegistrationError,
 };
 pub use wake_backoff::WakeRetryDecision;
-pub use wake_runtime::{WakeDispatchInput, WakeDispatchOutcome, WakeUnavailableReason};
+pub use wake_runtime::{
+    WakeDispatchInput, WakeDispatchOutcome, WakeRecoveryOutcome, WakeUnavailableReason,
+};
 
 use active_run::{ActiveRun, ActiveRunGuard};
 #[cfg(test)]

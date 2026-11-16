@@ -1,8 +1,8 @@
 use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
 use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
 use hull_runtime::{
-    MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
-    WakeFailure, WakeRetryDecision,
+    MAX_DUE_WAKE_PAGE_SIZE, WakeDispatchInput, WakeDispatchOutcome, WakeRecoveryOutcome,
+    WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -216,11 +216,7 @@ async fn scan_due_wakes(
                     tracing::debug!(?project, %wake, ?reason, "wake remains pending until dispatch prerequisites are available");
                 }
                 Err(error) => {
-                    if let Some(project) = project {
-                        handle_dispatch_error(runtime, project, &wake, &error).await;
-                    } else {
-                        defer_host_dispatch_error(runtime, &wake, &error).await;
-                    }
+                    handle_dispatch_error(runtime, project, &wake, &error).await;
                 }
             }
         }
@@ -234,108 +230,68 @@ async fn scan_due_wakes(
     }
 }
 
-async fn defer_host_dispatch_error(
+async fn handle_dispatch_error(
     runtime: &Runtime,
-    attempted: &hull_runtime::WakeIntent,
+    project: Option<ProjectId>,
+    wake: &hull_runtime::WakeIntent,
     error: &RuntimeError,
 ) {
-    if matches!(
-        error.store_error_kind(),
-        Some(RuntimeStoreErrorKind::OwnerBusy | RuntimeStoreErrorKind::WakeNotEligible)
-    ) {
+    let outcome = runtime
+        .recover_wake_dispatch_failure(project, wake, error, Timestamp::now())
+        .await;
+    if matches!(outcome, WakeRecoveryOutcome::LeavePending) {
+        if let Some(project) = project {
+            tracing::debug!(%project, wake = %wake.id, "wake could not be dispatched in its current state and remains available for a later scan");
+        }
         return;
     }
-    report_runtime_error(Severity::Warning, None, "host_wake_dispatch", error);
-    let now = Timestamp::now();
-    let mut cursor = None;
-    loop {
-        let page = match runtime
-            .pending_host_wakes_due_page(now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
-            .await
-        {
-            Ok(page) => page,
-            Err(read_error) => {
-                report_runtime_error(Severity::Warning, None, "host_wake_retry_read", &read_error);
-                return;
+    if project.is_none() {
+        report_runtime_error(Severity::Warning, None, "host_wake_dispatch", error);
+    }
+    match outcome {
+        WakeRecoveryOutcome::LeavePending | WakeRecoveryOutcome::Unchanged => {}
+        WakeRecoveryOutcome::CursorStalled => {
+            tracing::error!("host wake retry cursor did not advance")
+        }
+        WakeRecoveryOutcome::ReadFailed(read_error) => {
+            report_runtime_error(Severity::Warning, None, "host_wake_retry_read", &read_error)
+        }
+        WakeRecoveryOutcome::Deferred(decision) => match (project, decision) {
+            (Some(project), WakeRetryDecision::RetryAt(next)) => report_wake_retry(
+                Severity::Warning,
+                project,
+                wake.id,
+                "wake_dispatch_deferred",
+                error,
+                Some(next),
+            ),
+            (Some(project), WakeRetryDecision::Stop) => report_wake_retry(
+                Severity::Error,
+                project,
+                wake.id,
+                "wake_retries_exhausted",
+                error,
+                None,
+            ),
+            (None, WakeRetryDecision::RetryAt(retry_at)) => {
+                tracing::warn!(wake = %wake.id, %retry_at, "host wake retry deferred");
             }
-        };
-        if let Some(pending) = page.wakes.into_iter().find(|wake| wake.id == attempted.id) {
-            // A concurrent claim or retry must not be overwritten by this failed attempt.
-            if pending.revision != attempted.revision {
-                return;
+            (None, WakeRetryDecision::Stop) => {
+                tracing::error!(wake = %wake.id, "host wake retries exhausted");
             }
-            match runtime
-                .defer_wake_failure(pending, WakeFailure::Transient, now)
-                .await
-            {
-                Ok(WakeRetryDecision::RetryAt(retry_at)) => {
-                    tracing::warn!(wake = %attempted.id, %retry_at, "host wake retry deferred");
-                }
-                Ok(WakeRetryDecision::Stop) => {
-                    tracing::error!(wake = %attempted.id, "host wake retries exhausted");
-                }
-                Err(defer_error) => report_runtime_error(
+        },
+        WakeRecoveryOutcome::PersistFailed(defer_error) => {
+            if let Some(project) = project {
+                report_wake_retry_persist_failed(project, wake.id, error, &defer_error);
+            } else {
+                report_runtime_error(
                     Severity::Warning,
                     None,
                     "host_wake_retry_persist",
                     &defer_error,
-                ),
+                );
             }
-            return;
         }
-        let Some(next) = page.next_cursor else {
-            return;
-        };
-        if cursor == Some(next) {
-            tracing::error!("host wake retry cursor did not advance");
-            return;
-        }
-        cursor = Some(next);
-    }
-}
-
-async fn handle_dispatch_error(
-    runtime: &Runtime,
-    project: ProjectId,
-    wake: &hull_runtime::WakeIntent,
-    error: &RuntimeError,
-) {
-    if error.is_project_archived()
-        || matches!(
-            error.store_error_kind(),
-            Some(
-                RuntimeStoreErrorKind::OwnerBusy
-                    | RuntimeStoreErrorKind::WakeNotEligible
-                    | RuntimeStoreErrorKind::WorkBlocked
-            )
-        )
-    {
-        tracing::debug!(project = %project, wake = %wake.id, "wake could not be dispatched in its current state and remains available for a later scan");
-        return;
-    }
-
-    let failed_at = Timestamp::now();
-    match runtime
-        .defer_wake_failure(wake.clone(), WakeFailure::Transient, failed_at)
-        .await
-    {
-        Ok(WakeRetryDecision::RetryAt(next_attempt_at)) => report_wake_retry(
-            Severity::Warning,
-            project,
-            wake.id,
-            "wake_dispatch_deferred",
-            error,
-            Some(next_attempt_at),
-        ),
-        Ok(WakeRetryDecision::Stop) => report_wake_retry(
-            Severity::Error,
-            project,
-            wake.id,
-            "wake_retries_exhausted",
-            error,
-            None,
-        ),
-        Err(defer_error) => report_wake_retry_persist_failed(project, wake.id, error, &defer_error),
     }
 }
 
