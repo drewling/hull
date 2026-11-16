@@ -457,7 +457,7 @@ async fn held_descriptor_read_reloads_new_run(
             None,
         ))
         .unwrap();
-    // Runtime::generate only registers the detached turn; its terminal change proves completion.
+    // Await this run's terminal event before releasing the descriptor gate.
     let completed = async {
         loop {
             match changes.recv().await {
