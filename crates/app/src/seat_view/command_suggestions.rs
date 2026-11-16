@@ -2,6 +2,7 @@ use gpui::{
     Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
 use crate::theme::{
@@ -10,13 +11,42 @@ use crate::theme::{
 
 use super::SeatView;
 
+pub(super) struct CommandDiscoveryError {
+    message: String,
+    query: String,
+}
+
+fn command_query(text: &str) -> Option<String> {
+    Some(
+        text.strip_prefix('/')?
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_lowercase(),
+    )
+}
+
 impl SeatView {
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).value();
-        if !text.starts_with('/') || self.command_registry.is_some() || self.command_task.is_some()
+        let Some(query) = command_query(&text) else {
+            if self.command_registry.as_ref().is_some_and(Result::is_err) {
+                self.command_registry = None;
+            }
+            return;
+        };
+        if self.command_task.is_some()
+            || self
+                .command_registry
+                .as_ref()
+                .is_some_and(|result| match result {
+                    Ok(_) => true,
+                    Err(error) => error.query == query,
+                })
         {
             return;
         }
+        self.command_registry = None;
         let project = self.project_seat.as_ref().map(|(data, _)| data.clone());
         let host = self.data.clone();
         self.command_task = Some(cx.spawn(async move |this, cx| {
@@ -27,7 +57,11 @@ impl SeatView {
             // A released seat view no longer needs the discovery result.
             this.update(cx, |view, cx| {
                 view.command_task = None;
-                view.command_registry = Some(result);
+                view.command_registry = match result {
+                    Ok(registry) => Some(Ok(registry)),
+                    Err(message) => command_query(&view.editor.read(cx).value())
+                        .map(|query| Err(CommandDiscoveryError { message, query })),
+                };
                 cx.notify();
             })
             .ok();
@@ -39,12 +73,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let text = self.editor.read(cx).value();
-        let query = text
-            .strip_prefix('/')?
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_lowercase();
+        let query = command_query(&text)?;
         if self.command_dismissed.as_deref() == Some(text.as_str()) {
             return None;
         }
@@ -62,9 +91,13 @@ impl SeatView {
             Err(error) => {
                 panel = panel.child(
                     div()
+                        .id("command-discovery-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(error.message.clone())
                         .text_size(px(META_SIZE))
                         .text_color(cx.hull_theme().status_error)
-                        .child(error.clone()),
+                        .child(error.message.clone())
+                        .test_support(),
                 )
             }
             Ok(registry) => {
@@ -81,9 +114,13 @@ impl SeatView {
                 if !found {
                     panel = panel.child(
                         div()
+                            .id("command-no-matches")
+                            .role(gpui::Role::Status)
+                            .aria_label("No commands or skills match.")
                             .text_size(px(META_SIZE))
                             .text_color(cx.hull_theme().text_muted)
-                            .child("No commands or skills match."),
+                            .child("No commands or skills match.")
+                            .test_support(),
                     );
                 }
                 for diagnostic in registry.diagnostics() {
@@ -144,3 +181,6 @@ impl SeatView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;
