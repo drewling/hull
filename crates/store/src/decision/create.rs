@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, CommandId, ContentBlock, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
+    Actor, ContentBlock, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
     DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, Role, RunId,
     RunTarget, TaskId,
 };
@@ -23,7 +23,6 @@ pub(super) fn create_decision_for_run(
 ) -> Result<(), StoreError> {
     let source = input.source;
     let ordinary = CreateDecisionInput {
-        command_id: input.command_id,
         actor: input.actor,
         owner: input.owner,
         request: input.request,
@@ -159,9 +158,9 @@ fn persist_decision_create(
         }
     }
     let pin = match (source.map(DecisionSource::run), request.origin.task) {
-        (Some(run), Some(task)) if run_has_source_task(&transaction, run)? => Some(
-            block_source_task(&transaction, request, task, input.command_id)?,
-        ),
+        (Some(run), Some(task)) if run_has_source_task(&transaction, run)? => {
+            Some(block_source_task(&transaction, request, task)?)
+        }
         (Some(_), Some(_)) => None,
         (Some(_), None) => None,
         (None, _) => match (request.question_kind, request.origin.task) {
@@ -208,7 +207,6 @@ fn block_source_task(
     transaction: &Transaction<'_>,
     request: &hull_core::DecisionRequest,
     task: TaskId,
-    _command_id: CommandId,
 ) -> Result<DecisionBlockerPin, StoreError> {
     validate_linked_work(transaction, request, task)?;
     let row: Option<(String, String, Option<String>)> = transaction

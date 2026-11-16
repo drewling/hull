@@ -144,7 +144,6 @@ async fn create_and_route_to_user_with_review_links(
     request.review_links = review_links;
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(requester),
             owner,
             request: request.clone(),

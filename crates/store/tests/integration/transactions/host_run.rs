@@ -91,7 +91,6 @@ fn create_host_tool_decision(store: &Store) -> HostDecision {
     let source = host_tool_call_source(store, run.id, id);
     store
         .create_decision_for_run(hull_store::CreateDecisionForRunInput {
-            command_id: CommandId::new(),
             source,
             actor: hull_core::Actor::Seat(owner),
             owner,

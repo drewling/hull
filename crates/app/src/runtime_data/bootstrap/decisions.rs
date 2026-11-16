@@ -440,7 +440,6 @@ pub(super) mod tests {
             let id = snapshot.request.id;
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,
@@ -559,7 +558,6 @@ pub(super) mod tests {
             snapshot.request.route[0].holder = Actor::Seat(seat);
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,

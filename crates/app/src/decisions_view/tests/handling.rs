@@ -205,7 +205,6 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             snapshot.request.route[0].holder = Actor::Seat(seat);
             store
                 .create_decision(CreateDecisionInput {
-                    command_id: CommandId::new(),
                     actor: Actor::Seat(seat),
                     owner: seat,
                     request: snapshot.request,

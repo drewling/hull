@@ -330,7 +330,6 @@ pub(super) fn create_question(
     };
     store
         .create_decision(CreateDecisionInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(seat),
             owner: seat,
             request,
