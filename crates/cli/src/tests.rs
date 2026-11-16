@@ -278,6 +278,20 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
         &message.content()[1],
         ContentBlock::Text { text } if text == "/review inspect logging"
     ));
+    assert_eq!(
+        message_for_send(&runtime, project, "/compact 'unclosed")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "command arguments are malformed"
+    );
+    assert_eq!(
+        message_for_send(&runtime, project, "/help")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "built-in command /help is not supported by seat send; use /help for available CLI operations"
+    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -367,20 +381,6 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
     .await
     .to_string();
     assert_eq!(unknown_error, "command is not available");
-    assert_eq!(
-        message_for_send(&runtime, project, "/compact 'unclosed")
-            .await
-            .unwrap_err()
-            .to_string(),
-        "command arguments are malformed"
-    );
-    assert_eq!(
-        message_for_send(&runtime, project, "/help")
-            .await
-            .unwrap_err()
-            .to_string(),
-        "built-in command /help is not supported by seat send; use /help for available CLI operations"
-    );
     assert_eq!(
         runtime
             .project_work_page(project, None, 1)

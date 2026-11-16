@@ -1,6 +1,14 @@
 use super::*;
 use crate::runtime_data::RuntimeProjectData;
 
+struct ReleaseProvider(Arc<Notify>);
+
+impl Drop for ReleaseProvider {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
 #[gpui::test]
 async fn project_command_failure_keeps_draft_then_user_can_send_once(
     test_cx: &mut gpui::TestAppContext,
@@ -11,7 +19,12 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     let commands = root.path().join(".agents/commands");
     std::fs::create_dir_all(&commands).unwrap();
     std::fs::write(commands.join("review.md"), "Review $1").unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("unexpected")]));
+    let provider_started = Arc::new(Notify::new());
+    let provider_release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("completed")])
+            .with_gate(provider_started.clone(), provider_release.clone()),
+    );
     let route = RouteId::from("fixture");
     let provider_id = ProviderId::from("fixture");
     let runtime = Runtime::new(
@@ -52,6 +65,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .enable_all()
         .build()
         .unwrap();
+    let release_guard = ReleaseProvider(provider_release.clone());
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor
@@ -145,11 +159,15 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     });
     let send = window.debug_bounds("seat-chat.send").expect("send control");
     window.simulate_click(send.center(), Modifiers::default());
-    window
-        .condition(&view, |view, cx| {
-            !view.composer_sending && view.editor.read(cx).value().is_empty()
-        })
-        .await;
+    let timeout = window.executor().timer(std::time::Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(provider_started.notified()), Box::pin(timeout))
+                .await,
+            futures_util::future::Either::Left(((), _))
+        ),
+        "the user-corrected send reaches the provider"
+    );
     assert_eq!(provider.request_count(), 1);
     let messages = provider.requests(|requests| requests[0].messages.clone());
     let texts = messages
@@ -169,6 +187,12 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     );
     assert!(texts.iter().any(|text| text.contains("Review changes")));
     assert!(texts.contains(&"/review changes"));
+    drop(release_guard);
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending && view.editor.read(cx).value().is_empty()
+        })
+        .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
