@@ -7,6 +7,7 @@ use std::{
 
 use hull_cli::{self as cli, CliCommand, parse_args};
 use hull_core::CreateWorkInput;
+use hull_core::DecisionInboxFilter;
 use hull_core::{
     Actor, AnswerOrigin, ArtifactRef, CommandId, ContentBlock, ContentHash,
     DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, ProjectRelativePath,
@@ -18,7 +19,7 @@ use hull_runtime::{
     WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::{AnswerDecisionInput, DecisionInboxFilter, Store};
+use hull_store::{AnswerDecisionInput, Store};
 use tempfile::TempDir;
 
 #[test]
