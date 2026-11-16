@@ -205,7 +205,6 @@ impl ModelMenu {
             .when(model_choice, |item| {
                 item.aria_toggled(choice.selected.into())
             })
-            .when(self.selected == index, |item| item.aria_active_descendant())
             .accessibility_label(
                 if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
                     "Couldn't load saved selection. Retry".to_owned()
@@ -331,6 +330,16 @@ impl EventEmitter<DismissEvent> for ModelMenu {}
 impl Render for ModelMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings_index = self.choices.len();
+        let search_label = if let Some(choice) = self.choices.get(self.selected) {
+            format!(
+                "Search models. Highlighted: {}. {}",
+                choice.label, choice.detail
+            )
+        } else if self.selected == settings_index {
+            "Search models. Highlighted: Manage providers".to_owned()
+        } else {
+            "Search models. No model highlighted".to_owned()
+        };
         let viewport = window.viewport_size();
         let mut pending_heading = None;
         let rows: Vec<_> = self
@@ -397,11 +406,7 @@ impl Render for ModelMenu {
                 window.prevent_default();
                 cx.stop_propagation();
             }))
-            .child(
-                Input::new(&self.search)
-                    .aria_label("Search models")
-                    .w_full(),
-            )
+            .child(Input::new(&self.search).aria_label(search_label).w_full())
             .when_some(self.status.clone(), |menu, status| {
                 let unknown = status.contains("Unknown");
                 let displayed = if status.starts_with("Local session: Unknown") {
@@ -475,9 +480,6 @@ impl Render for ModelMenu {
             .child(
                 ListItem::new("model-settings")
                     .role(gpui::Role::MenuItem)
-                    .when(self.selected == settings_index, |item| {
-                        item.aria_active_descendant()
-                    })
                     .text_size(px(META_SIZE))
                     .accessibility_label("Manage providers")
                     .selected(self.selected == settings_index)
