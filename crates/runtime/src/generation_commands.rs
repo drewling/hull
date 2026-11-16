@@ -56,6 +56,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
         })
         .await
     }
@@ -91,6 +92,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            admission_receipt: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -162,6 +164,7 @@ impl Runtime {
         input: crate::DeliverSeatMessageInput,
         use_seat_model_selection: bool,
         pending_message: Option<hull_store::PendingMessage>,
+        admission_receipt: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
         // Project pending deliveries are constructed internally without a caller-supplied route.
@@ -186,6 +189,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
+            admission_receipt,
         })
         .await
     }

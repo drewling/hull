@@ -160,21 +160,38 @@ impl super::RuntimeHostData {
             .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
             .ok();
         let provisional = self.runtime.subscribe_provisional();
-        let mut admitted = self.runtime.subscribe_run_admitted();
         let mut cancellation_admitted = self.runtime.subscribe_run_admitted();
         let runtime = self.runtime.clone();
+        let (started_tx, mut started) = oneshot::channel();
         let (completion_tx, mut completion) = oneshot::channel();
         self.executor.spawn(async move {
             let _guard = guard;
             let delivery = async {
-                match runtime.send_to_seat(input).await {
-                    Ok(SeatMessageDelivery::Submitted { .. }) => Ok(()),
-                    Ok(SeatMessageDelivery::Queued { started, completion, .. }) => {
-                        started.await.map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)??;
-                        completion.await.unwrap_or(Err(hull_runtime::RuntimeError::StoreWorkerFailed))
+                let (started_receipt, run_completion) = match runtime.send_to_seat(input).await {
+                    Ok(SeatMessageDelivery::Submitted { started, completion, .. })
+                    | Ok(SeatMessageDelivery::Queued { started, completion, .. }) => {
+                        (started, completion)
                     }
-                    Err(error) => Err(error),
-                }
+                    Err(error) => {
+                        drop(started_tx.send(Err(error)));
+                        return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
+                    }
+                };
+                let admitted = match started_receipt.await {
+                    Ok(Ok(admitted)) => admitted,
+                    Ok(Err(error)) => {
+                        drop(started_tx.send(Err(error)));
+                        return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
+                    }
+                    Err(_) => {
+                        drop(started_tx.send(Err(hull_runtime::RuntimeError::StoreWorkerFailed)));
+                        return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
+                    }
+                };
+                drop(started_tx.send(Ok(admitted)));
+                run_completion
+                    .await
+                    .map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)?
             };
             tokio::pin!(delivery);
             let result = tokio::select! {
@@ -210,27 +227,29 @@ impl super::RuntimeHostData {
         });
         loop {
             tokio::select! {
-                event = admitted.recv() => match event {
-                    Ok(event) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+                receipt = &mut started => match receipt {
+                    Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
                         return Ok(SeatMessageResult::Started(StartedRun {
                             project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
                         }));
                     }
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) =>
-                        return Err("Hull stopped before the run could be observed.".to_owned()),
+                    Ok(Ok(_)) => return Err("Hull stopped before the run could be observed.".to_owned()),
+                    Ok(Err(_)) => return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
+                    Err(_) => return Err("Hull stopped before the run could be observed.".to_owned()),
                 },
                 result = &mut completion => {
                     let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
-                    let was_admitted = std::iter::from_fn(|| admitted.try_recv().ok())
-                        .any(|event| event.project == project && event.task == task && event.owner == owner && event.run == run);
-                    if !was_admitted && result.is_err() {
+                    let event = match started.try_recv() {
+                        Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some(event),
+                        _ => None,
+                    };
+                    if event.is_none() && result.is_err() {
                         return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned());
                     }
                     let (sender, completion) = oneshot::channel();
                     drop(sender.send(result));
                     return Ok(SeatMessageResult::Started(StartedRun {
-                        project, task, owner, run, attempt: AttemptId::FIRST, tool_activity, provisional, completion,
+                        project, task, owner, run, attempt: event.map_or(AttemptId::FIRST, |event| event.attempt), tool_activity, provisional, completion,
                     }));
                 }
             }

@@ -71,9 +71,11 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
         })
         .await
         .unwrap();
-    assert!(
-        matches!(result, SeatMessageDelivery::Submitted { run: submitted } if submitted == run)
-    );
+    assert!(matches!(
+        &result,
+        SeatMessageDelivery::Submitted { run: submitted, .. } if *submitted == run
+    ));
+    result.wait_for_completion().await.unwrap();
 }
 
 #[tokio::test]

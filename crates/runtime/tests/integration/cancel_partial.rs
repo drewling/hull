@@ -198,6 +198,135 @@ async fn shutdown_drains_turn_after_caller_drops() {
     );
 }
 
+#[tokio::test]
+async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
+    let mut admitted = runtime.subscribe_run_admitted();
+    let first = RunId::new();
+    let first_runtime = runtime.clone();
+    let first_send = tokio::spawn(async move {
+        first_runtime
+            .send_to_seat(message(first_runtime.hull_seat_id(), first))
+            .await
+    });
+    let first_admission = tokio::time::timeout(std::time::Duration::from_secs(10), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_admission.run, first);
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+
+    let second = RunId::new();
+    let hull_runtime::SeatMessageDelivery::Queued {
+        started: second_started,
+        completion: second_completion,
+        ..
+    } = runtime
+        .send_to_seat(message(runtime.hull_seat_id(), second))
+        .await
+        .unwrap()
+    else {
+        panic!("second same-seat message should wait behind the active run");
+    };
+    let shutdown = runtime.shutdown(ShutdownMode::Drain);
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+
+    release.notify_one();
+    let second_admission = tokio::time::timeout(std::time::Duration::from_secs(10), second_started)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_admission.run, second);
+    tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+
+    release.notify_one();
+    first_send.await.unwrap().unwrap();
+    second_completion.await.unwrap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(provider.request_count(), 2);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        reopened.run_record(None, first).unwrap().unwrap().state,
+        RunState::Completed
+    );
+    assert_eq!(
+        reopened.run_record(None, second).unwrap().unwrap().state,
+        RunState::Completed
+    );
+}
+
+#[tokio::test]
+async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta() {
+    let root = tempfile::tempdir().unwrap();
+    let started_provider = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), started_provider.clone(), release.clone());
+    let mut admitted = runtime.subscribe_run_admitted();
+    let mut provisional = runtime.subscribe_provisional();
+    let run = RunId::new();
+
+    let hull_runtime::SeatMessageDelivery::Submitted {
+        run: submitted_run,
+        started,
+        mut completion,
+    } = runtime
+        .send_to_seat(message(runtime.hull_seat_id(), run))
+        .await
+        .unwrap()
+    else {
+        panic!("an idle Hull seat should submit directly");
+    };
+    assert_eq!(submitted_run, run);
+    let receipt = tokio::time::timeout(std::time::Duration::from_secs(10), started)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.run, run);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), admitted.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        receipt
+    );
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        started_provider.notified(),
+    )
+    .await
+    .unwrap();
+    let delta = tokio::time::timeout(std::time::Duration::from_secs(10), provisional.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(delta.run, run);
+    assert_eq!(delta.text, "partial answer");
+    assert!(matches!(
+        completion.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    release.notify_one();
+    completion.await.unwrap().unwrap();
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn portable_project(root: &std::path::Path) -> (hull_core::ProjectId, SeatId, std::path::PathBuf) {
     let project_root = root.join("project");
     std::fs::create_dir_all(project_root.join(".hull")).unwrap();
