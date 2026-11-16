@@ -5,34 +5,22 @@ use super::*;
     clippy::too_many_lines,
     reason = "Exercises the mounted group, read-only detail, and collapse together."
 )]
-fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
+async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    test_cx.executor().allow_parking();
     let root = tempfile::tempdir().expect("test data directory");
-    let runtime = hull_runtime::Runtime::new(
-        hull_runtime::Store::open(root.path().join("inbox.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    let project = ProjectId::new();
-    let data = crate::runtime_data::RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "Handling test",
-    );
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
+        .expect("test host");
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    let project = data.project();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.run_until_parked();
     let decision = window.update(|window, cx| {
         let decision = view.update(cx, |view, _| {
             view.load_task = None;
@@ -160,6 +148,7 @@ fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
                 .any(|label| label.starts_with("Hull is handling"))
         );
     });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
 #[gpui::test]
