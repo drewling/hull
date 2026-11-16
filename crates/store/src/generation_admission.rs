@@ -111,13 +111,7 @@ impl Store {
             }
             if let Some(seat_model_admission) = selection {
                 let project = project_task.map(|(project, _)| project);
-                super::seat_model::validate_admission(
-                    &transaction,
-                    project,
-                    owner,
-                    seat_model_admission,
-                )?;
-                super::seat_model::apply_pending_for_admission(
+                super::seat_model::validate_and_apply_admission(
                     &transaction,
                     project,
                     owner,
