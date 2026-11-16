@@ -110,6 +110,18 @@ fn emit_connection_completion(
     });
 }
 
+fn click_learning_switch(
+    window: &mut gpui::VisualTestContext,
+    controls: &[gpui_kit::base::test_support::ElementSnapshot],
+) {
+    let switch = controls
+        .iter()
+        .find(|item| item.label() == Some("Learn from answers and overrides"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(switch.center(), Modifiers::default());
+}
+
 #[gpui::test]
 async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -137,30 +149,23 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
             })
         }
     };
+    eprintln!("learning switch: initial checked");
     let controls = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         wait_for_switch(true),
     )
     .await;
-    let switch = controls
-        .iter()
-        .find(|item| item.label() == Some("Learn from answers and overrides"))
-        .unwrap()
-        .bounds();
-    window.simulate_click(switch.center(), Modifiers::default());
+    click_learning_switch(window, &controls);
+    eprintln!("learning switch: after first click unchecked");
     let controls = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         wait_for_switch(false),
     )
     .await;
-    let switch = controls
-        .iter()
-        .find(|item| item.label() == Some("Learn from answers and overrides"))
-        .unwrap()
-        .bounds();
-    window.simulate_click(switch.center(), Modifiers::default());
+    click_learning_switch(window, &controls);
+    eprintln!("learning switch: after second click checked");
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
