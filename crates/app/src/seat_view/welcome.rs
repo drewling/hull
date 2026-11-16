@@ -5,6 +5,7 @@ use crate::theme::{ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, PAGE_TITLE_SIZE,
 use gpui::{Context, Render, Window, div, prelude::*, px, svg};
 use gpui_component::Icon;
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
 const WELCOME_MARK_SIZE: f32 = 64.0;
@@ -57,6 +58,17 @@ impl SeatView {
                             .text_center()
                             .child("What do you want to achieve today?"),
                     )
+                    .when(self.away, |column| {
+                        column.child(
+                            div()
+                                .id("hull-welcome-away-status")
+                                .role(gpui::Role::Status)
+                                .aria_label("Away is on")
+                                .text_color(theme.accent)
+                                .child("Away is on")
+                                .test_support(),
+                        )
+                    })
                     .when_some(
                         self.render_command_suggestions(cx),
                         gpui::ParentElement::child,
@@ -128,7 +140,8 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
-        let welcome = self.transcript.read(cx).is_empty_hull_chat();
+        let transcript = self.transcript.read(cx);
+        let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         div()
             .key_context("SeatChat")
             .on_action(

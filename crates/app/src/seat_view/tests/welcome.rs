@@ -13,13 +13,22 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, _store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (root, _store, runtime, executor, initial_data) = test_support::decision_runtime_fixture();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        initial_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let host = data.host_data();
+    let reopened_host = host.clone();
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (harness, window) = test_cx.add_window_view(move |window, cx| SeatViewFocusHarness {
-        view: SeatView::new(data.host_data(), target, None, window, cx).unwrap(),
+        view: SeatView::new(host, target, None, window, cx).unwrap(),
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window
@@ -42,6 +51,17 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         window.debug_bounds("hull-welcome-example-0").is_none(),
         "no-project welcome must not show examples"
     );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_away(true, cx));
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Away is on")),
+            "Away remains visible in an empty chat"
+        );
+        view.update(cx, |view, cx| view.set_away(false, cx));
+    });
     window.update(|window, _| {
         assert!(
             gpui_kit::base::test_support::snapshots(window)
@@ -59,6 +79,28 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     assert!(
         window.debug_bounds("hull-welcome-example-0").is_some(),
         "loaded project shows examples"
+    );
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.transcript
+                .update(cx, |transcript, cx| transcript.open_find(window, cx))
+        });
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Find in loaded messages")),
+            "find remains reachable in an empty chat"
+        );
+        view.update(cx, |view, cx| {
+            view.transcript
+                .update(cx, |transcript, cx| transcript.close_find(window, cx))
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        window.debug_bounds("hull-welcome-example-0").is_some(),
+        "closing find restores welcome"
     );
     window.update(|window, cx| window.blur(cx));
     let mut focused = false;
@@ -113,6 +155,17 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
             view.read(cx).editor.read(cx).value(),
             "Summarise my projects"
         )
+    });
+    let (reopened, reopened_window) =
+        test_cx.add_window_view(move |window, cx| SeatViewFocusHarness {
+            view: SeatView::new(reopened_host, target, None, window, cx).unwrap(),
+        });
+    reopened_window.update(|_, cx| {
+        assert_eq!(
+            reopened.read(cx).view.read(cx).editor.read(cx).value(),
+            "Summarise my projects",
+            "selected example survives reopening"
+        );
     });
     assert!(
         executor

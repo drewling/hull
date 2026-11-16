@@ -419,6 +419,10 @@ impl TranscriptView {
         }
     }
 
+    pub(crate) fn is_find_open(&self) -> bool {
+        self.find.is_some()
+    }
+
     pub(crate) fn is_empty_hull_chat(&self) -> bool {
         self.target.project.is_none()
             && self.run.is_none()
