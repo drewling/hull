@@ -621,6 +621,43 @@ fn searching_and_moving_highlight_keeps_text_focus_and_saved_selection_distinct(
 }
 
 #[gpui::test]
+fn search_highlight_distinguishes_equal_model_names_by_route(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_matching_routes(&view, window);
+    window.simulate_input("same-model");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::TextInput)
+                        && item.focused() == Some(true)
+                        && item
+                            .label()
+                            .is_some_and(|label| label.contains("route route-a"))
+                })
+        );
+    });
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::TextInput)
+                        && item.focused() == Some(true)
+                        && item
+                            .label()
+                            .is_some_and(|label| label.contains("route route-b"))
+                })
+        );
+    });
+}
+
+#[gpui::test]
 fn model_search_filters_and_selects_the_matching_route(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);

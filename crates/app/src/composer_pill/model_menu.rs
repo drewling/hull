@@ -172,30 +172,7 @@ impl ModelMenu {
         choice: &ModelPickerChoice,
         cx: &Context<Self>,
     ) -> gpui_kit::base::Button {
-        let label = if choice.selected && !enabled(choice) {
-            format!("{} · Saved", choice.label)
-        } else {
-            choice.label.clone()
-        };
-        let route = match &choice.target {
-            Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(
-                route,
-            ))) => Some(route.route_id.as_str()),
-            Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => {
-                Some(source_route.as_str())
-            }
-            _ => None,
-        };
-        let detail = route.map_or_else(
-            || choice.detail.clone(),
-            |route| format!("{}, route {route}", choice.detail),
-        );
-        let model_choice = matches!(
-            &choice.target,
-            Some(
-                super::ModelChoiceTarget::Configured(_) | super::ModelChoiceTarget::Catalog { .. }
-            )
-        );
+        let model_choice = is_model(choice);
         gpui_kit::base::Button::new(("model-choice-action", index))
             .role(if model_choice {
                 gpui::Role::MenuItemRadio
@@ -205,15 +182,7 @@ impl ModelMenu {
             .when(model_choice, |item| {
                 item.aria_toggled(choice.selected.into())
             })
-            .accessibility_label(
-                if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
-                    "Couldn't load saved selection. Retry".to_owned()
-                } else if let Some(reason) = &choice.disabled_reason {
-                    format!("{label}, {detail}, unavailable: {reason}")
-                } else {
-                    format!("{label}, {detail}")
-                },
-            )
+            .accessibility_label(choice_accessible_label(choice))
             .disabled(!enabled(choice))
             .focusable(false)
             .tab_stop(false)
@@ -309,6 +278,32 @@ impl ModelMenu {
     }
 }
 
+fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
+    let label = if choice.selected && !enabled(choice) {
+        format!("{} · Saved", choice.label)
+    } else {
+        choice.label.clone()
+    };
+    let route = match &choice.target {
+        Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
+            Some(route.route_id.as_str())
+        }
+        Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => Some(source_route.as_str()),
+        _ => None,
+    };
+    let detail = route.map_or_else(
+        || choice.detail.clone(),
+        |route| format!("{}, route {route}", choice.detail),
+    );
+    if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
+        "Couldn't load saved selection. Retry".to_owned()
+    } else if let Some(reason) = &choice.disabled_reason {
+        format!("{label}, {detail}, unavailable: {reason}")
+    } else {
+        format!("{label}, {detail}")
+    }
+}
+
 fn is_model(choice: &ModelPickerChoice) -> bool {
     matches!(
         choice.target,
@@ -332,8 +327,8 @@ impl Render for ModelMenu {
         let settings_index = self.choices.len();
         let search_label = if let Some(choice) = self.choices.get(self.selected) {
             format!(
-                "Search models. Highlighted: {}. {}",
-                choice.label, choice.detail
+                "Search models. Highlighted: {}",
+                choice_accessible_label(choice)
             )
         } else if self.selected == settings_index {
             "Search models. Highlighted: Manage providers".to_owned()
