@@ -54,6 +54,13 @@ impl DecisionsView {
                     cx.stop_propagation();
                 }
             }))
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    this.dictation.update(cx, |dictation, cx| {
+                        dictation.modifiers_changed(event.modifiers, cx)
+                    });
+                },
+            ))
             .on_key_up(cx.listener(|this, event, _, cx| {
                 if this
                     .dictation
@@ -776,6 +783,9 @@ pub(super) fn answer_choices(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod inbox_shortcut_hint_tests {

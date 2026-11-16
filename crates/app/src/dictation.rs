@@ -72,6 +72,7 @@ pub(crate) struct Dictation {
     pinned: Option<(Range<usize>, String)>,
     draft: Option<Draft>,
     hold: DictateKeyPhase,
+    hold_chord: Option<gpui::Keystroke>,
     hold_task: Option<Task<()>>,
     started: Option<Instant>,
     message: Option<String>,
@@ -136,6 +137,7 @@ impl Dictation {
             pinned: None,
             draft: None,
             hold: DictateKeyPhase::Idle,
+            hold_chord: None,
             hold_task: None,
             started: None,
             message: None,
@@ -328,7 +330,12 @@ impl Dictation {
         if dictate {
             if !event.is_held {
                 if hold_to_talk_enabled(cx) {
-                    self.hold_press(cx);
+                    if self.hold == DictateKeyPhase::Idle {
+                        self.hold_press(cx);
+                        if self.hold != DictateKeyPhase::Idle {
+                            self.hold_chord = Some(event.keystroke.clone());
+                        }
+                    }
                 } else {
                     self.toggle(cx);
                 }
@@ -355,16 +362,33 @@ impl Dictation {
 
     /// The Dictate key came up. A short press toggles and a long press stops.
     pub(crate) fn key_up(&mut self, event: &KeyUpEvent, cx: &mut Context<Self>) -> bool {
-        let released = matches!(
-            event.keystroke.key.to_ascii_lowercase().as_str(),
-            "d" | "shift" | "cmd" | "meta" | "super"
-        );
-        if !released || self.hold == DictateKeyPhase::Idle {
+        if !self
+            .hold_chord
+            .as_ref()
+            .is_some_and(|chord| chord.key.eq_ignore_ascii_case(&event.keystroke.key))
+        {
             return false;
         }
         self.set_hold_idle();
         self.toggle(cx);
         true
+    }
+
+    /// macOS sends modifier releases as flags changes rather than key-up events.
+    pub(crate) fn modifiers_changed(&mut self, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        let Some(chord) = &self.hold_chord else {
+            return;
+        };
+        let held = chord.modifiers;
+        if (held.control && !modifiers.control)
+            || (held.alt && !modifiers.alt)
+            || (held.shift && !modifiers.shift)
+            || (held.platform && !modifiers.platform)
+            || (held.function && !modifiers.function)
+        {
+            self.set_hold_idle();
+            self.toggle(cx);
+        }
     }
 
     /// Starts the hold-to-talk timer. Recording begins if the key or button is still down after it.
@@ -409,6 +433,7 @@ impl Dictation {
 
     fn set_hold_idle(&mut self) {
         self.hold = DictateKeyPhase::Idle;
+        self.hold_chord = None;
         self.hold_task = None;
     }
 
@@ -451,6 +476,7 @@ impl Dictation {
     fn set_hold_idle_if_ended(&mut self, cx: &App) {
         if !self.speech.read(cx).status().is_capturing() {
             self.hold = DictateKeyPhase::Idle;
+            self.hold_chord = None;
         }
     }
 
