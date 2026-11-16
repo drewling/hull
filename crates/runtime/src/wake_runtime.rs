@@ -134,6 +134,23 @@ pub enum WakeDispatchOutcome {
     },
 }
 
+/// Outcome of preserving or deferring a wake after a failed dispatch.
+#[derive(Debug)]
+pub enum WakeRecoveryOutcome {
+    /// The current state is not an operational failure and remains pending.
+    LeavePending,
+    /// The host wake is no longer due, or its revision has changed.
+    Unchanged,
+    /// The host wake page cursor did not advance; remaining wakes are untouched.
+    CursorStalled,
+    /// The retry decision was durably persisted.
+    Deferred(WakeRetryDecision),
+    /// Reading the current host wake failed.
+    ReadFailed(RuntimeError),
+    /// Persisting the retry decision failed.
+    PersistFailed(RuntimeError),
+}
+
 type ProjectWakeRoute = (
     super::RouteRegistry,
     RouteId,
@@ -713,6 +730,64 @@ impl Runtime {
         };
         persistence?;
         Ok(decision)
+    }
+
+    /// Applies the existing retry policy after a wake dispatch error.
+    ///
+    /// Host wakes are reread before retry; project wakes use the attempted revision directly.
+    /// A consumed or concurrently changed wake is never recreated by this operation.
+    pub async fn recover_wake_dispatch_failure(
+        &self,
+        project: Option<ProjectId>,
+        attempted: &WakeIntent,
+        error: &RuntimeError,
+        now: Timestamp,
+    ) -> WakeRecoveryOutcome {
+        if matches!(
+            error,
+            RuntimeError::Store(StoreError::OwnerBusy | StoreError::WakeNotEligible)
+        ) || (project.is_some()
+            && matches!(
+                error,
+                RuntimeError::Store(StoreError::WorkBlocked | StoreError::ProjectArchived)
+            ))
+        {
+            return WakeRecoveryOutcome::LeavePending;
+        }
+        let wake = if project.is_some() {
+            attempted.clone()
+        } else {
+            let mut cursor = None;
+            loop {
+                let page = match self
+                    .pending_host_wakes_due_page(now, cursor, super::MAX_DUE_WAKE_PAGE_SIZE)
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(error) => return WakeRecoveryOutcome::ReadFailed(error),
+                };
+                if let Some(pending) = page.wakes.into_iter().find(|wake| wake.id == attempted.id) {
+                    if pending.revision != attempted.revision {
+                        return WakeRecoveryOutcome::Unchanged;
+                    }
+                    break pending;
+                }
+                let Some(next) = page.next_cursor else {
+                    return WakeRecoveryOutcome::Unchanged;
+                };
+                if cursor == Some(next) {
+                    return WakeRecoveryOutcome::CursorStalled;
+                }
+                cursor = Some(next);
+            }
+        };
+        match self
+            .defer_wake_failure(wake, WakeFailure::Transient, now)
+            .await
+        {
+            Ok(decision) => WakeRecoveryOutcome::Deferred(decision),
+            Err(error) => WakeRecoveryOutcome::PersistFailed(error),
+        }
     }
 
     /// Returns bounded durable wake history, including delivered and stopped wake intents.
