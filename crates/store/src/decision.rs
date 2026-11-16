@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionRequest,
-    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState,
-    DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
+    Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionInboxFilter,
+    DecisionInboxPage, DecisionRequest, DecisionRevision, DecisionScope, DecisionSnapshot,
+    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -53,20 +53,6 @@ pub struct AnswerDecisionInput {
     pub answer: DecisionAnswer,
     pub owner: Option<SeatId>,
     pub continuation_wake: Option<WakeId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionInboxFilter {
-    WaitingOnYou,
-    InProgressElsewhere,
-    Answered,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionInboxPage {
-    pub decisions: Vec<DecisionSnapshot>,
-    pub next_after_id: Option<DecisionId>,
 }
 
 /// Authorization and target scope for one decision read.
