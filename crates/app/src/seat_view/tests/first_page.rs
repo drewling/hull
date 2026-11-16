@@ -110,7 +110,11 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
             .bounds()
     });
     window.simulate_click(retry.center(), Modifiers::default());
-    window.run_until_parked();
+    window
+        .condition(&transcript, |transcript, _| {
+            crate::transcript::tests::has_load_error(transcript)
+        })
+        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
