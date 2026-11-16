@@ -132,6 +132,8 @@ pub struct ConfiguredRouteSummary {
     pub model: String,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
+    /// Whether the configured adapter explicitly accepts requests without a credential.
+    pub allows_keyless: bool,
     pub has_credential_metadata: bool,
 }
 
@@ -362,6 +364,8 @@ fn load_host_provider_routes_with_sources(
                 ProviderKind::ChatCompletions => "OpenAI-compatible",
             },
             oauth_provider,
+            allows_keyless: matches!(entry.provider, ProviderKind::ChatCompletions)
+                && entry.api_key_env.is_none(),
             has_credential_metadata,
         });
         providers.push(ProviderRegistration {

@@ -17,6 +17,20 @@ const SECOND_REPLY: &str = "Second local response";
 async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    first_run_local_chat(test_cx, "ollama", true).await;
+}
+
+#[gpui::test]
+async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "ollama", false).await;
+}
+
+#[gpui::test]
+async fn keyless_lm_studio_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
+    first_run_local_chat(test_cx, "lmstudio", false).await;
+}
+
+async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, keyed: bool) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -27,7 +41,7 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server = serve_two_replies(listener.try_clone().unwrap());
-    write_local_route(root.path(), &listener);
+    write_local_route(root.path(), &listener, preset, keyed);
     super::emit_connection_completion(window, &shell);
 
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
@@ -109,19 +123,21 @@ async fn open_provider_settings(
         .await;
 }
 
-fn write_local_route(root: &std::path::Path, listener: &TcpListener) {
-    let route = serde_json::json!({
+fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
+    let mut route = serde_json::json!({
         "default_route": "local",
         "routes": [{
             "id": "local",
-            "provider_id": "ollama",
+            "provider_id": preset,
             "provider": "chat_completions",
-            "preset": "ollama",
+            "preset": preset,
             "endpoint": format!("http://{}/v1", listener.local_addr().unwrap()),
-            "api_key_env": "PATH",
             "model": "llama3.2:latest"
         }]
     });
+    if keyed {
+        route["routes"][0]["api_key_env"] = "PATH".into();
+    }
     std::fs::write(
         hull_runtime::host_provider_routes_path(root),
         serde_json::to_vec(&route).unwrap(),
