@@ -124,6 +124,56 @@ fn task_result_rejects_malformed_newer_message() {
 }
 
 #[test]
+fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
+    let fixture = Fixture::new();
+    let (task, run) = create_run(&fixture.store, fixture.project, SeatId::new());
+    let initial = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Initial message".into(),
+        }],
+    );
+    fixture
+        .store
+        .admit_generate(
+            &run,
+            hull_store::GenerateAdmissionOptions {
+                initial_user_turn: Some(&initial),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    fixture
+        .store
+        .finish_run(run.id, RunState::Completed, run.seat, None)
+        .unwrap();
+    let (record, result) = fixture
+        .store
+        .latest_task_result_for_owner(fixture.caller_run, fixture.caller, fixture.project, task)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.context.run, run.id);
+    assert_eq!(result.unwrap(), None);
+}
+
+#[test]
+fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
+    let fixture = Fixture::new();
+    fixture.append_summary("First summary".into());
+    fixture.append_summary("Second summary".into());
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE transcripts SET sequence=3 WHERE run_id=?1 AND sequence=2",
+            [fixture.target_run.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(fixture.read(), Err(StoreError::TranscriptGap)));
+}
+
+#[test]
 fn task_result_fails_closed_when_reverse_scan_is_exhausted() {
     let fixture = Fixture::new();
     for _ in 0..100 {
@@ -165,7 +215,13 @@ fn task_result_requires_the_live_run_owner() {
 }
 
 #[test]
-fn task_result_rejects_a_run_whose_seat_left_the_project() {
+fn task_result_rejects_completed_and_running_runs_whose_seat_left_the_project() {
+    for state in ["completed", "running"] {
+        assert_moved_seat_is_rejected(state);
+    }
+}
+
+fn assert_moved_seat_is_rejected(state: &str) {
     let fixture = Fixture::new();
     let other_project = ProjectId::new();
     let other_root = fixture.directory.path().join("other-seat-project");
@@ -187,7 +243,21 @@ fn task_result_rejects_a_run_whose_seat_left_the_project() {
             rusqlite::params![other_project.to_string(), fixture.target.to_string()],
         )
         .unwrap();
-    assert!(matches!(fixture.read(), Err(StoreError::SeatNotFound)));
+    connection
+        .execute(
+            "UPDATE runs SET state=?1 WHERE id=?2",
+            rusqlite::params![state, fixture.target_run.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.store.latest_task_result_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task
+        ),
+        Err(StoreError::SeatNotFound)
+    ));
 }
 
 #[test]

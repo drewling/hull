@@ -227,9 +227,9 @@ impl Store {
                 .transpose()?;
             let result = match record {
                 Some(record) => {
+                    super::validate_project_seat(&transaction, project, record.context.owner)?;
                     let text = if record.state == RunState::Completed {
-                        super::validate_project_seat(&transaction, project, record.context.owner)
-                            .and_then(|()| final_assistant_text(&transaction, record.context.run))
+                        final_assistant_text(&transaction, record.context.run)
                     } else {
                         Ok(None)
                     };
