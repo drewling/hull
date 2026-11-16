@@ -201,7 +201,7 @@ impl Runtime {
                     }
                 }
                 None => self
-                    .project_lead_named(to)
+                    .project_lead_named(to, run.map(|run| (run, from_seat)))
                     .await?
                     .map(|(project, seat)| (Some(project), seat)),
             }

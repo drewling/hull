@@ -5,6 +5,23 @@ use rusqlite::params;
 mod tests;
 
 impl Store {
+    /// Validates the live caller and explicitly selected active project in one snapshot.
+    ///
+    /// # Errors
+    /// Returns an error if the caller is stale or unauthorized, or the project is unavailable.
+    pub fn validate_project_target_for_run_owner(
+        &self,
+        project: ProjectId,
+        caller: (RunId, AttemptId, SeatId),
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            validate_project_target(&transaction, project, caller)?;
+            transaction.commit()?;
+            Ok(())
+        })
+    }
+
     /// Reads one live keyset page of active work for an unarchived project.
     ///
     /// Caller authority, project visibility and task rows share one snapshot. Pages are separate
@@ -24,21 +41,7 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            let (run, attempt, owner) = caller;
-            let source = crate::runs::load_run(&transaction, run)?;
-            crate::runs::validate_live_run(&transaction, &source, owner)?;
-            if source.attempt != attempt {
-                return Err(StoreError::WrongOwner);
-            }
-            crate::seat_view::validate_seat_scope(&transaction, source.context.project(), owner)?;
-            let visible: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !visible {
-                return Err(StoreError::ProjectNotFound);
-            }
+            validate_project_target(&transaction, project, caller)?;
             let mut statement = transaction.prepare(
                 "SELECT t.id,substr(t.title,1,256),length(t.title)>256,t.owner,t.state,
                    EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
@@ -120,4 +123,27 @@ impl Store {
             Ok(hull_core::ProjectWorkPage { items, next_after, total_count, pending_count })
         })
     }
+}
+
+fn validate_project_target(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    caller: (RunId, AttemptId, SeatId),
+) -> Result<(), StoreError> {
+    let (run, attempt, owner) = caller;
+    let source = crate::runs::load_run(transaction, run)?;
+    crate::runs::validate_live_run(transaction, &source, owner)?;
+    if source.attempt != attempt {
+        return Err(StoreError::WrongOwner);
+    }
+    crate::seat_view::validate_seat_scope(transaction, source.context.project(), owner)?;
+    let visible: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if !visible {
+        return Err(StoreError::ProjectNotFound);
+    }
+    Ok(())
 }

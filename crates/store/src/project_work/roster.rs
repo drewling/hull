@@ -222,20 +222,23 @@ impl Store {
         after: Option<&ProjectSeatCursor>,
         limit: usize,
     ) -> Result<ProjectSeatPage, StoreError> {
-        self.project_seat_page_inner(project, after, limit, false)
+        self.project_seat_page_inner(project, after, limit, None)
     }
 
-    /// Reads a page only when the project is active, in the same snapshot as the roster.
+    /// Reads an active target project's seat page for any live run owner.
+    ///
+    /// Run ownership, target-project validation, and the page share one SQLite snapshot.
     ///
     /// # Errors
-    /// Returns `ProjectNotFound` for missing or archived projects, or a paging error.
-    pub fn active_project_seat_page(
+    /// Returns an error for an invalid run owner, missing/archived target, or invalid paging.
+    pub fn active_project_seat_page_for_run_owner(
         &self,
+        caller: (RunId, SeatId),
         project: ProjectId,
         after: Option<&ProjectSeatCursor>,
         limit: usize,
     ) -> Result<ProjectSeatPage, StoreError> {
-        self.project_seat_page_inner(project, after, limit, true)
+        self.project_seat_page_inner(project, after, limit, Some(caller))
     }
 
     fn project_seat_page_inner(
@@ -243,7 +246,7 @@ impl Store {
         project: ProjectId,
         after: Option<&ProjectSeatCursor>,
         limit: usize,
-        active_only: bool,
+        caller: Option<(RunId, SeatId)>,
     ) -> Result<ProjectSeatPage, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
             return Err(StoreError::LimitExceeded);
@@ -254,7 +257,8 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            if active_only {
+            if let Some((run, owner)) = caller {
+                crate::runs::validate_live_run_owner(&transaction, run, owner)?;
                 let active: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
                     [project.to_string()],
@@ -312,15 +316,14 @@ impl Store {
                 });
             }
             drop(statement);
-            let next_cursor = has_more
-                .then(|| {
-                    last_key.map(|(created_at, seat)| ProjectSeatCursor {
+            let next_cursor =
+                last_key
+                    .filter(|_| has_more)
+                    .map(|(created_at, seat)| ProjectSeatCursor {
                         project,
                         created_at,
                         seat,
-                    })
-                })
-                .flatten();
+                    });
             transaction.commit()?;
             Ok(ProjectSeatPage { seats, next_cursor })
         })

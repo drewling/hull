@@ -11,7 +11,9 @@ pub(super) fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
     call: &ToolCall,
+    validated_target: Option<hull_core::ProjectId>,
 ) -> Result<(), RuntimeError> {
+    let scoped = |project| context.project() == Some(project) || validated_target == Some(project);
     match backend {
         ToolBackend::Host(tool) => {
             if tool.validate(context, call) {
@@ -57,7 +59,7 @@ pub(super) fn validate_tool_backend(
                 }
                 _ => false,
             };
-            if context.project() == Some(*project) && path_is_valid && valid {
+            if scoped(*project) && path_is_valid && valid {
                 Ok(())
             } else {
                 Err(RuntimeError::InvalidToolArguments)
@@ -69,16 +71,13 @@ pub(super) fn validate_tool_backend(
             ..
         } => {
             let input = call.arguments()["input"].as_str();
-            if context.project() == Some(*project)
-                && input.is_some_and(|value| value.len() <= *max_input_bytes)
-            {
+            if scoped(*project) && input.is_some_and(|value| value.len() <= *max_input_bytes) {
                 Ok(())
             } else {
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
         ToolBackend::Mcp { project, .. }
-        | ToolBackend::ProjectCreatePod { project }
         | ToolBackend::ProjectCreateSeat { project }
         | ToolBackend::ProjectRenamePod { project }
         | ToolBackend::ProjectRenameSeat { project }
@@ -99,14 +98,14 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCreateOwnRoutine { project }
         | ToolBackend::ProjectListOwnRoutines { project }
         | ToolBackend::ProjectCancelOwnRoutine { project } => {
-            if context.project() == Some(*project) {
+            if scoped(*project) {
                 Ok(())
             } else {
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
         ToolBackend::ProjectApplyPatch { project, root } => {
-            if context.project() == Some(*project)
+            if scoped(*project)
                 && root.is_dir()
                 && call
                     .arguments()
@@ -120,7 +119,7 @@ pub(super) fn validate_tool_backend(
             }
         }
         ToolBackend::ProjectFileRead { project, .. } => {
-            if context.project() != Some(*project)
+            if !scoped(*project)
                 || call
                     .arguments()
                     .get("path")
@@ -133,7 +132,7 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::ProjectFileWrite { project, .. }
         | ToolBackend::ProjectEdit { project, .. } => {
-            if context.project() != Some(*project)
+            if !scoped(*project)
                 || call
                     .arguments()
                     .get("path")
@@ -179,6 +178,14 @@ mod validation_tests {
     use hull_core::{ProjectId, RunId, SeatId, TaskId, ToolCallId};
     use serde_json::json;
     use std::path::PathBuf;
+
+    fn validate_tool_backend(
+        backend: &ToolBackend,
+        context: &RunContext,
+        call: &ToolCall,
+    ) -> Result<(), RuntimeError> {
+        super::validate_tool_backend(backend, context, call, None)
+    }
 
     #[test]
     fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
