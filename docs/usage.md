@@ -40,7 +40,7 @@ Open **Settings > What Hull has learned** to see the global profile and its evid
 
 ## Review file changes
 
-For a workspace-wide view of file changes, use the existing local Git client or editor workspace diff. This is not a per-tool Hull diff, and the workspace diff may combine changes from you and other agents without attributing them to a particular tool or turn. Non-Git folders may not provide a diff; untracked files and files omitted by that client's workspace view may not appear. Hull does not retain snapshots for diffing, stage changes, or upload file contents.
+For a workspace-wide view of file changes, use the existing local Git client or editor workspace diff. This is not a per-tool Hull diff, and the workspace diff may combine changes from you and other agents without attributing them to a particular tool or turn. Non-Git folders may not provide a diff; untracked files and files omitted by that client's workspace view may not appear. Hull does not retain snapshots, stage changes, or upload file contents for this diff review.
 
 ## Use prompt commands and skills
 
