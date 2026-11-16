@@ -332,6 +332,26 @@ impl CommandRegistry {
         }))
     }
 
+    /// Expands a registered prompt command while leaving ordinary text unmodified.
+    ///
+    /// # Errors
+    /// Returns [`CommandError::NotFound`] for unknown slash commands, [`CommandError::BuiltIn`]
+    /// for built-in commands, or the parsing or expansion error for a registered prompt.
+    pub fn expand_message(
+        &self,
+        original_message: &str,
+    ) -> Result<Option<ExpandedCommand>, CommandError> {
+        let invocation = match self.parse(original_message) {
+            Ok(Some(invocation)) => invocation,
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if invocation.entry.kind == CommandKind::BuiltIn {
+            return Err(CommandError::BuiltIn);
+        }
+        self.expand(&invocation, self.project_root()).map(Some)
+    }
+
     fn matching_entry_and_rest<'registry, 'text>(
         &'registry self,
         text: &'text str,

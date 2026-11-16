@@ -26,46 +26,6 @@ pub(super) fn user_message(
     }
 }
 
-pub(super) fn is_prompt_command(text: &str) -> bool {
-    text.trim_start().starts_with('/')
-}
-
-pub(super) fn expand_registered_prompt_command(
-    registry: &hull_runtime::commands::CommandRegistry,
-    original_message: &str,
-) -> Result<Option<hull_runtime::commands::ExpandedCommand>, String> {
-    use hull_runtime::commands::{CommandError, CommandKind};
-
-    let invocation = match registry.parse(original_message) {
-        Ok(Some(invocation)) => invocation,
-        Err(CommandError::InvalidArguments)
-            if registry
-                .matching_entry(original_message)
-                .is_some_and(|entry| entry.kind != CommandKind::BuiltIn) =>
-        {
-            return Err(
-                "Command arguments could not be read. Check the quoting and required arguments."
-                    .to_owned(),
-            );
-        }
-        Ok(None) | Err(_) => return Ok(None),
-    };
-    if invocation.entry.kind == CommandKind::BuiltIn {
-        return Ok(None);
-    }
-    registry
-        .expand(&invocation, registry.project_root())
-        .map(Some)
-        .map_err(|error| match error {
-            CommandError::NotFound => {
-                "That command is not available. Check its name and project command files."
-                    .to_owned()
-            }
-            _ => "The command could not be loaded. Check its file and any referenced project files, then try again."
-                .to_owned(),
-        })
-}
-
 impl RuntimeHostData {
     pub(crate) async fn discover_host_commands(
         &self,
