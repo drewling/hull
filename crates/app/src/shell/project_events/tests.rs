@@ -170,6 +170,7 @@ fn create_routed_decision(
         .expect("decision is created in Runtime");
     store
         .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
@@ -237,6 +238,7 @@ fn create_inbox_count_fixture_decision(
         .expect("inbox count fixture decision is created");
     store
         .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),

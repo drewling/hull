@@ -152,6 +152,7 @@ async fn create_and_route_to_user_with_review_links(
         .unwrap();
     store
         .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
             decision: request.id,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
