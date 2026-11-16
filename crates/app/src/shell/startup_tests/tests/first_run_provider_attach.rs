@@ -27,6 +27,94 @@ async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The first-run action, held descriptor and exact Runtime completion are one journey."
+)]
+async fn first_reply_settles_after_a_held_host_descriptor_is_released(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    wait_for_disconnected_hull(&shell, window).await;
+    open_provider_settings(&shell, window).await;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = serve_two_replies(listener.try_clone().unwrap());
+    write_local_route(root.path(), &listener, "ollama", true);
+    super::emit_connection_completion(window, &shell);
+    let (chat, host) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.hull_conversation.clone().unwrap(),
+            shell.host_runtime_data().unwrap(),
+        )
+    });
+    let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
+    window
+        .condition(&transcript, |view, _| {
+            let state = crate::transcript::tests::diagnostic(view, Some(FIRST_REPLY));
+            state.contains("history=Loaded")
+                && state.contains("pending_refresh=false")
+                && state.contains("reload_pending=false")
+                && state.contains("load_active=false")
+                && state.contains("page_loading=false")
+        })
+        .await;
+    let seat = host.hull_seat_id();
+    let mut changes = host.subscribe_changes();
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
+    type_message(window, &chat, FIRST_PROMPT);
+    click_send_button(&shell, window).await;
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "host descriptor result reached the gate"
+    );
+    let completed = async {
+        let mut started = None;
+        loop {
+            match changes.recv().await {
+                Ok(hull_runtime::RuntimeChange::Run(event))
+                    if event.project.is_none() && event.owner == seat =>
+                {
+                    if event.state == Some(hull_core::RunState::Running) {
+                        started = Some(event.run);
+                    } else if event.state == Some(hull_core::RunState::Completed)
+                        && started == Some(event.run)
+                    {
+                        break true;
+                    }
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break false,
+            }
+        }
+    };
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(completed), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((true, _))
+        ),
+        "the same host run completed while the descriptor was held"
+    );
+    window.update(|_, cx| {
+        assert!(
+            crate::transcript::tests::settled_copy_target(transcript.read(cx), FIRST_REPLY)
+                .is_none()
+        )
+    });
+    release.send(()).unwrap();
+    wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
+}
+
+#[gpui::test]
 async fn keyless_ollama_first_run_sends_and_continues(test_cx: &mut gpui::TestAppContext) {
     first_run_local_chat(test_cx, "ollama", false).await;
 }
