@@ -316,15 +316,14 @@ impl Store {
                 });
             }
             drop(statement);
-            let next_cursor = has_more
-                .then(|| {
-                    last_key.map(|(created_at, seat)| ProjectSeatCursor {
+            let next_cursor =
+                last_key
+                    .filter(|_| has_more)
+                    .map(|(created_at, seat)| ProjectSeatCursor {
                         project,
                         created_at,
                         seat,
-                    })
-                })
-                .flatten();
+                    });
             transaction.commit()?;
             Ok(ProjectSeatPage { seats, next_cursor })
         })
