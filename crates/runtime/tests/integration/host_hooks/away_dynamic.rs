@@ -92,6 +92,9 @@ async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
             },
         })
         .await
+        .unwrap()
+        .wait_for_completion()
+        .await
         .unwrap();
     let transcript = runtime
         .transcript_content_page(None, source, None, 100, 65536)

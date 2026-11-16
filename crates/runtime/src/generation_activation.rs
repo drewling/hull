@@ -85,7 +85,8 @@ pub(super) fn activate_prepared(
         owner,
     };
     if let Some(receipt) = admission_receipt {
-        drop(receipt.send(admitted));
+        // A dropped observer must not affect the admitted run.
+        let _send_result = receipt.send(admitted);
     }
     drop(runtime.inner.admitted.send(admitted));
 

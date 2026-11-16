@@ -53,7 +53,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         .unwrap();
     let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let run = RunId::new();
-    executor
+    let delivery = executor
         .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
             command_id: CommandId::new(),
             seat: SeatId::HULL_LEAD,
@@ -72,6 +72,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
             },
         }))
         .unwrap();
+    executor.block_on(delivery.wait_for_completion()).unwrap();
     let page = executor
         .block_on(data.load_inbox(
             CommandId::new(),

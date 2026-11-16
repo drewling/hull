@@ -225,32 +225,31 @@ impl super::RuntimeHostData {
             // The mounted stream owns the receiver and observes provider or queue failure.
             drop(completion_tx.send(result.map(|()| hull_core::RunState::Completed)));
         });
-        loop {
-            tokio::select! {
-                receipt = &mut started => match receipt {
-                    Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
-                        return Ok(SeatMessageResult::Started(StartedRun {
-                            project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
-                        }));
-                    }
-                    Ok(Ok(_)) => return Err("Hull stopped before the run could be observed.".to_owned()),
-                    Ok(Err(_)) => return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
-                    Err(_) => return Err("Hull stopped before the run could be observed.".to_owned()),
-                },
-                result = &mut completion => {
-                    let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
-                    let event = match started.try_recv() {
-                        Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some(event),
-                        _ => None,
-                    };
-                    if event.is_none() && result.is_err() {
-                        return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned());
-                    }
+        tokio::select! {
+            receipt = &mut started => match receipt {
+                Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+                    Ok(SeatMessageResult::Started(StartedRun {
+                        project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
+                    }))
+                }
+                Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
+                Ok(Err(_)) => Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
+                Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
+            },
+            result = &mut completion => {
+                let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
+                let event = match started.try_recv() {
+                    Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some(event),
+                    _ => None,
+                };
+                if event.is_none() && result.is_err() {
+                    Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned())
+                } else {
                     let (sender, completion) = oneshot::channel();
                     drop(sender.send(result));
-                    return Ok(SeatMessageResult::Started(StartedRun {
+                    Ok(SeatMessageResult::Started(StartedRun {
                         project, task, owner, run, attempt: event.map_or(AttemptId::FIRST, |event| event.attempt), tool_activity, provisional, completion,
-                    }));
+                    }))
                 }
             }
         }

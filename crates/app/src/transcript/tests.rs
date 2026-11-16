@@ -92,22 +92,20 @@ pub(crate) fn diagnostic(view: &TranscriptView, expected: Option<&str>) -> Strin
         );
     }
     format!(
-        "run={:?}; descriptors={:?}; loaded={:?}; history={:?}; pending={:?}; reload={}; rows={:?}",
-        view.run,
-        view.run_descriptors
-            .iter()
-            .map(|item| item.run)
-            .collect::<Vec<_>>(),
+        "run_present={}; descriptor_count={}; loaded_pages={:?}; history={:?}; pending_refresh={}; reload={}; copy_feedback={}; row_roles={:?}",
+        view.run.is_some(),
+        view.run_descriptors.len(),
         view.loaded_runs
             .iter()
-            .map(|item| (item.metadata.run, item.page_load_state))
+            .map(|item| item.page_load_state)
             .collect::<Vec<_>>(),
         view.history_load_state,
-        view.pending_run_refresh,
+        view.pending_run_refresh.is_some(),
         view.history_reload_pending,
+        view.copied_target.is_some(),
         view.rows
             .iter()
-            .map(|row| (row.run, row.message().role()))
+            .map(|row| row.message().role())
             .collect::<Vec<_>>()
     )
 }

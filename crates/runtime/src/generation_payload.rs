@@ -24,6 +24,7 @@ pub(super) struct GenerateInnerInput {
     pub(super) persist_user_turn: bool,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) admission_receipt: Option<oneshot::Sender<RunAdmitted>>,
+    pub(super) submission_receipt: Option<oneshot::Sender<Result<(), RuntimeError>>>,
 }
 
 impl GenerateInnerInput {

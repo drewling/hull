@@ -89,7 +89,8 @@ impl Runtime {
     /// provisional output before calling when the first delta must be observed.
     ///
     /// # Errors
-    /// Returns an error for an invalid scope, message, route, or admission failure.
+    /// Returns an error if the request is invalid, shutdown rejects it, or registration fails.
+    /// After registration, use `wait_for_start` to observe Store admission errors.
     pub async fn send_to_seat(
         &self,
         input: DeliverSeatMessageInput,
@@ -283,8 +284,9 @@ impl Runtime {
         }
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
+        let (submission, mut submission_receiver) = oneshot::channel();
         let runtime = self.clone();
-        tokio::spawn(async move {
+        let mut generation = Box::pin(async move {
             let _operation = _operation;
             runtime
                 .run_seat_message(
@@ -293,9 +295,25 @@ impl Runtime {
                     pending_message,
                     started,
                     completion,
+                    Some(submission),
                 )
                 .await;
         });
+        let continue_in_background = tokio::select! {
+            result = &mut submission_receiver => {
+                result.map_err(|_| RuntimeError::StoreWorkerFailed)??;
+                true
+            }
+            () = &mut generation => {
+                submission_receiver
+                    .await
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+                false
+            }
+        };
+        if continue_in_background {
+            tokio::spawn(generation);
+        }
         Ok(SeatMessageDelivery::Submitted {
             run,
             started: started_receiver,
@@ -362,6 +380,7 @@ impl Runtime {
             pending_message,
             started,
             completion,
+            None,
         )
         .await;
     }
@@ -373,6 +392,7 @@ impl Runtime {
         pending_message: Option<hull_store::PendingMessage>,
         started_sender: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
         completion: oneshot::Sender<Result<(), RuntimeError>>,
+        submission_receipt: Option<oneshot::Sender<Result<(), RuntimeError>>>,
     ) {
         let (admission_sender, mut admission) = oneshot::channel();
         let generation = self.generate_for_seat_message(
@@ -380,6 +400,7 @@ impl Runtime {
             use_seat_model_selection,
             pending_message,
             Some(admission_sender),
+            submission_receipt,
         );
         tokio::pin!(generation);
         let mut started_sender = Some(started_sender);
