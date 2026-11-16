@@ -9,6 +9,194 @@ use std::sync::{Arc, Barrier};
 #[test]
 #[expect(
     clippy::too_many_lines,
+    reason = "The active route, override and transactional rollback are one admission journey."
+)]
+fn pending_model_is_applied_only_by_a_successful_matching_admission() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let seat = SeatId::HULL_LEAD;
+    let current = hull_core::SeatModelRoute::new("current").unwrap();
+    let next = hull_core::SeatModelRoute::new("next").unwrap();
+    let selected = store
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            0,
+            hull_core::SeatModelTarget::Explicit(current.clone()),
+        )
+        .unwrap();
+    let first = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Host,
+        seat,
+        route_id: current.route_id.clone(),
+        model: "model".into(),
+    };
+    store.begin_run(&first).unwrap();
+    let pending = store
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            selected.revision,
+            hull_core::SeatModelTarget::Explicit(next.clone()),
+        )
+        .unwrap();
+    assert_eq!(
+        pending.current,
+        hull_core::SeatModelTarget::Explicit(current.clone())
+    );
+    assert_eq!(
+        pending.pending,
+        Some(hull_core::SeatModelTarget::Explicit(next.clone()))
+    );
+    assert_eq!(
+        store.run_record(None, first.id).unwrap().unwrap().route_id,
+        current.route_id
+    );
+    store
+        .finish_run(first.id, RunState::Completed, seat, None)
+        .unwrap();
+    let failed = store
+        .fail_pending_seat_model_change(
+            None,
+            seat,
+            pending.revision,
+            &hull_core::SeatModelTarget::Explicit(next.clone()),
+        )
+        .unwrap()
+        .unwrap();
+    let rejected = NewRun {
+        id: RunId::new(),
+        route_id: next.route_id.clone(),
+        ..first.clone()
+    };
+    let failed_selection = hull_store::SeatModelAdmission {
+        expected_revision: failed.revision,
+        route: next.clone(),
+        target: hull_core::SeatModelTarget::Explicit(next.clone()),
+        apply_pending: true,
+    };
+    assert!(matches!(
+        store.admit_generate(
+            &rejected,
+            GenerateAdmissionOptions {
+                selection: Some(&failed_selection),
+                ..Default::default()
+            }
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    assert!(store.run_record(None, rejected.id).unwrap().is_none());
+    assert_eq!(store.seat_model_selection(None, seat).unwrap(), failed);
+    let pending = failed;
+    let override_route = hull_core::SeatModelRoute::new("override").unwrap();
+    let override_run = NewRun {
+        id: RunId::new(),
+        route_id: override_route.route_id.clone(),
+        ..first.clone()
+    };
+    let override_selection = hull_store::SeatModelAdmission {
+        expected_revision: pending.revision,
+        route: override_route.clone(),
+        target: hull_core::SeatModelTarget::Explicit(override_route),
+        apply_pending: false,
+    };
+    let stale_override = hull_store::SeatModelAdmission {
+        expected_revision: pending.revision - 1,
+        ..override_selection.clone()
+    };
+    assert!(matches!(
+        store.admit_generate(
+            &override_run,
+            GenerateAdmissionOptions {
+                selection: Some(&stale_override),
+                ..Default::default()
+            }
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    store
+        .admit_generate(
+            &override_run,
+            GenerateAdmissionOptions {
+                selection: Some(&override_selection),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
+    let pending = store
+        .request_seat_model_change(
+            CommandId::new(),
+            None,
+            seat,
+            pending.revision,
+            hull_core::SeatModelTarget::Explicit(next.clone()),
+        )
+        .unwrap();
+    store
+        .finish_run(override_run.id, RunState::Completed, seat, None)
+        .unwrap();
+    let apply = hull_store::SeatModelAdmission {
+        expected_revision: pending.revision,
+        route: next.clone(),
+        target: hull_core::SeatModelTarget::Explicit(next.clone()),
+        apply_pending: true,
+    };
+    let collision = NewRun {
+        route_id: next.route_id.clone(),
+        ..first.clone()
+    };
+    let mismatched = hull_store::SeatModelAdmission {
+        target: hull_core::SeatModelTarget::HostDefault,
+        ..apply.clone()
+    };
+    assert!(matches!(
+        store.admit_generate(
+            &collision,
+            GenerateAdmissionOptions {
+                selection: Some(&mismatched),
+                ..Default::default()
+            }
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
+    assert!(matches!(
+        store.admit_generate(
+            &collision,
+            GenerateAdmissionOptions {
+                selection: Some(&apply),
+                ..Default::default()
+            }
+        ),
+        Err(hull_store::StoreError::InvalidTransition)
+    ));
+    assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
+    let valid = NewRun {
+        id: RunId::new(),
+        ..collision
+    };
+    store
+        .admit_generate(
+            &valid,
+            GenerateAdmissionOptions {
+                selection: Some(&apply),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let applied = store.seat_model_selection(None, seat).unwrap();
+    assert_eq!(applied.current, hull_core::SeatModelTarget::Explicit(next));
+    assert_eq!(applied.pending, None);
+    assert_eq!(applied.revision, pending.revision + 1);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Keep mismatched admission, duplicate racing, and restart guarantees in one transaction journey."
 )]
 fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_restart() {
