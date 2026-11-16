@@ -163,6 +163,87 @@ async fn create_and_route_to_user_with_review_links(
 }
 
 #[tokio::test]
+async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
+    use hull_core::{AnswerOrigin, DecisionAnswer, DecisionResponsePayload, DecisionValue};
+    use hull_runtime::{AnswerDecisionInput, AnswerRejection};
+
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("answers.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut input = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: request.id,
+            expected_revision: DecisionRevision::FIRST,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: request.response_options[0].id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text("Yes".into()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: None,
+    };
+    let stale = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        stale.answer_rejection(),
+        Some(AnswerRejection::QuestionChanged)
+    );
+    input.answer.expected_revision = DecisionRevision::FIRST.next().unwrap();
+    input.answer.selected_option = DecisionOptionId::new();
+    let invalid = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        invalid.answer_rejection(),
+        Some(AnswerRejection::InvalidAnswer)
+    );
+    input.answer.decision = DecisionId::new();
+    let missing = runtime.answer_decision(input.clone()).await.unwrap_err();
+    assert_eq!(
+        missing.answer_rejection(),
+        Some(AnswerRejection::QuestionUnavailable)
+    );
+    input.answer.decision = request.id;
+    input.answer.selected_option = request.response_options[0].id;
+    runtime.answer_decision(input.clone()).await.unwrap();
+    runtime.answer_decision(input.clone()).await.unwrap();
+    input.answer.note = Some("different payload".into());
+    let conflict = runtime.answer_decision(input).await.unwrap_err();
+    assert_eq!(
+        conflict.answer_rejection(),
+        None,
+        "ambiguous command conflicts retain the command"
+    );
+}
+
+#[test]
+fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
+    let error = RuntimeError::Store(StoreError::caused(
+        StoreError::InvalidDecision,
+        std::io::Error::other("sensitive-path-sentinel"),
+    ));
+    assert_eq!(
+        error.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::InvalidAnswer)
+    );
+    assert_eq!(
+        error.store_error_kind(),
+        Some(hull_runtime::RuntimeStoreErrorKind::Other)
+    );
+}
+
+#[tokio::test]
 async fn runtime_review_url_activation_revalidates_authorized_current_link() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("review-links.sqlite3");
