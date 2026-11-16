@@ -97,17 +97,17 @@ impl Runtime {
         let page = self
             .store_call(move |store| store.project_tool_active_work_page(project, after, limit))
             .await?;
-        let seat_snapshot = match self
-            .store_call(move |store| store.seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT))
-            .await
-        {
-            Ok(snapshot) => Ok(snapshot),
-            Err(_) => Err(ViewError::Unavailable),
+        let seat_snapshot = self
+            .store_call(move |store| store.active_work_seats(project))
+            .await;
+        let source = match &seat_snapshot {
+            Ok(snapshot) => SeatSnapshotSource::WorkOnly(snapshot),
+            Err(_) => SeatSnapshotSource::Unavailable,
         };
         Ok(LocalActiveWorkPage {
-            snapshot: project_active_work_snapshot(
+            snapshot: project_active_work_snapshot_from_seat_source(
                 page.work,
-                &seat_snapshot,
+                source,
                 &self.observed_project_runs(project),
             ),
             item_metadata: page.item_metadata,
@@ -185,18 +185,65 @@ pub(super) fn project_active_work_snapshot_with_seat_view(
 #[derive(Clone, Copy)]
 enum SeatSnapshotSource<'a> {
     Available(&'a SeatViewSnapshot),
+    WorkOnly(&'a hull_store::ActiveWorkSeatSnapshot),
     Unknown,
     Unavailable,
     Unsupported,
 }
 
-impl<'a> SeatSnapshotSource<'a> {
-    fn for_project(self, project: ProjectId) -> Result<&'a SeatViewSnapshot, ViewError> {
+struct WorkSeat {
+    seat: SeatId,
+    execution: ExecutionState,
+    current_task: Result<Option<TaskId>, ViewError>,
+    current_run: Result<Option<RunId>, ViewError>,
+}
+
+struct WorkSeatSnapshot {
+    observed_at: Timestamp,
+    seats: Vec<WorkSeat>,
+}
+
+impl SeatSnapshotSource<'_> {
+    fn for_project(self, project: ProjectId) -> Result<WorkSeatSnapshot, ViewError> {
         match self {
             Self::Available(snapshot) if snapshot.project == project => {
-                snapshot.availability.map(|()| snapshot)
+                snapshot.availability?;
+                Ok(WorkSeatSnapshot {
+                    observed_at: snapshot.observed_at,
+                    seats: snapshot
+                        .seats
+                        .iter()
+                        .map(|seat| WorkSeat {
+                            seat: seat.seat,
+                            execution: seat.execution,
+                            current_task: seat
+                                .current_task
+                                .as_ref()
+                                .map(|task| task.as_ref().map(|task| task.id))
+                                .map_err(|error| *error),
+                            current_run: seat.current_run,
+                        })
+                        .collect(),
+                })
             }
-            Self::Available(_) | Self::Unknown => Err(ViewError::Unknown),
+            Self::WorkOnly(snapshot) if snapshot.project == project => Ok(WorkSeatSnapshot {
+                observed_at: snapshot.observed_at,
+                seats: snapshot
+                    .seats
+                    .iter()
+                    .map(|seat| WorkSeat {
+                        seat: seat.seat,
+                        execution: if seat.running.is_some() {
+                            ExecutionState::Running
+                        } else {
+                            ExecutionState::Idle
+                        },
+                        current_task: Ok(seat.running.map(|(_, task)| task)),
+                        current_run: Ok(seat.running.map(|(run, _)| run)),
+                    })
+                    .collect(),
+            }),
+            Self::Available(_) | Self::WorkOnly(_) | Self::Unknown => Err(ViewError::Unknown),
             Self::Unavailable => Err(ViewError::Unavailable),
             Self::Unsupported => Err(ViewError::Unsupported),
         }
@@ -208,48 +255,30 @@ fn project_active_work_snapshot_from_seat_source(
     seat_snapshot: SeatSnapshotSource<'_>,
     observed_runs: &Result<ObservedRuns, ViewError>,
 ) -> ProjectActiveWorkSnapshot {
-    let seat_freshness = match seat_snapshot {
-        SeatSnapshotSource::Available(snapshot) => match &snapshot.availability {
-            Ok(()) => Ok(ActiveWorkSeatFreshness {
-                observed_at: snapshot.observed_at,
-            }),
-            Err(ViewError::Unknown) => Err(ViewError::Unknown),
-            Err(ViewError::Unavailable) => Err(ViewError::Unavailable),
-            Err(ViewError::Unsupported) => Err(ViewError::Unsupported),
-        },
-        SeatSnapshotSource::Unknown => Err(ViewError::Unknown),
-        SeatSnapshotSource::Unavailable => Err(ViewError::Unavailable),
-        SeatSnapshotSource::Unsupported => Err(ViewError::Unsupported),
-    };
-    let unaligned = match (seat_snapshot, observed_runs) {
-        (SeatSnapshotSource::Available(snapshot), Ok(runs)) => {
-            runs.iter().any(|(run, (owner, task))| {
-                !snapshot.seats.iter().any(|seat| {
-                    seat.seat == *owner
-                        && seat.current_run == Ok(Some(*run))
-                        && task.is_some_and(|task| {
-                            seat.current_task.as_ref().is_ok_and(|current| {
-                                current.as_ref().is_some_and(|current| current.id == task)
-                            })
-                        })
-                })
+    let seat_snapshot = seat_snapshot.for_project(work.project);
+    let seat_freshness = seat_snapshot
+        .as_ref()
+        .map(|snapshot| ActiveWorkSeatFreshness {
+            observed_at: snapshot.observed_at,
+        })
+        .map_err(|error| *error);
+    let unaligned = match (&seat_snapshot, observed_runs) {
+        (Ok(snapshot), Ok(runs)) => runs.iter().any(|(run, (owner, task))| {
+            !snapshot.seats.iter().any(|seat| {
+                seat.seat == *owner
+                    && seat.current_run == Ok(Some(*run))
+                    && task.is_some_and(|task| seat.current_task == Ok(Some(task)))
             })
-        }
+        }),
         _ => false,
     };
     let items = work
         .items
         .into_iter()
         .map(|candidate| {
-            let observed_active = active_seats_for_task(
-                work.project,
-                seat_snapshot,
-                candidate.task,
-                observed_runs,
-                unaligned,
-            );
-            let recorded_running =
-                recorded_seats_for_task(work.project, seat_snapshot, candidate.task);
+            let observed_active =
+                active_seats_for_task(&seat_snapshot, candidate.task, observed_runs, unaligned);
+            let recorded_running = recorded_seats_for_task(&seat_snapshot, candidate.task);
             ProjectActiveWorkItem {
                 task: candidate.task,
                 title: candidate.title,
@@ -272,15 +301,14 @@ fn project_active_work_snapshot_from_seat_source(
 }
 
 fn active_seats_for_task(
-    project: ProjectId,
-    snapshot: SeatSnapshotSource<'_>,
+    snapshot: &Result<WorkSeatSnapshot, ViewError>,
     task: TaskId,
     observed_runs: &Result<ObservedRuns, ViewError>,
     unaligned: bool,
 ) -> TaskSeatIds {
-    let snapshot = match snapshot.for_project(project) {
+    let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
-        Err(error) => return TaskSeatIds::unavailable(Err(error)),
+        Err(error) => return TaskSeatIds::unavailable(Err(*error)),
     };
     let observed_runs = match observed_runs {
         Ok(runs) => runs,
@@ -292,7 +320,7 @@ fn active_seats_for_task(
     let mut seats = Vec::new();
     for seat in &snapshot.seats {
         match (&seat.current_task, &seat.current_run) {
-            (Ok(Some(current)), Ok(Some(run))) if current.id == task => {
+            (Ok(Some(current)), Ok(Some(run))) if *current == task => {
                 if observed_runs.get(run) == Some(&(seat.seat, Some(task)))
                     && seat.execution == ExecutionState::Running
                 {
@@ -309,7 +337,7 @@ fn active_seats_for_task(
                 unsupported = true
             }
             (Ok(None), Ok(Some(_))) => unknown = true,
-            (Ok(Some(current)), Ok(None)) if current.id == task => unknown = true,
+            (Ok(Some(current)), Ok(None)) if *current == task => unknown = true,
             (Ok(None), Ok(None)) if seat.execution == ExecutionState::Running => unknown = true,
             _ => {}
         }
@@ -356,13 +384,12 @@ impl TaskSeatIds {
 }
 
 fn recorded_seats_for_task(
-    project: ProjectId,
-    snapshot: SeatSnapshotSource<'_>,
+    snapshot: &Result<WorkSeatSnapshot, ViewError>,
     task: TaskId,
 ) -> TaskSeatIds {
-    let snapshot = match snapshot.for_project(project) {
+    let snapshot = match snapshot {
         Ok(snapshot) => snapshot,
-        Err(error) => return TaskSeatIds::unavailable(Err(error)),
+        Err(error) => return TaskSeatIds::unavailable(Err(*error)),
     };
     let mut active_seats = Vec::new();
     let mut unknown = false;
@@ -370,7 +397,7 @@ fn recorded_seats_for_task(
     let mut unsupported = false;
     for seat in &snapshot.seats {
         match &seat.current_task {
-            Ok(Some(current)) if current.id == task => match &seat.current_run {
+            Ok(Some(current)) if *current == task => match &seat.current_run {
                 Ok(Some(_)) => active_seats.push(seat.seat),
                 Err(ViewError::Unknown) => unknown = true,
                 Err(ViewError::Unavailable) => unavailable = true,

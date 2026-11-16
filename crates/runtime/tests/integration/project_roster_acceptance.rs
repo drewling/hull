@@ -468,6 +468,9 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     )
     .await;
     create_active_target(&runtime, &root, target, &[target_task]).await;
+    seed_usage_that_cannot_be_aggregated(&root, source, worker);
+    let home = runtime.project_active_work_snapshot(source).await.unwrap();
+    assert_eq!(home.seat_snapshot, Err(hull_core::ViewError::Unavailable));
     let lead = runtime
         .ensure_default_project_lead(source)
         .await
@@ -482,6 +485,61 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     generate_work_inspection(&runtime, source, task, lead, route).await;
     assert_local_and_target_pages(&provider, source, target_task, lead);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn active_work_tool_keeps_work_when_seat_projection_exceeds_limit() {
+    let root = TempDir::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("local", "project.list_active_work", serde_json::json!({})),
+        text_turn("Inspected"),
+    ]));
+    let (seat, task) = (SeatId::new(), TaskId::new());
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_list_active_work(project)],
+        (seat, task),
+    )
+    .await;
+    for index in 0..500 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                project,
+                SeatId::new(),
+                format!("Worker {index}"),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+    generate_work_inspection(&runtime, project, task, seat, route).await;
+    let pages = active_work_tool_pages(&provider);
+    let local = pages.first().unwrap();
+    assert_eq!(local["seat_snapshot"]["Err"], "unavailable");
+    assert_eq!(
+        local["items"][0]["observed_active_seat_ids"]["Err"],
+        "unavailable"
+    );
+    assert_eq!(
+        local["items"][0]["recorded_running_seat_ids"]["Err"],
+        "unavailable"
+    );
+    assert!(local["items"][0]["pending_obligations"].get("Ok").is_some());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn seed_usage_that_cannot_be_aggregated(root: &TempDir, project: ProjectId, seat: SeatId) {
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    // Synthetic unrelated history makes the full usage aggregate fail without touching user data.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .unwrap();
+    for _ in 0..2 {
+        connection.execute("INSERT INTO usage(run_id,attempt,seat_id,project_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,at) VALUES(?1,1,?2,?3,'fixture',?4,0,0,0,'2025-01-01T00:00:00Z')",
+            rusqlite::params![RunId::new().to_string(), seat.to_string(), project.to_string(), i64::MAX]).unwrap();
+    }
 }
 
 async fn generate_work_inspection(
