@@ -1,7 +1,7 @@
 //! Durable, display-only instruction warnings, committed before model dispatch.
 
 use super::{MAX_INSTRUCTION_BYTES, PromptContextLayer, PromptLayerKind};
-use crate::{Runtime, RuntimeError, ToolDispatchMode, generation_activation::GenerationActivation};
+use crate::{Runtime, RuntimeError, generation_activation::GenerationActivation};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
 const WARNING_PREFIX: &str = "Hull instruction warning: ";
@@ -39,11 +39,7 @@ pub(crate) async fn prepare_generation_instructions(
 ) -> Result<Vec<Message>, RuntimeError> {
     let (messages, warnings) = if let Some(scope) = activation.scope {
         runtime
-            .prompt_instruction_messages(
-                scope.project(),
-                activation.owner,
-                activation.has_tools && activation.tool_dispatch != ToolDispatchMode::Disabled,
-            )
+            .prompt_instruction_messages(scope.project(), activation.owner, true)
             .await?
     } else {
         let data_dir = runtime

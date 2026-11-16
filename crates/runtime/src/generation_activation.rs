@@ -1,7 +1,7 @@
 use crate::{
     ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
-    ToolDispatchMode, generation_admission::PreparedGenerationAdmission,
-    generation_payload::GenerateInnerInput, generation_setup::PreparedGenerationRoutes,
+    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
+    generation_setup::PreparedGenerationRoutes,
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId, Scope, SeatId,
@@ -18,8 +18,6 @@ pub(super) struct GenerationActivation {
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
-    pub(super) tool_dispatch: ToolDispatchMode,
-    pub(super) has_tools: bool,
     pub(super) route: Route,
     pub(super) provider: ProviderRegistration,
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
@@ -55,7 +53,6 @@ pub(super) fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        tool_dispatch,
         admission_receipt,
         ..
     } = input;
@@ -63,7 +60,6 @@ pub(super) fn activate_prepared(
     let task = work.map(|(_, task)| task);
     let PreparedGenerationRoutes {
         route,
-        has_tools,
         provider,
         fallbacks,
         ..
@@ -98,8 +94,6 @@ pub(super) fn activate_prepared(
         messages,
         max_output_tokens,
         effort,
-        tool_dispatch,
-        has_tools,
         route,
         provider,
         fallbacks,

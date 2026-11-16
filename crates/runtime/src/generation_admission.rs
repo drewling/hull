@@ -1,6 +1,6 @@
 use super::{Runtime, RuntimeError};
 use crate::{
-    generation_payload::{self, GenerateInnerInput},
+    generation_payload::GenerateInnerInput,
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::ProjectLeadState;
@@ -106,7 +106,6 @@ pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
 ) -> Result<Box<PreparedGenerationAdmission>, RuntimeError> {
-    generation_payload::validate(&input)?;
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
     let mut route_registry = input.route_registry.take();
@@ -136,7 +135,6 @@ pub(super) async fn prepare(
                 .route_id
                 .as_ref()
                 .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
-            tool_dispatch: input.tool_dispatch,
             route_registry: route_registry.as_ref(),
         })
         .await?;
