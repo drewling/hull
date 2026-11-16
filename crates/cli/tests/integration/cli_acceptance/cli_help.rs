@@ -227,6 +227,21 @@ fn slash_help_pipe_is_local_with_truthful_discovery_and_no_work_creation() {
         .unwrap();
     child.stdin.take().unwrap().write_all(b"/help\n").unwrap();
     assert!(succeeded(&child.wait_with_output().unwrap()).contains("/review [prompt]"));
+    let mut explicit = command(root.path())
+        .args(["-p", "/help"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    explicit
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"context that local help must ignore")
+        .unwrap();
+    let explicit = explicit.wait_with_output().unwrap();
+    assert!(succeeded(&explicit).starts_with("Hull CLI slash commands"));
     assert_eq!(durable_counts(root.path()), before);
     assert_eq!(
         fs::read_to_string(root.path().join("data/provider-auth.json")).unwrap(),
