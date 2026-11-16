@@ -18,7 +18,6 @@ fn empty_project_start_provisions_one_native_seat() {
     let candidate = SeatId::new();
     let seat = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
             project,
             candidate,
             explicitly_selected: None,
@@ -34,7 +33,7 @@ fn empty_project_start_provisions_one_native_seat() {
 }
 
 #[test]
-fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
+fn a_second_auto_start_reuses_the_idle_seat_and_keeps_its_model() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -46,25 +45,29 @@ fn a_second_auto_start_reuses_the_newly_created_idle_seat() {
             std::path::Path::new("/project"),
         )
         .unwrap();
+    let first_model = hull_core::SeatModelRoute::new("first-route").unwrap();
+    let later_model = hull_core::SeatModelRoute::new("later-route").unwrap();
     let first = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            initial_model: None,
+            initial_model: Some(first_model.clone()),
         })
         .unwrap();
     let second = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
             project,
             candidate: SeatId::new(),
             explicitly_selected: None,
-            initial_model: None,
+            initial_model: Some(later_model),
         })
         .unwrap();
     assert_eq!(second, first);
+    assert_eq!(
+        store.seat_model_selection(project, first).unwrap().current,
+        hull_core::SeatModelTarget::Explicit(first_model)
+    );
     assert_eq!(
         store.seat_view_snapshot(project, 500).unwrap().seats.len(),
         1
@@ -90,7 +93,6 @@ fn native_seat_start_returns_the_explicitly_selected_seat() {
         .unwrap();
     let started = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {
-            command_id: CommandId::new(),
             project,
             candidate: SeatId::new(),
             explicitly_selected: Some(seat),
