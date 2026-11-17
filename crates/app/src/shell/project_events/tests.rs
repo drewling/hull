@@ -977,7 +977,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .expect("running attempt is created");
     store
         .declare_work_completed(
-            CommandId::new(),
             task,
             run,
             hull_core::AttemptId::FIRST,
@@ -1153,7 +1152,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .unwrap();
     store
         .declare_work_completed(
-            CommandId::new(),
             retry_task,
             retry_run,
             hull_core::AttemptId::FIRST,
@@ -1210,7 +1208,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .unwrap();
         store
             .declare_work_completed(
-                CommandId::new(),
                 task,
                 run,
                 hull_core::AttemptId::FIRST,
@@ -1466,7 +1463,6 @@ fn create_race_result(
         .unwrap();
     store
         .declare_work_completed(
-            CommandId::new(),
             task,
             run,
             hull_core::AttemptId::FIRST,
