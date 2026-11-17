@@ -55,11 +55,28 @@ elif '--extract-certificates=' in ' '.join(sys.argv):
 elif '-dv' in sys.argv:
     print('Identifier=com.hull.desktop.dev', file=sys.stderr)
 elif '--verify' in sys.argv:
+    import time
+    marker = os.environ.get('FAKE_VERIFY_MARKER')
+    if marker: pathlib.Path(marker).touch()
+    ready = os.environ.get('FAKE_VERIFY_READY')
+    release = os.environ.get('FAKE_VERIFY_RELEASE')
+    if ready and release and not pathlib.Path(ready).exists():
+        pathlib.Path(ready).touch()
+        while not pathlib.Path(release).exists(): time.sleep(0.01)
     sys.exit(0 if signed and not pathlib.Path(str(path) + '.tampered').exists() else 1)
 ''')
         self.tool(tools / "lsof", '''#!/usr/bin/env python3
 import os, sys
-sys.exit(0 if os.environ.get('FAKE_IN_USE') == sys.argv[-1] else 1)
+if os.environ.get('FAKE_LSOF_ERROR'):
+    print('lsof failed', file=sys.stderr)
+    sys.exit(2)
+mode = os.environ.get('FAKE_OPEN_MODE') if os.environ.get('FAKE_IN_USE') == sys.argv[-1] else None
+if mode:
+    print('p123')
+    print('ftxt' if mode == 'execute' else 'f3')
+    print('a' + (' ' if mode == 'execute' else mode))
+    sys.exit(0)
+sys.exit(1)
 ''')
         self.tool(scripts / "sign-dev", '''#!/usr/bin/env python3
 import os, pathlib, sys, time
@@ -81,6 +98,33 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         processes = [subprocess.Popen([self.runner, self.binary], env=self.env) for _ in range(2)]
         self.assertEqual([process.wait(timeout=10) for process in processes], [0, 0])
         self.assertCountEqual(self.log.read_text().splitlines(), [str(self.binary), str(self.child)])
+
+    def test_parallel_verification_finishes_before_signing(self):
+        import time
+
+        ready, release, started = (self.root / name for name in ('ready', 'release', 'started'))
+        first = subprocess.Popen([self.runner, self.binary], env=dict(
+            self.env, FAKE_VERIFY_READY=str(ready), FAKE_VERIFY_RELEASE=str(release),
+        ))
+        self.addCleanup(lambda: first.poll() is None and first.kill())
+        deadline = time.monotonic() + 5
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ready.exists())
+        second = subprocess.Popen([self.runner, self.binary], env=dict(
+            self.env, FAKE_VERIFY_MARKER=str(started),
+        ))
+        self.addCleanup(lambda: second.poll() is None and second.kill())
+        deadline = time.monotonic() + 5
+        while not started.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(started.exists())
+        time.sleep(1)
+        self.assertFalse(self.log.exists(), 'signing must wait for another verifier')
+        release.touch()
+        self.assertEqual(first.wait(timeout=10), 0)
+        self.assertEqual(second.wait(timeout=10), 0)
+        self.assertEqual(self.log.read_text().splitlines().count(str(self.binary)), 1)
 
     def test_matching_certificate_does_not_hide_an_invalid_signature(self):
         subprocess.run([self.runner, self.binary], env=self.env, check=True)
@@ -108,11 +152,26 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         self.assertEqual(arguments[-1], str(bundle))
 
     def test_unsigned_in_use_executable_is_not_changed_or_run(self):
-        env = dict(self.env, FAKE_IN_USE=str(self.binary))
-        result = subprocess.run([self.runner, self.binary], env=env, capture_output=True, text=True)
+        for mode in ('execute', 'w', 'u', '?'):
+            with self.subTest(mode=mode):
+                env = dict(self.env, FAKE_IN_USE=str(self.binary), FAKE_OPEN_MODE=mode)
+                result = subprocess.run([self.runner, self.binary], env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot sign an executable in use", result.stderr)
+                self.assertFalse(self.log.exists())
+
+    def test_lsof_errors_refuse_to_sign(self):
+        result = subprocess.run([self.runner, self.binary], env=dict(
+            self.env, FAKE_LSOF_ERROR='1',
+        ), capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("cannot sign an executable in use", result.stderr)
+        self.assertIn('cannot sign an executable in use', result.stderr)
         self.assertFalse(self.log.exists())
+
+    def test_read_only_open_does_not_block_signing(self):
+        env = dict(self.env, FAKE_IN_USE=str(self.binary), FAKE_OPEN_MODE='r')
+        subprocess.run([self.runner, self.binary], env=env, check=True)
+        self.assertEqual(self.log.read_text().splitlines().count(str(self.binary)), 1)
 
 
 if __name__ == "__main__":
