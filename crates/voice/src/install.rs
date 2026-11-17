@@ -155,6 +155,11 @@ enum ModelState {
 }
 
 fn inspect_model(directory: &Path) -> io::Result<ModelState> {
+    // A link is never followed: read_dir would otherwise list whatever it points at, so a
+    // directory swapped for a link since the last check could look like a managed model.
+    if !fs::symlink_metadata(directory)?.file_type().is_dir() {
+        return Ok(ModelState::Foreign);
+    }
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let managed = entry
@@ -656,6 +661,42 @@ mod tests {
         );
         assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 2);
         assert!(staging.exists());
+    }
+
+    #[test]
+    fn a_link_swapped_in_after_the_checks_is_never_followed_or_replaced() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        let elsewhere = root.path().join("elsewhere");
+        write_model(&elsewhere, &MODEL_FILES[..2], b"external");
+        std::os::unix::fs::symlink(&elsewhere, &destination).expect("create symlink");
+        // Inspection never follows a link, so a link at the inspected path is foreign.
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        // Straight into the aside-and-inspect step, as if a link took the place of a plain
+        // directory after the checks. Whatever stops it (the move onto our placeholder directory
+        // is refused for a link), the link stays where it was and its target is untouched.
+        assert!(replace_incomplete_model(&staging, &destination, root.path()).is_err());
+        assert!(
+            fs::symlink_metadata(&destination)
+                .expect("restored")
+                .file_type()
+                .is_symlink(),
+            "the link is back where it was"
+        );
+        assert_eq!(
+            fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
+            b"external"
+        );
+        assert_eq!(
+            fs::read(elsewhere.join(MODEL_FILES[1])).expect("external"),
+            b"external"
+        );
+        assert!(staging.exists());
+        assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 3);
     }
 
     #[test]
