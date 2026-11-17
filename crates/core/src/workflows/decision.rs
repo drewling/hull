@@ -380,7 +380,10 @@ impl DecisionAnswer {
             }
             AnswerOrigin::Automatic {
                 delegating_authority,
-            } if self.actor != Actor::System || delegating_authority != current_holder => {
+            } if self.actor != Actor::System
+                || (delegating_authority != current_holder
+                    && delegating_authority != Actor::User) =>
+            {
                 return Err(DecisionError::ActorNotAuthorized);
             }
             _ => {}
@@ -651,7 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_answer_records_system_actor_and_requires_current_holder_delegation() {
+    fn automatic_answer_accepts_user_delegation_for_seat_holder() {
         let holder = Actor::Seat(crate::SeatId::new());
         let request = request(holder, Vec::new());
         let mut answer = answer(
@@ -664,6 +667,10 @@ mod tests {
         assert!(answer.validate_for(&request, holder).is_ok());
         answer.origin = AnswerOrigin::Automatic {
             delegating_authority: Actor::User,
+        };
+        assert!(answer.validate_for(&request, holder).is_ok());
+        answer.origin = AnswerOrigin::Automatic {
+            delegating_authority: Actor::System,
         };
         assert_eq!(
             answer.validate_for(&request, holder),
