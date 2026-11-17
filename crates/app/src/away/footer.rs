@@ -7,10 +7,11 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable};
 
-use crate::theme::{
-    BODY_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
+use crate::sidebar::{
+    SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
     SIDEBAR_STATUS_SLOT as STATUS_SLOT,
 };
+use crate::theme::BODY_SIZE;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AwayFooterStatus {
@@ -128,7 +129,7 @@ pub(crate) fn render(
                                     .justify_center()
                                     .child(
                                         Icon::new(IconName::FileText)
-                                            .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE)),
+                                            .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE)),
                                     ),
                             )
                             .child(briefing_label),
@@ -152,7 +153,7 @@ pub(crate) fn render(
 fn away_icon() -> Icon {
     Icon::default()
         .path("icons/moon.svg")
-        .size(px(crate::theme::SIDEBAR_NAV_ICON_SIZE))
+        .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE))
 }
 
 fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {

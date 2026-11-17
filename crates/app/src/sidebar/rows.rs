@@ -8,11 +8,11 @@ use super::{Sidebar, SidebarEvent, SidebarProps, rail};
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
-    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
-    SIDEBAR_STATUS_SLOT, spacing,
+use crate::sidebar::{
+    PROJECT_LIST_ROW_HEIGHT, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X,
+    SIDEBAR_STATUS_GAP, SIDEBAR_STATUS_SLOT,
 };
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
 
 pub(super) fn hull_chat_row(
     window: &mut Window,

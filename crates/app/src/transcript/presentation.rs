@@ -220,7 +220,7 @@ impl TranscriptView {
             .gap_2()
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
-                crate::theme::HULL_SPINNER_HERO_SIZE,
+                crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
             ))
@@ -269,7 +269,7 @@ impl TranscriptView {
             .gap_2()
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
-                crate::theme::HULL_SPINNER_HERO_SIZE,
+                crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
             ))
@@ -624,7 +624,7 @@ fn render_inline_activity(
         .text_size(px(crate::theme::META_SIZE))
         .text_color(cx.hull_theme().text_muted)
         .child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             true,
             cx,
         ))

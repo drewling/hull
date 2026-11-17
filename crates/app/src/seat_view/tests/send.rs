@@ -139,18 +139,70 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
             view.focus_composer(window, cx);
         });
     });
+    window.simulate_input("Keep this draft");
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).value().starts_with("Keep this draft"));
+        assert!(!view.composer_sending);
+        assert!(matches!(view.current_run, Ok(None)));
+    });
     let action = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider to start work."))
+        );
+        snapshots
             .iter()
             .find(|item| item.label() == Some("Connect"))
             .expect("provider recovery action")
             .bounds()
     });
+    for _ in 0..6 {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if window.update(|window, cx| {
+            let composer = view.read(cx).composer.read(cx);
+            composer.focus.recovery_actions[0].is_focused(window)
+        }) {
+            break;
+        }
+    }
+    window.update(|window, cx| {
+        let composer = view.read(cx).composer.read(cx);
+        assert!(
+            composer.focus.recovery_actions[0].is_focused(window),
+            "Connect is reachable by Tab"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    assert!(
+        window.update(|_, cx| harness.read(cx).opened),
+        "Enter opens Settings"
+    );
+    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
+    window.simulate_keystrokes("space");
+    assert!(
+        window.update(|_, cx| harness.read(cx).opened),
+        "Space opens Settings"
+    );
+    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
     let provider_status_before = runtime.provider_recovery_status(root.path());
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.run_until_parked();
-    let opened = window.update(|_, cx| harness.read(cx).opened);
+    let opened = window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .starts_with("Keep this draft")
+        );
+        harness.read(cx).opened
+    });
     assert_eq!(
         runtime.provider_recovery_status(root.path()),
         provider_status_before
@@ -808,6 +860,32 @@ impl HullChatResponseFixture {
         }
     }
 
+    fn mount<'a>(
+        &self,
+        test_cx: &'a mut gpui::TestAppContext,
+    ) -> (
+        SeatViewTarget,
+        Entity<SeatView>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        let target = SeatViewTarget {
+            project: None,
+            seat: self.data.hull_seat_id(),
+        };
+        let data = self.data.clone();
+        let draft_path = self.root.path().join("composer-draft.json");
+        let (harness, window) = test_cx.add_window_view(move |window, cx| {
+            let view = cx.new(|cx| {
+                SeatView::new_with_draft_preferences_path(
+                    data, target, None, draft_path, window, cx,
+                )
+            });
+            SeatViewFocusHarness { view }
+        });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        (target, view, window)
+    }
+
     fn host_runtime(
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
@@ -930,24 +1008,74 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
+async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, Ok(None)) && !view.composer_sending
+        })
+        .await;
+    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(view.editor.read(cx).value(), "Hello");
+    });
+    window.simulate_keystrokes("shift-enter");
+    let (sending, active_run) = window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.editor.read(cx).value(),
+            "Hello\n",
+            "Shift-Enter must add a newline"
+        );
+        (view.composer_sending, !matches!(view.current_run, Ok(None)))
+    });
+    let admission_observed = admitted.try_recv().is_ok();
+    assert!(
+        !sending && !active_run && !admission_observed,
+        "Shift-Enter must not send: sending={sending}, active_run={active_run}, admission_observed={admission_observed}"
+    );
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty(),
+        "Shift-Enter must not start a run"
+    );
+    window.simulate_input("again");
+    window.simulate_keystrokes("secondary-enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            matches!(view.current_run, Ok(None)) && !view.composer_sending,
+            "secondary Enter must retain its existing no-send behavior"
+        );
+        assert!(view.editor.read(cx).value().starts_with("Hello\nagain"));
+    });
+    assert!(admitted.try_recv().is_err());
+    send_hull_message(window, &view, "").await;
+    fixture.assert_replies_persisted(target, &["Hull replied"]);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn hull_chat_continues_without_a_project_after_scripted_replies(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::new();
-    let target = SeatViewTarget {
-        project: None,
-        seat: fixture.data.hull_seat_id(),
-    };
-    let data = fixture.data.clone();
-    let draft_path = fixture.root.path().join("composer-draft.json");
-    let (harness, window) = test_cx.add_window_view(move |window, cx| {
-        let view = cx.new(|cx| {
-            SeatView::new_with_draft_preferences_path(data, target, None, draft_path, window, cx)
-        });
-        SeatViewFocusHarness { view }
-    });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let (target, view, window) = fixture.mount(test_cx);
     window
         .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
         .await;

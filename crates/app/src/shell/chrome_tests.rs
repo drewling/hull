@@ -670,7 +670,7 @@ fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) 
     assert!(f32::from(switchers[0].origin.y) < super::TITLEBAR_HEIGHT);
     assert_eq!(
         f32::from(switchers[0].size.width),
-        crate::theme::SIDEBAR_RAIL_WIDTH
+        crate::sidebar::SIDEBAR_RAIL_WIDTH
     );
 }
 
@@ -881,7 +881,7 @@ fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppConte
     window.update(|window, cx| {
         assert_eq!(
             shell.read(cx).sidebar_width,
-            crate::theme::SIDEBAR_MAX_WIDTH
+            crate::sidebar::SIDEBAR_MAX_WIDTH
         );
         window.draw(cx).clear(cx);
     });
@@ -889,7 +889,7 @@ fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppConte
     window.update(|window, cx| {
         assert_eq!(
             shell.read(cx).sidebar_width,
-            crate::theme::SIDEBAR_MIN_WIDTH
+            crate::sidebar::SIDEBAR_MIN_WIDTH
         );
         window.draw(cx).clear(cx);
     });

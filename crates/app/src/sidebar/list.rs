@@ -15,10 +15,10 @@ use super::rail::seat_avatar;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, LABEL_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
-    SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP, spacing,
+use crate::sidebar::{
+    PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, LABEL_SIZE, META_SIZE, spacing};
 
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
@@ -490,7 +490,7 @@ fn status_line(text: &str, cx: &gpui::App) -> impl IntoElement {
         .id(format!("sidebar-status-{text}"))
         .role(gpui::Role::Label)
         .aria_label(text.to_owned())
-        .px(px(crate::theme::SIDEBAR_HEADER_INSET_X))
+        .px(px(crate::sidebar::SIDEBAR_HEADER_INSET_X))
         .py(px(8.))
         .text_size(px(META_SIZE))
         .text_color(cx.hull_theme().text_muted)

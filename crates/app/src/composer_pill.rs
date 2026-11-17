@@ -15,6 +15,8 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::spacing;
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
+pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
+
 mod chips;
 mod focus;
 mod model_chip;
@@ -45,7 +47,7 @@ pub(crate) enum ModelChoiceTarget {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
     pub label: String,
@@ -79,6 +81,7 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
+    pub inline: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -408,6 +411,7 @@ mod tests {
             action_label: String::new(),
             actions: Vec::new(),
             busy: false,
+            inline: false,
         };
 
         assert!(!status::recovery_action_is_visible(&notice));
