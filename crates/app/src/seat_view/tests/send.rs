@@ -139,18 +139,70 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
             view.focus_composer(window, cx);
         });
     });
+    window.simulate_input("Keep this draft");
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).value().starts_with("Keep this draft"));
+        assert!(!view.composer_sending);
+        assert!(matches!(view.current_run, Ok(None)));
+    });
     let action = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider to start work."))
+        );
+        snapshots
             .iter()
             .find(|item| item.label() == Some("Connect"))
             .expect("provider recovery action")
             .bounds()
     });
+    for _ in 0..6 {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        if window.update(|window, cx| {
+            let composer = view.read(cx).composer.read(cx);
+            composer.focus.recovery_actions[0].is_focused(window)
+        }) {
+            break;
+        }
+    }
+    window.update(|window, cx| {
+        let composer = view.read(cx).composer.read(cx);
+        assert!(
+            composer.focus.recovery_actions[0].is_focused(window),
+            "Connect is reachable by Tab"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    assert!(
+        window.update(|_, cx| harness.read(cx).opened),
+        "Enter opens Settings"
+    );
+    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
+    window.simulate_keystrokes("space");
+    assert!(
+        window.update(|_, cx| harness.read(cx).opened),
+        "Space opens Settings"
+    );
+    window.update(|_, cx| harness.update(cx, |harness, _| harness.opened = false));
     let provider_status_before = runtime.provider_recovery_status(root.path());
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.run_until_parked();
-    let opened = window.update(|_, cx| harness.read(cx).opened);
+    let opened = window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .value()
+                .starts_with("Keep this draft")
+        );
+        harness.read(cx).opened
+    });
     assert_eq!(
         runtime.provider_recovery_status(root.path()),
         provider_status_before

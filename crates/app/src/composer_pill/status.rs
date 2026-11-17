@@ -253,27 +253,13 @@ impl Composer {
             .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
         if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
             let loading_notice = notice == crate::model_picker::LOADING_MODEL_STATUS;
-            let recovery_action = self
-                .status
-                .error
-                .as_ref()
-                .and(self.status.error_action)
-                .map(|label| (label, Self::emit(cx, ComposerEvent::Retry)));
-            let accessible_status = if recovery_action.is_some() {
-                self.status
-                    .error
-                    .as_ref()
-                    .map_or_else(|| notice.clone(), |error| format!("{notice}. {error}"))
-            } else {
-                notice.clone()
-            };
             return vec![
                 div()
                     .id(format!("{}.status", self.config.id_prefix))
                     .w_full()
                     .min_w_0()
                     .role(gpui::Role::Status)
-                    .aria_label(accessible_status)
+                    .aria_label(notice.clone())
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(loading_notice, |this| {
@@ -283,22 +269,12 @@ impl Composer {
                             .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx))
                     })
                     .child(notice)
-                    .when_some(recovery_action, |row, (label, handler)| {
-                        row.flex().items_center().gap(px(spacing::XS)).child(
-                            Button::new(format!("{}.retry", self.config.id_prefix))
-                                .accessibility_id(format!("{}.retry", self.config.id_prefix))
-                                .debug_selector(|| "composer-retry".to_owned())
-                                .label(label)
-                                .small()
-                                .outline()
-                                .rounded(px(CONTROL_RADIUS))
-                                .text_color(theme.text)
-                                .on_click(move |event, window, cx| handler(event, window, cx)),
-                        )
-                    })
                     .test_support()
                     .into_any_element(),
             ];
+        }
+        if self.status.error_action.is_some() {
+            return Vec::new();
         }
         if let Some(error) = self.error_view(cx) {
             return vec![error.into_any_element()];
@@ -311,7 +287,7 @@ impl Composer {
         self.voice_status_messages(cx).into_iter().take(1).collect()
     }
 
-    fn recovery_action(
+    pub(super) fn recovery_action(
         &self,
         notice: &ComposerRecoveryNotice,
         cx: &mut Context<Self>,
@@ -334,7 +310,11 @@ impl Composer {
             Some(
                 gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action"))
                     .track_focus(focus)
-                    .accessibility_label(notice.actions[0].clone())
+                    .accessibility_label(if notice.inline {
+                        "Connect a provider".to_owned()
+                    } else {
+                        notice.actions[0].clone()
+                    })
                     .tab_stop(true)
                     .on_click(move |event, window, cx| listener(event, window, cx))
                     .px(px(spacing::SM))
@@ -438,6 +418,9 @@ impl Composer {
     pub(super) fn recovery_notice_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.hull_theme();
         let notice = self.status.recovery_notice.clone()?;
+        if notice.inline {
+            return None;
+        }
         let action = self.recovery_action(&notice, cx);
         let id_prefix = self.config.id_prefix;
         Some(
