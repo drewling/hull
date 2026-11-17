@@ -25,6 +25,7 @@ fn guide_row(
     let theme = cx.hull_theme();
     div()
         .w_full()
+        .pr(px(spacing::XXS))
         .flex()
         .items_start()
         .gap(px(spacing::SM))
@@ -252,8 +253,8 @@ impl SeatView {
             .child(
                 div()
                     .absolute()
-                    .top(px(spacing::SM))
-                    .right(px(spacing::SM))
+                    .top(px(spacing::MD))
+                    .right(px(spacing::MD + spacing::XXS))
                     .child(
                         Button::new("first-run-dismiss")
                             .label("Not now")
