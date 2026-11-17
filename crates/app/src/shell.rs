@@ -56,12 +56,13 @@ use helpers::{
     sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
     watch_contrast_preference,
 };
+mod completed_results;
 mod destination_navigation;
 mod destination_persistence;
-mod project_acceptance;
 mod project_active_work_rendering;
 mod project_completed_work_rendering;
 mod project_events;
+mod project_home_metadata;
 mod project_home_rendering;
 mod project_lead_recovery;
 mod project_management;
@@ -174,8 +175,7 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
-    completed_work_task: Option<Task<()>>,
-    completed_work_refresh_pending: bool,
+    completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
     project_root_recovery_task: Option<Task<()>>,
@@ -194,7 +194,6 @@ pub struct AppShell {
     no_project_open_folder_focus: FocusHandle,
     no_project_open_folder_focus_pending: bool,
     project_home_title_focus: FocusHandle,
-    project_completed_work_focus: FocusHandle,
     overlay_focus_handle: FocusHandle,
     rail_index: usize,
     selected_index: Option<usize>,
@@ -369,7 +368,6 @@ impl AppShell {
         let no_project_open_folder_focus = cx.focus_handle().tab_stop(true);
         let no_project_open_folder_focus_pending = snapshot.project_name.is_none();
         let project_home_title_focus = cx.focus_handle().tab_stop(true);
-        let project_completed_work_focus = cx.focus_handle().tab_stop(true);
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -447,8 +445,7 @@ impl AppShell {
             project_load_task: None,
             project_home: None,
             project_home_task: None,
-            completed_work_task: None,
-            completed_work_refresh_pending: false,
+            completed_results: None,
             mission_usage_task: None,
             mission_usage_refresh: crate::project_home::MissionUsageRefresh::default(),
             project_root_recovery_task: None,
@@ -469,7 +466,6 @@ impl AppShell {
             no_project_open_folder_focus,
             no_project_open_folder_focus_pending,
             project_home_title_focus,
-            project_completed_work_focus,
             overlay_focus_handle,
             rail_index: 0,
             selected_index: None,
