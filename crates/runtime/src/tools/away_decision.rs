@@ -86,7 +86,7 @@ pub(super) async fn answer(
             if host {
                 store.answer_decision_from_host_run(answer, source, owner)
             } else {
-                store.answer_decision(answer)
+                store.answer_project_decision_from_run(answer, source, owner)
             }
         })
         .await;
