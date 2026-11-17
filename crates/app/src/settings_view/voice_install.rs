@@ -183,12 +183,18 @@ impl VoiceInstall {
             // A stop is not an error: the card goes back to where it began.
             Ok(Err(VoiceError::Cancelled)) => InstallState::NotInstalled,
             Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Incomplete,
+            // Only the classification is logged: error values can carry local paths, request URLs or
+            // a panic payload, none of which belong in a log.
             Ok(Err(error)) => {
-                tracing::warn!(%error, "voice model install failed");
-                InstallState::Failed(FailureCause::of(error))
+                let cause = FailureCause::of(error);
+                tracing::warn!(?cause, "voice model install failed");
+                InstallState::Failed(cause)
             }
             Err(error) => {
-                tracing::warn!(%error, "voice model installer task ended abnormally");
+                tracing::warn!(
+                    panicked = error.is_panic(),
+                    "voice model installer task ended abnormally"
+                );
                 InstallState::Failed(FailureCause::InstallerStopped)
             }
         };
@@ -519,6 +525,46 @@ mod tests {
             shown
                 .iter()
                 .all(|text| !text.contains("Couldn’t install the model"))
+        );
+    }
+
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[gpui::test]
+    async fn a_failed_install_logs_its_kind_but_never_the_error_text(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer({
+                let captured = captured.clone();
+                move || captured.clone()
+            })
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            window.update(|window, cx| {
+                let error = VoiceError::Io(std::io::Error::other("denied at /private/secret/path"));
+                view.update(cx, |view, cx| view.finish(&Ok(Err(error)), window, cx));
+            });
+        });
+        let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("DiskWrite"), "the cause is logged: {log}");
+        assert!(
+            !log.contains("/private") && !log.contains("denied"),
+            "{log}"
         );
     }
 }
