@@ -395,6 +395,7 @@ impl Render for ModelMenu {
             .p(px(spacing::XS))
             .flex()
             .flex_col()
+            .gap(px(spacing::XS))
             .min_w_0()
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .bg(cx.hull_theme().surface)
