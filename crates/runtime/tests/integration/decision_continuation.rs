@@ -54,7 +54,6 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
     let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "W3b blocked obligation".into(),

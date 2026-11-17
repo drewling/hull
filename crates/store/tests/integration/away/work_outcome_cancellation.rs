@@ -17,7 +17,6 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
         .unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: hull_core::Scope::new(project, None, None).unwrap(),
             title: "Work".to_owned(),

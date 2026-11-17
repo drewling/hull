@@ -378,7 +378,6 @@ impl RuntimeProjectData {
         self.start_work_with_progress(
             WorkStartPlan {
                 create: CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope,
                     title: text

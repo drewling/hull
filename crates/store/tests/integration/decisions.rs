@@ -497,7 +497,6 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
         .unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Work".to_owned(),
@@ -1314,7 +1313,6 @@ fn create_inbox_project_scope(
         .unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Inbox work".to_owned(),

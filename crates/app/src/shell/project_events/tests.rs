@@ -128,7 +128,6 @@ fn create_routed_decision(
     let task = hull_core::TaskId::new();
     executor
         .block_on(runtime.create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).expect("project scope is valid"),
             title: name.to_owned(),
@@ -981,7 +980,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     let task = hull_core::TaskId::new();
     executor
         .block_on(runtime.create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).expect("project scope is valid"),
             title: "Ship the result".to_owned(),
@@ -1145,7 +1143,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     // through the durable result rather than racing an immediately restored error.
     executor
         .block_on(runtime.create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task: retry_task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Retry result".to_owned(),
@@ -1202,7 +1199,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         let task = hull_core::TaskId::new();
         executor
             .block_on(runtime.create_work(hull_core::CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
                 title: format!("Additional result {index}"),
@@ -1444,7 +1440,6 @@ fn create_race_result(
     let task = hull_core::TaskId::new();
     executor
         .block_on(runtime.create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Race result".into(),
