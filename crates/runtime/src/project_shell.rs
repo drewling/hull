@@ -49,7 +49,38 @@ impl Runtime {
                             .into(),
                     };
                 };
-                run_bounded_process_with_output(
+                if cancellation.is_cancelled() {
+                    return ToolOutcome::Cancelled;
+                }
+                let Ok(Ok(output)) = tokio::task::spawn_blocking(tempfile::tempfile).await else {
+                    return ToolOutcome::Error {
+                        code: "shell_task_unavailable".into(),
+                        message:
+                            "shell output storage could not be created; command was not started"
+                                .into(),
+                    };
+                };
+                if cancellation.is_cancelled() {
+                    return ToolOutcome::Cancelled;
+                }
+                let manager = self.inner.shell_tasks.clone();
+                let Ok(mut handle) = manager.start(project, context.owner, context.run, output)
+                else {
+                    return ToolOutcome::Error {
+                        code: "shell_task_unavailable".into(),
+                        message:
+                            "shell task state could not be registered; command was not started"
+                                .into(),
+                    };
+                };
+                if manager.mark_running(&handle.id, None).is_err() {
+                    return ToolOutcome::Error {
+                        code: "shell_task_unavailable".into(),
+                        message: "shell task could not start; command was not started".into(),
+                    };
+                }
+                handle.output.capture_preview = true;
+                let outcome = run_bounded_process_with_output(
                     ProcessRunConfig {
                         authority,
                         root,
@@ -64,9 +95,72 @@ impl Runtime {
                     },
                     context,
                     cancellation,
-                    None,
+                    Some(handle.output.clone()),
                 )
+                .await;
+                let exit_code = handle.output.exit_code();
+                let cleanup_complete = handle.output.cleanup_complete();
+                let overflow = matches!(&outcome, ToolOutcome::Error { code, .. } if code == "process_output_limit");
+                let status = match &outcome {
+                    ToolOutcome::Success { .. } => "completed",
+                    ToolOutcome::Error { .. } if overflow && exit_code == Some(0) => "completed",
+                    ToolOutcome::Error { .. } => "failed",
+                    ToolOutcome::Cancelled => "cancelled",
+                    ToolOutcome::Denied { .. } => "denied",
+                };
+                let retain_output = !handle.output.output_failed()
+                    && matches!(&outcome, ToolOutcome::Error { code, .. }
+                        if overflow || code == "process_timeout" || code == "outcome_unknown" || exit_code.is_some());
+                let finish_manager = manager.clone();
+                let finish_id = handle.id.clone();
+                if tokio::task::spawn_blocking(move || {
+                    finish_manager.finish(
+                        &finish_id,
+                        shell::ShellTaskCompletion {
+                            status,
+                            exit_code,
+                            detail: None,
+                            cleanup_complete,
+                        },
+                        retain_output,
+                    )
+                })
                 .await
+                .is_err()
+                {
+                    return ToolOutcome::Error {
+                        code: "outcome_unknown".into(),
+                        message: "shell completed but output state could not be finalized; do not retry without inspection".into(),
+                    };
+                }
+                if handle.output.output_failed() && !matches!(&outcome, ToolOutcome::Cancelled) {
+                    return ToolOutcome::Error {
+                        code: "shell_output_unavailable".into(),
+                        message: "shell output storage failed; output is incomplete and the command outcome may be unknown; do not retry without inspection".into(),
+                    };
+                }
+                if overflow && exit_code == Some(0) {
+                    let id = handle.id;
+                    let owner = context.owner;
+                    let run = context.run;
+                    return shell_task_outcome(
+                        tokio::task::spawn_blocking(move || {
+                            manager.read(&id, project, owner, run, 0, shell::MAX_READ_BYTES)
+                        })
+                        .await
+                        .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable)),
+                    );
+                }
+                match outcome {
+                    ToolOutcome::Error { code, message } if retain_output => ToolOutcome::Error {
+                        code,
+                        message: format!(
+                            "{message}\nOutput can be read with shell action read, task_id {}, after_offset 0, during this run.",
+                            handle.id
+                        ),
+                    },
+                    other => other,
+                }
             }
             "start" => {
                 let Some(command) = arguments.get("command").and_then(serde_json::Value::as_str)
@@ -124,7 +218,7 @@ impl Runtime {
                     let outcome = match worker_manager.acquire_active_slot(&task_cancellation).await
                     {
                         Ok(active_permit) => match worker_manager
-                            .mark_running(&worker_id, active_permit)
+                            .mark_running(&worker_id, Some(active_permit))
                         {
                             Ok(()) => {
                                 run_bounded_process_with_output(
@@ -191,7 +285,7 @@ impl Runtime {
                         },
                     };
                     if tokio::task::spawn_blocking(move || {
-                        worker_manager.finish(&worker_id, completion)
+                        worker_manager.finish(&worker_id, completion, true)
                     })
                     .await
                     .is_err()
@@ -381,6 +475,7 @@ fn shell_task_outcome(
                     "cleanup_complete": view.cleanup_complete,
                     "output": view.output,
                     "next_offset": view.next_offset,
+                    "has_more": view.has_more,
                     "gap": view.gap,
                 })
                 .to_string(),

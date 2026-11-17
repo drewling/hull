@@ -245,11 +245,16 @@ pub(super) async fn run_bounded_process_with_output(
                     Ok((
                         Ok(Ok((stdout, stdout_truncated))),
                         Ok(Ok((stderr, stderr_truncated))),
-                    )) if task_output.is_none() => Some(format!(
-                        "\nPartial output before timeout (stdout truncated: {stdout_truncated}; stderr truncated: {stderr_truncated}):\nstdout:\n{}\nstderr:\n{}",
-                        String::from_utf8_lossy(&stdout),
-                        String::from_utf8_lossy(&stderr)
-                    )),
+                    )) if task_output
+                        .as_ref()
+                        .is_none_or(|output| output.capture_preview) =>
+                    {
+                        Some(format!(
+                            "\nPartial output before timeout (stdout truncated: {stdout_truncated}; stderr truncated: {stderr_truncated}):\nstdout:\n{}\nstderr:\n{}",
+                            String::from_utf8_lossy(&stdout),
+                            String::from_utf8_lossy(&stderr)
+                        ))
+                    }
                     Ok(_) => None,
                     Err(_) => {
                         stdout_task.abort();
@@ -430,7 +435,9 @@ where
 {
     let mut output = Vec::new();
     let mut overflow = false;
-    let streaming_output = task_output.is_some();
+    let retain_preview = task_output
+        .as_ref()
+        .is_none_or(|(output, _)| output.capture_preview);
     let mut buffer = [0_u8; 8 * 1024];
     loop {
         let count = tokio::select! {
@@ -454,7 +461,7 @@ where
                 return Err(std::io::Error::other("shell output storage failed"));
             }
         }
-        if !streaming_output {
+        if retain_preview {
             let remaining = limit.saturating_sub(output.len());
             let keep = remaining.min(count);
             output.extend_from_slice(&buffer[..keep]);

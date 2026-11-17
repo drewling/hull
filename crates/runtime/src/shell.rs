@@ -16,6 +16,7 @@ pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub(super) struct ShellTaskOutput {
     task: Arc<ShellTask>,
+    pub capture_preview: bool,
 }
 
 pub(super) struct ShellTaskCompletion {
@@ -74,6 +75,7 @@ pub(super) struct ShellTaskView {
     pub cleanup_complete: Option<bool>,
     pub output: String,
     pub next_offset: u64,
+    pub has_more: bool,
     pub gap: bool,
 }
 
@@ -124,7 +126,10 @@ impl ShellTasks {
         tasks.insert(id.clone(), task.clone());
         Ok(ShellTaskHandle {
             id,
-            output: ShellTaskOutput { task: task.clone() },
+            output: ShellTaskOutput {
+                task: task.clone(),
+                capture_preview: false,
+            },
             cancellation: task.cancellation.clone(),
         })
     }
@@ -132,7 +137,7 @@ impl ShellTasks {
     pub(super) fn mark_running(
         &self,
         id: &str,
-        active_permit: OwnedSemaphorePermit,
+        active_permit: Option<OwnedSemaphorePermit>,
     ) -> Result<(), ShellTaskAdmissionError> {
         let tasks = self
             .tasks
@@ -154,7 +159,7 @@ impl ShellTasks {
             });
         }
         state.status = "running";
-        state.active_permit = Some(active_permit);
+        state.active_permit = active_permit;
         Ok(())
     }
 
@@ -170,11 +175,11 @@ impl ShellTasks {
         Ok(())
     }
 
-    pub(super) fn finish(&self, id: &str, completion: ShellTaskCompletion) {
-        let Ok(tasks) = self.tasks.lock() else {
+    pub(super) fn finish(&self, id: &str, completion: ShellTaskCompletion, retain_output: bool) {
+        let Ok(mut tasks) = self.tasks.lock() else {
             return;
         };
-        let Some(task) = tasks.get(id) else {
+        let Some(task) = tasks.get(id).cloned() else {
             return;
         };
         if let Ok(mut state) = task.state.lock() {
@@ -194,6 +199,9 @@ impl ShellTasks {
             let active_permit = state.active_permit.take();
             drop(state);
             drop(active_permit);
+        }
+        if !retain_output {
+            tasks.remove(id);
         }
     }
 
@@ -249,6 +257,7 @@ impl ShellTasks {
             cleanup_complete: state.cleanup_complete,
             output: String::from_utf8_lossy(bytes).into_owned(),
             next_offset: buffer_start.saturating_add(end_index as u64),
+            has_more: buffer_start.saturating_add(end_index as u64) < state.next_offset,
             gap: false,
         })
     }
@@ -537,7 +546,7 @@ mod tests {
             .try_acquire_owned()
             .expect("test task is within active capacity");
         tasks
-            .mark_running(&handle.id, permit)
+            .mark_running(&handle.id, Some(permit))
             .expect("start background task");
         handle
     }
@@ -577,10 +586,11 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
         let permit = waiting.await.expect("completion releases active capacity");
         tasks
-            .mark_running(&queued.id, permit)
+            .mark_running(&queued.id, Some(permit))
             .expect("queued task starts after completion");
         assert_eq!(tasks.active_slots.available_permits(), 0);
         tasks.finish(
@@ -591,6 +601,7 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
         assert_eq!(
             tasks
@@ -631,6 +642,7 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
         assert_eq!(
             tasks
@@ -659,6 +671,7 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
 
         let view = tasks
@@ -725,6 +738,7 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
         let after_eof = tasks
             .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
@@ -878,6 +892,7 @@ mod tests {
                 detail: None,
                 cleanup_complete: Some(true),
             },
+            true,
         );
         handle.output.append("stdout", b"late");
         let view = tasks
@@ -885,6 +900,30 @@ mod tests {
             .unwrap();
         assert_eq!(view.status, "cancelled");
         assert!(view.output.is_empty());
+    }
+
+    #[test]
+    fn finished_output_without_a_continuation_releases_its_handle() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = start_task(&tasks, project, owner, run);
+        handle.output.append("stdout", b"short");
+        tasks.finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "completed",
+                exit_code: Some(0),
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+            false,
+        );
+        assert!(matches!(
+            tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
+            Err(ShellTaskAccessError::Missing)
+        ));
     }
 
     #[tokio::test]

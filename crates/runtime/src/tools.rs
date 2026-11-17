@@ -429,8 +429,9 @@ impl ToolRegistration {
     /// Runtime resolves the root from the current project when the tool is invoked. A `start`
     /// returns its task ID immediately and may report `queued` while active process capacity is
     /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
-    /// Output remains readable by byte cursor only during the owning run and uses temporary disk
-    /// space. Storage failures are reported as incomplete; commands are never retried automatically.
+    /// Foreground results that exceed the inline preview and background results are readable by
+    /// byte cursor only during the owning run and use temporary disk space. Storage failures are
+    /// reported as incomplete; commands are never retried automatically.
     /// The shell command is provided by the model and is not subject to the fixed-executable
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
@@ -444,7 +445,7 @@ impl ToolRegistration {
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],
-                        "description": "start returns a task_id and may report queued. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
+                        "description": "start returns a task_id and may report queued. A foreground run with large output returns a task_id and first page; read the next_offset while has_more is true. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
                     },
                     "command": {"type": "string"},
                     "timeout_seconds": {
