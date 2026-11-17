@@ -129,7 +129,6 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
         ),
         RuntimeError::Store(
             StoreError::WrongOwner
-            | StoreError::StaleFence
             | StoreError::ProjectNotFound
             | StoreError::RunNotFound
             | StoreError::AttemptNotFound

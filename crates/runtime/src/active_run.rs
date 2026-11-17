@@ -2,13 +2,13 @@ use super::{ProjectId, RunId, RuntimeInner, SeatId, TaskId};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-#[derive(Clone)]
 pub(super) struct ActiveRun {
     pub(super) cancellation: CancellationToken,
     pub(super) owner: SeatId,
     pub(super) project: Option<ProjectId>,
     pub(super) task: Option<TaskId>,
     pub(super) done: CancellationToken,
+    pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
 }
 
 pub(super) struct ActiveRunGuard {

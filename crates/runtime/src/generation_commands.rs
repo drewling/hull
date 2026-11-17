@@ -156,6 +156,7 @@ impl Runtime {
             project: input.project(),
             task: input.work.map(|(_, task)| task),
             done: done.clone(),
+            hook_diagnostics: std::sync::Mutex::new(Vec::new()),
         });
         {
             let mut runs = self

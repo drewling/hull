@@ -136,6 +136,12 @@ impl DecisionsView {
         } else {
             ConfirmationButtonFocus::None
         };
+        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+            && event.keystroke.modifiers != gpui::Modifiers::default()
+        {
+            window.prevent_default();
+            return true;
+        }
         let action = confirmation_key_action(
             &event.keystroke.key.to_ascii_lowercase(),
             event.is_held,
