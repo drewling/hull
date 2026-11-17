@@ -35,7 +35,6 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let record = store
         .get_decision(
             hull_store::DecisionReadScope::new(
-                Actor::Seat(requester),
                 &[project],
                 false,
                 Some(project),
@@ -140,7 +139,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
         store
             .get_decision(
                 hull_store::DecisionReadScope::new(
-                    Actor::Seat(requester),
+
                     &[project],
                     false,
                     Some(project),

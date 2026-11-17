@@ -57,7 +57,6 @@ pub struct AnswerDecisionInput {
 /// Authorization and target scope for one decision read.
 #[derive(Clone, Copy)]
 pub struct DecisionReadScope<'a> {
-    actor: Actor,
     authorized_projects: &'a [ProjectId],
     include_host: bool,
     project: Option<ProjectId>,
@@ -67,13 +66,11 @@ impl<'a> DecisionReadScope<'a> {
     /// Creates a decision read scope from the caller's authorized projects and target.
     #[must_use]
     pub const fn new(
-        actor: Actor,
         authorized_projects: &'a [ProjectId],
         include_host: bool,
         project: Option<ProjectId>,
     ) -> Self {
         Self {
-            actor,
             authorized_projects,
             include_host,
             project,
@@ -90,11 +87,7 @@ mod queries;
 fn canonical_projects(
     projects: &[ProjectId],
     include_host: bool,
-    actor: Actor,
 ) -> Result<Vec<ProjectId>, StoreError> {
-    if include_host && actor != Actor::User {
-        return Err(StoreError::DecisionNotAuthorized);
-    }
     if projects.is_empty() && !include_host {
         return Err(StoreError::LimitExceeded);
     }

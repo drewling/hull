@@ -188,19 +188,15 @@ impl Store {
     /// itself is immutable for this revision and is replaced only by an expected-revision update.
     ///
     /// # Errors
-    /// Returns an error if the actor is not the user, the task/project or work intent is missing,
+    /// Returns an error if the task/project or work intent is missing,
     /// the expected revision is stale, or persistence fails.
     pub fn set_work_execution_input(
         &self,
         project: ProjectId,
         task: TaskId,
-        actor: Actor,
         expected_revision: u64,
         artifact: &ArtifactRef,
     ) -> Result<(), StoreError> {
-        if actor != Actor::User {
-            return Err(StoreError::WorkNotAuthorized);
-        }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let task_project: Option<(String, bool)> = transaction
