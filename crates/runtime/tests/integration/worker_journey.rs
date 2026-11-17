@@ -281,7 +281,23 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
     assert_eq!(owners.len(), 6);
     worker_provider.requests(|requests| {
         assert_eq!(requests.len(), 3);
-        assert!(format!("{:?}", requests[1].messages).contains("Yes"));
+        let answer = requests[1]
+            .messages
+            .iter()
+            .filter(|message| message.role() == Role::User)
+            .flat_map(Message::content)
+            .find_map(|block| match block {
+                ContentBlock::Text { text } => text.strip_prefix(
+                    "The user answered your earlier question for this task. Use this structured response to continue the same work:\n",
+                ),
+                _ => None,
+            })
+            .expect("worker receives the answer continuation");
+        let answer: serde_json::Value = serde_json::from_str(answer).unwrap();
+        assert_eq!(answer["question"], "Plant tomatoes?");
+        assert_eq!(answer["selected_option"], "Yes");
+        let response: DecisionResponsePayload = serde_json::from_value(answer["response"].clone()).unwrap();
+        assert_eq!(response, DecisionResponsePayload::Choose { value: DecisionValue::Text("Yes".into()) });
     });
     lead_provider.requests(|requests| {
         assert_eq!(requests.len(), 4);
