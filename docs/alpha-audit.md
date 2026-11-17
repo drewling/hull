@@ -146,9 +146,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
-- Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.
-- How: put these on seats: `model`, `max_turns`, `working_dir`, `lifecycle`, `last_active_at`, and `todo_json` validated by the existing `core/todo.rs` type (one active item). Read the model at turn admission. About 350 LOC.
-- Boundary: main's seat-model JSON and revision/outcome state remains; preserve pending-model behavior and turn-admission consistency.
+- Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
+- How: simplify remaining seat state without changing existing data or the visible current, next-turn and failed model behavior.
+- Boundary: preserve pending-model behavior and turn-admission consistency.
 - Depends on: P2-04.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
@@ -304,16 +304,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows, Inbox, palette. Put the build SHA in the caption.
 - Depends on: P3-01 to P3-03 and P3-05.
 
-**P3-17 Rail items reachable by keyboard with a visible focus ring**, medium, fix, S
-- Evidence: rail item, Away-on dot, footer inset and switcher placement changes merged in #3188 (`fb4f9527`). I inspected `/tmp/hd-core/dd01c.png` and `df01c.png`; both show the toggle tooltip, not seat roving. The lead supplied a 02:51Z designer report for build commit `d043fb5b` (artifact `a39e20a8`) describing a 4-seat fixture with collapsed rail at light 1280: Builder focus, Down x5 to Lead and clamp, Up x5 back to Builder, immediate first movement, and focus-ring tracking. This interaction is reported, not independently observed here, and the screenshots do not corroborate it. Still unverified: dark mode, 760px Escape/Tab/Space on a bundle launched via `open`, and the running-seat dot (no running fixture was observed).
-- Boundary: dark/light capture evidence at both widths and a running-seat dot fixture remain unverified.
-- How: make the rail items focusable in the page Tab order (existing `HullRow` focus state) and keep Up/Down roving; one mounted key-path test.
-- Accept: from the page, Tab reaches each rail item with a visible ring in light and dark at 760 and 1280; Enter/Space activates; Esc returns focus to the content.
-- Depends on: none.
-
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Evidence: from the first user trial of main 1185ea7a (designer native review of the trial bundle, light). (a) Rail: the first item (Hull chat) sits 2-6px under the title-row hairline, so the rail looks jammed against the top; #3166 changed shape and size, not the top inset. (b) Expanded sidebar: seat rows are plain text indented about 56px with no icon while the collapsed rail shows letter avatars and the project row has a folder icon; the Hull/Inbox, projects and seats groups have no gap between them. (c) Chat: the page title is left-aligned at the pane edge while messages, composer and notices share a centred column (max 720px in code), and the composer pill can stack up to three status lines (notice, chip row, error or Next). (d) Model picker: the popup is sound after #3134; the rough part is its placement and the stacked notices. Seat symbols: the owner adopted the 64-symbol catalog (FigCraft 60129542206, thread 55834574909) and #3278 derives symbol and hue from the seat id, so collisions are possible; reconcile the assignment rule, collision handling and agent-managed identity before claiming parity (no manual team control beyond a seat's model). The 760px overlay shadow is requested but not built, and its numbers in FigCraft are not owner-approved.
-- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment and picker placement still need review.
+- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment, picker placement and a running-seat dot fixture still need review.
 - How, existing primitives only: (1) `rail_item` gets a top inset of one rail gap (8px) and the same gap under the last item. (2) Reuse the rail seat avatar (`rail_seat_row`) as the leading 20px slot of the expanded seat row in `sidebar/rows.rs`, status dot unchanged, and one 8px group-gap token in `theme.rs`. (3) Align chat and seat page headers to the message column; one composer status line: notice or error or Next, never more than one visible. (4) Keep the model chip and move the provider notice into that single status line; no new picker.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement. Also check natively, light and dark: the project switcher and project actions menus against FigCraft (check on the left, Quit Hull with its shortcut, Appearance submenu with Increase contrast, actions card 160 by 98 on a 28px pitch) and the shared titlebar in wide and compact.
 - Depends on: sidebar collapse (#3178).

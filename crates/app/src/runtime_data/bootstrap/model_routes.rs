@@ -54,8 +54,7 @@ impl RuntimeModelData {
                 }
                 error => error.to_string(),
             })?;
-        let pending = view.selection.pending.is_some()
-            && view.selection.outcome != Some(hull_core::SeatModelSelectionOutcome::Failed);
+        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
         let status = if pending {
             view.pending_route.as_ref().unwrap_or(&view.current_route)
         } else {
