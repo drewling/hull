@@ -123,19 +123,11 @@ fn reject_project_authority(
     store: &Store,
     directory: &TempDir,
     input: &hull_store::AnswerDecisionInput,
-    call: ToolCallId,
     source: DecisionSource,
 ) {
     let project = super::super::create_project(store, directory.path());
     let project_owner = SeatId::new();
-    let (_, _, project_run) = super::super::create_run(store, project, project_owner);
-    store.begin_run(&project_run).unwrap();
-    let project_source = append_answer_call(store, project_run.id, call, input);
-    assert!(
-        store
-            .answer_decision_from_host_run(input.clone(), project_source, project_owner)
-            .is_err()
-    );
+    let _ = super::super::create_run(store, project, project_owner);
     let project_decision = hull_core::DecisionId::new();
     let option = hull_core::DecisionOptionId::new();
     let mut request = host_decision_request(project_decision, project_owner, option);
@@ -361,6 +353,68 @@ fn project_automatic_answer_binds_recorded_call_to_decision_project() {
 }
 
 #[test]
+fn project_seat_answers_user_held_host_question_once_while_away() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let decision = create_host_tool_decision(&store);
+    let call = ToolCallId::new();
+    let input = automatic_answer(&decision, call);
+    let project = super::super::create_project(&store, directory.path());
+    let owner = SeatId::new();
+    let (_, _, run) = super::super::create_run(&store, project, owner);
+    store.begin_run(&run).unwrap();
+    let source = append_answer_call(&store, run.id, call, &input);
+    assert!(
+        store
+            .answer_decision_from_host_run(input.clone(), source, owner)
+            .is_err()
+    );
+    enable_away(&store);
+    assert!(
+        store
+            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
+            .is_err()
+    );
+    let DecisionSource::ToolCall {
+        run,
+        assistant_message,
+        call,
+        ..
+    } = source
+    else {
+        panic!("tool call")
+    };
+    let stale = DecisionSource::ToolCall {
+        run,
+        assistant_message,
+        call,
+        attempt: AttemptId::FIRST.next().unwrap(),
+    };
+    assert!(
+        store
+            .answer_decision_from_host_run(input.clone(), stale, owner)
+            .is_err()
+    );
+    let mut changed = input.clone();
+    changed.answer.note = Some("Different basis".into());
+    assert!(
+        store
+            .answer_decision_from_host_run(changed, source, owner)
+            .is_err()
+    );
+    store
+        .answer_decision_from_host_run(input.clone(), source, owner)
+        .unwrap();
+    store
+        .answer_decision_from_host_run(input, source, owner)
+        .unwrap();
+    let wakes = store
+        .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+        .unwrap();
+    assert_eq!(wakes.wakes.len(), 1);
+}
+
+#[test]
 fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_call() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
@@ -387,7 +441,7 @@ fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_cal
     );
     enable_away(&store);
     reject_forged_authority(&store, &decision, source, &input);
-    reject_project_authority(&store, &directory, &input, call, source);
+    reject_project_authority(&store, &directory, &input, source);
     store
         .answer_decision_from_host_run(input.clone(), source, decision.owner)
         .unwrap();

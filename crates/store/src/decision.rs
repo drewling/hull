@@ -83,6 +83,7 @@ impl<'a> DecisionReadScope<'a> {
 
 pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
+mod answer_authority;
 mod commands;
 mod queries;
 
