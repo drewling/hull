@@ -188,8 +188,16 @@ impl Runtime {
             .shell_environment
             .as_ref()
             .and_then(|env| env.user_root.clone());
+        // Share only trusted built-ins, keeping one set of provider cooldowns across seats.
+        let shared_web = ["web_search", "web_fetch"].map(|name| {
+            self.inner
+                .tools
+                .get(&(None, name.to_owned()))
+                .filter(|tool| matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
+                .cloned()
+        });
         let registrations = crate::tools::host_tool_registrations_with_user_root(
-            project, root, data_dir, user_root,
+            project, root, data_dir, user_root, shared_web,
         );
         for registration in registrations {
             if registration
@@ -219,15 +227,18 @@ impl Runtime {
             self.inner
                 .tools
                 .get(&(None, name.clone()))
-                .is_some_and(|host_tool| {
-                    !matches!(
-                        (&host_tool.backend, &project_tool.backend),
+                .is_some_and(
+                    |host_tool| match (&host_tool.backend, &project_tool.backend) {
+                        (crate::ToolBackend::Skill { .. }, crate::ToolBackend::Skill { .. }) => {
+                            false
+                        }
                         (
-                            crate::ToolBackend::Skill { .. },
-                            crate::ToolBackend::Skill { .. }
-                        )
-                    )
-                })
+                            crate::ToolBackend::BuiltinWeb(host),
+                            crate::ToolBackend::BuiltinWeb(project),
+                        ) => !Arc::ptr_eq(host, project),
+                        _ => true,
+                    },
+                )
         }) {
             return Err(OpenHostRuntimeError::Runtime(
                 RuntimeError::InvalidToolRegistration,

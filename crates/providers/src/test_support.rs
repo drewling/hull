@@ -2,7 +2,7 @@
 
 use crate::{
     Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest,
-    ProviderStream,
+    ProviderSearchResult, ProviderStream, Route, RouteId,
 };
 use futures_util::{StreamExt, stream};
 use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
@@ -103,6 +103,8 @@ pub struct ScriptedProvider {
     input_tokens: Option<u32>,
     gate: Option<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
+    native_results: Option<Vec<ProviderSearchResult>>,
+    native_requests: Mutex<Vec<(RouteId, String)>>,
 }
 
 impl ScriptedProvider {
@@ -113,6 +115,8 @@ impl ScriptedProvider {
             input_tokens: None,
             gate: None,
             requests: Mutex::new(Vec::new()),
+            native_results: None,
+            native_requests: Mutex::new(Vec::new()),
         }
     }
 
@@ -143,6 +147,23 @@ impl ScriptedProvider {
         self
     }
 
+    /// Enables native search with fixed, local results.
+    #[must_use]
+    pub fn with_native_search(mut self, results: Vec<ProviderSearchResult>) -> Self {
+        self.native_results = Some(results);
+        self
+    }
+
+    /// Reads the route and query for each native-search request.
+    pub fn native_requests<T>(&self, read: impl FnOnce(&[(RouteId, String)]) -> T) -> T {
+        read(
+            &self
+                .native_requests
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
     /// Reads the requests received so far, oldest first.
     pub fn requests<T>(&self, read: impl FnOnce(&[RecordedRequest]) -> T) -> T {
         read(&self.requests.lock().unwrap_or_else(PoisonError::into_inner))
@@ -154,6 +175,25 @@ impl ScriptedProvider {
 }
 
 impl Provider for ScriptedProvider {
+    fn native_web_search_provider(&self, _route: &Route) -> Option<&'static str> {
+        self.native_results.as_ref().map(|_| "scripted-native")
+    }
+
+    fn native_web_search(
+        &self,
+        route: &Route,
+        query: &str,
+        _max_results: usize,
+        _cancellation: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        self.native_requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((route.id.clone(), query.to_owned()));
+        let results = self.native_results.clone();
+        Box::pin(async move { results.ok_or(ProviderError::UnsupportedCapability) })
+    }
+
     fn list_models(
         &self,
         _route: &crate::Route,

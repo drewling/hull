@@ -89,6 +89,13 @@ pub(super) async fn prepare_tool_schemas(
         {
             schemas.push(tool.schema().clone());
         }
+        for name in ["web_search", "web_fetch"] {
+            if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned()))
+                && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_))
+            {
+                schemas.push(tool.schema().clone());
+            }
+        }
         return Ok(schemas);
     };
     let project_has_skill = runtime

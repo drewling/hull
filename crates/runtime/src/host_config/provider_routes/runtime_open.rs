@@ -57,10 +57,14 @@ pub async fn open_project_free_host_runtime(
             data_dir.join("artifacts"),
             host_routes.routes,
             host_routes.providers,
-            vec![crate::ToolRegistration::skill_with_roots(
-                None,
-                shell_environment.user_root.clone(),
-            )],
+            vec![
+                crate::ToolRegistration::skill_with_roots(
+                    None,
+                    shell_environment.user_root.clone(),
+                ),
+                crate::web_search::registration(data_dir),
+                crate::web_fetch::registration(),
+            ],
             Vec::new(),
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: host_cwd.clone(),
@@ -151,6 +155,7 @@ pub async fn open_host_runtime(
             &project_root,
             &runtime_data_dir,
             shell_environment.user_root.clone(),
+            [None, None],
         );
         let mcp_project_root = project_root.clone();
         let (servers, config_failures) = tokio::task::spawn_blocking(move || {
