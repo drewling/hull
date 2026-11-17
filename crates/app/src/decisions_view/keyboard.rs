@@ -193,8 +193,7 @@ impl DecisionsView {
     }
 
     // Use the rendered order, including header, voice, footer and toast controls.
-    // The editor's NoAction binding prevents text insertion, so perform the same
-    // native traversal here instead of maintaining a separate detail-only cycle.
+    // The editor captures its indentation actions for the same native traversal.
     pub(super) fn handle_inbox_tab_key(
         event: &gpui::KeyDownEvent,
         window: &mut Window,
