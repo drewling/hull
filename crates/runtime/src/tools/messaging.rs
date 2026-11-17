@@ -60,7 +60,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. Use to for a teammate or Hull; Hull can also address a project lead by name. For any project seat specify project_id and seat_id together. Successful calls create new messages; wait for a reply rather than resending.",
+            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull; Hull can also address a project lead by name. For any project seat specify project_id and seat_id together. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID, together with seat_id."},

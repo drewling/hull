@@ -1391,6 +1391,198 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Verify delegated guidance and a single explicit report through public Runtime turns."
+)]
+async fn delegated_worker_receives_reply_guidance_and_reports_once() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let (lead_route, lead_provider_id) = route("handoff-lead");
+    let (worker_route, worker_provider_id) = route("handoff-worker");
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({
+                "project_id": project, "seat_id": worker, "text": "Prepare proposal"
+            }),
+        ),
+        text_turn("Delegated"),
+        text_turn("Received worker report"),
+    ]));
+    let worker_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "report",
+            "send_message",
+            serde_json::json!({
+                "to": "Lead", "text": "Proposal ready"
+            }),
+        ),
+        text_turn("Worker finished"),
+    ]));
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![lead_route, worker_route],
+        vec![
+            ProviderRegistration {
+                id: lead_provider_id,
+                name: "lead".into(),
+                adapter: lead_provider.clone(),
+            },
+            ProviderRegistration {
+                id: worker_provider_id,
+                name: "worker".into(),
+                adapter: worker_provider.clone(),
+            },
+        ],
+        vec![ToolRegistration::project_send_message(project)],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Garden".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime.ensure_default_project_lead(project).await.unwrap();
+    let lead = runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for (seat, route) in [(lead, "handoff-lead"), (worker, "handoff-worker")] {
+        let revision = runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .revision;
+        runtime
+            .request_seat_model_change(
+                project,
+                seat,
+                revision,
+                SeatModelTarget::Explicit(SeatModelRoute::new(route).unwrap()),
+            )
+            .await
+            .unwrap();
+    }
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Delegate".into(), lead)
+        .await
+        .unwrap();
+    let lead_run = RunId::new();
+    let mut changes = runtime.subscribe_changes();
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: lead,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Delegate proposal".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: lead_run,
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("handoff-lead"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let worker_task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == worker {
+                break event.task.unwrap();
+            }
+        }
+    })
+    .await
+    .expect("worker was admitted");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut worker_done = false;
+        let mut reply_done = false;
+        while !worker_done || !reply_done {
+            if let RuntimeChange::Run(change) = changes.recv().await.unwrap() {
+                if change.owner == worker && change.state == Some(hull_core::RunState::Completed) {
+                    worker_done = true;
+                }
+                if change.owner == lead
+                    && change.run != lead_run
+                    && change.state == Some(hull_core::RunState::Completed)
+                {
+                    reply_done = true;
+                }
+            }
+        }
+    })
+    .await
+    .expect("expected turns finish");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = runtime
+                .work_snapshot(project, worker_task, 100)
+                .await
+                .unwrap();
+            if snapshot.state == hull_core::TaskState::Completed {
+                break;
+            }
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("worker task completes");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(lead_provider.request_count(), 3);
+    worker_provider.requests(|requests| {
+        let schema = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "send_message")
+            .unwrap()
+            .schema
+            .to_string();
+        assert!(schema.contains("delegated work"));
+        assert!(schema.contains("before ending or completing"));
+        assert!(schema.contains("Casual messages do not always need a reply"));
+        assert!(schema.contains("outcome is unknown"));
+    });
+    lead_provider.requests(|requests| {
+        let reports = requests.iter().flat_map(|request| request.messages.iter())
+            .filter(|message| message.role() == Role::User && message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Proposal ready"))))
+            .count();
+        assert_eq!(reports, 1);
+    });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercise scoped paging, recorded run state and archived-project denial through Hull tools."
 )]
 async fn hull_pages_active_work_without_exposing_archived_projects() {
