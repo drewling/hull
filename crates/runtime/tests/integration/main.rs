@@ -32,6 +32,7 @@ mod user_profile;
 mod user_profile_limits;
 mod user_profile_races;
 mod work_evidence;
+mod worker_journey;
 
 /// Waits for a condition owned by another process (a marker file, a log line) to become true.
 /// Subprocess readiness has no in-process event to await, so this is the one poll in this crate;
