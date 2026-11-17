@@ -300,6 +300,7 @@ fn measure(
     let mut job = Job {
         label: label.clone(),
         pid: None,
+        cleanup_attempted: false,
     };
     let stdout_path = output.join(format!("app-{seats}-{sample}.out"));
     let stderr_path = output.join(format!("app-{seats}-{sample}.err"));
@@ -334,26 +335,29 @@ fn measure(
         return Err("process CPU time moved backwards during idle sample".into());
     }
     let rss = process_rss(pid)?;
-    drop(job);
+    job.cleanup()?;
     Ok((startup_ms, rss, idle_cpu_percent))
 }
 
 struct Job {
     label: String,
     pid: Option<i32>,
+    cleanup_attempted: bool,
 }
-impl Drop for Job {
-    fn drop(&mut self) {
-        // Remove this unique label first so terminating its process cannot launch a replacement.
-        match Command::new("launchctl")
+impl Job {
+    fn cleanup(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.cleanup_attempted {
+            return Ok(());
+        }
+        self.cleanup_attempted = true;
+        let status = Command::new("launchctl")
             .args(["remove", &self.label])
             .status()
-        {
-            Ok(status) if status.success() => {}
-            Ok(status) => eprintln!("could not remove footprint launch service: {status}"),
-            Err(error) => eprintln!("could not remove footprint launch service: {error}"),
+            .map_err(|error| format!("could not remove footprint launch service: {error}"))?;
+        if !status.success() {
+            return Err(format!("launchctl remove failed for {}: {status}", self.label).into());
         }
-        if let Some(pid) = self.pid {
+        if let Some(pid) = self.pid.take() {
             // Only signal the PID previously observed for this uniquely labelled scratch job.
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
@@ -369,6 +373,16 @@ impl Drop for Job {
                     libc::kill(pid, libc::SIGKILL);
                 }
             }
+        }
+        Ok(())
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        if !self.cleanup_attempted
+            && let Err(error) = self.cleanup()
+        {
+            eprintln!("could not clean up footprint launch service: {error}");
         }
     }
 }
@@ -478,26 +492,33 @@ mod tests {
         os::unix::fs::PermissionsExt,
         process::{Command, Stdio},
         thread,
+        time::{Duration, Instant},
     };
 
     const FIXTURE_CHILD: &str = "HULL_FOOTPRINT_TEARDOWN_CHILD";
     const FIXTURE_EVENTS: &str = "HULL_FOOTPRINT_TEARDOWN_EVENTS";
+    const FIXTURE_MODE: &str = "HULL_FOOTPRINT_TEARDOWN_MODE";
     const FIXTURE_REMOVED: &str = "HULL_FOOTPRINT_TEARDOWN_REMOVED";
 
     #[test]
     fn footprint_job_removes_its_label_before_signalling_its_tracked_pid() {
+        run_teardown_fixture(
+            "success",
+            "tests::footprint_job_removes_its_label_before_signalling_its_tracked_pid",
+        );
+    }
+
+    #[test]
+    fn footprint_job_does_not_signal_when_label_removal_fails() {
+        run_teardown_fixture(
+            "failure",
+            "tests::footprint_job_does_not_signal_when_label_removal_fails",
+        );
+    }
+
+    fn run_teardown_fixture(mode: &str, test_name: &str) {
         if std::env::var_os(FIXTURE_CHILD).is_some() {
-            let path = std::env::var_os("PATH").expect("read fixture PATH");
-            let launchctl = std::env::split_paths(&path)
-                .next()
-                .expect("fixture PATH starts with fake launchctl")
-                .join("launchctl");
-            assert!(
-                fs::read_to_string(launchctl)
-                    .expect("read fake launchctl")
-                    .contains(FIXTURE_REMOVED)
-            );
-            run_teardown_fixture_child();
+            run_teardown_fixture_child(mode);
             return;
         }
 
@@ -507,7 +528,7 @@ mod tests {
         let launchctl = bin.join("launchctl");
         fs::write(
             &launchctl,
-            "#!/bin/sh\n[ \"$1\" = remove ] && [ \"$2\" = fixture ] || exit 2\nprintf 'remove\\n' >> \"$HULL_FOOTPRINT_TEARDOWN_EVENTS\"\n: > \"$HULL_FOOTPRINT_TEARDOWN_REMOVED\"\n",
+            "#!/bin/sh\n[ \"$1\" = remove ] && [ \"$2\" = fixture ] || exit 2\nprintf 'remove\\n' >> \"$HULL_FOOTPRINT_TEARDOWN_EVENTS\"\nif [ \"$HULL_FOOTPRINT_TEARDOWN_MODE\" = failure ]; then exit 42; fi\n: > \"$HULL_FOOTPRINT_TEARDOWN_REMOVED\"\n",
         )
         .expect("write fake launchctl");
         fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o700))
@@ -521,12 +542,9 @@ mod tests {
             std::env::var("PATH").expect("read PATH")
         );
         let output = Command::new(std::env::current_exe().expect("current test executable"))
-            .args([
-                "--exact",
-                "tests::footprint_job_removes_its_label_before_signalling_its_tracked_pid",
-                "--nocapture",
-            ])
+            .args(["--exact", test_name, "--nocapture"])
             .env(FIXTURE_CHILD, "1")
+            .env(FIXTURE_MODE, mode)
             .env(FIXTURE_EVENTS, &events)
             .env(FIXTURE_REMOVED, &removed)
             .env("PATH", path)
@@ -537,14 +555,32 @@ mod tests {
             "fixture failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        let expected = if mode == "success" {
+            "start\nremove\nterm\n"
+        } else {
+            "start\nremove\n"
+        };
         assert_eq!(
             fs::read_to_string(events).expect("read teardown events"),
-            "start\nremove\nterm\n"
+            expected
         );
     }
 
-    fn run_teardown_fixture_child() {
-        let app = Command::new("python3")
+    fn run_teardown_fixture_child(mode: &str) {
+        let fixture_mode = std::env::var(FIXTURE_MODE).expect("read fixture mode");
+        let path = std::env::var_os("PATH").expect("read fixture PATH");
+        let launchctl = std::env::split_paths(&path)
+            .next()
+            .expect("fixture PATH starts with fake launchctl")
+            .join("launchctl");
+        assert!(
+            fs::read_to_string(launchctl)
+                .expect("read fake launchctl")
+                .contains(FIXTURE_MODE)
+        );
+        assert_eq!(fixture_mode, mode);
+
+        let mut app = Command::new("python3")
             .arg("-c")
             .arg(
                 "import os, signal\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nsignal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nsignal.pause()\n",
@@ -554,21 +590,51 @@ mod tests {
             .spawn()
             .expect("start fake footprint process");
         let pid = i32::try_from(app.id()).expect("fixture PID fits i32");
-        let mut app = app;
-        let job = Job {
-            label: "fixture".into(),
-            pid: Some(pid),
-        };
         let stdout = app.stdout.take().expect("capture fixture readiness");
         let mut ready = String::new();
         BufReader::new(stdout)
             .read_line(&mut ready)
             .expect("wait for fixture readiness");
         assert_eq!(ready.trim(), "ready");
-        let waiter = thread::spawn(move || app.wait().expect("wait for fixture process"));
+        let mut job = Job {
+            label: "fixture".into(),
+            pid: Some(pid),
+            cleanup_attempted: false,
+        };
 
-        drop(job);
-        assert!(waiter.join().expect("join fixture waiter").success());
+        if mode == "success" {
+            job.cleanup()
+                .expect("remove label and stop tracked process");
+            assert!(app.wait().expect("wait for tracked process").success());
+        } else {
+            let cleanup_result = job.cleanup();
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let mut status = app.try_wait().expect("check tracked process");
+            while status.is_none() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+                status = app.try_wait().expect("check tracked process");
+            }
+            let remained_running = status.is_none();
+            if remained_running {
+                app.kill().expect("stop fixture process after observation");
+                app.wait().expect("reap fixture process");
+            }
+            let error = cleanup_result.err().map(|error| error.to_string());
+            assert!(
+                error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("launchctl remove failed")),
+                "cleanup failure must be reported, got {error:?}"
+            );
+            let events =
+                fs::read_to_string(std::env::var(FIXTURE_EVENTS).expect("read fixture event path"))
+                    .expect("read events before fixture cleanup");
+            assert!(
+                remained_running,
+                "failed removal must not signal tracked PID"
+            );
+            assert_eq!(events, "start\nremove\n");
+        }
     }
 
     #[test]
