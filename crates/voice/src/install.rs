@@ -61,17 +61,8 @@ pub async fn install_voice_model(
     }
     let voice_root = artifact_root.join(VOICE_DIRECTORY);
     let destination = model_directory(artifact_root);
-    match fs::symlink_metadata(&destination) {
-        Ok(metadata) if !metadata.file_type().is_dir() => {
-            return Err(VoiceError::IncompleteInstallation);
-        }
-        Ok(_) => match inspect_model(&destination)? {
-            ModelState::Complete => return Ok(false),
-            ModelState::Foreign => return Err(VoiceError::IncompleteInstallation),
-            ModelState::IncompleteManaged => {}
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+    if model_already_installed(&destination)? {
+        return Ok(false);
     }
     fs::create_dir_all(&voice_root)?;
 
@@ -119,6 +110,21 @@ pub async fn install_voice_model(
     }
     fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
     promote_verified_model(staging.path(), &destination, &voice_root)
+}
+
+/// Whether a complete model is already in place. Refuses, before any download, a location Hull
+/// must not replace (a link, a plain file or files it did not write).
+fn model_already_installed(destination: &Path) -> Result<bool, VoiceError> {
+    match fs::symlink_metadata(destination) {
+        Ok(metadata) if !metadata.file_type().is_dir() => Err(VoiceError::IncompleteInstallation),
+        Ok(_) => match inspect_model(destination)? {
+            ModelState::Complete => Ok(true),
+            ModelState::Foreign => Err(VoiceError::IncompleteInstallation),
+            ModelState::IncompleteManaged => Ok(false),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Puts the verified model in place. Returns whether this call installed it.
