@@ -444,7 +444,7 @@ impl ToolRegistration {
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],
-                        "description": "start returns a task_id and may report queued. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
+                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
                     },
                     "command": {"type": "string"},
                     "timeout_seconds": {
@@ -453,7 +453,7 @@ impl ToolRegistration {
                     },
                     "task_id": {
                         "type": "string",
-                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
+                        "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
                     },
                     "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
                     "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}

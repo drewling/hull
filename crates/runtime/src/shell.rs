@@ -74,6 +74,7 @@ pub(super) struct ShellTaskView {
     pub cleanup_complete: Option<bool>,
     pub output: String,
     pub next_offset: u64,
+    pub has_more: bool,
     pub gap: bool,
 }
 
@@ -132,7 +133,7 @@ impl ShellTasks {
     pub(super) fn mark_running(
         &self,
         id: &str,
-        active_permit: OwnedSemaphorePermit,
+        active_permit: Option<OwnedSemaphorePermit>,
     ) -> Result<(), ShellTaskAdmissionError> {
         let tasks = self
             .tasks
@@ -154,7 +155,7 @@ impl ShellTasks {
             });
         }
         state.status = "running";
-        state.active_permit = Some(active_permit);
+        state.active_permit = active_permit;
         Ok(())
     }
 
@@ -249,6 +250,7 @@ impl ShellTasks {
             cleanup_complete: state.cleanup_complete,
             output: String::from_utf8_lossy(bytes).into_owned(),
             next_offset: buffer_start.saturating_add(end_index as u64),
+            has_more: buffer_start.saturating_add(end_index as u64) < state.next_offset,
             gap: false,
         })
     }
@@ -544,7 +546,7 @@ mod tests {
             .try_acquire_owned()
             .expect("test task is within active capacity");
         tasks
-            .mark_running(&handle.id, permit)
+            .mark_running(&handle.id, Some(permit))
             .expect("start background task");
         handle
     }
@@ -587,7 +589,7 @@ mod tests {
         );
         let permit = waiting.await.expect("completion releases active capacity");
         tasks
-            .mark_running(&queued.id, permit)
+            .mark_running(&queued.id, Some(permit))
             .expect("queued task starts after completion");
         assert_eq!(tasks.active_slots.available_permits(), 0);
         tasks.finish(
@@ -606,6 +608,30 @@ mod tests {
                 .status,
             "completed"
         );
+    }
+
+    #[test]
+    fn foreground_task_does_not_consume_or_wait_for_background_capacity() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let _handles = (0..MAX_ACTIVE_TASKS)
+            .map(|_| start_task(&tasks, project, owner, run))
+            .collect::<Vec<_>>();
+        assert_eq!(tasks.active_slots.available_permits(), 0);
+        let foreground = tasks
+            .start(project, owner, run, tempfile::tempfile().unwrap())
+            .unwrap();
+        tasks.mark_running(&foreground.id, None).unwrap();
+        assert_eq!(
+            tasks
+                .read(&foreground.id, project, owner, run, 0, MAX_READ_BYTES)
+                .unwrap()
+                .status,
+            "running"
+        );
+        assert_eq!(tasks.active_slots.available_permits(), 0);
     }
 
     #[tokio::test]
