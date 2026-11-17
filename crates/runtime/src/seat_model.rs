@@ -122,15 +122,10 @@ impl Runtime {
         if settings.route_source.as_ref() != Some(&request.route_source) {
             return Err(RuntimeError::SeatModelRouteUnavailable);
         }
-        let source = registry
-            .host_settings
-            .as_ref()
-            .and_then(|settings| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .find(|route| route.id == request.source_route)
-            })
+        let source = settings
+            .route_summaries
+            .iter()
+            .find(|route| route.id == request.source_route)
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
         if source.oauth_provider.is_some() && !source.has_credential_metadata {
             return Err(RuntimeError::SeatModelRouteUnavailable);
@@ -324,27 +319,18 @@ pub(crate) fn resolve_target_route(
             .host_settings
             .as_ref()
             .and_then(|settings| settings.default_route.as_ref())
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
-        SeatModelTarget::Explicit(route) => {
-            let Some(configured_route) =
-                registry.routes.get(&RouteId::from(route.route_id.as_str()))
-            else {
-                return Err(RuntimeError::SeatModelRouteUnavailable);
-            };
-            if !registry.providers.contains_key(&configured_route.provider) {
-                return Err(RuntimeError::SeatModelRouteUnavailable);
-            }
-            return Ok(route.clone());
-        }
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?
+            .as_str(),
+        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
-    let Some(configured_route) = registry.routes.get(route_id) else {
+    let Some(configured_route) = registry.routes.get(&RouteId::from(route_id)) else {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     };
     if !registry.providers.contains_key(&configured_route.provider) {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     }
     Ok(SeatModelRoute {
-        route_id: route_id.as_str().to_owned(),
+        route_id: route_id.to_owned(),
     })
 }
 
