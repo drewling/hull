@@ -87,12 +87,10 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .await
         .unwrap();
 
-    let command_id = CommandId::new();
     let run = RunId::new();
     let message_id = MessageId::new();
     let generate = || {
         runtime.generate(
-            command_id,
             owner,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -277,7 +275,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             hull_runtime::SeatMessageExecution {
                 run,

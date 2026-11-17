@@ -291,7 +291,6 @@ async fn generate_command(
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
-            CommandId::new(),
             owner,
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),

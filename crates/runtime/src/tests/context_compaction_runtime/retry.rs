@@ -43,7 +43,6 @@ async fn context_window_rejection_after_tool_dispatch_does_not_replay_or_compact
 
     let result = runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),

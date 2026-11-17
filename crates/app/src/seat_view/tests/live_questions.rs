@@ -200,7 +200,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
     };
     if project_seat {
         executor
-            .block_on(runtime.generate(CommandId::new(), seat, execution, vec![original], None))
+            .block_on(runtime.generate(seat, execution, vec![original], None))
             .unwrap();
     } else {
         let delivery = executor

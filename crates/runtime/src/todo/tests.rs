@@ -491,7 +491,6 @@ async fn generate_todo_run_with_message(
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,

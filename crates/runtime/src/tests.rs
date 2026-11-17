@@ -608,7 +608,7 @@ pub(crate) async fn create_project_and_task(
 )]
 async fn generate_command(
     runtime: &Runtime,
-    command_id: CommandId,
+    _command_id: CommandId,
     run: RunId,
     task: TaskId,
     scope: Scope,
@@ -619,7 +619,6 @@ async fn generate_command(
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
-            command_id,
             owner,
             crate::SeatMessageExecution {
                 run,

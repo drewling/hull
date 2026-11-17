@@ -265,7 +265,6 @@ async fn start_created_work(
     let run = RunId::new();
     runtime
         .generate(
-            hull_core::CommandId::new(),
             seat,
             hull_runtime::SeatMessageExecution {
                 run,

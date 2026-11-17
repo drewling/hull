@@ -55,7 +55,6 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     let turn = tokio::spawn(async move {
         running
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),
@@ -180,7 +179,6 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     let turn = tokio::spawn(async move {
         running
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),
@@ -284,7 +282,6 @@ async fn task_result_survives_an_unrelated_oversized_user_message() {
     send_oversized_worker_message(&runtime, project, worker, worker_task, route.clone()).await;
     runtime
         .generate(
-            CommandId::new(),
             lead,
             SeatMessageExecution {
                 run: RunId::new(),
@@ -406,7 +403,6 @@ async fn project_worker_can_page_active_work_of_another_project() {
     create_active_target(&runtime, &root, target_project, &tasks).await;
     runtime
         .generate(
-            CommandId::new(),
             worker,
             SeatMessageExecution {
                 run: RunId::new(),
@@ -557,7 +553,6 @@ async fn generate_work_inspection(
 ) {
     runtime
         .generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run: RunId::new(),
@@ -800,7 +795,6 @@ async fn assert_tools_finish_during_drain(
     let turn = tokio::spawn(async move {
         running
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run,
@@ -1577,7 +1571,6 @@ async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, r
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run: RunId::new(),

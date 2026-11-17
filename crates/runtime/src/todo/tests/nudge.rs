@@ -76,7 +76,6 @@ async fn run_plan_fixture(
     create_todo_work(&runtime, project, seat, task).await;
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
