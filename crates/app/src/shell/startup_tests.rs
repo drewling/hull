@@ -615,31 +615,9 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
 async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use std::ops::Deref as _;
     test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let gate = root.path().join("startup-gate");
-    assert!(
-        std::process::Command::new("/usr/bin/mkfifo")
-            .arg(&gate)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let shell = controlled_shell(
-        root.path(),
-        "read -r release < \"$HOME/startup-gate\"; exec /bin/sh -c \"$3\"",
-    );
-    let launch = initialized_scratch_launch(test_cx, root.path(), &shell);
-    let handle = test_cx.update(|cx| {
-        use gpui::AppContext as _;
-        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
-            cx.new(|cx| AppShell::new(window, cx, launch))
-        })
-        .unwrap()
-    });
-    let view = handle.root(test_cx).unwrap();
-    let window = gpui::VisualTestContext::from_window(*handle.deref(), test_cx).into_mut();
+    let (root, gate, shell) = gated_startup();
+    let (view, window) = open_pending_startup(test_cx, root.path(), &shell);
     window.update(|window, cx| {
         assert!(view.read(cx).runtime_bootstrap_task.is_some());
         window.draw(cx).clear(cx);
@@ -669,6 +647,89 @@ async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
             snapshots
                 .iter()
                 .any(|item| item.label() == Some("Message Hull"))
+        );
+    });
+}
+
+fn gated_startup() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let gate = root.path().join("startup-gate");
+    assert!(
+        std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&gate)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let shell = controlled_shell(
+        root.path(),
+        "read -r release < \"$HOME/startup-gate\"; exec /bin/sh -c \"$3\"",
+    );
+    (root, gate, shell)
+}
+
+fn open_pending_startup(
+    test_cx: &mut gpui::TestAppContext,
+    root: &Path,
+    shell: &Path,
+) -> (gpui::Entity<AppShell>, &'static mut gpui::VisualTestContext) {
+    use std::ops::Deref as _;
+    let launch = initialized_scratch_launch(test_cx, root, shell);
+    let handle = test_cx.update(|cx| {
+        use gpui::AppContext as _;
+        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| AppShell::new(window, cx, launch))
+        })
+        .unwrap()
+    });
+    let view = handle.root(test_cx).unwrap();
+    let window = gpui::VisualTestContext::from_window(*handle.deref(), test_cx).into_mut();
+    (view, window)
+}
+
+#[gpui::test]
+async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let other = tempfile::tempdir().unwrap();
+    let other_shell = controlled_shell(other.path(), "exec /bin/sh -c \"$3\"");
+    let other_launch = scratch_launch(other.path(), &other_shell);
+    let other_host = crate::runtime_data::RuntimeHost::start_at(
+        other.path().to_owned(),
+        other_shell,
+        other_launch.inherited_shell_environment,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .unwrap();
+    let (root, gate, shell) = gated_startup();
+    let (view, window) = open_pending_startup(test_cx, root.path(), &shell);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Starting Hull"))
+        );
+        cx.set_global(super::RuntimeHostGlobal(std::sync::Arc::new(other_host)));
+    });
+    let release = std::thread::spawn(move || std::fs::write(gate, b"continue\n"));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    release.join().unwrap().unwrap();
+    window.run_until_parked();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Hull couldn't start its agents."))
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Starting Hull"))
         );
     });
 }

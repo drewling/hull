@@ -567,6 +567,7 @@ impl AppShell {
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error);
                                 shell.runtime_startup_details_expanded = false;
+                                cx.notify();
                                 return;
                             }
                         };
