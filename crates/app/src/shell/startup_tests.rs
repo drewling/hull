@@ -75,6 +75,10 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
                         && item.role() == Some(gpui::Role::Label)
                 })
                 && items.iter().any(|item| {
+                    item.label() == Some("Send a message to check the connection.")
+                        && item.role() == Some(gpui::Role::Label)
+                })
+                && items.iter().any(|item| {
                     item.label() == Some("Message Hull") && item.value() == Some("draft stays here")
                 })
         },
@@ -355,6 +359,11 @@ fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<
             "01: Connect a provider",
             "02: Talk to Hull",
             "03: Open a project when you need one",
+            "Your AI team, led through one conversation.",
+            "A quick guide — you can explore without a project.",
+            "Sign in with a supported account to power conversations.",
+            "Tell your lead what you need; Hull coordinates the team.",
+            "Add a folder when your work needs one.",
         ] {
             assert!(
                 snapshots

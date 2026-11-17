@@ -62,9 +62,13 @@ fn guide_row(
                 )
                 .child(
                     div()
+                        .id(description)
+                        .role(gpui::Role::Label)
+                        .aria_label(description)
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(description),
+                        .child(description)
+                        .test_support(),
                 ),
         )
         .children(action)
@@ -110,9 +114,13 @@ fn guide_heading(cx: &App) -> impl IntoElement + use<> {
                 )
                 .child(
                     div()
+                        .id("first-run-subtitle")
+                        .role(gpui::Role::Label)
+                        .aria_label("Your AI team, led through one conversation.")
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child("Your AI team, led through one conversation."),
+                        .child("Your AI team, led through one conversation.")
+                        .test_support(),
                 ),
         )
 }
@@ -135,9 +143,13 @@ fn guide_panel_header(cx: &App) -> impl IntoElement + use<> {
         )
         .child(
             div()
+                .id("first-run-introduction")
+                .role(gpui::Role::Label)
+                .aria_label("A quick guide — you can explore without a project.")
                 .text_size(px(META_SIZE))
                 .text_color(cx.hull_theme().text_muted)
-                .child("A quick guide — you can explore without a project."),
+                .child("A quick guide — you can explore without a project.")
+                .test_support(),
         )
 }
 
