@@ -290,10 +290,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-04 Show edits as diffs**, high, fix, S
 - Merges: UX-18.
-- Evidence: there is no diff rendering anywhere in the app. edit and apply_patch show as generic tool cards. gpui-component ships `diff`.
-- Boundary: main still renders edit/apply_patch as generic tool cards; no applied-diff bytes are exposed to the UI.
-- How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
-- Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
+- Evidence: main has no diff rendering: edit and apply_patch remain generic tool cards, and no applied-diff bytes reach the UI. gpui-component ships `diff`.
+- How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit (~80 LOC). Depends on: applied-diff bytes; fragments do not prove what was applied and deletes lack before-content.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
