@@ -505,6 +505,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
             from_seat: runtime.hull_seat_id(),
             to: "hull",
             target: None,
+            name_project: None,
             content: (text, display),
             run: None,
         })
@@ -567,6 +568,7 @@ pub(super) async fn route_away_question(
             from_seat: context.owner,
             to: "hull",
             target: None,
+            name_project: None,
             content: (text, Some(display)),
             run: Some(context.run),
         })

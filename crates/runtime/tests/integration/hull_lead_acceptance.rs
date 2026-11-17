@@ -1391,6 +1391,140 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercise scoped names and rejected recipients through public Runtime turns."
+)]
+async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
+    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "scoped",
+            "send_message",
+            serde_json::json!({"project_id": project, "to": "planter", "text": "Water"}),
+        ),
+        tool_turn(
+            "ambiguous",
+            "send_message",
+            serde_json::json!({"project_id": other, "to": "Planter", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "missing",
+            "send_message",
+            serde_json::json!({"project_id": project, "to": "Missing", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "wrong-project",
+            "send_message",
+            serde_json::json!({"project_id": other, "to": "Lead", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "mixed",
+            "send_message",
+            serde_json::json!({"project_id": project, "seat_id": worker, "to": "Planter", "text": "Do not send"}),
+        ),
+        text_turn("Done"),
+    ]));
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
+    let Garden {
+        runtime,
+        hull_provider,
+        lead_provider,
+        ..
+    } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    std::fs::create_dir_all(root.path().join("other")).unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            other,
+            "Other".into(),
+            root.path().join("other"),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                other,
+                SeatId::new(),
+                "Planter".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+    let revision = runtime
+        .seat_model_selection(project, worker)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            project,
+            worker,
+            revision,
+            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+        )
+        .await
+        .unwrap();
+    let mut admitted = runtime.subscribe_run_admitted();
+    tell_hull(&runtime, "Send scoped messages").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while admitted.recv().await.unwrap().owner != worker {}
+    })
+    .await
+    .expect("the selected worker must receive the message");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(
+        admitted.try_recv().is_err(),
+        "rejected targets must not start another run"
+    );
+    assert_eq!(lead_provider.request_count(), 1);
+    hull_provider.requests(|requests| {
+        let schema = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "send_message")
+            .unwrap()
+            .schema
+            .to_string();
+        assert!(schema.contains("either to (the seat name) or seat_id"));
+        for (index, expected) in [
+            (1, "Message accepted for delivery"),
+            (2, "unknown_recipient"),
+            (3, "unknown_recipient"),
+            (4, "unknown_recipient"),
+            (5, "invalid_message"),
+        ] {
+            let result = requests[index]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(format!("{:?}", result.outcome())),
+                    _ => None,
+                })
+                .next_back()
+                .unwrap();
+            assert!(result.contains(expected), "{result}");
+        }
+    });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Verify delegated guidance and a single explicit report through public Runtime turns."
 )]
 async fn delegated_worker_receives_reply_guidance_and_reports_once() {
