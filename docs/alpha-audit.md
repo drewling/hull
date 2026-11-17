@@ -467,7 +467,7 @@ Reviewed at `76a0f4d87`; paths below are under `crates/store/src` unless stated 
 - **Uncertain:** `work_lifecycle.rs:189-203` limits task execution input to User. The extraction is `da5ac2be0`; earlier policy origin and whether other delegation paths make this restrictive remain unverified.
 - **Justified:** `work_lifecycle.rs:10-16` requires explicit User work acceptance, as required by DECISIONS. `away.rs:28-32` and `decision/commands.rs:293-298` enforce the user-controlled Away switch and prevent automatic answers while it is off, per GOAL 10.
 - **Justified integrity:** `pending_messages.rs:130-155` checks sender run ownership and target membership; `todo.rs:95-102` checks owner and live run. These prevent impersonation and wrong-target writes, consistent with P2-51.
-- **Not an effective lead-only gate:** `todo.rs:30-41` has a self-only ordinary API from `bedcb0c93` (#503), but `todo.rs:58-70` and `crates/runtime/src/team_composition/reads.rs:410-420` allow another validated project run owner to read a seat plan. The `for_project_lead` name is stale.
+- **Not an effective lead-only gate:** `todo.rs:30-41` limits a Seat actor's ordinary API to itself, while User can read an authorized project; origin `bedcb0c93` (#503). `todo.rs:58-70` and `crates/runtime/src/team_composition/reads.rs:410-420` also allow another validated project run owner to read a seat plan. The `for_project_lead` name is stale.
 - **Uncertain limits:** `decision.rs:13,114` caps authorized projects at 10,000; `todo.rs:90-94` and `crates/core/src/todo.rs:6` cap a serialized plan at 1 MB. Origin and necessity were not established; assess against GOAL 20 without assuming either is an authorization gate.
 
 ### Runtime and tools
