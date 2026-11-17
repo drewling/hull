@@ -39,20 +39,9 @@ impl AutomaticCompactionHooks {
         let config = runtime
             .load_hook_config(&paths, cancellation.clone())
             .await?;
-        let mut visible = Vec::new();
-        for diagnostic in config.diagnostics {
-            runtime
-                .persist_hook_text(
-                    context,
-                    attempt,
-                    format!(
-                        "Hook diagnostic from {}: {}",
-                        diagnostic.source, diagnostic.message
-                    ),
-                    &mut visible,
-                )
-                .await?;
-        }
+        let mut visible = runtime
+            .persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
+            .await?;
         let mut guidance = String::new();
         let mut invoked = false;
         for handler in config.handlers.into_iter().filter(|handler| {
