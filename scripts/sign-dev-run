@@ -45,16 +45,28 @@ def main():
     if binary.parent.name == "deps" and child.is_file():
         candidates.append(child)
     for candidate in candidates:
-        if signed_by(candidate, requirement):
-            continue
         with (profile / ".hull-dev-sign.lock").open("a") as lock:
+            # Keep other runners from verifying a binary while its signature is being changed.
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            if signed_by(candidate, requirement):
+                continue
+            fcntl.flock(lock, fcntl.LOCK_UN)
             fcntl.flock(lock, fcntl.LOCK_EX)
             if signed_by(candidate, requirement):
                 continue
             in_use = subprocess.run(
-                ["lsof", "-t", "-nP", str(candidate)], capture_output=True,
+                ["lsof", "-nP", "-Ffa", str(candidate)], capture_output=True, text=True,
             )
-            if in_use.returncode != 1 or in_use.stdout or in_use.stderr:
+            # lsof also reports harmless readers; text mappings and writers still block signing.
+            fields = in_use.stdout.splitlines()
+            descriptors = [field[1:] for field in fields if field.startswith("f")]
+            access = [field[1:] for field in fields if field.startswith("a")]
+            readers_only = (descriptors and len(descriptors) == len(access) and all(
+                descriptor.isdecimal() and mode == "r"
+                for descriptor, mode in zip(descriptors, access, strict=True)
+            ))
+            if in_use.stderr or not (in_use.returncode == 1 and not fields or
+                                     in_use.returncode == 0 and readers_only):
                 sys.exit(f"sign-dev-run: cannot sign an executable in use: {candidate}")
             env = os.environ.copy()
             env["HULL_DEV_SIGN_IDENTITY"] = identity
