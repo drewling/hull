@@ -196,15 +196,18 @@ pub(super) async fn run_bounded_process_with_output(
         });
         let stdout_limit = max_output_bytes.div_ceil(2);
         let stderr_limit = max_output_bytes / 2;
+        let reader_cancellation = CancellationToken::new();
         let mut stdout_task = tokio::spawn(read_limited(
             stdout,
             stdout_limit,
             task_output.clone().map(|output| (output, "stdout")),
+            reader_cancellation.clone(),
         ));
         let mut stderr_task = tokio::spawn(read_limited(
             stderr,
             stderr_limit,
             task_output.clone().map(|output| (output, "stderr")),
+            reader_cancellation.clone(),
         ));
         let result = tokio::select! {
             status = child.wait() => ProcessWait::Exited(status),
@@ -219,8 +222,8 @@ pub(super) async fn run_bounded_process_with_output(
                     output.set_cleanup_complete(cleanup_complete);
                 }
                 stdin_task.abort();
-                stdout_task.abort();
-                stderr_task.abort();
+                reader_cancellation.cancel();
+                drop(tokio::join!(&mut stdout_task, &mut stderr_task));
                 return ToolOutcome::Cancelled;
             }
             ProcessWait::TimedOut => {
@@ -229,10 +232,15 @@ pub(super) async fn run_bounded_process_with_output(
                     output.set_cleanup_complete(cleanup_complete);
                 }
                 stdin_task.abort();
-                let drained = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-                    tokio::join!(&mut stdout_task, &mut stderr_task)
-                })
-                .await;
+                let drained = if task_output.is_some() {
+                    reader_cancellation.cancel();
+                    Ok(tokio::join!(&mut stdout_task, &mut stderr_task))
+                } else {
+                    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                        tokio::join!(&mut stdout_task, &mut stderr_task)
+                    })
+                    .await
+                };
                 let partial_output = match drained {
                     Ok((
                         Ok(Ok((stdout, stdout_truncated))),
@@ -267,8 +275,8 @@ pub(super) async fn run_bounded_process_with_output(
                     output.set_cleanup_complete(false);
                 }
                 stdin_task.abort();
-                stdout_task.abort();
-                stderr_task.abort();
+                reader_cancellation.cancel();
+                drop(tokio::join!(&mut stdout_task, &mut stderr_task));
                 return ToolOutcome::Error {
                     code: "outcome_unknown".into(),
                     message: "process group could not be safely verified; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
@@ -285,8 +293,8 @@ pub(super) async fn run_bounded_process_with_output(
                         output.set_cleanup_complete(cleanup_complete);
                     }
                     stdin_task.abort();
-                    stdout_task.abort();
-                    stderr_task.abort();
+                    reader_cancellation.cancel();
+                    drop(tokio::join!(&mut stdout_task, &mut stderr_task));
                     return ToolOutcome::Cancelled;
                 }
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
@@ -295,8 +303,8 @@ pub(super) async fn run_bounded_process_with_output(
                         output.set_cleanup_complete(cleanup_complete);
                     }
                     stdin_task.abort();
-                    stdout_task.abort();
-                    stderr_task.abort();
+                    reader_cancellation.cancel();
+                    drop(tokio::join!(&mut stdout_task, &mut stderr_task));
                     return ToolOutcome::Error {
                         code: "outcome_unknown".into(),
                             message: "process descendants did not quiesce before the deadline; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
@@ -317,8 +325,20 @@ pub(super) async fn run_bounded_process_with_output(
             tokio::pin!(drain);
             tokio::select! {
                 result = &mut drain => Some(result),
-                () = cancellation.cancelled() => None,
-                () = wait_for_deadline(deadline) => None,
+                () = cancellation.cancelled() => {
+                    if task_output.is_some() {
+                        reader_cancellation.cancel();
+                        drop(drain.await);
+                    }
+                    None
+                },
+                () = wait_for_deadline(deadline) => {
+                    if task_output.is_some() {
+                        reader_cancellation.cancel();
+                        drop(drain.await);
+                    }
+                    None
+                },
             }
         };
         let Some((_, Ok(Ok((stdout, stdout_overflow))), Ok(Ok((stderr, stderr_overflow))))) =
@@ -328,9 +348,11 @@ pub(super) async fn run_bounded_process_with_output(
             if let Some(output) = task_output.as_ref() {
                 output.set_cleanup_complete(cleanup_complete);
             }
-            stdin_task.abort();
-            stdout_task.abort();
-            stderr_task.abort();
+            if task_output.is_none() {
+                stdin_task.abort();
+                stdout_task.abort();
+                stderr_task.abort();
+            }
             return ToolOutcome::Error {
                 code: "outcome_unknown".into(),
                 message: if cancellation.is_cancelled() {
@@ -401,6 +423,7 @@ pub(super) async fn read_limited<R>(
     mut reader: R,
     limit: usize,
     task_output: Option<(shell::ShellTaskOutput, &'static str)>,
+    cancellation: CancellationToken,
 ) -> std::io::Result<(Vec<u8>, bool)>
 where
     R: AsyncRead + Unpin,
@@ -410,12 +433,26 @@ where
     let streaming_output = task_output.is_some();
     let mut buffer = [0_u8; 8 * 1024];
     loop {
-        let count = reader.read(&mut buffer).await?;
+        let count = tokio::select! {
+            () = cancellation.cancelled() => break,
+            result = reader.read(&mut buffer) => result?,
+        };
         if count == 0 {
             break;
         }
         if let Some((sink, stream)) = task_output.as_ref() {
-            sink.append(stream, &buffer[..count]);
+            let sink = sink.clone();
+            let stream = *stream;
+            let chunk = buffer[..count].to_vec();
+            let failed = tokio::task::spawn_blocking(move || {
+                sink.append(stream, &chunk);
+                sink.output_failed()
+            })
+            .await
+            .map_err(std::io::Error::other)?;
+            if failed {
+                return Err(std::io::Error::other("shell output storage failed"));
+            }
         }
         if !streaming_output {
             let remaining = limit.saturating_sub(output.len());
