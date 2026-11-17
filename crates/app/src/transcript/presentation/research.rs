@@ -99,6 +99,13 @@ pub(in crate::transcript) fn research_result_from_json(text: &str) -> Option<Res
 
     research_search_result_from_object(object, status)
         .or_else(|| research_fetch_result_from_object(object, status))
+        .map(|mut result| {
+            result.summary = super::credential_redaction::redact_tool_text(&result.summary);
+            for detail in &mut result.details {
+                *detail = super::credential_redaction::redact_tool_text(detail);
+            }
+            result
+        })
 }
 
 fn research_search_result_from_object(
