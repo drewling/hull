@@ -22,7 +22,6 @@ fn active_work_lists_all_work_for_the_project() {
     for index in 0..9 {
         store
             .create_work(CreateWorkInput {
-                command_id: CommandId::new(),
                 task: if index == 0 { run_task } else { TaskId::new() },
                 scope: Scope::new(project, None, None).unwrap(),
                 title: if index == 8 {
@@ -77,7 +76,6 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
     let task = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(project),
             title: "Cross-project task".to_owned(),

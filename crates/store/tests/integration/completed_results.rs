@@ -19,7 +19,6 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
             let task = TaskId::new();
             store
                 .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope: Scope::new(project, None, None).unwrap(),
                     title: format!("Result {index}"),
@@ -108,7 +107,6 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
         .unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Result".into(),

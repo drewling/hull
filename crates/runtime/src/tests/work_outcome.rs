@@ -170,7 +170,6 @@ async fn completion_fixture(
     create_test_seat(&runtime, project, seat).await;
     runtime
         .create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Explicit task completion".into(),
@@ -232,7 +231,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     create_test_seat(&runtime, project, seat).await;
     runtime
         .create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Canceled task".into(),
@@ -385,7 +383,6 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         .unwrap();
     let task = TaskId::new();
     let work = hull_core::CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::new(project, None, None).unwrap(),
         title: "Lead delegation".into(),
