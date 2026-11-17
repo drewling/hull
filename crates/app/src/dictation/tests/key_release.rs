@@ -196,6 +196,10 @@ fn pointer_hold_ignores_modifier_changes_and_stops_on_pointer_release(cx: &mut T
             ..Default::default()
         },
     );
+    assert!(
+        is_capturing(&harness, window),
+        "pressing a modifier must not cancel pointer holds"
+    );
     modifiers(window, gpui::Modifiers::default());
     assert!(
         is_capturing(&harness, window),
