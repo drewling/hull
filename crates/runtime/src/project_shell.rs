@@ -442,18 +442,18 @@ fn shell_task_outcome(
         },
         Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Error {
             code: "outcome_unknown".into(),
-                message: "background task handle is unavailable; execution state is uncertain and it was not restarted".into(),
+                message: "shell task handle is unavailable; execution state is uncertain and it was not restarted".into(),
         },
         Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
-            reason: "background task belongs to a different project or seat generation".into(),
+            reason: "shell task belongs to a different project or seat generation".into(),
         },
         Err(shell::ShellTaskAccessError::OutputUnavailable) => ToolOutcome::Error {
             code: "shell_output_unavailable".into(),
-            message: "background output storage failed; output is incomplete and the command outcome may be unknown; do not retry without inspection".into(),
+            message: "shell output storage failed; output is incomplete and the command outcome may be unknown; do not retry without inspection".into(),
         },
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
             code: "outcome_unknown".into(),
-                message: "background task state could not be read; outcome unknown; inspect before retrying".into(),
+                message: "shell task state could not be read; outcome unknown; inspect before retrying".into(),
         },
     }
 }
