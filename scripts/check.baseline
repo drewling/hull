@@ -10,7 +10,7 @@ clippy:too_many_lines 307
 command_id_new 108
 const_max 85
 dead_pub_fn 1
-docs_md_lines 1891
+docs_md_lines 1948
 docs_unlisted_md 0
 fake_provider 13
 files_over_600 29
