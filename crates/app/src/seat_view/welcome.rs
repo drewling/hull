@@ -10,6 +10,7 @@ use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
+const WELCOME_TITLE: &str = "What do you want to achieve today?";
 const WELCOME_MARK_SIZE: f32 = 64.0;
 const EXAMPLE_MIN_WIDTH: f32 = 200.0;
 const EXAMPLE_HEIGHT: f32 = 60.0;
@@ -66,10 +67,14 @@ impl SeatView {
                     )
                     .child(
                         div()
+                            .id("hull-welcome-title")
+                            .role(gpui::Role::Heading)
+                            .aria_label(WELCOME_TITLE)
                             .text_size(px(PAGE_TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_center()
-                            .child("What do you want to achieve today?"),
+                            .child(WELCOME_TITLE)
+                            .test_support(),
                     )
                     .when(self.away, |column| {
                         column.child(
@@ -100,7 +105,15 @@ impl SeatView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .child(div().text_color(theme.text_muted).child("Try asking"))
+            .child(
+                div()
+                    .id("hull-welcome-examples-label")
+                    .role(gpui::Role::Label)
+                    .aria_label("Try asking")
+                    .text_color(theme.text_muted)
+                    .child("Try asking")
+                    .test_support(),
+            )
             .child(
                 div()
                     .w_full()

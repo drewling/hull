@@ -61,6 +61,12 @@ async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key:
             items
                 .iter()
                 .any(|item| item.label() == Some("Review priorities: What needs my attention?"))
+                // The headline and the examples label are announced, not just drawn.
+                && items.iter().any(|item| {
+                    item.label() == Some("What do you want to achieve today?")
+                        && item.role() == Some(gpui::Role::Heading)
+                })
+                && items.iter().any(|item| item.label() == Some("Try asking"))
                 && items.iter().any(|item| item.label() == Some("Connect"))
                 && items.iter().any(|item| {
                     item.label()
