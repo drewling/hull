@@ -66,7 +66,7 @@ fn answer(
 fn record(store: &Store, project: ProjectId, decision: DecisionId) -> hull_store::DecisionRecord {
     store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap()
@@ -74,15 +74,7 @@ fn record(store: &Store, project: ProjectId, decision: DecisionId) -> hull_store
 
 fn history(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionHistoryPage {
     store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            10,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 10)
         .unwrap()
 }
 
@@ -92,12 +84,7 @@ fn resolve_block_pins_blocker_and_admits_exactly_one_wake_atomically() {
     let (decision, option) = blocked_decision(&store, project, requester, task, item);
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(
-                Actor::Seat(requester),
-                &[project],
-                false,
-                Some(project),
-            ),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
