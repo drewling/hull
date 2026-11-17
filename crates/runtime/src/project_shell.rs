@@ -94,11 +94,22 @@ impl Runtime {
                 if cancellation.is_cancelled() {
                     return ToolOutcome::Cancelled;
                 }
-                let manager = self.inner.shell_tasks.clone();
-                let Ok(handle) = manager.start(project, context.owner, context.run) else {
+                let Ok(Ok(output)) = tokio::task::spawn_blocking(tempfile::tempfile).await else {
                     return ToolOutcome::Error {
                         code: "shell_task_unavailable".into(),
-                        message: "background task state could not be registered".into(),
+                        message: "background task output storage could not be created; command was not started".into(),
+                    };
+                };
+                if cancellation.is_cancelled() {
+                    return ToolOutcome::Cancelled;
+                }
+                let manager = self.inner.shell_tasks.clone();
+                let Ok(handle) = manager.start(project, context.owner, context.run, output) else {
+                    return ToolOutcome::Error {
+                        code: "shell_task_unavailable".into(),
+                        message:
+                            "background task state could not be registered; command was not started"
+                                .into(),
                     };
                 };
                 let id = handle.id.clone();
@@ -179,7 +190,14 @@ impl Runtime {
                             cleanup_complete,
                         },
                     };
-                    worker_manager.finish(&worker_id, completion);
+                    if tokio::task::spawn_blocking(move || {
+                        worker_manager.finish(&worker_id, completion)
+                    })
+                    .await
+                    .is_err()
+                    {
+                        tracing::warn!("background task completion could not be recorded");
+                    }
                 });
                 if manager.attach(&id, join).await.is_err() {
                     handle.cancellation.cancel();
@@ -190,14 +208,25 @@ impl Runtime {
                                 .into(),
                     };
                 }
-                shell_task_outcome(manager.read(
-                    &id,
-                    project,
-                    context.owner,
-                    context.run,
-                    0,
-                    shell::MAX_READ_BYTES,
-                ))
+                let owner = context.owner;
+                let run = context.run;
+                let read_manager = manager.clone();
+                let read_id = id.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    read_manager.read(&read_id, project, owner, run, 0, shell::MAX_READ_BYTES)
+                })
+                .await
+                .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
+                if result.is_err() {
+                    handle.cancellation.cancel();
+                    if let Err(error) = manager.cancel(&id, project, owner, run).await
+                        && error != shell::ShellTaskAccessError::OutputUnavailable
+                    {
+                        tracing::warn!(?error, "background task cleanup could not be confirmed");
+                    }
+                    return shell_task_outcome(result);
+                }
+                shell_task_outcome(result)
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
@@ -212,22 +241,25 @@ impl Runtime {
                         .cancel(id, project, context.owner, context.run)
                         .await
                 } else {
-                    self.inner.shell_tasks.read(
-                        id,
-                        project,
-                        context.owner,
-                        context.run,
-                        arguments
-                            .get("after_offset")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0),
-                        arguments
-                            .get("max_bytes")
-                            .and_then(serde_json::Value::as_u64)
-                            .map_or(shell::MAX_READ_BYTES, |bytes| {
-                                usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
-                            }),
-                    )
+                    let manager = self.inner.shell_tasks.clone();
+                    let id = id.to_owned();
+                    let owner = context.owner;
+                    let run = context.run;
+                    let after = arguments
+                        .get("after_offset")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    let max_bytes = arguments
+                        .get("max_bytes")
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(shell::MAX_READ_BYTES, |bytes| {
+                            usize::try_from(bytes).unwrap_or(shell::MAX_READ_BYTES)
+                        });
+                    tokio::task::spawn_blocking(move || {
+                        manager.read(&id, project, owner, run, after, max_bytes)
+                    })
+                    .await
+                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable))
                 };
                 shell_task_outcome(result)
             }
@@ -371,9 +403,13 @@ fn shell_task_outcome(
         Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
             reason: "background task belongs to a different project or seat generation".into(),
         },
+        Err(shell::ShellTaskAccessError::OutputUnavailable) => ToolOutcome::Error {
+            code: "shell_output_unavailable".into(),
+            message: "background output storage failed; output is incomplete and the command outcome may be unknown; do not retry without inspection".into(),
+        },
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
             code: "outcome_unknown".into(),
-                message: "background task state could not be read".into(),
+                message: "background task state could not be read; outcome unknown; inspect before retrying".into(),
         },
     }
 }
