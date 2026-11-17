@@ -172,7 +172,9 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-async fn reopening_settings_shows_the_page_last_used(test_cx: &mut gpui::TestAppContext) {
+async fn reopening_settings_in_one_session_shows_the_page_last_used(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
