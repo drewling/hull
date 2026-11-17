@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
-gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle, Plug, Brain, Keyboard]);
+gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle, Plug, Brain, Keyboard, Bird]);
 
 pub struct AppAssets;
 

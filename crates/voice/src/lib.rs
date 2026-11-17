@@ -8,7 +8,9 @@ mod transcribe;
 use std::io;
 use thiserror::Error;
 
-pub use install::{InstallPhase, install_voice_model, model_directory, model_installed};
+pub use install::{
+    InstallPhase, MODEL_DOWNLOAD_BYTES, install_voice_model, model_directory, model_installed,
+};
 #[cfg(feature = "transcribe")]
 pub use transcribe::{ParakeetTranscriber, transcribe};
 

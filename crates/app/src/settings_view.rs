@@ -19,6 +19,8 @@ mod pages;
 mod providers;
 mod shortcuts_input;
 mod shortcuts_render;
+#[cfg(feature = "voice")]
+mod voice_install;
 
 pub(crate) use pages::SettingsPage;
 
@@ -49,6 +51,8 @@ pub(crate) struct SettingsView {
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
+    #[cfg(feature = "voice")]
+    voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
     inline_nav: bool,
@@ -96,6 +100,8 @@ impl SettingsView {
             window_handle,
             runtime_starting: false,
             learned: None,
+            #[cfg(feature = "voice")]
+            voice_install: None,
             scroll,
             page: SettingsPage::Providers,
             inline_nav: false,
@@ -112,6 +118,14 @@ impl SettingsView {
     ) {
         self.runtime_starting = runtime_starting;
         self.provider_profiles.set_data(data.clone(), cx);
+        #[cfg(feature = "voice")]
+        if self.voice_install.is_none()
+            && let Some(data) = &data
+            && let Some(dir) = data.data_dir()
+        {
+            let (root, executor) = (dir.join("artifacts"), data.executor());
+            self.voice_install = Some(cx.new(|_| voice_install::VoiceInstall::new(root, executor)));
+        }
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
             (Some(data), None) => {
@@ -178,7 +192,7 @@ impl Render for SettingsView {
                 .flex()
                 .flex_col()
                 .gap(px(spacing::MD))
-                .child(render_voice_section(cx))
+                .child(self.render_voice_section(cx))
                 .when_some(self.notice.clone(), |page, (id, text)| {
                     page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
                 })
@@ -263,10 +277,51 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
         )
 }
 
-fn render_voice_section(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    // Same page heading and subtitle as Providers, Learned and Shortcuts.
-    let content = render_voice_preference(cx).into_any_element();
-    settings_section("Voice", "Choose how dictation starts.", None, content, cx)
+impl SettingsView {
+    fn render_voice_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XL))
+            .child(render_voice_preference(cx));
+        #[cfg(feature = "voice")]
+        let content = content.when_some(self.voice_install.clone(), |content, card| {
+            content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Voice model"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Audio stays on this Mac. Download only when you choose."),
+                    )
+                    .child(card)
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0. Bird glyph: Lucide (ISC), not an NVIDIA logo."),
+                    ),
+            )
+        });
+        settings_section(
+            "Voice",
+            "Choose how dictation starts and manage the voice model.",
+            None,
+            content,
+            cx,
+        )
+    }
 }
 
 #[cfg(test)]
