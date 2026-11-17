@@ -94,6 +94,11 @@ impl Render for AppShell {
                 this.open_settings(window, cx);
             }),
         )
+        .on_action(
+            cx.listener(|this, _: &crate::keymap::OpenVoiceSettings, window, cx| {
+                this.open_voice_settings(window, cx);
+            }),
+        )
         .track_focus(&self.focus_handle)
         .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
             if this.destination == AppDestination::Settings

@@ -172,6 +172,52 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn the_missing_model_microphone_opens_settings_on_the_voice_page(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    // A scratch data directory holds no voice model, so the composer's microphone has nothing to record.
+    let microphone = |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
+        items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Dictate unavailable"))
+            })
+            .map(|item| item.bounds().center())
+    };
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| microphone(items).is_some(),
+    )
+    .await;
+    let center = window.update(|window, _| {
+        microphone(&gpui_kit::base::test_support::snapshots(window)).expect("microphone is drawn")
+    });
+    window.simulate_click(center, Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Download voice model"))
+        },
+    )
+    .await;
+}
+
+#[gpui::test]
 async fn arrow_keys_move_between_pages_in_the_wide_settings_sidebar(
     test_cx: &mut gpui::TestAppContext,
 ) {

@@ -378,6 +378,15 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn open_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| {
+                view.select_page(crate::settings_view::SettingsPage::Voice, cx);
+            });
+        }
+    }
+
     pub(super) fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings(window, cx);
         if let Some(view) = &self.settings_view {
