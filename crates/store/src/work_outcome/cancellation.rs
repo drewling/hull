@@ -1,6 +1,6 @@
 use super::{
-    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, SeatId, Store, StoreError, TaskId,
-    Timestamp, increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
+    Actor, ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp,
+    increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
     validate_run_attempt_owner, work_scope,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
@@ -32,7 +32,6 @@ impl Store {
     )]
     pub fn declare_work_cancelled(
         &self,
-        _command_id: CommandId,
         task: TaskId,
         run: RunId,
         attempt: AttemptId,
