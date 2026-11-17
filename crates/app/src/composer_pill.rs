@@ -377,6 +377,11 @@ impl Render for Composer {
         let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
         let focus_order = self.focus_order(&presentation, cx);
         let status_messages = self.status_messages(window, cx);
+        let (inside_status, turn_failure) = if self.status.error_action.is_some() {
+            (Vec::new(), status_messages)
+        } else {
+            (status_messages, Vec::new())
+        };
         let recovery_notice = self.recovery_notice_element(cx);
         let keyboard_ring = outline::keyboard_ring_visible(
             self.status.glow,
@@ -393,9 +398,11 @@ impl Render for Composer {
                 pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
             .child(toolbar)
-            .children(status_messages);
+            .children(inside_status);
         let open_folder = self.open_folder_element(cx);
-        let composer = self.container(recovery_notice, open_folder, pill);
+        let composer = self
+            .container(recovery_notice, open_folder, pill)
+            .children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
 }
