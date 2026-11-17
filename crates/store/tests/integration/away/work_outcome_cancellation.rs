@@ -38,9 +38,21 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
         })
         .unwrap();
     let attempt = AttemptId::FIRST;
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.declare_work_cancelled(
+            task,
+            run,
+            attempt.next().unwrap(),
+            owner,
+            "Work is no longer needed".to_owned(),
+            Vec::new(),
+        ),
+        Err(hull_store::StoreError::WrongOwner)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     store
         .declare_work_cancelled(
-            CommandId::new(),
             task,
             run,
             attempt,
@@ -49,6 +61,19 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             Vec::new(),
         )
         .unwrap();
+    let declared = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.declare_work_cancelled(
+            task,
+            run,
+            attempt,
+            owner,
+            "Work is no longer needed".to_owned(),
+            Vec::new(),
+        ),
+        Err(hull_store::StoreError::InvalidTransition)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), declared);
     drop(store);
 
     let reopened = Store::open(database).unwrap();
