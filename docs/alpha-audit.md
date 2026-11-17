@@ -360,7 +360,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
 - Boundary: no real-model release smoke has been independently run. DECISIONS permits clearly labelled ad-hoc non-notarized prereleases without Developer ID; this does not establish clean-install core-loop acceptance.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
-- Depends on: issue #3000 (Developer ID).
+- Depends on: a configured real provider and a scratch data directory; Developer ID is not a prerequisite for the user-authorized ad-hoc prerelease.
 
 ---
 
@@ -413,13 +413,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ## 5. Alpha release checklist
 
-**Build, signing, notarisation**
-- [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
-- [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
+**Build and distribution**
+- [ ] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements.
 - [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
-- [ ] A downloaded zip opens without a Gatekeeper override.
+- [ ] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly.
 - [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
 
