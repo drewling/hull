@@ -343,7 +343,8 @@ impl SeatView {
                 cx.notify();
             }
             InputEvent::PressEnter {
-                secondary: false, ..
+                secondary: false,
+                shift: false,
             } => {
                 view.send_message(cx);
             }
