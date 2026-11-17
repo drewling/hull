@@ -415,6 +415,103 @@ fn project_seat_answers_user_held_host_question_once_while_away() {
 }
 
 #[test]
+fn project_seat_that_left_its_project_cannot_answer_host_question() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let decision = create_host_tool_decision(&store);
+    let call = ToolCallId::new();
+    let input = automatic_answer(&decision, call);
+    let project = super::super::create_project(&store, directory.path());
+    let other_project = super::super::create_project(&store, directory.path());
+    let owner = SeatId::new();
+    let (_, _, run) = super::super::create_run(&store, project, owner);
+    store.begin_run(&run).unwrap();
+    let source = append_answer_call(&store, run.id, call, &input);
+    enable_away(&store);
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET project_id=?1 WHERE id=?2",
+            rusqlite::params![other_project.to_string(), owner.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.answer_decision_from_host_run(input, source, owner),
+        Err(hull_store::StoreError::SeatNotFound)
+    ));
+    let state: String = connection
+        .query_row(
+            "SELECT state FROM decisions WHERE decision_id=?1",
+            [decision.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "open");
+    assert!(
+        store
+            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+}
+
+#[test]
+fn project_seat_does_not_answer_seat_held_host_question() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = super::super::create_project(&store, directory.path());
+    let owner = SeatId::new();
+    let (_, _, run) = super::super::create_run(&store, project, owner);
+    store.begin_run(&run).unwrap();
+    let decision = HostDecision {
+        run: RunId::new(),
+        id: hull_core::DecisionId::new(),
+        option: hull_core::DecisionOptionId::new(),
+        owner: SeatId::HULL_LEAD,
+    };
+    let mut request = host_decision_request(decision.id, decision.owner, decision.option);
+    request.route[0].holder = Actor::Seat(owner);
+    store
+        .create_decision(hull_store::CreateDecisionInput {
+            actor: Actor::Seat(decision.owner),
+            owner: decision.owner,
+            request,
+        })
+        .unwrap();
+    let call = ToolCallId::new();
+    let mut input = automatic_answer(&decision, call);
+    input.owner = Some(owner);
+    input.answer.origin = AnswerOrigin::Automatic {
+        delegating_authority: Actor::Seat(owner),
+    };
+    input.continuation_wake = None;
+    let source = append_answer_call(&store, run.id, call, &input);
+    enable_away(&store);
+    assert!(
+        store
+            .answer_decision_from_host_run(input, source, owner)
+            .is_err()
+    );
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let state: String = connection
+        .query_row(
+            "SELECT state FROM decisions WHERE decision_id=?1",
+            [decision.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "open");
+    assert!(
+        store
+            .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+}
+
+#[test]
 fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_call() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
