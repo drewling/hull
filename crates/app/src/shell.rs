@@ -293,6 +293,7 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
+        cx.notify();
     }
 
     fn install_global_runtime_host(

@@ -612,6 +612,74 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
 }
 
 #[gpui::test]
+async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use std::ops::Deref as _;
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let gate = root.path().join("startup-gate");
+    assert!(
+        std::process::Command::new("/usr/bin/mkfifo")
+            .arg(&gate)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let shell = controlled_shell(
+        root.path(),
+        "read -r release < \"$HOME/startup-gate\"; exec /bin/sh -c \"$3\"",
+    );
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell);
+    let handle = test_cx.update(|cx| {
+        use gpui::AppContext as _;
+        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            cx.new(|cx| AppShell::new(window, cx, launch))
+        })
+        .unwrap()
+    });
+    let view = handle.root(test_cx).unwrap();
+    let window = gpui::VisualTestContext::from_window(*handle.deref(), test_cx).into_mut();
+    window.update(|window, cx| {
+        assert!(view.read(cx).runtime_bootstrap_task.is_some());
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Starting Hull")
+                    && item.role() == Some(gpui::Role::Status))
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Send message"))
+        );
+    });
+    let release = std::thread::spawn(move || std::fs::write(gate, b"continue\n"));
+    window
+        .condition(&view, |view, _| {
+            view.hull_conversation.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    release.join().unwrap().unwrap();
+    window.run_until_parked();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Starting Hull"))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Message Hull"))
+        );
+    });
+}
+
+#[gpui::test]
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
