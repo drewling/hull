@@ -442,7 +442,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         ))
         .catch_unwind()
         .await;
-    let snapshots = match snapshots {
+    let _snapshots = match snapshots {
         Ok(snapshots) => snapshots,
         Err(_) => {
             let (
@@ -481,11 +481,10 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             );
         }
     };
-    let lead_copy = snapshots
-        .iter()
-        .find(|item| is_target(item, &lead_id))
-        .unwrap()
-        .bounds();
+    let lead_selector: &'static str = Box::leak(lead_id.clone().into_boxed_str());
+    let lead_copy = window
+        .debug_bounds(lead_selector)
+        .expect("lead message copy button is rendered");
     window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
     wait_for_clipboard(window, &shell, "lead report", lead_text).await;
     let snapshots = window.update(|window, cx| {
