@@ -21,9 +21,15 @@ pub(super) fn redact_tool_text(text: &str) -> String {
 
 fn sensitive_name(name: &str) -> bool {
     let name = name.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-');
-    let lower = name.to_ascii_lowercase().replace('-', "_");
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+    {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase().replace(['-', '_'], "");
     [
-        "api_key",
+        "apikey",
         "token",
         "password",
         "secret",
@@ -31,7 +37,7 @@ fn sensitive_name(name: &str) -> bool {
         "cookie",
     ]
     .iter()
-    .any(|marker| lower == *marker || lower.ends_with(&format!("_{marker}")))
+    .any(|marker| lower.ends_with(marker))
 }
 
 fn redact_json(value: &mut Value) -> bool {
@@ -62,6 +68,38 @@ fn redact_json(value: &mut Value) -> bool {
         }
         _ => false,
     }
+}
+
+fn redact_url(text: &str) -> Option<String> {
+    let mut url = url::Url::parse(text).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let has_userinfo = !url.username().is_empty() || url.password().is_some();
+    let mut changed = has_userinfo;
+    let pairs = url
+        .query_pairs()
+        .map(|(key, value)| {
+            let value = if sensitive_name(&key) {
+                changed = true;
+                REDACTED.to_owned()
+            } else {
+                value.into_owned()
+            };
+            (key.into_owned(), value)
+        })
+        .collect::<Vec<_>>();
+    if !changed {
+        return None;
+    }
+    if has_userinfo {
+        url.set_username("").ok()?;
+        url.set_password(None).ok()?;
+    }
+    if !pairs.is_empty() {
+        url.query_pairs_mut().clear().extend_pairs(pairs);
+    }
+    Some(url.to_string())
 }
 
 fn redact_plain(text: &str) -> String {
@@ -103,10 +141,12 @@ fn redact_plain(text: &str) -> String {
                 let token = trimmed.trim_start_matches(['(', '"', '\'']);
                 if bearer || token.starts_with("sk-") {
                     output.push_str(REDACTED);
+                } else if let Some(redacted) = redact_url(trimmed) {
+                    output.push_str(&redacted);
                 } else {
                     output.push_str(trimmed);
                 }
-                bearer = trimmed.eq_ignore_ascii_case("bearer");
+                bearer = token.eq_ignore_ascii_case("bearer");
                 output.push_str(spacing);
             }
             if bearer {

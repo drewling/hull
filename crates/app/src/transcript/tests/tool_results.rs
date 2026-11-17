@@ -233,9 +233,34 @@ fn tool_result_copy_masks_json_bearer_and_multiline_credentials() {
             "Tool error",
         ),
         (
+            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
+            "fixture-pass",
+            "done",
+        ),
+        (
+            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
+            "query-value-123",
+            "done",
+        ),
+        (
             "ready Bearer sample-value-456 done",
             "sample-value-456",
             "done",
+        ),
+        (
+            "ready \"Bearer quoted-value-123\" done",
+            "quoted-value-123",
+            "done",
+        ),
+        (
+            r#"{"status":"ready","apiKey":"camel-value-123","accessToken":"camel-value-456"}"#,
+            "camel-value-123",
+            "ready",
+        ),
+        (
+            r#"{"status":"ready","apiKey":"camel-value-123","accessToken":"camel-value-456"}"#,
+            "camel-value-456",
+            "ready",
         ),
         (
             "before sk-sample-value-789 after",
