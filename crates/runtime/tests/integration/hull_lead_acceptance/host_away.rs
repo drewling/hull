@@ -6,7 +6,7 @@ use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, WakeDispatchInput, WakeDispatchOutcome,
 };
 
-fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+pub(super) fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
     alternate.id = RouteId::from("host-away-alternate");
@@ -58,7 +58,7 @@ async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
         .unwrap();
 }
 
-async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
+pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
     let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
         "ask",
         "project.ask_user",

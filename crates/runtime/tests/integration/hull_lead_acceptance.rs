@@ -12,6 +12,7 @@ use hull_store::Store;
 use std::sync::Arc;
 
 pub(crate) mod host_away;
+mod host_away_worker;
 mod project_chat;
 mod sender_frame;
 

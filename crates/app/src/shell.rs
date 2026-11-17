@@ -14,13 +14,14 @@ use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
 
+use crate::components::DIALOG_WIDTH;
+use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, DIALOG_WIDTH, ICON_SIZE,
-        LABEL_SIZE, META_SIZE, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, SURFACE_RADIUS, TITLE_SIZE,
-        spacing,
+        BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE,
+        META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };
@@ -29,6 +30,8 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
     ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
 };
+
+pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
 
 mod away_events;
 mod chrome;

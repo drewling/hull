@@ -41,7 +41,8 @@ Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:])
     codesign.write_text('''#!/bin/sh
 if [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
-  echo 'Authority=Apple Development: Script fixture'
+  # Long output after the identifier: a pipe closed early by grep -q would SIGPIPE under pipefail.
+  yes 'Authority=fixture' | head -n 200000
 fi
 ''')
     codesign.chmod(0o700)
@@ -123,4 +124,13 @@ elif sys.argv[1] == "list":
     observed = json.loads((root / "observed").read_text())
     assert observed["HULL_VOICE_CAPTURE"] == "ready"
     assert "HULL_AWAY_CAPTURE" not in observed
+    (tools / "codesign").write_text("#!/bin/sh\nif [ \"$1\" = -dv ]; then echo 'Identifier=com.example.other'; fi\n")
+    result = run("capture.sh", [root / "wrong-id", "light", "1280x800", scenario,
+                                "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode == 7, "a binary with another identity must be refused"
+    result = run("capture.sh", [root / "own-suffix", "light", "1280x800", scenario,
+                                "HULL_KEYCHAIN_SERVICE_SUFFIX=mine", "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode == 2 and "SUFFIX is fixed" in result.stderr
 print("PASS capture scripts: scratch boundaries, explicit arguments, isolated scenarios")

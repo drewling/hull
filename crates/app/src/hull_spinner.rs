@@ -9,9 +9,12 @@ use gpui::{AnyElement, Hsla, IntoElement, Styled, canvas, px};
 use crate::hull_spinner_motion::{
     MOVER_OPACITY, ORBIT_SECONDS, REDUCED_MOTION_OPACITY, TRAIL_SECONDS, mover_at, trail_at,
 };
-use crate::theme::HULL_SPINNER_INLINE_SIZE;
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
+
+/// Spinner footprints for inline and hero waiting states.
+pub(crate) const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
+pub(crate) const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
 
 pub(crate) fn hull_spinner(size: f32, muted: bool, cx: &gpui::App) -> AnyElement {
     let theme = cx.hull_theme();

@@ -1,4 +1,5 @@
 //! Anchored model list with informational text outside its keyboard selection.
+const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
 #[cfg(test)]
 mod tests;
 
@@ -387,10 +388,7 @@ impl Render for ModelMenu {
             .id("model-menu")
             .role(gpui::Role::Menu)
             .aria_label("Choose model")
-            .w(
-                (viewport.width - px(spacing::MD * 2.0))
-                    .min(px(crate::theme::MODEL_MENU_MAX_WIDTH)),
-            )
+            .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
             .max_h(viewport.height * 0.6)
             .p(px(spacing::XS))
             .flex()
@@ -456,7 +454,7 @@ impl Render for ModelMenu {
                                 .gap(px(spacing::XS))
                                 .when(loading, |row| {
                                     row.child(crate::hull_spinner::hull_spinner(
-                                        crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
                                         false,
                                         cx,
                                     ))

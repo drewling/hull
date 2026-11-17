@@ -1,9 +1,8 @@
 use super::*;
+use crate::composer_pill::COMPOSER_ACTION_SIZE;
+use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
-use crate::theme::{
-    COMPOSER_ACTION_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS,
-    HULL_SPINNER_INLINE_SIZE, META_SIZE, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
@@ -88,7 +87,12 @@ impl Composer {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let id = |suffix: &str| format!("{}.{}", self.config.id_prefix, suffix);
-        let send_button = self.send_control(window, presentation, cx);
+        let inline_action = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| notice.inline)
+            .and_then(|notice| self.recovery_action(notice, cx));
         let mut actions = div()
             .flex()
             .items_center()
@@ -138,7 +142,8 @@ impl Composer {
                 self.context_usage_control(window, cx),
                 gpui::ParentElement::child,
             )
-            .child(send_button)
+            .children(inline_action)
+            .child(self.send_control(window, presentation, cx))
             .into_any_element()
     }
 

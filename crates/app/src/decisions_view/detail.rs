@@ -1,9 +1,9 @@
 use super::*;
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, STATUS_DOT_SIZE,
-    SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{Icon, IconName};
