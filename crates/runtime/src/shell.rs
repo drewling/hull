@@ -794,35 +794,31 @@ mod tests {
         ));
     }
 
+    struct ObservedRead {
+        inner: tokio::io::DuplexStream,
+        observed: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+    impl tokio::io::AsyncRead for ObservedRead {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let result = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+            if buf.filled().len() > before
+                && let Some(observed) = self.observed.take()
+            {
+                observed.send(()).unwrap();
+            }
+            result
+        }
+    }
+
     #[tokio::test]
     async fn cancelling_a_reader_waits_for_its_started_spool_write() {
-        use std::{
-            pin::Pin,
-            task::{Context, Poll},
-            time::Duration,
-        };
-        use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
-
-        struct ObservedRead {
-            inner: tokio::io::DuplexStream,
-            observed: Option<tokio::sync::oneshot::Sender<()>>,
-        }
-        impl AsyncRead for ObservedRead {
-            fn poll_read(
-                mut self: Pin<&mut Self>,
-                cx: &mut Context<'_>,
-                buf: &mut ReadBuf<'_>,
-            ) -> Poll<std::io::Result<()>> {
-                let before = buf.filled().len();
-                let result = Pin::new(&mut self.inner).poll_read(cx, buf);
-                if buf.filled().len() > before
-                    && let Some(observed) = self.observed.take()
-                {
-                    observed.send(()).unwrap();
-                }
-                result
-            }
-        }
+        use std::time::Duration;
+        use tokio::io::AsyncWriteExt;
 
         let tasks = ShellTasks::default();
         let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());

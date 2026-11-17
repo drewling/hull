@@ -54,25 +54,15 @@ fn response(socket: &mut std::net::TcpStream, body: &str) {
     write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
 }
 
-fn tool_call(index: usize, arguments: Value) -> String {
+fn tool_call(index: usize, arguments: &Value) -> String {
     let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("call-{index}"),"type":"function","function":{"name":"shell","arguments":arguments.to_string()}}]}}]});
     format!(
         "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
     )
 }
 
-#[tokio::test]
-async fn background_shell_output_can_be_read_from_the_start_after_large_output() {
-    let root = tempfile::tempdir().unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(false).unwrap();
-    let project = ProjectId::new();
-    let project_root = root.path().join("project");
-    std::fs::create_dir(&project_root).unwrap();
-    std::fs::write(root.path().join("provider-routes.json"), serde_json::to_vec(&json!({
-        "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
-    })).unwrap()).unwrap();
-    let server = std::thread::spawn(move || {
+fn shell_provider(listener: TcpListener, project: ProjectId) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
         let mut task_id = String::new();
         let mut output = String::new();
         let mut completed = false;
@@ -103,10 +93,23 @@ async fn background_shell_output_can_be_read_from_the_start_after_large_output()
                 };
                 json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536})
             };
-            response(&mut socket, &tool_call(index, arguments));
+            response(&mut socket, &tool_call(index, &arguments));
         }
         output
-    });
+    })
+}
+
+#[tokio::test]
+async fn background_shell_output_can_be_read_from_the_start_after_large_output() {
+    let root = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = ProjectId::new();
+    let project_root = root.path().join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    std::fs::write(root.path().join("provider-routes.json"), serde_json::to_vec(&json!({
+        "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
+    })).unwrap()).unwrap();
+    let server = shell_provider(listener, project);
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.path().as_os_str().to_owned())],
