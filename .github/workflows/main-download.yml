@@ -63,7 +63,7 @@ jobs:
           scripts/sign-dev "$app"
           verify_development_app() {
             local app_path="$1"
-            local bundle_identifier app_details executable_details app_authority executable_authority
+            local bundle_identifier app_details executable_details app_identifier executable_identifier app_authority executable_authority
             [ "$(basename "$app_path")" = "Hull.app" ]
             bundle_identifier=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist")
             [ "$bundle_identifier" = "com.hull.desktop.app" ]
@@ -71,10 +71,12 @@ jobs:
             codesign --verify --strict "$app_path/Contents/MacOS/hull-app"
             app_details=$(codesign -dv --verbose=4 "$app_path" 2>&1)
             executable_details=$(codesign -dv --verbose=4 "$app_path/Contents/MacOS/hull-app" 2>&1)
-            printf '%s\n' "$app_details" | grep -Fq 'Identifier=com.hull.desktop.app'
-            printf '%s\n' "$executable_details" | grep -Fq 'Identifier=com.hull.desktop.app'
-            app_authority=$(printf '%s\n' "$app_details" | awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ {print $2; exit}')
-            executable_authority=$(printf '%s\n' "$executable_details" | awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ {print $2; exit}')
+            app_identifier=$(grep -F 'Identifier=com.hull.desktop.app' <<< "$app_details")
+            [ "$app_identifier" = "Identifier=com.hull.desktop.app" ]
+            executable_identifier=$(grep -F 'Identifier=com.hull.desktop.app' <<< "$executable_details")
+            [ "$executable_identifier" = "Identifier=com.hull.desktop.app" ]
+            app_authority=$(awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found {authority = $2; found = 1} END {if (found) print authority}' <<< "$app_details")
+            executable_authority=$(awk -F= '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found {authority = $2; found = 1} END {if (found) print authority}' <<< "$executable_details")
             case "$app_authority" in "Apple Development:"*) ;; *) return 1 ;; esac
             [ "$app_authority" = "$executable_authority" ]
           }

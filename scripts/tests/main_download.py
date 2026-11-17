@@ -54,6 +54,40 @@ def step_script(name):
     return textwrap.dedent(run)
 
 
+def run_long_codesign_verification(directory, package_script):
+    start = package_script.index("verify_development_app() {")
+    end = package_script.index("\n}", start) + 2
+    verifier = package_script[start:end].replace("/usr/libexec/PlistBuddy", "plistbuddy")
+    tools = Path(directory) / "sign-tools"
+    tools.mkdir()
+    codesign = tools / "codesign"
+    codesign.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "if '--verify' in sys.argv:\n"
+        "    raise SystemExit(0)\n"
+        "if '-dv' in sys.argv:\n"
+        "    print('Identifier=com.hull.desktop.app')\n"
+        "    print('Authority=Apple Development: Hull Test (ABCDE)')\n"
+        "    for _ in range(100_000): print('Verbose signer details that fill pipe buffers')\n"
+        "    raise SystemExit(0)\n"
+        "raise SystemExit(2)\n"
+    )
+    codesign.chmod(0o755)
+    plistbuddy = tools / "plistbuddy"
+    plistbuddy.write_text(chr(10).join(["#!/bin/sh", "echo com.hull.desktop.app", ""]))
+    plistbuddy.chmod(0o755)
+    app = Path(directory) / "Hull.app"
+    executable = app / "Contents/MacOS/hull-app"
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", TEST_APP=str(app))
+    script = chr(10).join(["set -euo pipefail", verifier, 'verify_development_app "$TEST_APP"', ""])
+    result = subprocess.run(["bash", "-c", script], env=env, text=True, capture_output=True)
+    assert result.returncode == 0, f"long codesign verification failed (exit {result.returncode}): {result.stderr!r}"
+    assert result.stdout == "" and result.stderr == "", "signature verification leaked details"
+
+
 def run_notes(directory, pulls):
     directory = Path(directory)
     (directory / "pulls.json").write_text(json.dumps(pulls))
@@ -204,12 +238,19 @@ assert '(cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)' in WORKFLOW
 assert 'scripts/sign-dev "$app"' in WORKFLOW
 assert 'codesign --verify --deep --strict "$app_path"' in WORKFLOW
 assert 'codesign --verify --strict "$app_path/Contents/MacOS/hull-app"' in WORKFLOW
-assert '$1 == "Authority" && $2 ~ /^Apple Development:/' in WORKFLOW
+assert '$1 == "Authority" && $2 ~ /^Apple Development:/ && !found' in WORKFLOW
 assert 'codesign --force --sign -' not in WORKFLOW
 package_script = step_script("Package a shared Apple Development-signed app")
+with tempfile.TemporaryDirectory(prefix="hull-signature-sigpipe-") as directory:
+    run_long_codesign_verification(directory, package_script)
 assert package_script.index('scripts/sign-dev "$app"') < package_script.index('ditto -c -k')
 assert 'ditto -x -k "$archive" "$verification_dir"' in package_script
 assert 'verify_development_app "$verification_dir/Hull.app"' in package_script
+assert "grep -Fq" not in package_script
+assert " | grep " not in package_script and " | awk" not in package_script
+assert '<<< "$app_details"' in package_script
+assert '<<< "$executable_details"' in package_script
+assert "END {if (found) print authority}" in package_script
 publish_script = step_script("Publish without replacing releases")
 assert "signed with an Apple Development identity" in publish_script
 assert "ad-hoc" not in publish_script and "Developer ID" not in publish_script
@@ -313,4 +354,4 @@ with tempfile.TemporaryDirectory(prefix="hull-release-invalid-run-number-") as d
     assert "six-digit tag range" in result.stderr
     assert call_log(root) == []
 
-print("PASS main download: trigger filters, chronological tag collision checks, commit idempotence, SHA asset names, Apple Development signing contract, notes, and checksum verification")
+print("PASS main download: trigger filters, chronological tag collision checks, commit idempotence, SHA asset names, long-output signing verification, Apple Development contract, notes, and checksum verification")
