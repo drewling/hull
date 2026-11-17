@@ -428,7 +428,9 @@ impl ToolRegistration {
     ///
     /// Runtime resolves the root from the current project when the tool is invoked. A `start`
     /// returns its task ID immediately and may report `queued` while active process capacity is
-    /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
+    /// occupied. A `run` waits and returns its first page. Use `read` with `after_offset` set to
+    /// the previous page's `next_offset` while `has_more` is true; queued tasks start when capacity
+    /// is available.
     /// Output remains readable by byte cursor only during the owning run and uses temporary disk
     /// space. Storage failures are reported as incomplete; commands are never retried automatically.
     /// The shell command is provided by the model and is not subject to the fixed-executable
@@ -444,7 +446,7 @@ impl ToolRegistration {
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],
-                        "description": "start returns a task_id and may report queued. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
+                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
                     },
                     "command": {"type": "string"},
                     "timeout_seconds": {
@@ -453,7 +455,7 @@ impl ToolRegistration {
                     },
                     "task_id": {
                         "type": "string",
-                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
+                        "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
                     },
                     "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
                     "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
