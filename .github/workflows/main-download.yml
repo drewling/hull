@@ -1,0 +1,164 @@
+name: Main download
+
+# CI reports the exact main push that completed, even if main has since advanced.
+on:
+  workflow_run:
+    workflows: [Rust CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  publish:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    name: Publish an immutable development build
+    runs-on: [self-hosted, macOS, ARM64, hull-integrate]
+    timeout-minutes: 90
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+    steps:
+      - name: Require successful Rust CI
+        run: |
+          if [ "$CI_CONCLUSION" != success ]; then
+            echo "Rust CI concluded $CI_CONCLUSION; no development build will be published." >&2
+            exit 1
+          fi
+
+      - name: Check out the tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Configure build
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo /opt/homebrew/bin >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$HOME/.hull-ci-target-download-$RUNNER_NAME" >> "$GITHUB_ENV"
+
+      - name: Build the app and notices
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p hull-app -j4
+          command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
+          cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          grep -q 'Lucide Icons and Contributors' "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          grep -q 'Cole Bemis' "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+
+      - name: Package an ad-hoc signed app
+        run: |
+          set -euo pipefail
+          package_dir=$(mktemp -d "$RUNNER_TEMP/hull-package.XXXXXX")
+          app="$package_dir/Hull.app"
+          archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp scripts/macos/Info.plist "$app/Contents/Info.plist"
+          cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
+          cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
+          codesign --force --sign - --timestamp=none --identifier com.hull.desktop.app \
+            --entitlements scripts/macos/Hull.entitlements "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          (cd "$RUNNER_TEMP" && shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt)
+
+      - name: Read merged release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls?per_page=100" > "$RUNNER_TEMP/hull-release-pulls.json"; then
+            printf '[]' > "$RUNNER_TEMP/hull-release-pulls.json"
+          fi
+          python3 - "$SOURCE_SHA" "$RUNNER_TEMP/hull-release-pulls.json" "$RUNNER_TEMP/hull-curated-notes.md" <<'PY'
+          import json, re, sys
+          sha, source, output = sys.argv[1:]
+          with open(source, encoding="utf-8") as file:
+              pulls = json.load(file)
+          matches = [p for p in pulls if p.get("merge_commit_sha") == sha and p.get("merged_at")]
+          body = matches[0].get("body") or "" if len(matches) == 1 else ""
+          match = re.search(r"(?ms)^## What changed\s*\n(.*?)(?=^## |\Z)", body)
+          lines = []
+          group = False
+          count = 0
+          for line in (match.group(1).splitlines() if match else []):
+              line = line.strip()
+              if not line or (line.startswith("<!--") and line.endswith("-->")):
+                  continue
+              if line in ("### New", "### Improved", "### Fixed"):
+                  lines.append(line)
+                  group = True
+              elif group and line.startswith("- ") and 2 < len(line) <= 240:
+                  lines.append(line)
+                  count += 1
+              else:
+                  lines = []
+                  break
+          with open(output, "w", encoding="utf-8") as file:
+              if lines and 0 < count <= 8:
+                  file.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Publish without replacing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="dev-$SOURCE_SHA"
+          archive="$RUNNER_TEMP/Hull-$tag-macos-arm64.zip"
+          remote_tag=$(git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+            ls-remote origin "refs/tags/$tag")
+          if [ -n "$remote_tag" ] && [ "${remote_tag%%[[:space:]]*}" != "$SOURCE_SHA" ]; then
+            echo "Existing development tag points to a different commit; refusing to replace it." >&2
+            exit 1
+          fi
+          if [ -z "$remote_tag" ]; then
+            git tag "$tag" "$SOURCE_SHA"
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' \
+              push origin "refs/tags/$tag"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            verify_dir=$(mktemp -d "$RUNNER_TEMP/hull-existing-release.XXXXXX")
+            gh release download "$tag" --dir "$verify_dir" \
+              --pattern "$(basename "$archive")" --pattern SHA256SUMS.txt
+            [ "$(wc -l < "$verify_dir/SHA256SUMS.txt" | tr -d ' ')" = 1 ]
+            grep -Eq "^[0-9a-f]{64}  Hull-$tag-macos-arm64.zip$" "$verify_dir/SHA256SUMS.txt"
+            (cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)
+            echo "Release $tag already exists with a valid checksum; it was not changed."
+            exit 0
+          fi
+          parent=$(git rev-parse "$SOURCE_SHA^" 2>/dev/null || true)
+          {
+            printf '%s\n\n' '## Development build' \
+              'This Apple Silicon app requires macOS 26 or later. It is ad-hoc signed and is not notarized; macOS Gatekeeper may warn or block it. Only open it if you trust the source. You may need to sign in again after updating.'
+            printf 'Source commit: `%s`\n\n' "$SOURCE_SHA"
+            printf '%s\n\n' 'This build can be older than current main. Match its commit to main before treating it as current.'
+            printf '%s\n\n' '## Changes'
+            if [ -s "$RUNNER_TEMP/hull-curated-notes.md" ]; then
+              cat "$RUNNER_TEMP/hull-curated-notes.md"
+              printf '\n'
+            else
+              printf '%s\n\n' 'A plain-language summary is not available for this build. The linked change is the source of truth.'
+            fi
+            if [ -n "$parent" ]; then
+              printf '[View the changes in this main commit](https://github.com/%s/compare/%s...%s)\n\n' "$GITHUB_REPOSITORY" "$parent" "$SOURCE_SHA"
+            else
+              printf '[View this main commit](https://github.com/%s/commit/%s)\n\n' "$GITHUB_REPOSITORY" "$SOURCE_SHA"
+            fi
+            printf '%s\n' 'Download the zip and SHA256SUMS.txt together, and verify the checksum before opening the app.'
+          } > "$RUNNER_TEMP/hull-main-release-notes.md"
+          gh release create "$tag" "$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
+            --verify-tag --prerelease \
+            --title "Development build ${SOURCE_SHA:0:12} (not notarized)" \
+            --notes-file "$RUNNER_TEMP/hull-main-release-notes.md"

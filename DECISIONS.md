@@ -43,4 +43,4 @@ Binding calls that shape the build. Replace an entry when it changes.
 - **2026-11-10 sherpa-onnx platform scope.** `vendor/sherpa-onnx-sys` is the macOS static path only. Keep the SHA-256-pinned archive.
 - **2026-11-09 Flow.** Feature branch, PR to main with required checks, one review, merge. Dev and staging are collapsed. No status files, proof folders, ADRs or grade PRs.
 - **2026-11-09 Quality gates.** CI is fmt, clippy, tests, `scripts/check` (counts may only go down) and `scripts/pr-rules`. Keep tests for real product behaviour.
-- **2026-11-09 Licence and release.** Apache-2.0. Add LICENSE and third-party notices before the first public tag. Builds stay local until a Developer ID is bought. Never copy GPL code, including Zed app or openhuman.
+- **2026-11-17 Licence and release.** Apache-2.0. Include LICENSE and third-party notices in downloads. Main builds may be published as clearly labelled ad-hoc signed, non-notarized macOS prereleases without Developer ID; preserve immutable existing releases. Never copy GPL code, including Zed app or openhuman.
