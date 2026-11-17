@@ -88,7 +88,12 @@ impl Composer {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let id = |suffix: &str| format!("{}.{}", self.config.id_prefix, suffix);
-        let send_button = self.send_control(window, presentation, cx);
+        let inline_action = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| notice.inline)
+            .and_then(|notice| self.recovery_action(notice, cx));
         let mut actions = div()
             .flex()
             .items_center()
@@ -138,7 +143,8 @@ impl Composer {
                 self.context_usage_control(window, cx),
                 gpui::ParentElement::child,
             )
-            .child(send_button)
+            .children(inline_action)
+            .child(self.send_control(window, presentation, cx))
             .into_any_element()
     }
 

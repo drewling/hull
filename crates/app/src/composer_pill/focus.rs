@@ -102,7 +102,7 @@ impl Composer {
         if status
             .recovery_notice
             .as_ref()
-            .is_some_and(|notice| !notice.busy)
+            .is_some_and(|notice| !notice.busy && !notice.inline)
         {
             order.extend(handles.recovery_actions.iter().cloned());
         }
@@ -154,8 +154,19 @@ impl Composer {
                 order.push(handles.voice_discard.clone());
             }
         }
-        if status.context_usage.is_some() {
+        if status.context_usage.is_some_and(|state| {
+            super::status::context_usage_presentation(state)
+                .percent
+                .is_some()
+        }) {
             order.push(handles.context_usage.clone());
+        }
+        if status
+            .recovery_notice
+            .as_ref()
+            .is_some_and(|notice| notice.inline && !notice.busy)
+        {
+            order.extend(handles.recovery_actions.iter().cloned());
         }
         if !presentation.send_disabled {
             order.push(handles.send.clone());
