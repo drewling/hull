@@ -1,7 +1,7 @@
 use super::{
-    CommandId, DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId,
-    Runtime, RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent,
-    WakeRetryDecision, WakeState, WakeStopReason, wake_backoff, workflows,
+    DueWakePage, HostProviderRouteSettings, ProjectId, ProviderEffort, RouteId, RunId, Runtime,
+    RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeRetryDecision,
+    WakeState, WakeStopReason, wake_backoff, workflows,
 };
 use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
@@ -101,7 +101,6 @@ mod handoff_message_tests {
 pub struct WakeDispatchInput {
     pub project: Option<ProjectId>,
     pub wake: WakeIntent,
-    pub generate_command_id: CommandId,
     pub route: Option<RouteId>,
     pub effort: Option<ProviderEffort>,
     pub max_output_tokens: Option<u32>,

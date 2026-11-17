@@ -282,7 +282,6 @@ async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routi
         .dispatch_wake(WakeDispatchInput {
             project: Some(fixture.project),
             wake: wake.clone(),
-            generate_command_id: CommandId::new(),
             route: Some(fixture.route.clone()),
             effort: None,
             max_output_tokens: None,

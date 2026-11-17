@@ -181,7 +181,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),
@@ -350,7 +349,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),
