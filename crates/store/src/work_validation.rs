@@ -20,6 +20,21 @@ pub(super) fn validate_seat_membership(
     }
 }
 
+pub(super) fn validate_active_project(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+) -> Result<(), StoreError> {
+    let active: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
+        [project.to_string()],
+        |row| row.get(0),
+    )?;
+    if !active {
+        return Err(StoreError::ProjectNotFound);
+    }
+    Ok(())
+}
+
 pub(super) fn validate_scope_parents(
     transaction: &Transaction<'_>,
     scope: &Scope,
