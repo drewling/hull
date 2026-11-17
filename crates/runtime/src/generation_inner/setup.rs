@@ -128,6 +128,14 @@ pub(super) async fn prepare_tool_schemas(
             context
                 .tools
                 .values()
+                .filter(|registration| {
+                    let crate::ToolBackend::BuiltinWeb(project) = &registration.backend else {
+                        return true;
+                    };
+                    !runtime.inner.tools.get(&(None, registration.schema().name.clone())).is_some_and(|global| {
+                        matches!(&global.backend, crate::ToolBackend::BuiltinWeb(host) if std::sync::Arc::ptr_eq(host, project))
+                    })
+                })
                 .map(|registration| registration.schema().clone()),
         );
     }

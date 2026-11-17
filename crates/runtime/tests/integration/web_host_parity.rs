@@ -245,6 +245,8 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     provider.requests(|requests| {
         assert_eq!(requests.len(), 6);
         for name in ["web_fetch", "web_search"] {
+            assert_eq!(requests[0].tools.iter().filter(|tool| tool.name == name).count(), 1, "Host schema must be unique");
+            assert_eq!(requests[3].tools.iter().filter(|tool| tool.name == name).count(), 1, "project schema must be unique");
             let host = requests[0].tools.iter().find(|tool| tool.name == name).unwrap();
             let project = requests[3].tools.iter().find(|tool| tool.name == name).unwrap();
             assert_eq!(host.schema, project.schema);
