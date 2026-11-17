@@ -397,7 +397,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - tokio confined to one runtime thread bridged into GPUI. `panic_log.rs`.
 - Offscreen capture as an opt-in feature, `scripts/ui-capture/dev.sh`, and the `capture_seed` example.
 - Honest unknown states ("Cost unknown", "at least $X", skeletons). Status dot only when running. Inbox J/K, number keys, Enter and Esc. Stop replacing Send. Drafts surviving restart. Copy on turns and code.
-- The context ring with cache hit rate, the 720px chat column, the compaction divider, one autonomy switch and no approval gates, the plain-wording and no-em-dash rules, cold independent scoring (with a smaller rubric), and the Cmd-K palette with no-match guidance. Chat-completions can report total prompt tokens while the ring remains Unknown: transient usage retains normalized input and optional cache fields, not the reported total, and the ring requires both cache-read and cache-write counts. Do not infer an omitted cache field as zero.
+- The context ring with cache hit rate, the 720px chat column, the compaction divider, one autonomy switch and no approval gates, the plain-wording and no-em-dash rules, cold independent scoring (with a smaller rubric), and the Cmd-K palette with no-match guidance. Chat-completions can report total prompt tokens while the ring is omitted: transient usage retains normalized input and optional cache fields, not the reported total, and the ring requires both cache-read and cache-write counts. Do not infer an omitted cache field as zero.
 - Inbox link safety: URL confirmation, `safe_reference_text`, sanitised references.
 
 **Tests and tooling**
