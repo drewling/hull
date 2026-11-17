@@ -296,6 +296,8 @@ pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
 pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
 pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
 pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
+/// Gap between the Settings sidebar edge and its inset, rounded row highlight.
+pub const SIDEBAR_NAV_INSET: f32 = 8.0;
 pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
 pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
 pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
