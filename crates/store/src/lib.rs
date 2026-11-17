@@ -278,8 +278,6 @@ pub enum StoreError {
     AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("briefings require the user actor")]
-    BriefingNotAuthorized,
     #[error("todo plan is invalid")]
     InvalidTodoPlan,
     #[error("todo plan exceeds the saved-plan byte limit")]

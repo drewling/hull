@@ -74,7 +74,6 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     store.finish_run(after.id, Failed, owner, None).unwrap();
     let input = AwayBriefingInput {
         interval,
-        actor: Actor::User,
         authorized_projects: vec![project],
         include_host: false,
     };

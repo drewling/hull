@@ -266,7 +266,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
         let record = reopened
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 question.request.id,
             )
             .unwrap();

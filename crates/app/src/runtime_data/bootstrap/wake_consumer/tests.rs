@@ -165,7 +165,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .set_work_execution_input(
             project,
             task,
-            Actor::User,
             0,
             ArtifactRef {
                 path,
