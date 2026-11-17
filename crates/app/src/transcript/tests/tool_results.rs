@@ -240,8 +240,28 @@ fn research_summaries_mask_credentials_in_visible_and_copied_text() {
     );
 }
 
+fn assert_tool_result_masks(input: &str, hidden: &str, visible: &str) {
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text: input.into() }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
+    assert!(details.contains(visible), "safe output missing");
+    assert!(!details.contains(hidden), "credential leaked");
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let copy = message_text(&message);
+    assert!(copy.contains(visible), "safe copy missing");
+    assert!(!copy.contains(hidden), "credential leaked in copy");
+}
+
 #[test]
-fn tool_result_copy_masks_json_bearer_and_multiline_credentials() {
+fn tool_result_copy_masks_credential_assignments_and_urls() {
     for (input, hidden, visible) in [
         (
             r#"{"status":"ready","api_key":"sample-value-123","count":3}"#,
@@ -273,6 +293,14 @@ fn tool_result_copy_masks_json_bearer_and_multiline_credentials() {
             "query-value-123",
             "done",
         ),
+    ] {
+        assert_tool_result_masks(input, hidden, visible);
+    }
+}
+
+#[test]
+fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
+    for (input, hidden, visible) in [
         (
             "ready Bearer sample-value-456 done",
             "sample-value-456",
@@ -319,23 +347,7 @@ fn tool_result_copy_masks_json_bearer_and_multiline_credentials() {
             "after",
         ),
     ] {
-        let result = ToolResult::new(
-            ToolCallId::new(),
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text { text: input.into() }],
-            },
-        );
-        let details = tool_result_details_text(Some(&result));
-        assert!(details.contains(visible), "safe output missing");
-        assert!(!details.contains(hidden), "credential leaked");
-        let message = Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(result)],
-        );
-        let copy = message_text(&message);
-        assert!(copy.contains(visible), "safe copy missing");
-        assert!(!copy.contains(hidden), "credential leaked in copy");
+        assert_tool_result_masks(input, hidden, visible);
     }
 }
 
