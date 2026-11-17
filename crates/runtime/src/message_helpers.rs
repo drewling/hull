@@ -43,6 +43,12 @@ pub(crate) async fn close_mcp_sessions(sessions: &[Arc<McpSession>]) -> Result<(
         if let Err(error) = session.close().await
             && first_error.is_none()
         {
+            let category = if error.to_string().contains("close timed out") {
+                "timeout"
+            } else {
+                "other"
+            };
+            eprintln!("MCP probe close={category}");
             first_error = Some(error);
         }
     }
