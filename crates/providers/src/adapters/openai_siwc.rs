@@ -320,6 +320,7 @@ impl OpenAiSiwcSessionManager {
     }
 
     /// Return a currently valid access token, refreshing and persisting rotated tokens first.
+    /// Returns `None` only when no profile exists for the reference.
     ///
     /// # Errors
     /// Returns a redacted authentication error if the stored session is invalid or refresh
@@ -327,7 +328,7 @@ impl OpenAiSiwcSessionManager {
     pub async fn valid_access_token(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Secret, OAuthError> {
+    ) -> Result<Option<Secret>, OAuthError> {
         self.valid_access_token_inner(reference).await
     }
 
@@ -358,26 +359,24 @@ impl OpenAiSiwcSessionManager {
     async fn valid_access_token_inner(
         &self,
         reference: &CredentialRef,
-    ) -> Result<Secret, OAuthError> {
+    ) -> Result<Option<Secret>, OAuthError> {
         let guard = profile_lock(reference).lock_owned().await;
-        let profile = self
-            .load_profile(reference)
-            .await?
-            .ok_or(OAuthError::Other)?;
+        let Some(profile) = self.load_profile(reference).await? else {
+            return Ok(None);
+        };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Secret::new(profile.access_token));
+            return Ok(Some(Secret::new(profile.access_token)));
         }
         let file_lock = OAuthFileLock::acquire(&self.inner.lock_root, "openai", reference.as_str())
             .await
             .map_err(OAuthError::with_source)?;
-        let profile = self
-            .load_profile(reference)
-            .await?
-            .ok_or(OAuthError::Other)?;
+        let Some(profile) = self.load_profile(reference).await? else {
+            return Ok(None);
+        };
         validate_stored_profile(&profile)?;
         if profile.expires_at > unix_now().saturating_add(EARLY_REFRESH.as_secs()) {
-            return Ok(Secret::new(profile.access_token));
+            return Ok(Some(Secret::new(profile.access_token)));
         }
         let manager = self.clone();
         let reference = reference.clone();
@@ -388,6 +387,7 @@ impl OpenAiSiwcSessionManager {
         })
         .await
         .map_err(OAuthError::with_source)?
+        .map(Some)
     }
 
     async fn refresh_access_token(
