@@ -41,12 +41,13 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN" "$TARGET/debug/examples/capture_seed"
+  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
 shot|recording)
   MODE=$1
+  trap '[[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
   THEME=light SIZE=1280x900
@@ -76,6 +77,7 @@ shot|recording)
       esac
     done
     DATA=$(make_scratch hull-shot.)
+    HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
     if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
       if [[ -n ${HULL_AWAY_CAPTURE:-} ]]; then
@@ -89,9 +91,11 @@ shot|recording)
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
-    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
-    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    SEED_DIR=$(make_scratch hull-seed.)
+    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
+    codesign --verify --strict "$SEED_DIR/capture_seed"
+    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "${SEED_ARGS[@]}" "$DATA"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
@@ -101,9 +105,12 @@ shot|recording)
       exit 2
     fi
     DATA=$(make_scratch hull-recording.)
-    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
-    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
-    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "$DATA"
+    HOME_DIR=$(make_scratch hull-home.)
+    SEED_DIR=$(make_scratch hull-seed.)
+    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
+    codesign --verify --strict "$SEED_DIR/capture_seed"
+    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "$DATA"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA"
     export HULL_VOICE_CAPTURE=recording
@@ -120,18 +127,21 @@ shot|recording)
     exit 2
   elif [ $# -eq 0 ]; then
     DATA=$(make_scratch hull-shot.)
+    HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
-    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
-    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    SEED_DIR=$(make_scratch hull-seed.)
+    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
+    codesign --verify --strict "$SEED_DIR/capture_seed"
+    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "${SEED_ARGS[@]}" "$DATA"
     set -- --data-dir "$DATA"
   fi
-  ENV_ARGS=("HOME=$DATA")
+  ENV_ARGS=("HOME=$HOME_DIR")
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in

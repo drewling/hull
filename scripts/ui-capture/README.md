@@ -1,12 +1,12 @@
 # UI capture
 
-Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it `codesign --force --sign - --identifier com.hull.desktop.app <hull-app>` and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...` (about 7 s; any validly signed build is accepted because every capture runs on scratch data with a fixed capture-<pid> Keychain suffix).
+Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it with `scripts/sign-dev`, and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. Capture uses scratch data, scratch HOME and a fixed capture-<pid> Keychain suffix.
 
 ```sh
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
 
-`shot` prints the configured app binary SHA and build time, creates and seeds a private scratch data directory through the shared Runtime example, then writes PNGs to the output directory. `workbench.scn` is the standard offscreen scenario. The scratch directory is intentionally not caller-selectable: `shot` rejects app-supplied `--data-dir` arguments, and the internal `capture.sh` worker accepts only a directory created by `dev.sh`. This prevents a capture from reading or modifying normal Hull data. Empty-install captures are not supported by this command.
+`shot` prints the configured app binary SHA and build time, creates and seeds a private scratch data directory through the shared Runtime example, then writes PNGs to the output directory. `workbench.scn` is the standard offscreen scenario. The scratch directory is intentionally not caller-selectable: `shot` rejects app-supplied `--data-dir` arguments, and the internal `capture.sh` worker accepts only a directory created by `dev.sh`. This prevents a capture from reading or modifying normal Hull data. For a real no-project scratch store, use `HULL_CAPTURE_EMPTY_HULL=1` with `scripts/ui-capture/empty-hull.scn`; do not combine it with an Away fixture.
 
 For a Project Home error preview, the named scenario is paired with the explicit one-run state override:
 
@@ -22,8 +22,6 @@ The busy project-folder notice can be captured deterministically with the real s
 ```sh
 HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.jcode/scratch/frames/project-open-busy" scripts/ui-capture/project-open-busy-notice.scn dark
 ```
-
-For a real no-project Hull scratch store, use `HULL_CAPTURE_EMPTY_HULL=1 scripts/ui-capture/dev.sh shot <out-dir> scripts/ui-capture/empty-hull.scn light`. This cannot be combined with an Away fixture.
 
 `dev.sh shot` invokes the offscreen renderer, which does not open or move a native window and does not need Accessibility permission. `capture.sh` is its internal worker; use `dev.sh shot` rather than launching the worker directly.
 

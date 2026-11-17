@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 repository = Path(__file__).resolve().parents[2]
 scripts = repository / "scripts/ui-capture"
@@ -26,17 +27,25 @@ if "--data-dir" in sys.argv:
     data = Path(sys.argv[sys.argv.index("--data-dir") + 1])
     assert (data / "seeded").is_file()
     if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
-        assert Path(os.environ["HOME"]) == data
+        assert Path(os.environ["HOME"]).parent == data.parent and Path(os.environ["HOME"]) != data
 
 ''')
     binary.chmod(0o700)
     seed = target / "debug/examples/capture_seed"
     seed.parent.mkdir(parents=True)
     seed.write_text('''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
-assert Path(os.environ["CAPTURE_SIGN_OBSERVATION"]).read_text().splitlines()[-1] == sys.argv[0]
-assert os.environ["HOME"] == sys.argv[-1]
+if os.environ.get("CAPTURE_HOLD_SHARED_SEED"):
+    ready = Path(os.environ["CAPTURE_HOLD_SHARED_SEED"])
+    ready.touch()
+    while not ready.with_suffix(".release").exists():
+        time.sleep(0.01)
+    sys.exit(0)
+assert Path(sys.argv[0] + ".signed").is_file()
+assert Path(os.environ["HOME"]).parent == Path(sys.argv[-1]).parent
+assert os.environ["HOME"] != sys.argv[-1]
+assert not any(Path(sys.argv[-1]).iterdir()), "fixture data must start empty"
 Path(sys.argv[-1], "seeded").touch()
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 ''')
@@ -46,6 +55,8 @@ Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:])
 if [ "$1" = --force ]; then
   [ "${CAPTURE_SIGN_FAIL:-0}" != 1 ] || exit 1
   for last do :; done
+  [ "$last" != "$CAPTURE_SHARED_SEED" ] || exit 1
+  touch "$last.signed"
   printf '%s\\n' "$last" >> "$CAPTURE_SIGN_OBSERVATION"
 elif [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
@@ -77,6 +88,7 @@ elif sys.argv[1] == "list":
         "HULL_DEV_SIGN_IDENTITY": "",
         "CAPTURE_SEED_OBSERVATION": str(root / "seed-observed"),
         "CAPTURE_SIGN_OBSERVATION": str(root / "sign-observed"),
+        "CAPTURE_SHARED_SEED": str(seed),
         "CAPTURE_JOB": str(root / "job"), "CAPTURE_OBSERVATION": str(root / "observed"),
     }
     scenario = root / "scenario.scn"
@@ -111,6 +123,34 @@ elif sys.argv[1] == "list":
     result = run("dev.sh", ["shot", root / "sign-failed-out", scenario],
                  {"TMPDIR": str(scratch), "CAPTURE_SIGN_FAIL": "1"})
     assert result.returncode != 0 and not (root / "seed-observed").exists()
+    concurrent = []
+    for index in range(2):
+        env = {**environment, "TMPDIR": str(scratch), "CAPTURE_REQUIRE_SCRATCH_HOME": "1",
+               "CAPTURE_JOB": str(root / f"parallel-job-{index}"),
+               "CAPTURE_OBSERVATION": str(root / f"parallel-observed-{index}"),
+               "CAPTURE_SEED_OBSERVATION": str(root / f"parallel-seed-{index}")}
+        concurrent.append(subprocess.Popen(["bash", str(scripts / "dev.sh"), "shot",
+                                            str(root / f"parallel-out-{index}"), str(scenario)],
+                                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+    for process in concurrent:
+        stdout, stderr = process.communicate(timeout=30)
+        assert process.returncode == 0, stdout + stderr
+    signed = (root / "sign-observed").read_text().splitlines()
+    assert len(signed) == 2 and len(set(signed)) == 2 and all(path != str(seed) for path in signed)
+    assert all(not Path(path).exists() for path in signed), "private seed copies must be removed"
+    held = root / "shared-seed-held"
+    holder = subprocess.Popen([str(seed)], env={**environment, "CAPTURE_HOLD_SHARED_SEED": str(held)})
+    try:
+        deadline = time.monotonic() + 10
+        while not held.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert held.exists() and holder.poll() is None
+        result = run("dev.sh", ["shot", root / "in-use-out", scenario], {"TMPDIR": str(scratch)})
+        assert result.returncode == 0 and holder.poll() is None, result.stdout + result.stderr
+        assert str(seed) not in (root / "sign-observed").read_text().splitlines()
+    finally:
+        held.with_suffix(".release").touch()
+        holder.wait(timeout=10)
     for away, flag in [("", None), ("rows", "--away-fixture"), ("long", "--away-long-fixture")]:
         result = run("dev.sh", ["shot", root / "seeded-out", scenario],
                      {"TMPDIR": str(scratch), "HULL_AWAY_CAPTURE": away,
