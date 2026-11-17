@@ -18,8 +18,9 @@ pub(crate) enum SendMessageFailure {
 }
 
 impl SendMessageFailure {
-    fn from_persistence(error: &RuntimeError) -> Self {
+    fn from_persistence(error: &RuntimeError, named: bool) -> Self {
         match error {
+            RuntimeError::Store(StoreError::SeatNotFound) if named => Self::BeforePersistence,
             RuntimeError::ShuttingDown | RuntimeError::StoreWorkerAdmissionFailed => {
                 Self::BeforePersistence
             }
@@ -278,6 +279,7 @@ impl Runtime {
             None
         };
         let stored = message.clone();
+        let named = expected_name.is_some();
         self.store_change(project, None, move |store| {
             if let Some(run) = run {
                 store.insert_pending_message_for_run(
@@ -291,7 +293,7 @@ impl Runtime {
             }
         })
         .await
-        .map_err(|error| SendMessageFailure::from_persistence(&error))?;
+        .map_err(|error| SendMessageFailure::from_persistence(&error, named))?;
         let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
         Ok(Some((seat, task)))
