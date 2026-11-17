@@ -43,18 +43,17 @@ impl OpenAiCredentials {
             Self::ApiKey(source) => source
                 .resolve(credential_ref)
                 .map_err(AuthError::into_provider_error),
-            Self::Siwc(sessions) => {
-                sessions
-                    .valid_access_token(credential_ref)
-                    .await
-                    .map_err(|source| {
-                        if source.is_keychain_denied() {
-                            ProviderError::KeychainAccessDenied
-                        } else {
-                            ProviderError::with_source(FailureKind::Authentication, source)
-                        }
-                    })
-            }
+            Self::Siwc(sessions) => sessions
+                .valid_access_token(credential_ref)
+                .await
+                .map_err(|source| {
+                    if source.is_keychain_denied() {
+                        ProviderError::KeychainAccessDenied
+                    } else {
+                        ProviderError::with_source(FailureKind::Authentication, source)
+                    }
+                })?
+                .ok_or(ProviderError::MissingOAuthProfile),
         }
     }
 }
