@@ -444,7 +444,6 @@ async fn answer_host_question(fixture: &HostQuestionFixture) -> (WakeId, WakeDis
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("host-question")),
         effort: None,
         max_output_tokens: None,
@@ -1274,7 +1273,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(RouteId::from("lead-route")),
             effort: None,
             max_output_tokens: None,

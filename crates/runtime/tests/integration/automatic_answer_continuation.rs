@@ -430,7 +430,6 @@ async fn assert_dispatched_continuation(h: &Harness) {
         .dispatch_wake(WakeDispatchInput {
             project: Some(h.project),
             wake: pending[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(h.route.clone()),
             effort: Some(hull_providers::ProviderEffort::Low),
             max_output_tokens: Some(32),
@@ -675,7 +674,6 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route),
             effort: None,
             max_output_tokens: Some(128),
@@ -1044,7 +1042,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route),
             effort: None,
             max_output_tokens: None,

@@ -144,7 +144,6 @@ async fn assert_answer_and_continuation(
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("local")),
         effort: None,
         max_output_tokens: None,

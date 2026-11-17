@@ -315,7 +315,6 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
         .dispatch_wake(crate::WakeDispatchInput {
             project: Some(project),
             wake,
-            generate_command_id: CommandId::new(),
             route: Some(RouteId::from("route-a")),
             effort: None,
             max_output_tokens: Some(32),
