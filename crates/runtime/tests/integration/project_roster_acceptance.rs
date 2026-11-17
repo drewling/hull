@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 mod archived_target;
 mod common_catalog;
+mod task_scope;
 
 #[tokio::test]
 #[expect(
