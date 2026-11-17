@@ -291,12 +291,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - P3-23 proposed, page 02: Rebuilt 4294967406; Picker loaded 30064771989, dark 30064771922, empty search 30064771863, keyboard focus 30064771803, selected and pending 30064771740, discovery failed 30064771665, not connected 30064771606, loading 30064771239, long list 30064772086; /skill list 30064772278, filtered 30064772359, no match 30064772437, inserted 30064772512, dark 30064772541; page 00 Dropdown 64424519432, Dropdown / Option 64424515401.
 - P3-24 approved (thread 55834574917), page 01: Transcript views 60129542594; page 00 Transcript / Tool activity 64424511008 (Running 64424510987, Collapsed 64424510994, Expanded 64424511001). Proposed generic fallback: Working 64424518431, Progress / Hull spinner 64424518416, page 01 working between actions 64424518445. Obsolete, never build: the hidden compaction summary 60129542613 and its toggle 60129542959 (owner direction 55834574860); the Compaction divider 60129542612 stays.
 
-**P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
-- Merges: UX-04.
-- Evidence: Hull and project-seat transcripts render the shared inline `DecisionsView` for questions (`transcript/questions.rs`). Mounted scripted journeys in `seat_view/tests/live_questions.rs` answer in each chat and observe automatic continuation. The Inbox remains the aggregate view.
-- Boundary: native clean-install answering and continuation with a real model remain unverified in both chats.
-- How: verify the existing inline answer and continuation path on a clean install with a real model. Preserve the shared decision command and Inbox aggregate.
-- Depends on: P2-09.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
