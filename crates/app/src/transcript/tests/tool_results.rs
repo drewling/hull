@@ -144,6 +144,27 @@ fn tool_results_mask_recognizable_credentials_without_hiding_safe_output() {
 }
 
 #[test]
+fn tool_result_copy_preserves_surrounding_punctuation_on_redacted_urls() {
+    let result = ToolResult::new(ToolCallId::new(), ToolOutcome::Success {
+        content: vec![ContentBlock::Text { text: "visit (https://alice:fixture-pass@host.test/?token=query-value-123&view=full) done".into() }],
+    });
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let copy = message_text(&message);
+    assert!(copy.starts_with("visit (https://host.test/"));
+    assert!(copy.ends_with(") done"));
+    assert!(copy.contains("view=full"));
+    assert!(
+        !copy.contains("alice")
+            && !copy.contains("fixture-pass")
+            && !copy.contains("query-value-123")
+    );
+}
+
+#[test]
 fn tool_result_copy_preserves_json_structure_and_masks_each_credential() {
     let input = r#"{"status":"ready","items":[{"api_key":"value-one-123"},{"token":"value-two-456"}],"count":2}"#;
     let result = ToolResult::new(
@@ -231,6 +252,16 @@ fn tool_result_copy_masks_json_bearer_and_multiline_credentials() {
             "Tool error: OPENAI_API_KEY=fixture-value-901",
             "fixture-value-901",
             "Tool error",
+        ),
+        (
+            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
+            "fixture-pass",
+            "done",
+        ),
+        (
+            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
+            "query-value-123",
+            "done",
         ),
         (
             "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",

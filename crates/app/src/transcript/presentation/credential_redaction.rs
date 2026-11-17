@@ -71,7 +71,14 @@ fn redact_json(value: &mut Value) -> bool {
 }
 
 fn redact_url(text: &str) -> Option<String> {
-    let mut url = url::Url::parse(text).ok()?;
+    let without_prefix = text.trim_start_matches(['(', '[', '<', '"', '\'']);
+    let candidate = without_prefix.trim_end_matches([')', ']', '>', '"', '\'', ',', ';', '.']);
+    let (mut url, candidate) = match url::Url::parse(candidate) {
+        Ok(url) => (url, candidate),
+        Err(_) => (url::Url::parse(without_prefix).ok()?, without_prefix),
+    };
+    let prefix = text.get(..text.len() - without_prefix.len())?;
+    let suffix = without_prefix.get(candidate.len()..)?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
     }
@@ -99,7 +106,7 @@ fn redact_url(text: &str) -> Option<String> {
     if !pairs.is_empty() {
         url.query_pairs_mut().clear().extend_pairs(pairs);
     }
-    Some(url.to_string())
+    Some(format!("{prefix}{url}{suffix}"))
 }
 
 fn redact_plain(text: &str) -> String {
