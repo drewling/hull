@@ -174,7 +174,7 @@ fn host_decisions_are_readable_with_no_project_authorization() {
     assert_eq!(inbox.decisions[0].request.id, decision.id);
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            hull_store::DecisionReadScope::new(&[], true, None),
             decision.id,
         )
         .unwrap();
@@ -183,15 +183,7 @@ fn host_decisions_are_readable_with_no_project_authorization() {
         hull_core::DecisionScope::Host
     );
     let history = store
-        .decision_history_page(
-            hull_core::Actor::User,
-            &[],
-            true,
-            None,
-            decision.id,
-            None,
-            10,
-        )
+        .decision_history_page(&[], true, None, decision.id, None, 10)
         .unwrap();
     assert_eq!(history.items.len(), 1);
     assert_eq!(
@@ -207,33 +199,10 @@ fn host_decision_scope_rejects_implicit_authority() {
     let decision = create_host_tool_decision(&store);
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], false, None,),
+            hull_store::DecisionReadScope::new(&[], false, None,),
             decision.id,
         ),
         Err(StoreError::LimitExceeded)
-    ));
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(
-                hull_core::Actor::Seat(decision.owner),
-                &[],
-                true,
-                None,
-            ),
-            decision.id,
-        ),
-        Err(StoreError::DecisionNotAuthorized)
-    ));
-    assert!(matches!(
-        store.decision_inbox_page(
-            hull_core::Actor::Seat(decision.owner),
-            &[],
-            true,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        ),
-        Err(StoreError::DecisionNotAuthorized)
     ));
 }
 
@@ -538,7 +507,7 @@ fn host_interrupted_stop_is_terminal_and_survives_reopen() {
     let reopened = Store::open(&database).unwrap();
     let record = reopened
         .get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            hull_store::DecisionReadScope::new(&[], true, None),
             decision.id,
         )
         .unwrap();

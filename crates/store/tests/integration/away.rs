@@ -201,7 +201,6 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     let briefing = reopened
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -260,7 +259,6 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
