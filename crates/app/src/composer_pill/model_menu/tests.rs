@@ -15,6 +15,7 @@ struct ModelMenuHarness {
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
     retry_requested: bool,
+    sends: usize,
 }
 
 impl Render for ModelMenuHarness {
@@ -66,6 +67,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 this.props.model_menu_open = false;
             }
             ComposerEvent::Retry => this.retry_requested = true,
+            ComposerEvent::Send => this.sends += 1,
             _ => {}
         }
         cx.notify();
@@ -74,6 +76,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         selected: None,
         provider_settings_opened: false,
         retry_requested: false,
+        sends: 0,
         composer,
         _subscription: subscription,
         props: ComposerStatus {
@@ -559,6 +562,174 @@ fn shift_tab_dismisses_model_search_without_selecting(cx: &mut TestAppContext) {
         assert!(!view.read(cx).props.model_menu_open);
         assert!(view.read(cx).selected.is_none());
         assert!(!view.read(cx).provider_settings_opened);
+    });
+}
+
+#[gpui::test]
+fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.update(|_, cx| {
+        view.update(cx, |this, cx| {
+            this.props
+                .model_choices
+                .extend((0..15).map(|index| ModelPickerChoice {
+                    heading: (index % 5 == 0).then(|| format!("Fixture group {index}")),
+                    label: format!("Fixture model {index:02}"),
+                    detail: "Local fixture".to_owned(),
+                    target: Some(ModelChoiceTarget::Catalog {
+                        source_route: hull_runtime::RouteId::from("fixture"),
+                        model: format!("fixture-{index:02}"),
+                    }),
+                    selected: false,
+                    disabled_reason: None,
+                }));
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    open_model_menu(&view, window);
+    for _ in 0..16 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let search = items
+            .iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::TextInput)
+                    && item
+                        .label()
+                        .is_some_and(|label| label.starts_with("Search models."))
+            })
+            .unwrap();
+        assert_eq!(search.focused(), Some(true));
+        assert!(search.label().unwrap().contains("Fixture model 14"));
+        let row = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Fixture model 14,"))
+            })
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let results = menu.read(cx).scroll.bounds();
+        assert!(
+            row.visible()
+                && row.bounds().top() >= results.top()
+                && row.bounds().bottom() <= results.bottom(),
+            "highlighted row clipped: row={:?}, results={results:?}",
+            row.bounds()
+        );
+        assert!(
+            search.bounds().bottom() <= results.top(),
+            "search remains pinned"
+        );
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    window.simulate_keystrokes("up");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let search = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("Highlighted: Fixture model 13"))
+            })
+            .unwrap();
+        assert_eq!(search.focused(), Some(true));
+        let row = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Fixture model 13,"))
+            })
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let results = menu.read(cx).scroll.bounds();
+        assert!(row.bounds().top() >= results.top() && row.bounds().bottom() <= results.bottom());
+    });
+    window.simulate_input("Fixture model 0");
+    window.simulate_keystrokes("down down down down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let search = items
+            .iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::TextInput)
+                    && item
+                        .label()
+                        .is_some_and(|label| label.contains("Highlighted: Fixture model 04"))
+            })
+            .unwrap();
+        assert_eq!(search.focused(), Some(true));
+        assert_eq!(search.value(), Some("Fixture model 0"));
+        let row = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Fixture model 04,"))
+            })
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let results = menu.read(cx).scroll.bounds();
+        assert!(row.bounds().top() >= results.top() && row.bounds().bottom() <= results.bottom());
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    window.simulate_keystrokes("cmd-a backspace");
+    for _ in 0..10 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let scroll = window.update(|_, cx| {
+        view.read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .unwrap()
+            .read(cx)
+            .scroll
+            .clone()
+    });
+    let before_wheel = scroll.offset();
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1200.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let offset = scroll.offset();
+    assert!(
+        offset.y > before_wheel.y,
+        "wheel must scroll toward the first row"
+    );
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        scroll.offset(),
+        offset,
+        "redraw must not override wheel scrolling"
+    );
+    let auto = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label().is_some_and(|label| label.starts_with("Auto,")))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(auto.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
+        );
+        assert_eq!(view.read(cx).sends, 0);
     });
 }
 

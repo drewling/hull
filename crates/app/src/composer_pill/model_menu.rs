@@ -4,8 +4,8 @@ mod tests;
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render, Window, div,
-    prelude::*, px,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render, ScrollHandle,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{
     Icon, IconName, Selectable, Sizable,
@@ -26,6 +26,7 @@ pub(crate) struct ModelMenu {
     return_focus: FocusHandle,
     selected: usize,
     settings_highlighted: bool,
+    scroll: ScrollHandle,
 }
 
 impl ModelMenu {
@@ -45,11 +46,12 @@ impl ModelMenu {
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_visible(cx);
+                this.reveal_selected(cx);
                 cx.notify();
             }
         })
         .detach();
-        Self {
+        let menu = Self {
             choices,
             status,
             handler,
@@ -57,7 +59,10 @@ impl ModelMenu {
             return_focus,
             selected,
             settings_highlighted: false,
-        }
+            scroll: ScrollHandle::new(),
+        };
+        menu.reveal_selected(cx);
+        menu
     }
 
     pub(crate) fn update_contents(
@@ -140,8 +145,29 @@ impl ModelMenu {
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
             self.settings_highlighted = self.selected == self.choices.len();
+            self.reveal_selected(cx);
             cx.notify();
         }
+    }
+
+    fn reveal_selected(&self, cx: &App) {
+        if self.selected > self.choices.len() {
+            return;
+        }
+        let visible: Vec<_> = self
+            .choices
+            .iter()
+            .enumerate()
+            .filter(|(_, choice)| self.visible(choice, cx))
+            .collect();
+        let no_models = !self.search.read(cx).value().is_empty()
+            && !visible.iter().any(|(_, choice)| is_model(choice));
+        let prefix = usize::from(self.status.is_some()) + usize::from(no_models);
+        let row = visible
+            .iter()
+            .position(|(index, _)| *index == self.selected)
+            .unwrap_or(visible.len());
+        self.scroll.scroll_to_item(prefix + row);
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -362,7 +388,6 @@ impl Render for ModelMenu {
                     .min(px(crate::theme::MODEL_MENU_MAX_WIDTH)),
             )
             .max_h(viewport.height * 0.6)
-            .overflow_y_scroll()
             .p(px(spacing::XS))
             .flex()
             .flex_col()
@@ -402,98 +427,109 @@ impl Render for ModelMenu {
                 cx.stop_propagation();
             }))
             .child(Input::new(&self.search).aria_label(search_label).w_full())
-            .when_some(self.status.clone(), |menu, status| {
-                let unknown = status.contains("Unknown");
-                let displayed = if status.starts_with("Local session: Unknown") {
-                    "Connection not checked".to_owned()
-                } else {
-                    status.clone()
-                };
-                let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
-                menu.child(
-                    div()
-                        .id("model-session-status")
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .when(loading, |row| {
-                            row.child(crate::hull_spinner::hull_spinner(
-                                crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                false,
-                                cx,
-                            ))
-                        })
-                        .aria_label(displayed.clone())
-                        .min_w_0()
-                        .whitespace_normal()
-                        .px(px(spacing::SM))
-                        .py(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(if unknown {
-                            cx.hull_theme().status_waiting
-                        } else {
-                            cx.hull_theme().text_muted
-                        })
-                        .child(div().min_w_0().whitespace_normal().child(displayed))
-                        .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
-                )
-            })
-            .when(no_models, |menu| {
-                menu.child(
-                    div()
-                        .id("model-no-matches")
-                        .role(gpui::Role::Status)
-                        .aria_label("No models match.")
-                        .text_size(px(META_SIZE))
-                        .text_color(cx.hull_theme().text_muted)
-                        .child("No models match.")
-                        .test_support(),
-                )
-            })
-            .children(rows.into_iter().filter_map(|(index, heading)| {
-                self.choices.get(index).map(|choice| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
-                        .when_some(heading, |row, heading| {
-                            row.child(
-                                div()
-                                    .px(px(spacing::SM))
-                                    .py(px(spacing::XS))
-                                    .text_size(px(META_SIZE))
-                                    .text_color(cx.hull_theme().text_muted)
-                                    .child(heading),
-                            )
-                        })
-                        .child(
-                            self.item(index, choice, cx)
-                                .child(self.row(index, choice, cx)),
-                        )
-                })
-            }))
-            .child(
-                ListItem::new("model-settings")
-                    .role(gpui::Role::MenuItem)
-                    .text_size(px(META_SIZE))
-                    .accessibility_label("Manage providers")
-                    .selected(self.selected == settings_index)
-                    .secondary_selected(self.selected == settings_index)
-                    .border_t_1()
-                    .border_color(cx.hull_theme().border)
-                    .child("Manage providers…")
-                    .suffix(|_, _| Icon::new(IconName::Settings).small())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.activate(settings_index, window, cx);
-                    })),
-            )
             .child(
                 div()
-                    .px(px(spacing::SM))
-                    .py(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("Applies to the next turn"),
+                    .id("model-menu-results")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .when_some(self.status.clone(), |menu, status| {
+                        let unknown = status.contains("Unknown");
+                        let displayed = if status.starts_with("Local session: Unknown") {
+                            "Connection not checked".to_owned()
+                        } else {
+                            status.clone()
+                        };
+                        let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
+                        menu.child(
+                            div()
+                                .id("model-session-status")
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::XS))
+                                .when(loading, |row| {
+                                    row.child(crate::hull_spinner::hull_spinner(
+                                        crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                        false,
+                                        cx,
+                                    ))
+                                })
+                                .aria_label(displayed.clone())
+                                .min_w_0()
+                                .whitespace_normal()
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(if unknown {
+                                    cx.hull_theme().status_waiting
+                                } else {
+                                    cx.hull_theme().text_muted
+                                })
+                                .child(div().min_w_0().whitespace_normal().child(displayed))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(status.clone()).build(window, cx)
+                                }),
+                        )
+                    })
+                    .when(no_models, |menu| {
+                        menu.child(
+                            div()
+                                .id("model-no-matches")
+                                .role(gpui::Role::Status)
+                                .aria_label("No models match.")
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child("No models match.")
+                                .test_support(),
+                        )
+                    })
+                    .children(rows.into_iter().filter_map(|(index, heading)| {
+                        self.choices.get(index).map(|choice| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_shrink_0()
+                                .when_some(heading, |row, heading| {
+                                    row.child(
+                                        div()
+                                            .px(px(spacing::SM))
+                                            .py(px(spacing::XS))
+                                            .text_size(px(META_SIZE))
+                                            .text_color(cx.hull_theme().text_muted)
+                                            .child(heading),
+                                    )
+                                })
+                                .child(
+                                    self.item(index, choice, cx)
+                                        .child(self.row(index, choice, cx)),
+                                )
+                        })
+                    }))
+                    .child(
+                        ListItem::new("model-settings")
+                            .role(gpui::Role::MenuItem)
+                            .text_size(px(META_SIZE))
+                            .accessibility_label("Manage providers")
+                            .selected(self.selected == settings_index)
+                            .secondary_selected(self.selected == settings_index)
+                            .border_t_1()
+                            .border_color(cx.hull_theme().border)
+                            .child("Manage providers…")
+                            .suffix(|_, _| Icon::new(IconName::Settings).small())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate(settings_index, window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px(px(spacing::SM))
+                            .py(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().text_muted)
+                            .child("Applies to the next turn"),
+                    ),
             )
     }
 }
