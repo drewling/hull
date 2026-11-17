@@ -91,7 +91,6 @@ async fn load_result(
         Err(RuntimeError::Store(
             StoreError::TodoNotAuthorized
             | StoreError::WrongOwner
-            | StoreError::StaleFence
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,
         )) => {
