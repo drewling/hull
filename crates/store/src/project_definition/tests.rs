@@ -183,6 +183,25 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
 }
 
 #[test]
+fn malformed_definition_is_rejected_before_existing_project_conflict() {
+    let (root, store) = open_store();
+    let input = definition(root.path().join("workspace"));
+    store.import_project_definition(input.clone()).unwrap();
+
+    let mut invalid = input.clone();
+    invalid.seats[0].role.clear();
+    invalid.root = root.path().join("different-root");
+    assert!(matches!(
+        store.import_project_definition(invalid),
+        Err(StoreError::InvalidProjectDefinition)
+    ));
+    assert_eq!(
+        store.import_project_definition(input).unwrap(),
+        ProjectDefinitionImportOutcome::Unchanged
+    );
+}
+
+#[test]
 fn failed_source_write_rolls_back_the_entire_imported_graph() {
     let (root, store) = open_store();
     let input = definition(root.path().join("workspace"));
