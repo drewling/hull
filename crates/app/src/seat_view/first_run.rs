@@ -181,7 +181,7 @@ impl SeatView {
         } else {
             (
                 "Connect a provider",
-                "Sign in with a supported account to power conversations.",
+                "Configure a provider to power conversations.",
             )
         };
         guide_row("01", title, description, connect, cx)

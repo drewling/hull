@@ -361,7 +361,7 @@ fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<
             "03: Open a project when you need one",
             "Your AI team, led through one conversation.",
             "A quick guide — you can explore without a project.",
-            "Sign in with a supported account to power conversations.",
+            "Configure a provider to power conversations.",
             "Tell your lead what you need; Hull coordinates the team.",
             "Add a folder when your work needs one.",
         ] {
@@ -798,6 +798,22 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
                     .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
         }),
         "Hull chat visibly reports that provider settings are unavailable"
+    );
+    assert!(
+        snapshots
+            .iter()
+            .any(|item| item.label() == Some("Getting started guide"))
+    );
+    assert!(
+        snapshots
+            .iter()
+            .any(|item| item.label() == Some("Message Hull"))
+    );
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.label() == Some("Connect a provider")
+                && item.role() == Some(gpui::Role::Button))
     );
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.open_settings(window, cx));
