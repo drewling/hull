@@ -5,7 +5,7 @@ use super::{
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, ContentBlock, DecisionBlockerPin, DecisionHopState, DecisionQuestionKind,
-    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, Role, RunId,
+    DecisionRevision, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, Role,
     RunTarget, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
@@ -157,11 +157,9 @@ fn persist_decision_create(
             }
         }
     }
-    let pin = match (source.map(DecisionSource::run), request.origin.task) {
-        (Some(run), Some(task)) if run_has_source_task(&transaction, run)? => {
-            Some(block_source_task(&transaction, request, task)?)
-        }
-        (Some(_), Some(_)) => None,
+    let pin = match (source, request.origin.task) {
+        // Run authority already requires the origin task to match the persisted source task.
+        (Some(_), Some(task)) => Some(block_source_task(&transaction, request, task)?),
         (Some(_), None) => None,
         (None, _) => match (request.question_kind, request.origin.task) {
             (DecisionQuestionKind::ResolveBlock, Some(task)) => {
@@ -191,16 +189,6 @@ fn persist_decision_create(
     )?;
     transaction.commit()?;
     Ok(())
-}
-
-fn run_has_source_task(transaction: &Transaction<'_>, run: RunId) -> Result<bool, StoreError> {
-    transaction
-        .query_row(
-            "SELECT source_task_id IS NOT NULL FROM runs WHERE id=?1",
-            [run.to_string()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)
 }
 
 fn block_source_task(

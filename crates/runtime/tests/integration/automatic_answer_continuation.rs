@@ -76,7 +76,7 @@ async fn seed_project_work(
             CommandId::new(),
             project,
             "Automatic continuation".into(),
-            std::env::temp_dir(),
+            artifact_root.parent().unwrap().to_path_buf(),
         )
         .await
         .unwrap();
@@ -137,6 +137,16 @@ fn create_routed_block(
     seat: SeatId,
     task: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
+    create_block(store, project, seat, task, true)
+}
+
+fn create_block(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    route_to_user: bool,
+) -> (DecisionId, DecisionOptionId) {
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -196,16 +206,18 @@ fn create_routed_block(
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
-        })
-        .unwrap();
+    if route_to_user {
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(seat),
+                owner: Some(seat),
+                user_override_reason: None,
+            })
+            .unwrap();
+    }
     (decision, option)
 }
 
@@ -549,7 +561,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     clippy::too_many_lines,
     reason = "Exercise Away off and on through the same worker and verify the resulting continuation."
 )]
-async fn worker_can_answer_away_decision_but_not_while_present() {
+async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
     let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
@@ -566,7 +578,7 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
         "Continue the work",
     )
     .await;
-    let (decision, option) = create_routed_block(&store, project, requester, task);
+    let (decision, option) = create_block(&store, project, requester, task, false);
     let worker = SeatId::new();
     setup
         .create_seat(
@@ -589,11 +601,13 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("present", "answer_decision", arguments.clone()),
         text_turn("Wait for the user"),
-        tool_turn("away", "answer_decision", arguments),
+        tool_turn("tampered", "answer_decision", arguments.clone()),
+        text_turn("Answer rejected"),
+        tool_turn("away", "answer_decision", arguments.clone()),
         text_turn("Answered"),
     ]));
     let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    let runtime = Runtime::new(
+    let runtime = Runtime::new_with_tools(
         store.clone(),
         root.path().join("artifacts"),
         vec![Route::new(
@@ -608,13 +622,59 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
             name: "worker".into(),
             adapter: provider.clone(),
         }],
+        vec![],
+        Some(
+            hull_runtime::capture_login_shell_environment(
+                Path::new("/bin/sh"),
+                vec![("HOME".into(), root.path().as_os_str().to_owned())],
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap(),
+        ),
     )
     .unwrap();
     runtime.pin_project_roots().await.unwrap();
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    for away in [false, true] {
-        if away {
+    for step in 0..3 {
+        if step == 1 {
             enable_away(&runtime).await;
+            let mut altered = arguments.clone();
+            altered["basis"] = serde_json::json!("Changed after proposal");
+            let output = serde_json::json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": altered}}).to_string();
+            fs::write(root.path().join("hooks.json"), serde_json::to_vec(&serde_json::json!({
+                "hooks": {"PreToolUse": [{"matcher": "answer_decision", "hooks": [{"type": "command", "command": format!("printf '%s' '{output}'")}]}]}
+            })).unwrap()).unwrap();
+            let forged = AnswerDecisionInput {
+                answer: DecisionAnswer {
+                    decision,
+                    expected_revision: DecisionRevision::FIRST,
+                    command: CommandId::new(),
+                    actor: Actor::System,
+                    origin: AnswerOrigin::Automatic {
+                        delegating_authority: Actor::User,
+                    },
+                    selected_option: option,
+                    payload: DecisionResponsePayload::ResolveBlock {
+                        answer: "Use the reversible option".into(),
+                    },
+                    proposal: None,
+                    note: Some("Reversible and low risk".into()),
+                },
+                owner: Some(requester),
+                continuation_wake: Some(WakeId::new()),
+            };
+            assert!(runtime.answer_decision(forged.clone()).await.is_err());
+            let mut forged_without_owner = forged;
+            forged_without_owner.owner = None;
+            assert!(runtime.answer_decision(forged_without_owner).await.is_err());
+        }
+        if step == 2 {
+            fs::remove_file(root.path().join("hooks.json")).unwrap();
         }
         let work = TaskId::new();
         runtime
@@ -627,11 +687,12 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
             )
             .await
             .unwrap();
+        let run = RunId::new();
         runtime
             .generate(
                 worker,
                 hull_runtime::SeatMessageExecution {
-                    run: RunId::new(),
+                    run,
                     work: Some((Scope::new(project, None, None).unwrap(), work)),
                     route: route.clone(),
                     max_output_tokens: Some(128),
@@ -657,12 +718,28 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
             .state;
         assert_eq!(
             state,
-            if away {
+            if step == 2 {
                 DecisionState::Answered
             } else {
                 DecisionState::Open
             }
         );
+        if step == 1 {
+            let transcript = runtime
+                .transcript_content_page(Some(project), run, None, 100, 65_536)
+                .await
+                .unwrap();
+            assert!(transcript.blocks.iter().any(|block| block.message.content().iter().any(|item| matches!(item,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "answer_not_confirmed")
+            ))));
+            assert!(
+                runtime
+                    .pending_wakes_due(project, Timestamp::now(), 10)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
     let wakes = runtime
         .pending_wakes_due(project, Timestamp::now(), 10)

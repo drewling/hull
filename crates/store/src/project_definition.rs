@@ -3,7 +3,7 @@ use super::{
     Timestamp, normalize_project_name, parse_id,
 };
 use hull_core::PodId;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -95,12 +95,13 @@ impl Store {
         let outcome = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if project_row_exists(&transaction, input.project)? {
-                if project_matches(&transaction, &input, &normalized_name, root_text)? {
+            match project_matches(&transaction, &input, &normalized_name, root_text)? {
+                Some(true) => {
                     transaction.commit()?;
                     return Ok(ProjectDefinitionImportOutcome::Unchanged);
                 }
-                return Err(StoreError::ProjectDefinitionConflict);
+                Some(false) => return Err(StoreError::ProjectDefinitionConflict),
+                None => {}
             }
             let root_in_use: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE root=?1)",
@@ -213,14 +214,6 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
 }
 
-fn project_row_exists(connection: &Connection, project: ProjectId) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-        [project.to_string()],
-        |row| row.get(0),
-    )?)
-}
-
 fn any_graph_id_exists(
     transaction: &Transaction<'_>,
     input: &ImportProjectDefinition,
@@ -265,7 +258,7 @@ fn project_matches(
     input: &ImportProjectDefinition,
     normalized_name: &str,
     root: &str,
-) -> Result<bool, StoreError> {
+) -> Result<Option<bool>, StoreError> {
     let project: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
             "SELECT name,root,lead_state,lead_seat_id FROM projects WHERE id=?1",
@@ -274,23 +267,23 @@ fn project_matches(
         )
         .optional()?;
     let Some((name, local_root, lead_state, lead_id)) = project else {
-        return Ok(false);
+        return Ok(None);
     };
     if name != normalized_name
         || local_root != root
         || lead_state != "designated"
         || lead_id.as_deref() != Some(input.project_lead_seat_id.to_string().as_str())
     {
-        return Ok(false);
+        return Ok(Some(false));
     }
     if !seats_match(transaction, input)?
         || !pods_match(transaction, input)?
         || !missions_match(transaction, input)?
         || !sources_match(transaction, input)?
     {
-        return Ok(false);
+        return Ok(Some(false));
     }
-    Ok(true)
+    Ok(Some(true))
 }
 
 fn seats_match(
