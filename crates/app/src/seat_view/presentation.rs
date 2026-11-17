@@ -144,7 +144,7 @@ impl SeatView {
                 .border_color(cx.hull_theme().border)
                 .child(
                     div()
-                        .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                        .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
                         .max_w_full()
                         .min_w_0()
                         .px(px(spacing::MD))
@@ -198,7 +198,7 @@ impl SeatView {
             .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
                     .max_w_full()
                     .min_w_0()
                     .px(px(spacing::MD))
@@ -530,6 +530,7 @@ impl SeatView {
                     Vec::new()
                 },
                 busy: false,
+                inline: false,
             });
         }
         self.provider_recovery
@@ -555,33 +556,13 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
+                inline: !self.showing_open_folder(cx)
+                    && matches!(
+                        self.data.provider_recovery_status(),
+                        hull_runtime::ProviderRecoveryStatus::NoRoute
+                    )
+                    && recovery.actions == [super::provider_recovery::Action::OpenSettings],
             })
-    }
-
-    fn run_recovery_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if super::unknown_run_blocks_send(&self.current_run) {
-            if let Some(refresh) = &self.refresh_project_home {
-                refresh(&gpui::ClickEvent::default(), window, cx);
-            }
-            return;
-        }
-        let Some(action) = self
-            .provider_recovery
-            .as_ref()
-            .and_then(|recovery| recovery.actions.get(index))
-            .cloned()
-        else {
-            return;
-        };
-        match action {
-            super::provider_recovery::Action::OpenSettings => {
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-            }
-            super::provider_recovery::Action::Refresh => {
-                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
-                self.run_provider_settings_refresh(restore_focus, cx);
-            }
-        }
     }
 }
 

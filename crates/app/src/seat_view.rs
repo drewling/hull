@@ -52,7 +52,7 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         input_size: crate::theme::COMPOSER_INPUT_SIZE,
         send_label: "Send message",
         empty_send_label: "Send message unavailable: Write a message",
-        max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
+        max_width: crate::components::CHAT_COLUMN_MAX_WIDTH,
         show_routine: false,
         show_schedule: false,
         retry_button: false,

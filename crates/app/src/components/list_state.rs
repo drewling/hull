@@ -21,7 +21,7 @@ pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> impl IntoEle
         .items_center()
         .text_color(theme.text_muted)
         .child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             true,
             cx,
         ))
