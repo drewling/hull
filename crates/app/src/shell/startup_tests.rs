@@ -172,6 +172,45 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn reopening_settings_shows_the_page_last_used(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let shortcuts_page = |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
+        items
+            .iter()
+            .any(|item| item.label() == Some("Open keymap file"))
+    };
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_settings(window, cx);
+            shell
+                .settings_view
+                .as_ref()
+                .unwrap()
+                .update(cx, |view, cx| {
+                    view.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
+                });
+            shell.return_from_settings(window, cx);
+            shell.open_settings(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        shortcuts_page,
+    )
+    .await;
+}
+
+#[gpui::test]
 async fn the_missing_model_microphone_opens_settings_on_the_voice_page(
     test_cx: &mut gpui::TestAppContext,
 ) {
