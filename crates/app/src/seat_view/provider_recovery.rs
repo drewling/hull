@@ -1,6 +1,7 @@
 //! Pre-send provider recovery only. Submitted messages remain attached to their persisted run.
 //! Completion failures are not inferred here or replayed automatically.
 
+use gpui::{Context, Window};
 use hull_core::CommandId;
 use hull_runtime::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
@@ -13,6 +14,39 @@ use crate::runtime_data::RuntimeHostData;
 pub(super) enum Action {
     OpenSettings,
     Refresh,
+}
+
+impl super::SeatView {
+    pub(super) fn run_recovery_action(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if super::unknown_run_blocks_send(&self.current_run) {
+            if let Some(refresh) = &self.refresh_project_home {
+                refresh(&gpui::ClickEvent::default(), window, cx);
+            }
+            return;
+        }
+        let Some(action) = self
+            .provider_recovery
+            .as_ref()
+            .and_then(|recovery| recovery.actions.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        match action {
+            Action::OpenSettings => {
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
+            }
+            Action::Refresh => {
+                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
+                self.run_provider_settings_refresh(restore_focus, cx);
+            }
+        }
+    }
 }
 
 pub(super) async fn refresh_provider_settings(data: RuntimeHostData) -> Result<(), String> {
