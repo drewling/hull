@@ -280,9 +280,11 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
-    crate::eventually(Duration::from_secs(10), "shell must start", || {
-        marker.exists()
-    })
+    crate::eventually(
+        Duration::from_secs(10),
+        "shell must finish its first write",
+        || std::fs::read_to_string(&marker).is_ok_and(|value| value == "x"),
+    )
     .await;
     tokio::time::timeout(Duration::from_secs(10), async {
         let (first, second) = tokio::join!(runtime.cancel(run), runtime.cancel(run));
