@@ -204,6 +204,11 @@ fn live_run_cannot_change_roster_in_an_archived_target() {
         actor: Actor::Seat(f.owner),
     };
     assert!(matches!(
+        f.store
+            .rename_seat_for_run_owner(seat.clone(), f.run, SeatId::new()),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
         f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
         Err(StoreError::ProjectArchived)
     ));

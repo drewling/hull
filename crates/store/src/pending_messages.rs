@@ -82,17 +82,23 @@ fn sender_label(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
     Ok(match sender {
-        Some((name, Some(project_id), Some(_)))
-            if recipient_project.is_some_and(|id| id.to_string() == project_id) =>
-        {
-            (format!("{name} (a teammate on this project)"), name)
+        Some((name, Some(project_id), Some(project))) => {
+            let escaped_name = crate::seat_view::escape_c0_and_del(&name);
+            let escaped_project = crate::seat_view::escape_c0_and_del(&project);
+            let changed = escaped_name != name || escaped_project != project;
+            let same_project = recipient_project.is_some_and(|id| id.to_string() == project_id);
+            let sender = if same_project {
+                format!("{escaped_name} (a teammate on this project)")
+            } else {
+                format!("{escaped_name} on {escaped_project}")
+            };
+            let sender = if changed || (recipient_project.is_some() && !same_project) {
+                format!("{sender} (reply using project_id {project_id} and seat_id {from_seat})")
+            } else {
+                sender
+            };
+            (sender, name)
         }
-        Some((name, Some(project_id), Some(project))) if recipient_project.is_some() => (
-            format!(
-                "{name} on {project} (reply using project_id {project_id} and seat_id {from_seat})"
-            ),
-            name,
-        ),
         Some((name, _, Some(project))) => (format!("{name} on {project}"), name),
         Some((name, _, _)) => (name.clone(), name),
         None => (from_seat.to_string(), from_seat.to_string()),

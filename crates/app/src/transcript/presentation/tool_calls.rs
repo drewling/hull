@@ -252,6 +252,7 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
         .collect::<Vec<_>>()
         .join("\n");
     let redacted = redact_embedded_urls(&clean);
+    let redacted = super::credential_redaction::redact_tool_text(&redacted);
     bounded_text(&redacted, MAX_HOOK_TOOL_RESULT_CHARS)
 }
 
@@ -309,7 +310,11 @@ fn send_message_summary(
 /// bounded.
 fn clean_tool_text(value: &serde_json::Value, limit: usize) -> Option<String> {
     let clean = super::without_control_and_bidi(value.as_str()?);
-    Some(bounded_text(&redact_embedded_urls(clean.trim()), limit))
+    let clean = redact_embedded_urls(clean.trim());
+    Some(bounded_text(
+        &super::credential_redaction::redact_tool_text(&clean),
+        limit,
+    ))
 }
 
 /// The text of a successful result (parsed as JSON when it is JSON) or a bounded error line.
@@ -327,7 +332,7 @@ fn tool_result_view(result: Option<&ToolResult>) -> (Option<serde_json::Value>, 
         .map(|text| serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)));
     let failure = result.and_then(|result| match result.outcome() {
         hull_core::ToolOutcome::Error { code, message } => Some(bounded_text(
-            &visible_tool_error(code, message),
+            &super::credential_redaction::redact_tool_text(&visible_tool_error(code, message)),
             MAX_TOOL_CARD_PREVIEW_CHARS,
         )),
         _ => None,
@@ -404,7 +409,9 @@ fn team_tool_summary(
     };
     Some(ToolFileCardDetails {
         title,
-        preview: preview.or(failure),
+        preview: preview
+            .or(failure)
+            .map(|text| super::credential_redaction::redact_tool_text(&text)),
     })
 }
 
@@ -449,6 +456,7 @@ pub(in crate::transcript) fn tool_file_card_details(
         result.and_then(|result| match result.outcome() {
             hull_core::ToolOutcome::Denied { reason } if !reason.trim().is_empty() => {
                 let redacted = redact_embedded_urls(reason);
+                let redacted = super::credential_redaction::redact_tool_text(&redacted);
                 Some(bounded_text(&redacted, MAX_TOOL_CARD_PREVIEW_CHARS))
             }
             _ => None,

@@ -161,9 +161,7 @@ pub enum StoreError {
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
-    #[error(
-        "seat name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
+    #[error("seat name must be non-empty and contain no control characters")]
     InvalidSeatName,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,

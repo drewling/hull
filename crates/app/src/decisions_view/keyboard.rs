@@ -30,7 +30,12 @@ impl DecisionsView {
             return true;
         }
         let focus = self.inbox_focus_at(forced_focus, window, cx);
-        if self.inline && focus == InboxFocusStop::Editor && key == "escape" {
+        if self.inline
+            && focus == InboxFocusStop::Editor
+            && key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+        {
             self.choice_focus_handle.focus(window, cx);
             window.prevent_default();
             return true;
@@ -188,8 +193,7 @@ impl DecisionsView {
     }
 
     // Use the rendered order, including header, voice, footer and toast controls.
-    // The editor's NoAction binding prevents text insertion, so perform the same
-    // native traversal here instead of maintaining a separate detail-only cycle.
+    // The editor captures its indentation actions for the same native traversal.
     pub(super) fn handle_inbox_tab_key(
         event: &gpui::KeyDownEvent,
         window: &mut Window,

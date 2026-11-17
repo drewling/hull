@@ -111,6 +111,277 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 }
 
 #[test]
+fn tool_results_mask_recognizable_credentials_without_hiding_safe_output() {
+    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nAfter";
+    let outcomes = [
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: unsafe_text.into(),
+            }],
+        },
+        ToolOutcome::Error {
+            code: "fixture".into(),
+            message: unsafe_text.into(),
+        },
+        ToolOutcome::Denied {
+            reason: unsafe_text.into(),
+        },
+    ];
+    for outcome in outcomes {
+        let result = ToolResult::new(ToolCallId::new(), outcome);
+        let details = tool_result_details_text(Some(&result));
+        assert!(details.contains("Before") && details.contains("After"));
+        assert!(!details.contains("fixture-value-123"));
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(result)],
+        );
+        let copy = message_text(&message);
+        assert!(copy.contains("Before") && copy.contains("After"));
+        assert!(!copy.contains("fixture-value-123"));
+    }
+}
+
+#[test]
+fn wrapped_token_is_hidden_in_tool_display_and_copy_without_changing_message() {
+    for text in [
+        "Before credential: [sk-proj-REDACTED] After",
+        "Before `sk-fixture-code` After",
+    ] {
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text { text: text.into() }],
+            },
+        );
+        let details = tool_result_details_text(Some(&result));
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(result)],
+        );
+        let copy = message_text(&message);
+        for visible in [&details, &copy] {
+            assert!(visible.contains("Before") && visible.contains("After"));
+            assert!(!visible.contains("sk-proj-REDACTED") && !visible.contains("sk-fixture-code"));
+            assert!(visible.contains("[credential redacted]"));
+        }
+        assert!(
+            matches!(message.content().first(), Some(ContentBlock::ToolResult(result)) if matches!(result.outcome(), ToolOutcome::Success { content } if matches!(content.first(), Some(ContentBlock::Text { text: original }) if original == text)))
+        );
+    }
+}
+
+#[test]
+fn tool_result_copy_preserves_surrounding_punctuation_on_redacted_urls() {
+    let result = ToolResult::new(ToolCallId::new(), ToolOutcome::Success {
+        content: vec![ContentBlock::Text { text: "visit (https://alice:fixture-pass@host.test/?token=query-value-123&view=full) done".into() }],
+    });
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let copy = message_text(&message);
+    assert!(copy.starts_with("visit (https://host.test/"));
+    assert!(copy.ends_with(") done"));
+    assert!(copy.contains("view=full"));
+    assert!(
+        !copy.contains("alice")
+            && !copy.contains("fixture-pass")
+            && !copy.contains("query-value-123")
+    );
+}
+
+#[test]
+fn tool_result_copy_preserves_json_structure_and_masks_each_credential() {
+    let input = r#"{"status":"ready","items":[{"api_key":"value-one-123"},{"token":"value-two-456"}],"count":2}"#;
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text: input.into() }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
+    let value: serde_json::Value = serde_json::from_str(&details).expect("valid redacted JSON");
+    assert_eq!(value["status"], "ready");
+    assert_eq!(value["count"], 2);
+    assert!(!details.contains("value-one-123"));
+    assert!(!details.contains("value-two-456"));
+}
+
+#[test]
+fn collapsed_tool_card_masks_credentials_in_error_and_denied_previews() {
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(
+        call_id,
+        "project.read_file",
+        serde_json::json!({"path":"notes.txt"}),
+    )
+    .expect("valid call");
+    let denied = ToolResult::new(
+        call_id,
+        ToolOutcome::Denied {
+            reason: "Denied: API_KEY=fixture-value-123".into(),
+        },
+    );
+    let details = tool_file_card_details(&call, Some(&denied)).expect("file card");
+    let preview = details.preview.expect("denied preview");
+    assert!(preview.contains("Denied"));
+    assert!(!preview.contains("fixture-value-123"));
+
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(call_id, "project.read_task_result", serde_json::json!({}))
+        .expect("valid call");
+    let error = ToolResult::new(
+        call_id,
+        ToolOutcome::Error {
+            code: "fixture".into(),
+            message: "Error: API_KEY=fixture-value-456".into(),
+        },
+    );
+    let details = tool_file_card_details(&call, Some(&error)).expect("task result card");
+    assert!(
+        !details
+            .preview
+            .expect("error preview")
+            .contains("fixture-value-456")
+    );
+}
+
+#[test]
+fn research_summaries_mask_credentials_in_visible_and_copied_text() {
+    let result = research_result_from_json(
+        r#"{"query":"search","status":"success","content_notice":"Untrusted","results":[{"title":"Guide","provider":"Example","snippet":"Before\nOPENAI_API_KEY=fixture-value-123\nAfter"}],"attempts":[]}"#,
+    ).expect("research result");
+    assert!(
+        result
+            .details
+            .iter()
+            .any(|detail| detail.contains("Before") && detail.contains("After"))
+    );
+    assert!(!result.copy_text().contains("fixture-value-123"));
+    assert!(
+        result
+            .details
+            .iter()
+            .all(|detail| !detail.contains("fixture-value-123"))
+    );
+}
+
+fn assert_tool_result_masks(input: &str, hidden: &str, visible: &str) {
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text: input.into() }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
+    assert!(details.contains(visible), "safe output missing");
+    assert!(!details.contains(hidden), "credential leaked");
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let copy = message_text(&message);
+    assert!(copy.contains(visible), "safe copy missing");
+    assert!(!copy.contains(hidden), "credential leaked in copy");
+}
+
+#[test]
+fn tool_result_copy_masks_credential_assignments_and_urls() {
+    for (input, hidden, visible) in [
+        (
+            r#"{"status":"ready","api_key":"sample-value-123","count":3}"#,
+            "sample-value-123",
+            "ready",
+        ),
+        (
+            "Tool error: OPENAI_API_KEY=fixture-value-901",
+            "fixture-value-901",
+            "Tool error",
+        ),
+        (
+            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
+            "fixture-pass",
+            "done",
+        ),
+        (
+            "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
+            "query-value-123",
+            "done",
+        ),
+        (
+            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
+            "fixture-pass",
+            "done",
+        ),
+        (
+            "ready https://user:fixture-pass@host.example/path?token=query-value-123&view=full done",
+            "query-value-123",
+            "done",
+        ),
+    ] {
+        assert_tool_result_masks(input, hidden, visible);
+    }
+}
+
+#[test]
+fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
+    for (input, hidden, visible) in [
+        (
+            "ready Bearer sample-value-456 done",
+            "sample-value-456",
+            "done",
+        ),
+        (
+            "ready \"Bearer quoted-value-123\" done",
+            "quoted-value-123",
+            "done",
+        ),
+        (
+            r#"{"status":"ready","apiKey":"camel-value-123","accessToken":"camel-value-456"}"#,
+            "camel-value-123",
+            "ready",
+        ),
+        (
+            r#"{"status":"ready","apiKey":"camel-value-123","accessToken":"camel-value-456"}"#,
+            "camel-value-456",
+            "ready",
+        ),
+        (
+            "before sk-sample-value-789 after",
+            "sk-sample-value-789",
+            "after",
+        ),
+        (
+            "before\nPASSWORD=\nmultiline-value-123\nafter",
+            "multiline-value-123",
+            "before",
+        ),
+        (
+            "before\nAuthorization: Bearer\nmultiline-value-456\nafter",
+            "multiline-value-456",
+            "before",
+        ),
+        (
+            "before Bearer\nmultiline-value-999\nafter",
+            "multiline-value-999",
+            "before",
+        ),
+        (
+            "before\nAPI_\u{202e}KEY=obscured-value\nafter",
+            "obscured-value",
+            "after",
+        ),
+    ] {
+        assert_tool_result_masks(input, hidden, visible);
+    }
+}
+
+#[test]
 fn expanded_tool_details_remove_control_and_bidi_without_losing_lines() {
     let unsafe_text =
         "first\u{202e}line\u{0000}\nsecond ht\u{202e}tps://private.example/path?token=hidden";

@@ -2,6 +2,7 @@
 
 mod pending_admission;
 mod pending_pin;
+mod task_scope;
 mod user_profile_api;
 
 use hull_core::{CommandId, ProjectId, Scope, SeatId};

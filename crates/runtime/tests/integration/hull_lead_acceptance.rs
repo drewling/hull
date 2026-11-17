@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 pub(crate) mod host_away;
 mod project_chat;
+mod sender_frame;
 
 fn route(id: &str) -> (Route, ProviderId) {
     let provider = ProviderId::from(format!("{id}-provider").as_str());
@@ -1674,6 +1675,155 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+async fn rename_test_garden(
+    root: &std::path::Path,
+    target: SeatId,
+    foreign: SeatId,
+    name: &str,
+) -> (Garden, ProjectId) {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "long",
+            "project.rename_seat",
+            serde_json::json!({"seat":target,"name":name}),
+        ),
+        tool_turn(
+            "control",
+            "project.rename_seat",
+            serde_json::json!({"seat":target,"name":"Bad\nName"}),
+        ),
+        tool_turn(
+            "foreign",
+            "project.rename_seat",
+            serde_json::json!({"seat":foreign,"name":"Other"}),
+        ),
+        text_turn("Done"),
+    ]));
+    let garden =
+        garden_with_providers(root, Arc::new(ScriptedProvider::new(vec![])), provider).await;
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            target,
+            "Original".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let other = ProjectId::new();
+    let other_root = root.join("other");
+    std::fs::create_dir_all(&other_root).unwrap();
+    garden
+        .runtime
+        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            foreign,
+            "Foreign".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    (garden, other)
+}
+
+async fn send_rename_request(garden: &Garden) {
+    let task = hull_core::TaskId::new();
+    garden
+        .runtime
+        .create_task(
+            CommandId::new(),
+            garden.project,
+            task,
+            "Rename".into(),
+            garden.lead,
+        )
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: garden.lead,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Rename".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((hull_core::Scope::of_project(garden.project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn seat_rename_accepts_long_unicode_and_rejects_invalid_or_foreign_targets() {
+    let root = tempfile::tempdir().unwrap();
+    let (target, foreign) = (SeatId::new(), SeatId::new());
+    let long_name = "猫".repeat(160);
+    let (garden, other) = rename_test_garden(root.path(), target, foreign, &long_name).await;
+    send_rename_request(&garden).await;
+    for (project, seat, expected) in [
+        (garden.project, target, long_name.as_str()),
+        (other, foreign, "Foreign"),
+    ] {
+        let snapshot = garden
+            .runtime
+            .seat_view_snapshot(project, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            snapshot
+                .seats
+                .iter()
+                .find(|view| view.seat == seat)
+                .unwrap()
+                .display_name,
+            expected
+        );
+    }
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    garden.lead_provider.requests(|requests| {
+        for (index, expected) in [
+            (1, "Renamed seat"),
+            (2, "invalid_seat_name"),
+            (3, "seat_not_found"),
+        ] {
+            let outcome = requests[index]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(format!("{:?}", result.outcome())),
+                    _ => None,
+                })
+                .next_back()
+                .unwrap();
+            assert!(outcome.contains(expected), "{outcome}");
+            if index == 2 {
+                assert!(!outcome.contains("128"));
+            }
+        }
+    });
+}
+
 #[tokio::test]
 async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     let root = tempfile::tempdir().unwrap();
@@ -1860,7 +2010,7 @@ async fn hull_rename_garden(
         tool_turn(
             "rename",
             "project.rename_seat",
-            serde_json::json!({"project_id":project,"seat":worker,"name":"Renamed"}),
+            serde_json::json!({"project_id":project,"seat":worker,"name":"猫".repeat(160)}),
         ),
         tool_turn(
             "foreign",
@@ -1942,7 +2092,7 @@ async fn hull_can_rename_a_seat_in_an_explicit_project() {
             .find(|seat| seat.seat == worker)
             .unwrap()
             .display_name,
-        "Renamed"
+        "猫".repeat(160)
     );
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     garden.hull_provider.requests(|requests| {
