@@ -630,7 +630,32 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         assert!(view.read(cx).selected.is_none());
         assert_eq!(view.read(cx).sends, 0);
     });
-    window.simulate_keystrokes("up");
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let search = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("Highlighted: Manage providers"))
+            })
+            .unwrap();
+        assert_eq!(search.focused(), Some(true));
+        let settings = items
+            .iter()
+            .find(|item| item.label() == Some("Manage providers"))
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let results = menu.read(cx).scroll.bounds();
+        assert!(
+            settings.bounds().top() >= results.top()
+                && settings.bounds().bottom() <= results.bottom()
+        );
+        assert!(!view.read(cx).provider_settings_opened);
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    window.simulate_keystrokes("up up");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
@@ -683,7 +708,25 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         assert_eq!(view.read(cx).sends, 0);
     });
     window.simulate_keystrokes("cmd-a backspace");
-    for _ in 0..10 {
+    window.simulate_input("definitely-no-model");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let no_match = items
+            .iter()
+            .find(|item| item.label() == Some("No models match."))
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let results = menu.read(cx).scroll.bounds();
+        assert!(
+            no_match.bounds().top() >= results.top()
+                && no_match.bounds().bottom() <= results.bottom()
+        );
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    window.simulate_keystrokes("cmd-a backspace");
+    for _ in 0..16 {
         window.simulate_keystrokes("down");
     }
     window.update(|window, cx| window.draw(cx).clear(cx));
