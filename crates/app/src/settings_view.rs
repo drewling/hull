@@ -813,4 +813,34 @@ mod accessibility_tests {
             "the hint line is reserved, so the row below does not move when recording starts"
         );
     }
+
+    #[gpui::test]
+    async fn leaving_settings_drops_a_pending_voice_focus_restore(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (_root, _store, _runtime, _executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.set_runtime_state(Some(data.host_data()), false, cx);
+            view
+        });
+        let model_root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let handle = executor.handle().clone();
+        window.update(|_, cx| {
+            let card = cx.new(|cx| {
+                voice_install::VoiceInstall::new(model_root.path().to_path_buf(), handle, cx)
+            });
+            settings.update(cx, |view, _| view.voice_install = Some(card.clone()));
+            card.update(cx, |card, _| card.restore_focus = true);
+            settings.update(cx, |view, cx| view.leave(cx));
+            assert!(
+                !card.read(cx).restore_focus,
+                "a later visit must not inherit it"
+            );
+        });
+    }
 }

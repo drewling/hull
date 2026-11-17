@@ -172,6 +172,56 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn the_missing_model_microphone_is_reachable_and_activated_from_the_keyboard(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    // The composer's controls sit in a fixed Tab order. Walk to each position in a fresh window and
+    // press Enter there: with no model, one of the positions is the microphone and opens Voice.
+    let mut reached_voice = false;
+    for tabs in 1..=10 {
+        let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+        let (shell, window) =
+            test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+        window
+            .condition(&shell, |shell, _| {
+                shell.destination_restore_finished && shell.hull_conversation.is_some()
+            })
+            .await;
+        let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+        window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+        for _ in 0..tabs {
+            window.simulate_keystrokes("tab");
+        }
+        window.simulate_keystrokes("enter");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let mut shown = false;
+        for _ in 0..20 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                shown = gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Download voice model"));
+            });
+            if shown {
+                break;
+            }
+        }
+        if shown {
+            reached_voice = true;
+            break;
+        }
+    }
+    assert!(
+        reached_voice,
+        "Tab then Enter reaches Settings > Voice from the microphone"
+    );
+}
+
+#[gpui::test]
 async fn reopening_settings_in_one_session_shows_the_page_last_used(
     test_cx: &mut gpui::TestAppContext,
 ) {

@@ -66,6 +66,9 @@ impl AppShell {
         }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
+            if let Some(view) = &self.settings_view {
+                view.update(cx, |view, cx| view.leave(cx));
+            }
         }
         if self.destination != destination {
             if let Some((notice, _task)) = self.lead_notice_task.take()
