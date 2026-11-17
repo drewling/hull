@@ -15,6 +15,8 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::spacing;
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
+pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
+
 mod chips;
 mod focus;
 mod model_chip;

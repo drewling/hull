@@ -1,4 +1,17 @@
 use hull_core::SeatView;
+pub(crate) const SIDEBAR_WIDTH: f32 = 248.0;
+pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.0;
+pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 360.0;
+pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
+pub(crate) const SEAT_ROW_HEIGHT: f32 = 36.0;
+pub(crate) const SIDEBAR_ROW_PAD_X: f32 = 12.0;
+pub(crate) const SIDEBAR_STATUS_SLOT: f32 = 16.0;
+pub(crate) const SIDEBAR_STATUS_GAP: f32 = 6.0;
+pub(crate) const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
+pub(crate) const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
+pub(crate) const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
+pub(crate) const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
+
 mod list;
 mod menu;
 mod projects;
@@ -23,7 +36,7 @@ use hull_core::ProjectListItem;
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::runtime_data::RuntimeHostData;
-use crate::theme::{ActiveHullTheme as _, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, spacing};
+use crate::theme::{ActiveHullTheme as _, spacing};
 
 /// What the shell does for the sidebar: open a row, run a project command, or refresh the Inbox
 /// count when the project list changed.

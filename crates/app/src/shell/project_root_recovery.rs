@@ -277,7 +277,11 @@ fn project_root_recovery_retry_button(
         .tab_stop(true)
         .disabled(checking)
         .children(checking.then(|| {
-            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
+            crate::hull_spinner::hull_spinner(
+                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                true,
+                cx,
+            )
         }))
         .on_click({
             let weak = shell.clone();

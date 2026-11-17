@@ -144,7 +144,7 @@ impl SeatView {
                 .border_color(cx.hull_theme().border)
                 .child(
                     div()
-                        .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                        .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
                         .max_w_full()
                         .min_w_0()
                         .px(px(spacing::MD))
@@ -198,7 +198,7 @@ impl SeatView {
             .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .w(px(crate::theme::CHAT_COLUMN_MAX_WIDTH))
+                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
                     .max_w_full()
                     .min_w_0()
                     .px(px(spacing::MD))
