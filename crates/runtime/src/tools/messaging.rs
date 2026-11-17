@@ -8,7 +8,7 @@ use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
     ToolOutcome, ToolSchema,
 };
-use hull_store::PendingMessage;
+use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,10 +61,10 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull; Hull can also address a project lead by name. To address a seat in a specific project, provide project_id with either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
+            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
-                "project_id": {"type": "string", "description": "Target project ID, together with either the seat name in to or seat_id."},
+                "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "text": {"type": "string", "description": "The message."}
             },
@@ -109,16 +109,45 @@ pub(crate) async fn send_message(
         arguments.to.as_deref(),
     ) {
         (Some(project), Some(seat), None) => (Some((project, seat)), None),
+        (Some(project), None, None) => {
+            match runtime
+                .provision_project_lead(project, Some((context.run.run, context.run.owner)))
+                .await
+            {
+                Ok(provision) => {
+                    let Some(seat) = provision.designation.seat else {
+                        return tool_error(
+                            "unknown_recipient",
+                            "The project's lead is unavailable.",
+                        );
+                    };
+                    (Some((project, seat)), None)
+                }
+                Err(RuntimeError::Store(
+                    StoreError::ProjectLeadUnavailable | StoreError::ProjectNotFound,
+                )) => {
+                    return tool_error("unknown_recipient", "The project's lead is unavailable.");
+                }
+                Err(_) => return tool_error("send_failed", "The message was not saved."),
+            }
+        }
         (Some(project), None, Some(to)) if !to.trim().is_empty() => (None, Some(project)),
         (None, None, Some(to)) if !to.trim().is_empty() => (None, None),
         _ => {
             return tool_error(
                 "invalid_message",
-                "Provide `to`, optionally with `project_id`, or both `project_id` and `seat_id` without `to`.",
+                "Provide `to`, `project_id` alone for its lead, or `project_id` with either `to` or `seat_id`.",
             );
         }
     };
-    let to = arguments.to.as_deref().unwrap_or("the selected seat");
+    let to = arguments
+        .to
+        .as_deref()
+        .unwrap_or(if arguments.seat_id.is_some() {
+            "the selected seat"
+        } else {
+            "the project lead"
+        });
     if name_project.is_none()
         && context.run.owner == runtime.hull_seat_id()
         && to.trim().eq_ignore_ascii_case("hull")
