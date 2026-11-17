@@ -41,6 +41,8 @@ Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:])
     codesign.write_text('''#!/bin/sh
 if [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
+  # Long output after the identifier: a pipe closed early by grep -q would SIGPIPE under pipefail.
+  yes 'Authority=fixture' | head -n 200000
 fi
 ''')
     codesign.chmod(0o700)
