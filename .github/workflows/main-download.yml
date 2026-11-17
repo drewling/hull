@@ -16,21 +16,14 @@ env:
 
 jobs:
   publish:
-    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    # Failed or cancelled CI now shows this job as skipped rather than failed; no release runner is allocated.
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     name: Publish an immutable development build
     runs-on: [self-hosted, macOS, ARM64, hull-integrate]
     timeout-minutes: 90
     env:
       SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
-      CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
     steps:
-      - name: Require successful Rust CI
-        run: |
-          if [ "$CI_CONCLUSION" != success ]; then
-            echo "Rust CI concluded $CI_CONCLUSION; no development build will be published." >&2
-            exit 1
-          fi
-
       - name: Check out the tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

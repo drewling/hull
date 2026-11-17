@@ -327,6 +327,28 @@ pub(crate) fn validate_live_run_owner(
     validate_live_run(transaction, &record, owner)
 }
 
+/// Validates the same live sender authority used for cross-project messages and lead provisioning.
+pub(crate) fn validate_live_message_sender(
+    transaction: &Transaction<'_>,
+    run: RunId,
+    owner: SeatId,
+) -> Result<(), StoreError> {
+    let record = load_run(transaction, run)?;
+    if let Some(project) = record.context.project() {
+        validate_live_run(transaction, &record, owner)?;
+        crate::work_validation::validate_seat_membership(transaction, project, owner)
+    } else {
+        if record.context.owner != owner || record.state != RunState::Running {
+            return Err(StoreError::WrongOwner);
+        }
+        crate::seat_view::validate_seat_scope(transaction, None, owner).map_err(|error| match error
+        {
+            StoreError::SeatNotFound => StoreError::WrongOwner,
+            other => other,
+        })
+    }
+}
+
 pub(crate) fn validate_run_owner(
     transaction: &Transaction<'_>,
     run: RunId,

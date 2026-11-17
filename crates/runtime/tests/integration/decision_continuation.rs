@@ -524,12 +524,111 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     ));
 }
 
-#[test]
-fn local_user_decision_context_requires_projects_and_accepts_large_scopes() {
+fn seed_authorized_projects(directory: &TempDir, database: &std::path::Path) -> Vec<ProjectId> {
+    let mut projects = Vec::new();
+    let mut connection = rusqlite::Connection::open(database).unwrap();
+    let transaction = connection.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare("INSERT INTO projects(id,name,created_at,root) VALUES(?1,?2,?3,?4)")
+            .unwrap();
+        for index in 0..10_000 {
+            let id = ProjectId::new();
+            let root = directory.path().join(format!("project-{index}"));
+            std::fs::create_dir(&root).unwrap();
+            insert
+                .execute(rusqlite::params![
+                    id.to_string(),
+                    "Scratch project",
+                    Timestamp::now().to_string(),
+                    root.to_str().unwrap()
+                ])
+                .unwrap();
+            projects.push(id);
+        }
+    }
+    transaction.commit().unwrap();
+    projects
+}
+
+#[tokio::test]
+async fn inbox_reads_all_authorized_projects_beyond_former_scope_limit() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("large-scope.sqlite3");
+    let (runtime, store) = make_runtime(&directory, &database);
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (decision, _) =
+        create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut projects = seed_authorized_projects(&directory, &database);
+    projects.push(project);
+    let context = DecisionReadContext::for_local_user(projects.clone()).unwrap();
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        hull_core::DecisionInboxFilter::WaitingOnYou,
+        decision.id,
+    )
+    .await;
+    assert!(
+        runtime
+            .get_decision(&context, project, decision.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        runtime
+            .decision_history_page(&context, project, decision.id, None, 10)
+            .await
+            .is_ok()
+    );
+    assert_large_scope_denials(&runtime, project, decision.id, projects).await;
+}
+
+async fn assert_large_scope_denials(
+    runtime: &Runtime,
+    project: ProjectId,
+    decision: DecisionId,
+    mut projects: Vec<ProjectId>,
+) {
+    let excluded = DecisionReadContext::for_local_user(
+        projects
+            .iter()
+            .copied()
+            .filter(|id| *id != project)
+            .collect(),
+    )
+    .unwrap();
+    assert!(
+        runtime
+            .get_decision(&excluded, project, decision)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    projects.push(ProjectId::new());
+    let invalid = DecisionReadContext::for_local_user(projects).unwrap();
+    assert!(matches!(
+        runtime
+            .decision_inbox_page(
+                &invalid,
+                hull_core::DecisionInboxFilter::WaitingOnYou,
+                None,
+                10
+            )
+            .await,
+        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+    ));
     assert!(matches!(
         DecisionReadContext::for_local_user(Vec::new()),
         Err(RuntimeError::InvalidDecisionReadContext)
     ));
-    let many_projects = (0..10_001).map(|_| ProjectId::new()).collect();
-    assert!(DecisionReadContext::for_local_user(many_projects).is_ok());
 }

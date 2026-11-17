@@ -1,0 +1,421 @@
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    time::Duration,
+};
+
+use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    ToolRegistration,
+    testing::{ScriptedProvider, text_turn, tool_turn},
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn tool_result(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(text) => serde_json::from_str::<Value>(
+            text.split_once("Retained output page: ")
+                .map_or(text.as_str(), |(_, page)| page),
+        )
+        .ok()
+        .filter(|value| value.get("task_id").is_some()),
+        Value::Array(items) => items.iter().rev().find_map(tool_result),
+        Value::Object(items) => items.values().find_map(tool_result),
+        _ => None,
+    }
+}
+
+fn request(socket: &mut std::net::TcpStream) -> Value {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = socket.read(&mut buffer).unwrap();
+        assert_ne!(count, 0, "provider request ended early");
+        bytes.extend_from_slice(&buffer[..count]);
+        let Some(split) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&bytes[..split]);
+        let length = head
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .unwrap();
+        if bytes.len() >= split + 4 + length {
+            return serde_json::from_slice(&bytes[split + 4..split + 4 + length]).unwrap();
+        }
+    }
+}
+
+fn response(socket: &mut std::net::TcpStream, body: &str) {
+    write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+}
+
+fn tool_call(index: usize, arguments: &Value) -> String {
+    let event = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":format!("call-{index}"),"type":"function","function":{"name":"shell","arguments":arguments.to_string()}}]}}]});
+    format!(
+        "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    )
+}
+
+async fn scripted_runtime(
+    root: &std::path::Path,
+    project: ProjectId,
+    provider: Arc<ScriptedProvider>,
+) -> Runtime {
+    let project_root = root.join("project");
+    std::fs::create_dir(&project_root).unwrap();
+    let provider_id = ProviderId::from("scripted");
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), root.as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = Runtime::new_with_tools(
+        hull_store::Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
+        vec![Route::new(
+            RouteId::from("scripted"),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::project_shell()],
+        Some(environment),
+    )
+    .unwrap();
+    runtime
+        .create_project(CommandId::new(), project, "Project".into(), project_root)
+        .await
+        .unwrap();
+    runtime
+}
+
+fn last_tool_text(request: &Value) -> &str {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|message| message["role"] == "tool")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+}
+
+fn continue_after_denied_read(
+    socket: &mut std::net::TcpStream,
+    request: &Value,
+    project: ProjectId,
+    task_id: &str,
+    after_offset: u64,
+) {
+    assert!(
+        last_tool_text(request).contains("different project"),
+        "wrong-project read must be denied"
+    );
+    response(
+        socket,
+        &tool_call(
+            2,
+            &json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536}),
+        ),
+    );
+}
+
+fn assert_first_page(request: &Value, result: &Value, fail: bool) {
+    assert_eq!(result["status"], if fail { "failed" } else { "completed" });
+    assert_eq!(result["has_more"], true);
+    if fail {
+        assert_eq!(result["exit_code"], 2);
+        let last = last_tool_text(request);
+        assert!(last.contains("unsuccessfully") && last.contains("Retained output page: "));
+    }
+}
+
+fn shell_provider(
+    listener: TcpListener,
+    project: ProjectId,
+    other: ProjectId,
+    action: &'static str,
+    fail: bool,
+) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut task_id = String::new();
+        let mut output = String::new();
+        let mut completed = false;
+        let mut first_after = 0;
+        for index in 0..100 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = request(&mut socket);
+            if action == "run" && index == 2 {
+                continue_after_denied_read(&mut socket, &request, project, &task_id, first_after);
+                continue;
+            }
+            let arguments = if index == 0 {
+                let suffix = if fail { "; exit 2" } else { "" };
+                json!({"project_id":project,"action":action,"command":format!("printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END{suffix}")})
+            } else {
+                let result = tool_result(&request).expect("shell result in provider context");
+                if action == "run" && index == 1 {
+                    assert_first_page(&request, &result, fail);
+                    task_id = result["task_id"].as_str().unwrap().to_owned();
+                    output.push_str(result["output"].as_str().unwrap());
+                    first_after = result["next_offset"].as_u64().unwrap();
+                    completed = true;
+                    response(
+                        &mut socket,
+                        &tool_call(
+                            index,
+                            &json!({"project_id":other,"action":"read","task_id":task_id}),
+                        ),
+                    );
+                    continue;
+                }
+                if task_id.is_empty() {
+                    task_id = result["task_id"].as_str().unwrap().to_owned();
+                }
+                let after_offset = if completed {
+                    assert_eq!(result["gap"], false, "output must remain available");
+                    output.push_str(result["output"].as_str().unwrap());
+                    if output.contains("END") {
+                        assert_eq!(result["has_more"], false);
+                        response(
+                            &mut socket,
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                        );
+                        break;
+                    }
+                    result["next_offset"].as_u64().unwrap()
+                } else {
+                    completed = result["status"] == "completed";
+                    0
+                };
+                json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536})
+            };
+            response(&mut socket, &tool_call(index, &arguments));
+        }
+        output
+    })
+}
+
+async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::ToolOutcome {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let mut arguments = json!({"project_id":project,"action":"run","command":command});
+    if let Some(seconds) = timeout {
+        arguments["timeout_seconds"] = json!(seconds);
+    }
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("shell", "shell", arguments),
+        text_turn("done"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider).await;
+    let run = RunId::new();
+    runtime
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let page = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    let outcome = page
+        .blocks
+        .iter()
+        .flat_map(|row| row.message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+            _ => None,
+        })
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    outcome
+}
+
+#[tokio::test]
+async fn foreground_small_output_is_a_readable_complete_page_and_exit_failure_stays_an_error() {
+    let outcome = foreground_outcome("printf out; printf err >&2", None).await;
+    let hull_core::ToolOutcome::Success { content } = outcome else {
+        panic!("small shell command should succeed")
+    };
+    let Some(ContentBlock::Text { text }) = content.first() else {
+        panic!("shell page must be text")
+    };
+    let page: Value = serde_json::from_str(text).unwrap();
+    assert!(page["output"].as_str().unwrap().contains("out"));
+    assert!(page["output"].as_str().unwrap().contains("err"));
+    assert_eq!(page["has_more"], false);
+    let failed = foreground_outcome("printf failed >&2; exit 2", None).await;
+    assert!(
+        matches!(failed, hull_core::ToolOutcome::Error { code, message } if code == "process_exit_2" && message.contains("failed") && message.contains("task_id"))
+    );
+}
+
+#[tokio::test]
+async fn timed_out_foreground_remains_an_error_with_a_continuation() {
+    let outcome = foreground_outcome("printf before; exec /bin/sleep 30", Some(1)).await;
+    assert!(
+        matches!(outcome, hull_core::ToolOutcome::Error { code, message } if code == "process_timeout" && message.contains("before") && message.contains("task_id"))
+    );
+}
+
+#[tokio::test]
+async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            json!({"project_id":project,"action":"run","command":"printf '%s' $$ > child-pid; printf x >> execution-count; exec /bin/sleep 30"}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    let run = RunId::new();
+    let delivery = runtime
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .await
+        .unwrap();
+    let marker = root.path().join("project/execution-count");
+    crate::eventually(
+        Duration::from_secs(10),
+        "shell must finish its first write",
+        || std::fs::read_to_string(&marker).is_ok_and(|value| value == "x"),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (first, second) = tokio::join!(runtime.cancel(run), runtime.cancel(run));
+        first.unwrap();
+        second.unwrap();
+    })
+    .await
+    .expect("concurrent cancellation must finish");
+    assert!(delivery.wait_for_completion().await.is_err());
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), "x");
+    let pid = std::fs::read_to_string(root.path().join("project/child-pid")).unwrap();
+    assert!(
+        !std::process::Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(provider.request_count(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn foreground_shell_output_can_be_continued_without_replaying_the_command() {
+    shell_output_can_be_reconstructed("run", false).await;
+}
+
+#[tokio::test]
+async fn background_shell_output_can_be_read_from_the_start_after_large_output() {
+    shell_output_can_be_reconstructed("start", false).await;
+}
+
+#[tokio::test]
+async fn failed_foreground_output_can_be_continued_without_replaying_the_command() {
+    shell_output_can_be_reconstructed("run", true).await;
+}
+
+fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
+    DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat: runtime.hull_seat_id(),
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Run shell".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: None,
+            route: RouteId::from(route),
+            max_output_tokens: Some(512),
+        },
+    }
+}
+
+async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    let project_root = root.path().join("project");
+    let other_root = root.path().join("other");
+    std::fs::create_dir(&project_root).unwrap();
+    std::fs::create_dir(&other_root).unwrap();
+    std::fs::write(root.path().join("provider-routes.json"), serde_json::to_vec(&json!({
+        "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
+    })).unwrap()).unwrap();
+    let server = shell_provider(listener, project, other, action, fail);
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), root.path().as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let runtime = hull_runtime::open_project_free_host_runtime(root.path(), environment)
+        .await
+        .unwrap()
+        .runtime;
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Project".into(),
+            project_root.clone(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let result = runtime
+        .send_to_seat(shell_message(&runtime, run, "local"))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await;
+    assert!(result.is_ok(), "{result:?}");
+    let output = server.join().unwrap();
+    assert!(output.contains("START🦀"));
+    assert!(output.contains("END"));
+    assert_eq!(output.bytes().filter(|byte| *byte == b'x').count(), 100000);
+    assert_eq!(
+        std::fs::read_to_string(project_root.join("execution-count")).unwrap(),
+        "a"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

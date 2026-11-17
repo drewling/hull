@@ -25,7 +25,6 @@ use hull_core::{
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
-    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 use std::{
     borrow::Cow,
