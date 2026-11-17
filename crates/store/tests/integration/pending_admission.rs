@@ -221,7 +221,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::of_project(project),
         title: "One message".into(),

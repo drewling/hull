@@ -1346,7 +1346,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     assert_ne!(Some(task), delegated.task);
     runtime
         .create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: hull_core::Scope::of_project(project),
             title: "Yes, summarize it.".into(),
@@ -2684,7 +2683,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .await
         .unwrap();
     let work = hull_core::CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: hull_core::Scope::of_project(project),
         title: "do work".into(),
@@ -2775,7 +2773,6 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         .await
         .unwrap();
     let work = hull_core::CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: hull_core::Scope::of_project(project),
         title: "original".into(),

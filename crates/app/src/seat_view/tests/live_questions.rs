@@ -102,7 +102,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                 .unwrap();
             runtime
                 .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope: Scope::of_project(project),
                     title: "Choose a direction".into(),

@@ -307,7 +307,6 @@ async fn seed(
             ContentHash::sha256(b"capture seed failed review checklist"),
         );
         store.create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task: failed_task,
             scope,
             title: "Resolve the failed review check".to_owned(),
