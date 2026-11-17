@@ -48,8 +48,9 @@ impl FailureCause {
         }
     }
 
-    /// The first two causes use the approved card copy; the others say what actually went wrong in
-    /// the same plain form. Fixed text only: error values can carry local paths and are only logged.
+    /// The first and last causes use the approved card copy; the others say what actually went wrong in
+    /// the same plain form, broad enough to be true for every case the error type covers (`Io` is any
+    /// read, write or permission failure; `ChecksumMismatch` is the size or hash check). Fixed text only: error values can carry local paths and are only logged.
     fn status(self) -> &'static str {
         match self {
             Self::Network => "Download failed",
@@ -61,11 +62,9 @@ impl FailureCause {
         match self {
             Self::Network => "Check your connection and try again.",
             Self::DiskWrite => {
-                "Hull couldn’t write the model to disk. Check free space and try again."
+                "Hull couldn’t access the model files. Check storage and permissions, then try again."
             }
-            Self::ChecksumMismatch => {
-                "The download didn’t match its published checksum, so it was discarded. Try again."
-            }
+            Self::ChecksumMismatch => "The downloaded model didn’t pass verification. Try again.",
             Self::UnexpectedArchive => {
                 "The downloaded file wasn’t the expected model archive. Try again."
             }
