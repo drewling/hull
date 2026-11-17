@@ -124,7 +124,8 @@ impl SettingsView {
             && let Some(dir) = data.data_dir()
         {
             let (root, executor) = (dir.join("artifacts"), data.executor());
-            self.voice_install = Some(cx.new(|_| voice_install::VoiceInstall::new(root, executor)));
+            self.voice_install =
+                Some(cx.new(|cx| voice_install::VoiceInstall::new(root, executor, cx)));
         }
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
