@@ -192,9 +192,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
-- How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
-- Boundary: source-hash comparison and transactional graph/root checks remain in main; preserve validation and data-integrity behavior if collapsing this mirror.
+- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat pins are consumed as instruction authority; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
+- How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
+- Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
 - Depends on: none.
 
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
