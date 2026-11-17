@@ -73,7 +73,6 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     let task = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "briefing task".to_owned(),
@@ -294,7 +293,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let task = TaskId::new();
     store
         .create_work(crate::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "evidence task".to_owned(),

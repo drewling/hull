@@ -50,7 +50,6 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     runtime
         .create_work(CreateWorkInput {
-            command_id: hull_core::CommandId::new(),
             task,
             scope,
             title: title.clone(),

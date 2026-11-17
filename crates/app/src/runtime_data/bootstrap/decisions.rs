@@ -391,7 +391,6 @@ pub(super) mod tests {
                 .unwrap();
             runtime
                 .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope: Scope::new(project, None, None).unwrap(),
                     title: "Choose a route".into(),

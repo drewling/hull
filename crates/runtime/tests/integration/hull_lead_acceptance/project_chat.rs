@@ -13,7 +13,6 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
     garden
         .runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(garden.project),
             title: "Already completed".into(),

@@ -121,7 +121,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .unwrap();
         runtime
             .create_work(CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::of_project(project),
                 title: "Answer question".into(),

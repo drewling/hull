@@ -56,7 +56,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .unwrap();
     runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue after an answer".into(),
