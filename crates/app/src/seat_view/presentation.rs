@@ -307,13 +307,17 @@ impl SeatView {
             glow: self.transcript.read(cx).composer_glow(),
             open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
-            model_chip_state: picker.map_or(ModelChipState::Quiet, |picker| {
-                if provider_recovery_primary {
-                    ModelChipState::Quiet
-                } else {
-                    picker.chip_state()
-                }
-            }),
+            model_chip_state: if self.first_run_owns_connect(cx) {
+                ModelChipState::Hidden
+            } else {
+                picker.map_or(ModelChipState::Quiet, |picker| {
+                    if provider_recovery_primary {
+                        ModelChipState::Quiet
+                    } else {
+                        picker.chip_state()
+                    }
+                })
+            },
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),

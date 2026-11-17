@@ -158,12 +158,12 @@ impl SeatView {
         self.showing_open_folder(cx) && !self.first_run_dismissed
     }
 
-    fn guide_provider_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let configured = self
-            .model_picker
-            .as_ref()
-            .is_some_and(|picker| picker.read(cx).selected_route_ready());
-        let connect_available = !configured
+    pub(super) fn first_run_owns_connect(&self, cx: &App) -> bool {
+        self.showing_first_run(cx)
+            && self
+                .model_picker
+                .as_ref()
+                .is_none_or(|picker| !picker.read(cx).selected_route_ready())
             && matches!(
                 self.data.provider_recovery_status(),
                 hull_runtime::ProviderRecoveryStatus::NoRoute
@@ -171,8 +171,17 @@ impl SeatView {
             && (self.provider_recovery_busy
                 || self.provider_recovery.as_ref().is_some_and(|recovery| {
                     recovery.actions == [super::provider_recovery::Action::OpenSettings]
-                }));
-        let connect = connect_available.then(|| self.guide_connect_button(cx));
+                }))
+    }
+
+    fn guide_provider_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let configured = self
+            .model_picker
+            .as_ref()
+            .is_some_and(|picker| picker.read(cx).selected_route_ready());
+        let connect = self
+            .first_run_owns_connect(cx)
+            .then(|| self.guide_connect_button(cx));
         let (title, description) = if configured {
             (
                 "Provider configured",

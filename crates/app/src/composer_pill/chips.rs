@@ -209,7 +209,7 @@ impl Composer {
             .gap(px(spacing::ICON_GAP))
             .flex_1()
             .min_w(px(0.0));
-        if self.config.show_model_chip {
+        if self.config.show_model_chip && self.status.model_chip_state != ModelChipState::Hidden {
             selectors = selectors.child(self.model_chip(window, cx));
         }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
