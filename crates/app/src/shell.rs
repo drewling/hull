@@ -293,6 +293,7 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
+        cx.notify();
     }
 
     fn install_global_runtime_host(
@@ -566,6 +567,12 @@ impl AppShell {
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error);
                                 shell.runtime_startup_details_expanded = false;
+                                if let Some(view) = &shell.settings_view {
+                                    view.update(cx, |view, cx| {
+                                        view.set_runtime_state(None, false, cx)
+                                    });
+                                }
+                                cx.notify();
                                 return;
                             }
                         };
