@@ -228,24 +228,24 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     root = Path(directory)
     source, remote, git, first, second = setup_repository(root)
     install_publish_gh(root)
-    result = run_publish(root, source, second, 42, [])
+    result = run_publish(root, source, second, 58, [])
     assert result.returncode == 0, result.stderr
-    refs = git("ls-remote", "--tags", "origin", "refs/tags/dev-000042", "refs/tags/dev-000042^{}").splitlines()
+    refs = git("ls-remote", "--tags", "origin", "refs/tags/dev-000058", "refs/tags/dev-000058^{}").splitlines()
     ref_values = {line.split()[1]: line.split()[0] for line in refs}
-    assert ref_values["refs/tags/dev-000042"]
-    assert ref_values["refs/tags/dev-000042^{}"] == second
-    assert git("cat-file", "-t", "refs/tags/dev-000042") == "tag"
+    assert ref_values["refs/tags/dev-000058"]
+    assert ref_values["refs/tags/dev-000058^{}"] == second
+    assert git("cat-file", "-t", "refs/tags/dev-000058") == "tag"
     assert git("ls-remote", "origin", f"refs/tags/dev-{second}") == ""
     calls = call_log(root)
     create = [call for call in calls if call[:2] == ["release", "create"]]
     assert len(create) == 1
-    assert create[0][2] == "dev-000042"
+    assert create[0][2] == "dev-000058"
     assert "--verify-tag" in create[0] and "--prerelease" in create[0]
-    assert create[0][create[0].index("--title") + 1] == f"Development build #000042 · {second[:12]} (not notarized)"
+    assert create[0][create[0].index("--title") + 1] == f"Development build #000058 · {second[:12]} (not notarized)"
     assert f"Hull-dev-{second}-macos-arm64.zip" in " ".join(create[0])
     assert any(Path(argument).name == "SHA256SUMS.txt" for argument in create[0])
     notes = (root / "hull-main-release-notes.md").read_text()
-    assert "Main download workflow run: [#000042](https://github.com/example/hull/actions/runs/441)." in notes
+    assert "Main download workflow run: [#000058](https://github.com/example/hull/actions/runs/441)." in notes
     assert second in notes and "Apple Development identity" in notes and "not notarized" in notes
     assert "ad-hoc" not in notes and "Developer ID" not in notes
     assert "older than current main" in notes
@@ -255,10 +255,10 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
 with tempfile.TemporaryDirectory(prefix="hull-release-tag-collision-") as directory:
     root = Path(directory)
     source, remote, git, first, second = setup_repository(root)
-    git("tag", "-a", "dev-000042", second, "-m", "occupied")
-    git("push", "-q", "origin", "refs/tags/dev-000042")
+    git("tag", "-a", "dev-000058", second, "-m", "occupied")
+    git("push", "-q", "origin", "refs/tags/dev-000058")
     install_publish_gh(root)
-    result = run_publish(root, source, first, 42, [])
+    result = run_publish(root, source, first, 58, [])
     assert result.returncode != 0
     assert "different commit" in result.stderr
     assert call_log(root) == []
@@ -267,18 +267,18 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tag-collision-") as direct
 with tempfile.TemporaryDirectory(prefix="hull-release-rerun-") as directory:
     root = Path(directory)
     source, remote, git, first, second = setup_repository(root)
-    git("tag", "-a", "dev-000042", first, "-m", "Development build #000042")
-    git("push", "-q", "origin", "refs/tags/dev-000042")
+    git("tag", "-a", "dev-000057", first, "-m", "Development build #000057")
+    git("push", "-q", "origin", "refs/tags/dev-000057")
     install_publish_gh(root)
-    current_release = release_record("dev-000042", first, 42)
-    retry = run_publish(root, source, first, 42, [current_release], attempt="2")
+    current_release = release_record("dev-000057", first, 57)
+    retry = run_publish(root, source, first, 57, [current_release], attempt="2")
     assert retry.returncode == 0, retry.stderr
-    assert "already exists under dev-000042" in retry.stdout
-    duplicate_run = run_publish(root, source, first, 43, [current_release])
+    assert "already exists under dev-000057" in retry.stdout
+    duplicate_run = run_publish(root, source, first, 58, [current_release])
     assert duplicate_run.returncode == 0, duplicate_run.stderr
-    assert "already exists under dev-000042" in duplicate_run.stdout
+    assert "already exists under dev-000057" in duplicate_run.stdout
     assert not any(call[:2] == ["release", "create"] for call in call_log(root))
-    assert git("ls-remote", "origin", "refs/tags/dev-000043") == ""
+    assert git("ls-remote", "origin", "refs/tags/dev-000058") == ""
 
 with tempfile.TemporaryDirectory(prefix="hull-release-legacy-idempotence-") as directory:
     root = Path(directory)
@@ -287,22 +287,22 @@ with tempfile.TemporaryDirectory(prefix="hull-release-legacy-idempotence-") as d
     git("tag", legacy_tag, first)
     git("push", "-q", "origin", f"refs/tags/{legacy_tag}")
     install_publish_gh(root)
-    result = run_publish(root, source, first, 42, [release_record(legacy_tag, first, 55)])
+    result = run_publish(root, source, first, 58, [release_record(legacy_tag, first, 55)])
     assert result.returncode == 0, result.stderr
     assert f"already exists under {legacy_tag}" in result.stdout
     assert not any(call[:2] == ["release", "create"] for call in call_log(root))
-    assert git("ls-remote", "origin", "refs/tags/dev-000042") == ""
+    assert git("ls-remote", "origin", "refs/tags/dev-000058") == ""
 
 with tempfile.TemporaryDirectory(prefix="hull-release-invalid-checksum-") as directory:
     root = Path(directory)
     source, remote, git, first, second = setup_repository(root)
-    git("tag", "-a", "dev-000042", first, "-m", "Development build #000042")
-    git("push", "-q", "origin", "refs/tags/dev-000042")
+    git("tag", "-a", "dev-000057", first, "-m", "Development build #000057")
+    git("push", "-q", "origin", "refs/tags/dev-000057")
     install_publish_gh(root)
-    result = run_publish(root, source, first, 43, [release_record("dev-000042", first, 42)], bad_checksum=True)
+    result = run_publish(root, source, first, 58, [release_record("dev-000057", first, 57)], bad_checksum=True)
     assert result.returncode != 0
     assert not any(call[:2] == ["release", "create"] for call in call_log(root))
-    assert git("ls-remote", "origin", "refs/tags/dev-000043") == ""
+    assert git("ls-remote", "origin", "refs/tags/dev-000058") == ""
 
 with tempfile.TemporaryDirectory(prefix="hull-release-invalid-run-number-") as directory:
     root = Path(directory)
