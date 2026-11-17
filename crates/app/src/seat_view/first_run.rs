@@ -1,0 +1,240 @@
+use gpui::{
+    App, Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg,
+};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+};
+use gpui_kit::TestSupportExt;
+
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, PAGE_TITLE_SIZE, SURFACE_RADIUS,
+    spacing,
+};
+
+use super::SeatView;
+
+const GUIDE_WIDTH: f32 = 720.0;
+const MARK_SIZE: f32 = 64.0;
+
+fn guide_row(
+    number: &'static str,
+    title: &'static str,
+    description: &'static str,
+    action: Option<gpui::AnyElement>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .gap(px(spacing::SM))
+        .child(
+            div()
+                .size(px(CONTROL_HEIGHT_SM))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(theme.raised)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(crate::theme::LABEL_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(number),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(description),
+                ),
+        )
+        .children(action)
+}
+
+impl SeatView {
+    pub(super) fn showing_first_run(&self, cx: &App) -> bool {
+        self.showing_open_folder(cx) && !self.first_run_dismissed
+    }
+
+    pub(super) fn first_run_guide(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if !self.showing_first_run(cx) {
+            return None;
+        }
+        let theme = cx.hull_theme();
+        let configured = self
+            .model_picker
+            .as_ref()
+            .is_some_and(|picker| picker.read(cx).selected_route_ready());
+        let connect_available = !configured
+            && !self.provider_recovery_busy
+            && matches!(
+                self.data.provider_recovery_status(),
+                hull_runtime::ProviderRecoveryStatus::NoRoute
+            )
+            && self.provider_recovery.as_ref().is_some_and(|recovery| {
+                recovery.actions == [super::provider_recovery::Action::OpenSettings]
+            });
+        let connect = connect_available.then(|| {
+            gpui_kit::base::Button::new("first-run-connect")
+                .accessibility_label("Connect a provider")
+                .h(px(CONTROL_HEIGHT_SM))
+                .px(px(spacing::SM))
+                .rounded(px(crate::theme::CONTROL_RADIUS))
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
+                .text_size(px(META_SIZE))
+                .hover(|style| style.bg(theme.accent.opacity(0.9)))
+                .active(|style| style.bg(theme.accent.opacity(0.8)))
+                .focus_visible(|style| style.border_2().border_color(theme.text))
+                .on_click(cx.listener(|_, _, window, cx| {
+                    window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
+                }))
+                .child("Connect")
+                .into_any_element()
+        });
+        let (title, description) = if configured {
+            (
+                "Provider configured",
+                "Send a message to check the connection.",
+            )
+        } else {
+            (
+                "Connect a provider",
+                "Sign in with a supported account to power conversations.",
+            )
+        };
+        Some(
+            div()
+                .id("first-run-guide")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(spacing::LG))
+                .p(px(spacing::MD))
+                .child(
+                    div()
+                        .size(px(MARK_SIZE))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .data(include_bytes!(
+                                    "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                                ))
+                                .size(px(MARK_SIZE))
+                                .text_color(theme.text),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(spacing::XXS))
+                        .child(
+                            div()
+                                .text_size(px(PAGE_TITLE_SIZE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Welcome to Hull"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Your AI team, led through one conversation."),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("first-run-panel")
+                        .relative()
+                        .w_full()
+                        .max_w(px(GUIDE_WIDTH))
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::SM))
+                        .p(px(spacing::MD))
+                        .rounded(px(SURFACE_RADIUS))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.surface)
+                        .child(
+                            div()
+                                .pr(px(MARK_SIZE))
+                                .flex()
+                                .flex_col()
+                                .gap(px(spacing::XXXS))
+                                .child(
+                                    div()
+                                        .text_size(px(crate::theme::TITLE_SIZE))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Getting started"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(
+                                            "A quick guide — you can explore without a project.",
+                                        ),
+                                ),
+                        )
+                        .child(guide_row("01", title, description, connect, cx))
+                        .child(guide_row(
+                            "02",
+                            "Talk to Hull",
+                            "Tell your lead what you need; Hull coordinates the team.",
+                            None,
+                            cx,
+                        ))
+                        .child(guide_row(
+                            "03",
+                            "Open a project when you need one",
+                            "Add a folder when your work needs one.",
+                            None,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(spacing::SM))
+                                .right(px(spacing::SM))
+                                .child(
+                                    Button::new("first-run-dismiss")
+                                        .label("Not now")
+                                        .small()
+                                        .ghost()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.first_run_dismissed = true;
+                                            this.focus_composer(window, cx);
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .test_support(),
+                )
+                .into_any_element(),
+        )
+    }
+}

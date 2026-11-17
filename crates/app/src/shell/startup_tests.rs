@@ -54,7 +54,11 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
@@ -71,6 +75,13 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
             items
                 .iter()
                 .any(|item| item.label() == Some("Send message"))
+                && !items
+                    .iter()
+                    .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+                && items.iter().any(|item| item.label() == Some("Not now"))
+                && items.iter().any(|item| {
+                    item.label() == Some("Message Hull") && item.value() == Some("draft stays here")
+                })
         },
     )
     .await;
@@ -79,7 +90,11 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     std::fs::write(&route_path, route).unwrap();
@@ -278,6 +293,100 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
 }
 
 #[gpui::test]
+async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window
+        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .await;
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Keep this draft");
+    let dismiss = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| item.label() == Some("Connect a provider"))
+                .count(),
+            1
+        );
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("Send message unavailable: Connect a provider to start work.")
+            && item.disabled() == Some(true)));
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Not now"))
+            .expect("first-run dismissal")
+            .bounds()
+    });
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Open folder"))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider"))),
+            "labels: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|item| item.label())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Message Hull")
+                    && item.value() == Some("Keep this draft"))
+        );
+    });
+    let connect = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(connect.center(), Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == super::AppDestination::Settings
+        })
+        .await;
+    return_to_hull_chat(window, &shell, &chat).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Message Hull")
+                    && item.value() == Some("Keep this draft"))
+        );
+    });
+}
+
+#[gpui::test]
 async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -401,6 +510,14 @@ fn assert_first_project_in_hull(
         assert_eq!(shell.destination, super::AppDestination::HullConversation);
         assert_eq!(shell.sidebar.read(cx).projects().len(), 1);
     });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Not now"))
+        );
+    });
 }
 
 async fn verify_provider_controls(
@@ -411,7 +528,11 @@ async fn verify_provider_controls(
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     let provider_button =
@@ -424,7 +545,7 @@ async fn verify_provider_controls(
             assert!(
                 snapshots
                     .iter()
-                    .any(|s| s.label().is_some_and(|label| label == "Connect")),
+                    .any(|s| matches!(s.label(), Some("Connect" | "Connect a provider"))),
                 "provider recovery offers one Connect action beside Open folder"
             );
             assert!(
@@ -435,7 +556,7 @@ async fn verify_provider_controls(
             );
             snapshots
                 .iter()
-                .find(|s| s.label().is_some_and(|label| label == "Connect"))
+                .find(|s| matches!(s.label(), Some("Connect" | "Connect a provider")))
                 .expect("Connect action")
                 .bounds()
         });
@@ -467,8 +588,11 @@ async fn verify_provider_keyboard(
             Some(true)
         );
     });
-    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("shift-tab shift-tab");
     window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window
         .condition(shell, |shell, _| {
             shell.destination == super::AppDestination::Settings
