@@ -217,6 +217,7 @@ impl Runtime {
             content: (text, display_text),
             run,
         } = input;
+        let mut expected_name = None;
         let recipient = if let Some((project, seat)) = target {
             Some((Some(project), seat))
         } else {
@@ -225,18 +226,14 @@ impl Runtime {
                     Some((None, self.hull_seat_id()))
                 }
                 Some(project) => {
-                    // This tool runs in an admitted turn, including while shutdown drains it.
-                    let seats = self
-                        .store_call(move |store| store.seat_view_snapshot(project, 500))
-                        .await?
-                        .seats;
-                    let mut matches = seats
-                        .iter()
-                        .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
-                    match (matches.next(), matches.next()) {
-                        (Some(target), None) => Some((Some(project), target.seat)),
-                        _ => None,
-                    }
+                    // The write transaction revalidates this name before creating work.
+                    let name = to.trim().to_owned();
+                    let lookup_name = name.clone();
+                    let seat = self
+                        .store_call(move |store| store.unique_project_seat(project, &lookup_name))
+                        .await?;
+                    expected_name = Some(name);
+                    seat.map(|seat| (Some(project), seat))
                 }
                 None => self
                     .project_lead_named(to, run.map(|run| (run, from_seat)))
@@ -247,6 +244,9 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
+        if expected_name.is_some() && run.is_none() {
+            return Err(SendMessageFailure::BeforePersistence);
+        }
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -280,7 +280,12 @@ impl Runtime {
         let stored = message.clone();
         self.store_change(project, None, move |store| {
             if let Some(run) = run {
-                store.insert_pending_message_for_run(&stored, work.as_ref(), input.as_ref(), run)
+                store.insert_pending_message_for_run(
+                    &stored,
+                    work.as_ref(),
+                    input.as_ref(),
+                    (run, expected_name.as_deref()),
+                )
             } else {
                 store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
             }

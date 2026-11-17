@@ -35,6 +35,34 @@ pub(super) fn framed_pending_text(
     Ok((format!("Message from {sender}:\n\n{}", pending.text), label))
 }
 
+fn unique_project_seat(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    name: &str,
+    expected: Option<SeatId>,
+) -> Result<Option<SeatId>, StoreError> {
+    crate::validate_project_exists(transaction, project)?;
+    // SQLite narrows candidates; Rust decides equality, including embedded NUL and non-ASCII.
+    let mut statement = transaction
+        .prepare("SELECT id,name FROM seats WHERE project_id=?1 AND name=?2 COLLATE NOCASE")?;
+    let mut rows = statement.query(params![project.to_string(), name])?;
+    let mut matched = None;
+    while let Some(row) = rows.next()? {
+        let candidate: String = row.get(1)?;
+        if candidate.eq_ignore_ascii_case(name) {
+            if matched.is_some() {
+                matched = None;
+                break;
+            }
+            matched = Some(parse_id(&row.get::<_, String>(0)?)?);
+        }
+    }
+    if expected.is_some() && matched != expected {
+        return Err(StoreError::SeatNotFound);
+    }
+    Ok(matched)
+}
+
 fn sender_label(
     connection: &rusqlite::Connection,
     recipient_project: Option<ProjectId>,
@@ -72,6 +100,24 @@ fn sender_label(
 }
 
 impl Store {
+    /// Resolves a unique seat name within one project using ASCII-insensitive comparison.
+    ///
+    /// # Errors
+    /// Returns an error if the project or its seats cannot be read.
+    pub fn unique_project_seat(
+        &self,
+        project: ProjectId,
+        name: &str,
+    ) -> Result<Option<SeatId>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let result = unique_project_seat(&transaction, project, name, None)?;
+            transaction.commit()?;
+            Ok(result)
+        })
+    }
+
     /// Returns the sender identity used in messages and their pinned execution inputs.
     ///
     /// # Errors
@@ -98,6 +144,7 @@ impl Store {
     }
 
     /// Records a message only while its sender's run still owns its project.
+    /// When named, revalidates the recipient's unique project name in the same transaction.
     ///
     /// # Errors
     /// Returns an error if the run, sender or target is invalid, or persistence fails.
@@ -106,9 +153,9 @@ impl Store {
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
         input: Option<&ArtifactRef>,
-        run: RunId,
+        authority: (RunId, Option<&str>),
     ) -> Result<(), StoreError> {
-        self.insert_pending_message_inner(message, work, input, Some(run))
+        self.insert_pending_message_inner(message, work, input, Some(authority))
     }
 
     fn insert_pending_message_inner(
@@ -116,7 +163,7 @@ impl Store {
         message: &PendingMessage,
         work: Option<&CreateWorkInput>,
         input: Option<&ArtifactRef>,
-        run: Option<RunId>,
+        authority: Option<(RunId, Option<&str>)>,
     ) -> Result<(), StoreError> {
         if input.is_some() && work.is_none() {
             return Err(StoreError::InvalidWorkExecutionInput);
@@ -124,12 +171,14 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(run) = run {
+            if let Some((run, expected_name)) = authority {
                 crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
                 if let Some((project, _)) = message.work {
                     crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
                     crate::work_validation::validate_active_project(&transaction, project)?;
+                    expected_name.map_or(Ok(()), |name| unique_project_seat(&transaction, project, name, Some(message.seat)).map(|_| ()))?;
                 } else {
+                    if expected_name.is_some() { return Err(StoreError::SeatNotFound); }
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }
