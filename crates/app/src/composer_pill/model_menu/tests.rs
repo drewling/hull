@@ -565,8 +565,7 @@ fn shift_tab_dismisses_model_search_without_selecting(cx: &mut TestAppContext) {
     });
 }
 
-#[gpui::test]
-fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) {
+fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut VisualTestContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
@@ -590,6 +589,54 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     open_model_menu(&view, window);
+    (view, window)
+}
+
+#[gpui::test]
+fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
+    for _ in 0..16 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|_, cx| {
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let mut choices = menu.read(cx).choices.clone();
+        let last = choices.pop().unwrap();
+        choices.insert(1, last);
+        let status = menu.read(cx).status.clone();
+        menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let search = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("Highlighted: Fixture model 14"))
+            })
+            .unwrap();
+        assert_eq!(search.focused(), Some(true));
+        let row = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Fixture model 14,"))
+            })
+            .unwrap();
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let bounds = menu.read(cx).scroll.bounds();
+        assert!(
+            row.bounds().top() >= bounds.top() && row.bounds().bottom() <= bounds.bottom(),
+            "reordered selected row clipped: row={:?}, bounds={bounds:?}",
+            row.bounds()
+        );
+    });
+}
+
+#[gpui::test]
+fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
         window.simulate_keystrokes("down");
     }
@@ -630,6 +677,14 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         assert!(view.read(cx).selected.is_none());
         assert_eq!(view.read(cx).sends, 0);
     });
+}
+
+#[gpui::test]
+fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
+    for _ in 0..16 {
+        window.simulate_keystrokes("down");
+    }
     window.simulate_keystrokes("down");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -678,6 +733,11 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         let results = menu.read(cx).scroll.bounds();
         assert!(row.bounds().top() >= results.top() && row.bounds().bottom() <= results.bottom());
     });
+}
+
+#[gpui::test]
+fn filtered_model_highlight_and_empty_results_remain_visible(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
     window.simulate_input("Fixture model 0");
     window.simulate_keystrokes("down down down down");
     window.update(|window, cx| {
@@ -725,7 +785,11 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         assert!(view.read(cx).selected.is_none());
         assert_eq!(view.read(cx).sends, 0);
     });
-    window.simulate_keystrokes("cmd-a backspace");
+}
+
+#[gpui::test]
+fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
         window.simulate_keystrokes("down");
     }
@@ -753,6 +817,12 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         offset.y > before_wheel.y,
         "wheel must scroll toward the first row"
     );
+    window.update(|_, cx| {
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let choices = menu.read(cx).choices.clone();
+        let status = menu.read(cx).status.clone();
+        menu.update(cx, |menu, cx| menu.update_contents(choices, status, cx));
+    });
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(
         scroll.offset(),

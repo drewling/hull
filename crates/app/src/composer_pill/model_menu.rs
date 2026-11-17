@@ -71,6 +71,7 @@ impl ModelMenu {
         status: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let contents_changed = self.choices != choices || self.status != status;
         let highlighted_settings = self.settings_highlighted;
         let was_loading = self.status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let highlighted_target = self
@@ -100,6 +101,9 @@ impl ModelMenu {
                 .unwrap_or(self.choices.len())
         };
         self.select_visible(cx);
+        if contents_changed {
+            self.reveal_selected(cx);
+        }
         cx.notify();
     }
 

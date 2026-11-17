@@ -45,7 +45,7 @@ pub(crate) enum ModelChoiceTarget {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
     pub label: String,
