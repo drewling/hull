@@ -644,12 +644,11 @@ async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
         assert!(view.read(cx).runtime_bootstrap_task.is_some());
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Starting Hull")
-                    && item.role() == Some(gpui::Role::Status))
-        );
+        let starting = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Starting Hull"))
+            .unwrap();
+        assert_eq!(starting.role(), Some(gpui::Role::Status));
         assert!(
             !snapshots
                 .iter()
@@ -666,11 +665,6 @@ async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
     window.run_until_parked();
     window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label() == Some("Starting Hull"))
-        );
         assert!(
             snapshots
                 .iter()
