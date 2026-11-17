@@ -1137,7 +1137,7 @@ async fn save_alternate_model_during_active_turn(
         })
         .await;
     let project = fixture.target.project.expect("project seat target");
-    assert_eq!(
+    assert!(
         fixture
             .executor
             .block_on(
@@ -1147,8 +1147,8 @@ async fn save_alternate_model_during_active_turn(
             )
             .unwrap()
             .selection
-            .outcome,
-        Some(hull_core::SeatModelSelectionOutcome::Pending)
+            .pending
+            .is_some()
     );
     active_turn
 }
@@ -1174,7 +1174,7 @@ async fn fail_pending_model_and_refresh_notice(
     ));
     assert!(failed_turn.is_err());
     let project = fixture.target.project.expect("project seat target");
-    assert_eq!(
+    assert!(
         fixture
             .executor
             .block_on(
@@ -1184,8 +1184,7 @@ async fn fail_pending_model_and_refresh_notice(
             )
             .unwrap()
             .selection
-            .outcome,
-        Some(hull_core::SeatModelSelectionOutcome::Failed)
+            .pending_failed
     );
     window.update(|_, cx| {
         picker.update(cx, |picker, cx| picker.refresh_after_change(cx));

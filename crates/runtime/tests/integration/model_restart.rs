@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget,
-    SourceRevision, TaskId,
+    RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -1221,7 +1220,24 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
     );
     assert_eq!(pending.pending, Some(target.clone()));
-    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    let cleared = runtime
+        .request_seat_model_change(project, seat, pending.revision, pending.current.clone())
+        .await
+        .unwrap();
+    assert_eq!(cleared.pending, None);
+    assert!(matches!(
+        runtime
+            .request_seat_model_change(project, seat, pending.revision, target.clone())
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::RevisionConflict
+        ))
+    ));
+    let replaced = runtime
+        .request_seat_model_change(project, seat, cleared.revision, target.clone())
+        .await
+        .unwrap();
+    assert_eq!(replaced.pending, Some(target.clone()));
     assert_eq!(
         runtime
             .run_record(Some(project), active_run)
@@ -1248,10 +1264,6 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
     );
     assert_eq!(saved.selection.pending, Some(target.clone()));
-    assert_eq!(
-        saved.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
     let next_run = RunId::new();
     restarted
         .generate_with_seat_model_selection(
@@ -1283,9 +1295,5 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
     let applied = restarted.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(applied.selection.current, target);
     assert_eq!(applied.selection.pending, None);
-    assert_eq!(
-        applied.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
-    );
     restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }

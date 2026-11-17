@@ -95,8 +95,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SeatModelTarget, SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
+    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
