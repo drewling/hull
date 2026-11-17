@@ -42,11 +42,21 @@ pub fn model_installed(artifact_root: &Path) -> bool {
     model_files_are_complete(&model_directory(artifact_root))
 }
 
+/// Where an install is, for a caller that shows it. Only the download has a measurable amount.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstallPhase {
+    /// Archive bytes received so far, never more than the pinned archive size.
+    Downloading { bytes: u64 },
+    /// Everything after the download: the saved archive is hashed again, unpacked and moved into
+    /// place. None of those steps reports progress, so show this as indeterminate.
+    Verifying,
+}
+
 /// Installs the pinned local model under the app's artifact root.
 ///
-/// This network operation runs only when the user explicitly asks for it. It never accesses the
-/// microphone. An existing complete model is left untouched. `progress` receives the number of
-/// archive bytes downloaded so far (of `MODEL_ARCHIVE_BYTES`); verifying and unpacking report none.
+/// This network operation runs only on an explicit user action (`hull voice install` or the Voice
+/// settings page), never automatically. It never accesses the microphone. An existing complete model
+/// is left untouched. `progress` receives each `InstallPhase` as the install moves through it.
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
@@ -54,7 +64,7 @@ pub fn model_installed(artifact_root: &Path) -> bool {
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
-    progress: Option<&watch::Sender<u64>>,
+    progress: Option<&watch::Sender<InstallPhase>>,
 ) -> Result<bool, VoiceError> {
     if cancellation.is_cancelled() {
         return Err(VoiceError::Cancelled);
@@ -95,6 +105,9 @@ pub async fn install_voice_model(
     output.flush().await?;
     output.sync_all().await?;
     drop(output);
+    if let Some(progress) = progress {
+        progress.send_replace(InstallPhase::Verifying);
+    }
 
     let staging = TempDir::new_in(&voice_root)?;
     let staging = extract_to_staging(
@@ -118,7 +131,7 @@ pub async fn install_voice_model(
 /// which runs after this adapter sees the chunk, so progress must not show an impossible figure first.
 fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
     stream: impl Stream<Item = Result<B, E>> + 'a,
-    progress: Option<&'a watch::Sender<u64>>,
+    progress: Option<&'a watch::Sender<InstallPhase>>,
     total: u64,
 ) -> impl Stream<Item = Result<B, VoiceError>> + 'a {
     let mut downloaded = 0_u64;
@@ -127,7 +140,9 @@ fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
         downloaded =
             downloaded.saturating_add(u64::try_from(chunk.as_ref().len()).unwrap_or(u64::MAX));
         if let Some(progress) = progress {
-            progress.send_replace(downloaded.min(total));
+            progress.send_replace(InstallPhase::Downloading {
+                bytes: downloaded.min(total),
+            });
         }
         Ok(chunk)
     })
@@ -420,30 +435,39 @@ mod tests {
 
     #[tokio::test]
     async fn download_progress_is_cumulative_across_chunks() {
-        let (progress, mut seen) = watch::channel(0_u64);
+        let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
         let chunks =
             futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 3]), Ok(vec![0_u8; 4])]);
         let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 10));
 
         stream.next().await.expect("first chunk").expect("ok");
-        assert_eq!(*seen.borrow_and_update(), 3);
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 3 }
+        );
         stream.next().await.expect("second chunk").expect("ok");
-        assert_eq!(*seen.borrow_and_update(), 7);
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 7 }
+        );
     }
 
     #[tokio::test]
     async fn download_progress_never_passes_the_pinned_total() {
-        let (progress, mut seen) = watch::channel(0_u64);
+        let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
         let chunks =
             futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 4]), Ok(vec![0_u8; 4])]);
         let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 5));
 
         stream.next().await.expect("first chunk").expect("ok");
-        assert_eq!(*seen.borrow_and_update(), 4);
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 4 }
+        );
         stream.next().await.expect("oversized chunk").expect("ok");
         assert_eq!(
             *seen.borrow_and_update(),
-            5,
+            InstallPhase::Downloading { bytes: 5 },
             "an oversized chunk is rejected later, so progress stops at the total"
         );
     }
