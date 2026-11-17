@@ -102,7 +102,7 @@ fn project_seat_view(
         run_projection(transaction, project, seat)?;
     let mut label = String::with_capacity(display_name.len());
     for character in display_name.chars() {
-        if matches!(character, '\0'..='\u{1f}' | '\u{7f}' | '\\') {
+        if matches!(character, '\0'..='\u{1f}' | '\u{7f}') {
             label.extend(character.escape_default());
         } else {
             label.push(character);

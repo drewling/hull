@@ -1650,13 +1650,17 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
             .display_name
             .as_str()
     };
-    assert!(view(control).contains("\\n"));
     assert!(
         !view(control)
             .chars()
             .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}'))
     );
-    assert_ne!(view(control), view(literal));
+    assert_eq!(view(literal), "A\\nB\\u{7}\\u{7f}");
+    assert_eq!(
+        view(control),
+        view(literal),
+        "display labels can look alike; actions use seat IDs"
+    );
     assert_eq!(view(ordinary), "Builder");
     assert_eq!(view(unicode), long_name);
     let roster = store.project_roster(project, 10).unwrap();
