@@ -16,6 +16,10 @@ env:
 
 jobs:
   publish:
+    # Serialize the read-check-publish sequence for runs of the same source commit.
+    concurrency:
+      group: main-download-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     # Failed or cancelled CI now shows this job as skipped rather than failed; no release runner is allocated.
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     name: Publish an immutable development build

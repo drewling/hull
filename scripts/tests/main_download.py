@@ -199,6 +199,22 @@ def call_log(root):
 
 
 condition = publish_condition()
+concurrency = re.search(
+    r"(?m)^    concurrency:\n      group: (.+)\n      cancel-in-progress: (.+)$",
+    WORKFLOW,
+)
+assert concurrency, "publish job must serialize by source SHA without canceling active runs"
+concurrency_group, cancel_in_progress = concurrency.groups()
+head_sha_expression = "${{ github.event.workflow_run.head_sha }}"
+assert concurrency_group == f"main-download-{head_sha_expression}"
+assert cancel_in_progress == "false"
+
+same_sha_first_run = concurrency_group.replace(head_sha_expression, SHA)
+same_sha_rerun = concurrency_group.replace(head_sha_expression, SHA)
+different_sha = concurrency_group.replace(head_sha_expression, "f" * 40)
+assert same_sha_first_run == same_sha_rerun
+assert different_sha != same_sha_first_run
+
 same_repository = "example/hull"
 for values, expected in [
     ({"event": "push", "head": same_repository, "repository": same_repository,
@@ -354,4 +370,4 @@ with tempfile.TemporaryDirectory(prefix="hull-release-invalid-run-number-") as d
     assert "six-digit tag range" in result.stderr
     assert call_log(root) == []
 
-print("PASS main download: trigger filters, chronological tag collision checks, commit idempotence, SHA asset names, long-output signing verification, Apple Development contract, notes, and checksum verification")
+print("PASS main download: trigger filters, per-source-SHA concurrency, chronological tag collision checks, commit idempotence, SHA asset names, long-output signing verification, Apple Development contract, notes, and checksum verification")
