@@ -33,8 +33,8 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Waiting on you | Show the question and answer controls inline in the conversation. The Inbox remains the aggregate view; the answer continues the asking work. |
 | No project named | Reply "Which project?" with project names as quick answers; no work starts. |
 | No projects | Under the empty-state text, show "Add a project folder so Hull has somewhere to work." and a secondary Open folder button. Cmd-O opens the same picker; show picker errors inline. Hide prompt chips until a project exists. |
-| No projects and no provider | Show a provider banner with one Connect button that opens Settings directly, then Open folder. Either action remains available independently. Tab order: Connect, Open folder, composer. |
-| First folder added | Stay in Hull chat. Show the project and lead in the sidebar, remove the empty-state line, and keep the provider banner if still needed. |
+| No projects and no provider | The empty state is a "Getting started" panel with two independent rows: "Connect a provider" with Connect (opens Settings > Providers and returns with the draft kept) and "Add a project folder so Hull has somewhere to work." with Open folder (Cmd-O, picker errors inline). The composer stays below with its "Connect a provider to message Hull" placeholder and a disabled Send; the panel owns Connect, so the composer adds no second one. Typing is never blocked and the draft is kept. Tab order: Connect, Open folder, composer. A row disappears as soon as its condition is met (provider connected, first project added); the panel goes when both are met. |
+| First folder added | Stay in Hull chat. Show the project and lead in the sidebar, remove the empty-state line, and keep the Connect row if a provider is still needed. |
 
 ## Keys
 
