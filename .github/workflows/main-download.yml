@@ -108,6 +108,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Keep tags/assets content-addressed; this workflow run number orders display titles.
+          build_number=$(printf '%06d' "$GITHUB_RUN_NUMBER")
+          short_sha="${SOURCE_SHA:0:12}"
+          release_title="Development build #$build_number · $short_sha (not notarized)"
           tag="dev-$SOURCE_SHA"
           archive="$RUNNER_TEMP/Hull-$tag-macos-arm64.zip"
           remote_tag=$(git -c credential.helper= -c credential.helper='!gh auth git-credential' \
@@ -135,6 +139,8 @@ jobs:
           {
             printf '%s\n\n' '## Development build' \
               'This Apple Silicon app requires macOS 26 or later. It is ad-hoc signed and is not notarized; macOS Gatekeeper may warn or block it. Only open it if you trust the source. You may need to sign in again after updating.'
+            printf 'Main download workflow run: [#%s](https://github.com/%s/actions/runs/%s).\n\n' \
+              "$build_number" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             printf 'Source commit: `%s`\n\n' "$SOURCE_SHA"
             printf '%s\n\n' 'This build can be older than current main. Match its commit to main before treating it as current.'
             printf '%s\n\n' '## Changes'
@@ -153,5 +159,5 @@ jobs:
           } > "$RUNNER_TEMP/hull-main-release-notes.md"
           gh release create "$tag" "$archive" "$RUNNER_TEMP/SHA256SUMS.txt" \
             --verify-tag --prerelease \
-            --title "Development build ${SOURCE_SHA:0:12} (not notarized)" \
+            --title "$release_title" \
             --notes-file "$RUNNER_TEMP/hull-main-release-notes.md"

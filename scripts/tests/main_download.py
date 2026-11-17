@@ -98,6 +98,10 @@ assert "CI_CONCLUSION" not in WORKFLOW
 assert "Require successful Rust CI" not in WORKFLOW
 assert "SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
 assert "ref: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
+assert "build_number=$(printf '%06d' \"$GITHUB_RUN_NUMBER\")" in WORKFLOW
+assert 'release_title="Development build #$build_number · $short_sha (not notarized)"' in WORKFLOW
+assert 'tag="dev-$SOURCE_SHA"' in WORKFLOW
+assert 'archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"' in WORKFLOW
 assert '[ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]' in WORKFLOW
 assert 'shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt' in WORKFLOW
 assert '(cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)' in WORKFLOW
@@ -138,7 +142,8 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     gh.chmod(0o755)
     (root / "hull-curated-notes.md").write_text("")
     env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=str(root),
-               GITHUB_REPOSITORY="example/hull", MOCK_CALLS=str(root / "calls"))
+               GITHUB_REPOSITORY="example/hull", GITHUB_RUN_NUMBER="42", GITHUB_RUN_ID="441",
+               MOCK_CALLS=str(root / "calls"))
     script = step_script("Publish without replacing releases")
     result = subprocess.run(["bash", "-c", script], cwd=source,
                             env=dict(env, SOURCE_SHA=first), capture_output=True, text=True)
@@ -147,8 +152,57 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     assert git("ls-remote", "origin", f"refs/tags/dev-{second}").split()[0] == second
     call = (root / "calls").read_text()
     assert "--verify-tag" in call and "--prerelease" in call
+    assert f"--title Development build #000042 · {second[:12]} (not notarized)" in call
+    assert f"Hull-dev-{second}-macos-arm64.zip" in call and "SHA256SUMS.txt" in call
     notes = (root / "hull-main-release-notes.md").read_text()
+    assert "Main download workflow run: [#000042](https://github.com/example/hull/actions/runs/441)." in notes
     assert second in notes and "not notarized" in notes and "older than current main" in notes
     assert "plain-language summary is not available" in notes
     assert f"/compare/{first}...{second}" in notes
-print("PASS main download: trigger filters, success/failure/cancel gate, release notes, immutable tags and checksums")
+
+with tempfile.TemporaryDirectory(prefix="hull-release-rerun-") as directory:
+    root = Path(directory)
+    source, remote = root / "source", root / "remote.git"
+    subprocess.run(["git", "init", "-q", str(source)], check=True)
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=source, check=True, capture_output=True, text=True).stdout.strip()
+    git("config", "user.name", "Hull test")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    git("config", "core.hooksPath", "/dev/null")
+    git("remote", "add", "origin", str(remote))
+    (source / "file").write_text("existing")
+    git("add", "file")
+    git("commit", "-qm", "existing release")
+    source_sha = git("rev-parse", "HEAD")
+    git("tag", f"dev-{source_sha}", source_sha)
+    git("push", "-q", "origin", f"refs/tags/dev-{source_sha}")
+    gh = root / "gh"
+    gh.write_text('''#!/usr/bin/env python3
+import hashlib, os, pathlib, sys
+args = sys.argv[1:]
+with open(os.environ["MOCK_CALLS"], "a") as calls:
+    calls.write(" ".join(args) + "\\n")
+if args[:2] == ["release", "view"]:
+    sys.exit(0)
+if args[:2] == ["release", "download"]:
+    directory = pathlib.Path(args[args.index("--dir") + 1])
+    name = f"Hull-dev-{os.environ['SOURCE_SHA']}-macos-arm64.zip"
+    data = b"existing archive"
+    (directory / name).write_bytes(data)
+    (directory / "SHA256SUMS.txt").write_text(hashlib.sha256(data).hexdigest() + "  " + name + "\\n")
+    sys.exit(0)
+sys.exit(0)
+''')
+    gh.chmod(0o755)
+    (root / "hull-curated-notes.md").write_text("")
+    env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=str(root),
+               GITHUB_REPOSITORY="example/hull", GITHUB_RUN_NUMBER="42", GITHUB_RUN_ID="441",
+               GITHUB_RUN_ATTEMPT="2", SOURCE_SHA=source_sha, MOCK_CALLS=str(root / "calls"))
+    result = subprocess.run(["bash", "-c", step_script("Publish without replacing releases")],
+                            cwd=source, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "already exists with a valid checksum" in result.stdout
+    assert "release create" not in (root / "calls").read_text()
+print("PASS main download: trigger filters, release order/title, stable SHA URLs, notes, tags and rerun checksum guard")
