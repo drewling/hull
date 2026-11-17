@@ -380,10 +380,50 @@ async fn start_http_fixture(
     (child, endpoint)
 }
 
+fn mcp_probe_message(
+    transport: &str,
+    error: &RuntimeError,
+    runtime: &Runtime,
+    project: ProjectId,
+    provider: &ScriptedProvider,
+) -> String {
+    let startup = runtime.project_mcp_failures(project).map_or_else(
+        |_| vec!["unavailable"],
+        |entries| {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    if entry.reason.contains("initialization failed") {
+                        "initialization"
+                    } else if entry.reason.contains("discovery failed") {
+                        "discovery"
+                    } else {
+                        "other"
+                    }
+                })
+                .collect::<Vec<_>>()
+        },
+    );
+    let offered_echo = provider.requests(|requests| {
+        requests
+            .iter()
+            .any(|request| tool_names(request).contains(&"echo"))
+    });
+    let failure = if matches!(error, RuntimeError::UnknownTool) {
+        "unknown_tool"
+    } else {
+        "other"
+    };
+    format!(
+        "MCP probe transport={transport}; failure={failure}; startup={startup:?}; offered_echo={offered_echo}"
+    )
+}
+
 async fn exercise_successful_transport(
     project: ProjectId,
     registration: McpServerRegistration,
     call_log: &Path,
+    transport: &str,
 ) {
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
@@ -404,7 +444,12 @@ async fn exercise_successful_transport(
         create_project_and_task_at_root(&runtime, project, temp.path().join("project")).await;
     generate_command(&runtime, project, task, owner)
         .await
-        .unwrap();
+        .unwrap_or_else(|error| {
+            panic!(
+                "{}",
+                mcp_probe_message(transport, &error, &runtime, project, &provider)
+            );
+        });
     assert_eq!(
         provider.request_count(),
         2,
@@ -456,6 +501,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
             Some(&exit_address),
         ),
         &stdio_log,
+        "stdio",
     )
     .await;
     tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
@@ -477,7 +523,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
         endpoint,
         hull_mcp::HttpHeaders::default(),
     );
-    exercise_successful_transport(http_project, registration, &http_log).await;
+    exercise_successful_transport(http_project, registration, &http_log, "http").await;
     http_child.kill().await.unwrap();
     let _test_result = http_child.wait().await;
 }
