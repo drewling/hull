@@ -488,11 +488,9 @@ mod tests {
     use super::{Job, within_growth_limit};
     use std::{
         fs,
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Write},
         os::unix::fs::PermissionsExt,
         process::{Command, Stdio},
-        thread,
-        time::{Duration, Instant},
     };
 
     const FIXTURE_CHILD: &str = "HULL_FOOTPRINT_TEARDOWN_CHILD";
@@ -558,7 +556,7 @@ mod tests {
         let expected = if mode == "success" {
             "start\nremove\nterm\n"
         } else {
-            "start\nremove\n"
+            "start\nremove\nsafe\n"
         };
         assert_eq!(
             fs::read_to_string(events).expect("read teardown events"),
@@ -583,16 +581,17 @@ mod tests {
         let mut app = Command::new("python3")
             .arg("-c")
             .arg(
-                "import os, signal\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nsignal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nsignal.pause()\n",
+                "import os, signal, sys\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nmode = os.environ['HULL_FOOTPRINT_TEARDOWN_MODE']\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nsignal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nif mode == 'failure':\n    sys.stdin.readline()\n    with events.open('a') as log: log.write('safe\\n')\n    print('checked', flush=True)\nelse:\n    signal.pause()\n",
             )
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .expect("start fake footprint process");
         let pid = i32::try_from(app.id()).expect("fixture PID fits i32");
-        let stdout = app.stdout.take().expect("capture fixture readiness");
+        let mut stdout = BufReader::new(app.stdout.take().expect("capture fixture readiness"));
         let mut ready = String::new();
-        BufReader::new(stdout)
+        stdout
             .read_line(&mut ready)
             .expect("wait for fixture readiness");
         assert_eq!(ready.trim(), "ready");
@@ -608,17 +607,20 @@ mod tests {
             assert!(app.wait().expect("wait for tracked process").success());
         } else {
             let cleanup_result = job.cleanup();
-            let deadline = Instant::now() + Duration::from_secs(1);
-            let mut status = app.try_wait().expect("check tracked process");
-            while status.is_none() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-                status = app.try_wait().expect("check tracked process");
-            }
-            let remained_running = status.is_none();
+            let remained_running = app.try_wait().expect("check tracked process").is_none();
             if remained_running {
-                app.kill().expect("stop fixture process after observation");
-                app.wait().expect("reap fixture process");
+                writeln!(
+                    app.stdin.as_mut().expect("open fixture control pipe"),
+                    "check"
+                )
+                .expect("request fixture signal check");
+                let mut checked = String::new();
+                stdout
+                    .read_line(&mut checked)
+                    .expect("wait for fixture signal check");
+                assert_eq!(checked.trim(), "checked");
             }
+            app.wait().expect("reap fixture process");
             let error = cleanup_result.err().map(|error| error.to_string());
             assert!(
                 error
@@ -628,12 +630,12 @@ mod tests {
             );
             let events =
                 fs::read_to_string(std::env::var(FIXTURE_EVENTS).expect("read fixture event path"))
-                    .expect("read events before fixture cleanup");
+                    .expect("read events after fixture cleanup");
             assert!(
                 remained_running,
                 "failed removal must not signal tracked PID"
             );
-            assert_eq!(events, "start\nremove\n");
+            assert_eq!(events, "start\nremove\nsafe\n");
         }
     }
 
