@@ -211,26 +211,37 @@ fn replace_incomplete_model(
         Err(error) => Some(Err(error.into())),
     };
     if let Some(result) = outcome {
-        restore_aside(&aside, destination);
+        restore_aside(&aside, destination)?;
         return result;
     }
+    settle_replacement(staging, destination, &aside)
+}
+
+/// Last step once the old directory is verified as incomplete managed files only.
+fn settle_replacement(
+    staging: &Path,
+    destination: &Path,
+    aside: &Path,
+) -> Result<bool, VoiceError> {
     if let Err(error) = fs::rename(staging, destination) {
         if matches!(inspect_model(destination), Ok(ModelState::Complete)) {
+            // Another installer finished first. What we moved aside is verified incomplete managed
+            // files, so it is safe to drop; if that fails it only costs disk space.
+            fs::remove_dir_all(aside).ok();
             return Ok(false);
         }
-        restore_aside(&aside, destination);
+        restore_aside(aside, destination)?;
         return Err(error.into());
     }
-    // Verified incomplete and managed: a leftover here costs only disk space, so a failure to
-    // remove it is not an installation failure.
-    fs::remove_dir_all(&aside).ok();
+    // Same verified leftover: a failed removal is not an installation failure.
+    fs::remove_dir_all(aside).ok();
     Ok(true)
 }
 
-/// Puts the moved directory back. If something new now occupies the place it stays aside, kept.
-fn restore_aside(aside: &Path, destination: &Path) {
-    // A failed move back leaves the directory in its kept aside location, which is the safe outcome.
-    fs::rename(aside, destination).ok();
+/// Puts the moved directory back. If that fails the directory stays where it is, kept, and the
+/// error names it, so the caller never reports success or loses the location.
+fn restore_aside(aside: &Path, destination: &Path) -> Result<(), VoiceError> {
+    fs::rename(aside, destination).map_err(|_| VoiceError::FolderKept(aside.to_path_buf()))
 }
 
 fn model_files_are_complete(directory: &Path) -> bool {
@@ -703,6 +714,73 @@ mod tests {
         );
         assert!(staging.exists());
         assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 3);
+    }
+
+    #[test]
+    fn a_failed_restore_keeps_the_data_and_names_where_it_is() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
+        write_model(&aside, &MODEL_FILES[..1], b"mine");
+        fs::write(aside.join("notes.txt"), b"keep").expect("write extra file");
+        // Something new now occupies the place, so the folder cannot go back.
+        write_model(&destination, &MODEL_FILES, b"theirs");
+        match restore_aside(&aside, &destination) {
+            Err(VoiceError::FolderKept(kept)) => assert_eq!(kept, aside),
+            other => panic!("expected the kept location, got {other:?}"),
+        }
+        assert_eq!(
+            fs::read(aside.join("notes.txt")).expect("kept file"),
+            b"keep"
+        );
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("theirs"),
+            b"theirs"
+        );
+    }
+
+    #[test]
+    fn a_competitor_that_completes_first_wins_and_only_the_verified_leftover_is_dropped() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
+        let missing_staging = root.path().join("staging");
+        write_model(&aside, &MODEL_FILES[..2], b"old");
+        write_model(&destination, &MODEL_FILES, b"theirs");
+        assert!(!settle_replacement(&missing_staging, &destination, &aside).expect("settle"));
+        assert!(!aside.exists(), "the verified incomplete leftover is gone");
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[3])).expect("theirs"),
+            b"theirs"
+        );
+    }
+
+    #[test]
+    fn a_failed_promotion_puts_the_old_directory_back_or_says_where_it_is() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (aside, destination) = (root.path().join("aside"), root.path().join("model"));
+        let missing_staging = root.path().join("staging");
+        write_model(&aside, &MODEL_FILES[..2], b"old");
+        // No competitor and no verified copy: the old directory returns and the failure is reported.
+        assert!(matches!(
+            settle_replacement(&missing_staging, &destination, &aside),
+            Err(VoiceError::Io(_))
+        ));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("restored"),
+            b"old"
+        );
+        assert!(!aside.exists());
+
+        // The place is taken by something that is not a complete model: nothing is deleted and
+        // the kept location is reported instead of a plain error.
+        let aside = root.path().join("aside2");
+        write_model(&aside, &MODEL_FILES[..2], b"old");
+        fs::write(destination.join("theirs.txt"), b"x").expect("occupy the place");
+        let result = settle_replacement(&missing_staging, &destination, &aside);
+        assert!(
+            matches!(result, Err(VoiceError::FolderKept(_))),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(aside.join(MODEL_FILES[0])).expect("kept"), b"old");
     }
 
     #[test]

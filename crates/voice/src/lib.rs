@@ -32,6 +32,10 @@ pub enum VoiceError {
         "the voice model location is not a plain folder or holds files Hull does not manage; remove it before reinstalling"
     )]
     IncompleteInstallation,
+    #[error(
+        "the voice model folder was moved to {0} and could not be put back; nothing was deleted"
+    )]
+    FolderKept(std::path::PathBuf),
     #[error("voice model installation was canceled")]
     Cancelled,
     #[error("voice model installer worker failed: {0}")]
