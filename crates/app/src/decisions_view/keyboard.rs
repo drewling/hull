@@ -30,7 +30,12 @@ impl DecisionsView {
             return true;
         }
         let focus = self.inbox_focus_at(forced_focus, window, cx);
-        if self.inline && focus == InboxFocusStop::Editor && key == "escape" {
+        if self.inline
+            && focus == InboxFocusStop::Editor
+            && key == "escape"
+            && !event.is_held
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+        {
             self.choice_focus_handle.focus(window, cx);
             window.prevent_default();
             return true;
