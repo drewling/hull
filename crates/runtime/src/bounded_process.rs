@@ -435,22 +435,30 @@ where
     loop {
         let count = tokio::select! {
             () = cancellation.cancelled() => break,
-            result = reader.read(&mut buffer) => result?,
+            result = reader.read(&mut buffer) => match result {
+                Ok(count) => count,
+                Err(error) => {
+                    if let Some((sink, _)) = task_output.as_ref() {
+                        sink.fail_output();
+                    }
+                    return Err(error);
+                }
+            },
         };
         if count == 0 {
             break;
         }
         if let Some((sink, stream)) = task_output.as_ref() {
-            let sink = sink.clone();
+            let write_sink = sink.clone();
             let stream = *stream;
             let chunk = buffer[..count].to_vec();
             let failed = tokio::task::spawn_blocking(move || {
-                sink.append(stream, &chunk);
-                sink.output_failed()
+                write_sink.append(stream, &chunk);
+                write_sink.output_failed()
             })
-            .await
-            .map_err(std::io::Error::other)?;
-            if failed {
+            .await;
+            if !matches!(failed, Ok(false)) {
+                sink.fail_output();
                 return Err(std::io::Error::other("shell output storage failed"));
             }
         }

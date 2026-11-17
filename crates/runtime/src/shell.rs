@@ -380,6 +380,13 @@ impl ShellTaskOutput {
         append_output_bytes(&mut state, stream, &complete);
     }
 
+    pub(super) fn fail_output(&self) {
+        self.task.cancellation.cancel();
+        if let Ok(mut state) = self.task.state.lock() {
+            state.output_failed = true;
+        }
+    }
+
     pub(super) fn output_failed(&self) -> bool {
         self.task
             .state
@@ -775,6 +782,92 @@ mod tests {
         assert!(view.output.starts_with("[stdout] 🦀"));
         assert!(!view.output.contains('\u{FFFD}'));
         assert!(view.next_offset < handle.output.task.state.lock().unwrap().next_offset);
+    }
+
+    #[tokio::test]
+    async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
+        use crate::bounded_process::{
+            ProcessAuthority, ProcessRunConfig, run_bounded_process_with_output,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = start_task(&tasks, project, owner, run);
+        handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
+        let context = hull_core::RunContext {
+            run,
+            owner,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: hull_core::TaskId::new(),
+            },
+        };
+        let config = ProcessRunConfig {
+            authority: ProcessAuthority::Project(project),
+            root: root.path().to_path_buf(),
+            executable: "/bin/sh".into(),
+            fixed_args: vec![
+                "-c".into(),
+                "trap '' PIPE; printf x || :; exec /bin/sleep 100000".into(),
+            ]
+            .into(),
+            stdin_data: None,
+            timeout: None,
+            environment: Vec::new(),
+            max_input_bytes: 0,
+            max_output_bytes: MAX_READ_BYTES,
+            capture_error_output: false,
+        };
+        let cancellation = handle.cancellation.clone();
+        let output = handle.output.clone();
+        let worker_cancellation = cancellation.clone();
+        let mut worker = tokio::spawn(async move {
+            run_bounded_process_with_output(config, &context, worker_cancellation, Some(output))
+                .await
+        });
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(3), &mut worker).await;
+        if completed.is_err() {
+            cancellation.cancel();
+            tokio::time::timeout(std::time::Duration::from_secs(10), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            panic!("failed spool left the no-timeout process running");
+        }
+        assert!(matches!(
+            completed.unwrap().unwrap(),
+            hull_core::ToolOutcome::Cancelled
+        ));
+        assert!(handle.output.output_failed());
+        assert_eq!(handle.output.cleanup_complete(), Some(true));
+    }
+
+    #[tokio::test]
+    async fn background_reader_error_marks_output_failed_and_cancels_task() {
+        struct FailedReader;
+        impl tokio::io::AsyncRead for FailedReader {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Err(std::io::Error::other("injected read error")))
+            }
+        }
+        let tasks = ShellTasks::default();
+        let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());
+        let result = crate::bounded_process::read_limited(
+            FailedReader,
+            MAX_READ_BYTES,
+            Some((handle.output.clone(), "stdout")),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(handle.output.output_failed());
+        assert!(handle.cancellation.is_cancelled());
     }
 
     #[test]

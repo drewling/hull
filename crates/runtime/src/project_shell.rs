@@ -210,13 +210,23 @@ impl Runtime {
                 }
                 let owner = context.owner;
                 let run = context.run;
-                shell_task_outcome(
-                    tokio::task::spawn_blocking(move || {
-                        manager.read(&id, project, owner, run, 0, shell::MAX_READ_BYTES)
-                    })
-                    .await
-                    .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable)),
-                )
+                let read_manager = manager.clone();
+                let read_id = id.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    read_manager.read(&read_id, project, owner, run, 0, shell::MAX_READ_BYTES)
+                })
+                .await
+                .unwrap_or(Err(shell::ShellTaskAccessError::Unavailable));
+                if result.is_err() {
+                    handle.cancellation.cancel();
+                    if let Err(error) = manager.cancel(&id, project, owner, run).await
+                        && error != shell::ShellTaskAccessError::OutputUnavailable
+                    {
+                        tracing::warn!(?error, "background task cleanup could not be confirmed");
+                    }
+                    return shell_task_outcome(result);
+                }
+                shell_task_outcome(result)
             }
             "read" | "cancel" => {
                 let Some(id) = arguments.get("task_id").and_then(serde_json::Value::as_str) else {
@@ -399,7 +409,7 @@ fn shell_task_outcome(
         },
         Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
             code: "outcome_unknown".into(),
-                message: "background task state could not be read".into(),
+                message: "background task state could not be read; outcome unknown; inspect before retrying".into(),
         },
     }
 }
