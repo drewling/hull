@@ -629,7 +629,6 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
             .unwrap();
         runtime
             .generate(
-                CommandId::new(),
                 worker,
                 hull_runtime::SeatMessageExecution {
                     run: RunId::new(),

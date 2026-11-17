@@ -1037,7 +1037,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         tokio_runtime.spawn(async move {
             runtime
                 .generate(
-                    CommandId::new(),
                     seat_id,
                     hull_runtime::SeatMessageExecution {
                         run,

@@ -267,7 +267,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     );
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
@@ -379,7 +378,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     );
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),

@@ -161,7 +161,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         let finished_run = RunId::new();
         executor
             .block_on(runtime.generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: finished_run,
@@ -184,7 +183,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run,

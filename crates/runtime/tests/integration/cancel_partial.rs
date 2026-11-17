@@ -400,7 +400,6 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
         max_output_tokens: None,
     };
     let generation = runtime.generate(
-        CommandId::new(),
         lead,
         execution,
         vec![Message::new(
