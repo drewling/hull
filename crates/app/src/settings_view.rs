@@ -266,13 +266,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
 fn render_voice_section(cx: &mut Context<SettingsView>) -> impl IntoElement {
     // Same page heading and subtitle as Providers, Learned and Shortcuts.
     let content = render_voice_preference(cx).into_any_element();
-    settings_section(
-        "Voice",
-        "Choose how dictation starts and manage the voice model.",
-        None,
-        content,
-        cx,
-    )
+    settings_section("Voice", "Choose how dictation starts.", None, content, cx)
 }
 
 #[cfg(test)]
