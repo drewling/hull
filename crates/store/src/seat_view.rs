@@ -95,16 +95,24 @@ fn project_seat_view(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    display_name: String,
+    display_name: &str,
     usage: UsageTotals,
 ) -> Result<SeatView, StoreError> {
     let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
+    let mut label = String::with_capacity(display_name.len());
+    for character in display_name.chars() {
+        if matches!(character, '\0'..='\u{1f}' | '\u{7f}') {
+            label.extend(character.escape_default());
+        } else {
+            label.push(character);
+        }
+    }
     Ok(SeatView {
         project,
         seat,
         pod: Err(ViewError::Unsupported),
-        display_name,
+        display_name: label,
         execution,
         attention,
         current_task,
@@ -157,7 +165,13 @@ fn seat_view_snapshot_in_transaction(
             .find(|totals| totals.subject == UsageSubject::Seat(seat))
             .copied()
             .unwrap_or(UsageTotals::empty(UsageSubject::Seat(seat)));
-        seats.push(project_seat_view(transaction, project, seat, name, totals)?);
+        seats.push(project_seat_view(
+            transaction,
+            project,
+            seat,
+            &name,
+            totals,
+        )?);
     }
     Ok(SeatViewSnapshot {
         project,
