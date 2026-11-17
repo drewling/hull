@@ -47,17 +47,24 @@ impl SettingsPage {
 }
 
 impl SettingsView {
+    /// Settings is no longer shown: whatever was pending for the page on screen is dropped, so it
+    /// cannot act the next time Settings opens.
+    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        self.recording = None;
+        #[cfg(feature = "voice")]
+        if let Some(card) = &self.voice_install {
+            card.update(cx, |card, _| card.restore_focus = false);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn select_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
             // A shortcut recording or its message belongs to the page that started it.
-            self.recording = None;
+            // A recording, its message and a pending focus restore belong to the page that started them.
+            self.leave(cx);
             self.notice = None;
-            // A pending focus restore belongs to the Voice page being shown, not to a later visit.
-            #[cfg(feature = "voice")]
-            if let Some(card) = &self.voice_install {
-                card.update(cx, |card, _| card.restore_focus = false);
-            }
             self.scroll.set_offset(gpui::Point::default());
             cx.notify();
         }
