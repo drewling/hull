@@ -25,6 +25,7 @@ mod route_fallback;
 mod routine_dst_acceptance;
 mod routine_work_acceptance;
 mod seat_view_facade;
+mod shell_output;
 mod task_result_pages;
 mod user_profile;
 mod user_profile_limits;

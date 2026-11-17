@@ -1,7 +1,7 @@
 @AGENTS.md
 
 ## Lessons
-- Never print process environments while checking build lanes; inspect only filtered process IDs and executable names.
+- Never print process environments while checking build lanes; inspect only filtered process IDs and executable names; verify diagnostic fixture types implement `Debug` before formatting them and use `if let` instead of checking `is_some()` then unwrapping.
 - Continue assigned implementation between coordination messages rather than repeating unchanged status.
 - Verify a PR actually merged before describing its changes as included in main.
 - Check Cargo.toml target names before narrowing nextest filters; verify expected tests are discovered before trusting a run or reusing targets across divergent worktrees.
