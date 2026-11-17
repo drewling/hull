@@ -30,7 +30,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Voice | Missing model: "To record, run hull voice install in Terminal."; "Transcribing…", "Canceling…", "Esc to cancel" only where Esc cancels. |
 | Asked a lead | Muted single-line row "Asked {Lead} in {project}" plus live status chip; opens that seat. |
 | Target unavailable | "Can't reach {Lead} in {project}", reason on a second muted line (e.g. "The seat is stopped"), seat link if available. |
-| Waiting on you | "Waiting in Inbox" muted row, opens the question. Results return as a normal Hull reply. |
+| Waiting on you | Show the question and answer controls inline in the conversation. The Inbox remains the aggregate view; the answer continues the asking work. |
 | No project named | Reply "Which project?" with project names as quick answers; no work starts. |
 | No projects | Under the empty-state text, show "Add a project folder so Hull has somewhere to work." and a secondary Open folder button. Cmd-O opens the same picker; show picker errors inline. Hide prompt chips until a project exists. |
 | No projects and no provider | Show a provider banner with one Connect button that opens Settings directly, then Open folder. Either action remains available independently. Tab order: Connect, Open folder, composer. |
