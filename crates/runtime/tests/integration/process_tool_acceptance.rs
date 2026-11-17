@@ -309,6 +309,7 @@ fn process_registration(
 fn child_checkpoint_args(
     marker: &std::path::Path,
     grandchild_pid: &std::path::Path,
+    readiness: std::net::SocketAddr,
 ) -> Vec<String> {
     vec![
         "--ignored".into(),
@@ -318,16 +319,15 @@ fn child_checkpoint_args(
         "--".into(),
         marker.to_string_lossy().into_owned(),
         grandchild_pid.to_string_lossy().into_owned(),
+        readiness.to_string(),
     ]
 }
 
-async fn wait_for_checkpoint(marker: &std::path::Path, grandchild_pid: &std::path::Path) {
-    crate::eventually(
-        Duration::from_secs(30),
-        "child and same-group grandchild must reach their checkpoint before termination",
-        || marker.exists() && grandchild_pid.exists(),
-    )
-    .await;
+async fn wait_for_checkpoint(readiness: &tokio::net::TcpListener) {
+    tokio::time::timeout(Duration::from_secs(30), readiness.accept())
+        .await
+        .expect("child and grandchild did not reach their checkpoint")
+        .expect("could not accept checkpoint notification");
 }
 
 #[tokio::test]
@@ -343,6 +343,9 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
     let grandchild_pid_path = args
         .get(1)
         .expect("parent must pass a grandchild pid path after --");
+    let readiness = args
+        .get(2)
+        .expect("parent must pass a readiness address after --");
     let mut grandchild = std::process::Command::new("/bin/sleep")
         .arg("30")
         .stdin(std::process::Stdio::null())
@@ -352,6 +355,8 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
         .unwrap();
     fs::write(grandchild_pid_path, grandchild.id().to_string()).unwrap();
     fs::write(marker, std::process::id().to_string()).unwrap();
+    let address = readiness.to_str().unwrap();
+    let _connection = tokio::net::TcpStream::connect(address).await.unwrap();
     tokio::select! {
         () = std::future::pending::<()>() => {},
         () = tokio::time::sleep(Duration::from_secs(30)) => {},
