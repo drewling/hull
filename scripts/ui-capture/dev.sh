@@ -77,6 +77,13 @@ shot|recording)
     done
     DATA=$(make_scratch hull-shot.)
     SEED_ARGS=()
+    if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
+      if [[ -n ${HULL_AWAY_CAPTURE:-} ]]; then
+        echo "empty Hull capture cannot use an Away fixture" >&2
+        exit 2
+      fi
+      SEED_ARGS=(--empty-hull-fixture)
+    fi
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
