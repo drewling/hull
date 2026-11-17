@@ -63,7 +63,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,
@@ -141,7 +140,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .unwrap();
     reopened
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
@@ -275,7 +273,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
         .unwrap();
     reopened
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),
@@ -386,7 +383,6 @@ async fn automatic_compaction_decline_preserves_generation() {
     let run = RunId::new();
     let result = runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,

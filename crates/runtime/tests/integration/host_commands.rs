@@ -338,7 +338,6 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run,

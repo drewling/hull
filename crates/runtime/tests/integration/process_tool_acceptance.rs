@@ -275,7 +275,6 @@ fn generate_command(
     async move {
         runtime
             .generate(
-                CommandId::new(),
                 owner,
                 hull_runtime::SeatMessageExecution {
                     run,

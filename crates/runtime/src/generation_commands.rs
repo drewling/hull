@@ -1,6 +1,6 @@
 use super::{Runtime, RuntimeError};
 use crate::generation_payload;
-use hull_core::{CommandId, Message, RunId, Scope, SeatId, TaskId};
+use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
 
 struct FinalizationNotification {
@@ -109,7 +109,6 @@ impl Runtime {
     /// Returns an error if admission, provider execution, or finalization fails.
     pub async fn generate(
         &self,
-        _command_id: CommandId,
         owner: SeatId,
         execution: crate::SeatMessageExecution,
         messages: Vec<Message>,

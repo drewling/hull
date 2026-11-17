@@ -118,7 +118,6 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
             .unwrap();
         runtime
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),

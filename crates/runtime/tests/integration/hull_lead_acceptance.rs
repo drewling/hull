@@ -782,7 +782,6 @@ async fn scoped_changes_expose_seat_rename_and_inbox_question() {
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             lead,
             SeatMessageExecution {
                 run,
@@ -1733,7 +1732,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         let turn = tokio::spawn(async move {
             running
                 .generate(
-                    CommandId::new(),
                     lead,
                     SeatMessageExecution {
                         run: RunId::new(),
@@ -1820,7 +1818,6 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             lead,
             SeatMessageExecution {
                 run: RunId::new(),
@@ -2731,7 +2728,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             .unwrap();
         runtime
             .generate(
-                CommandId::new(),
                 lead,
                 SeatMessageExecution {
                     run: RunId::new(),
