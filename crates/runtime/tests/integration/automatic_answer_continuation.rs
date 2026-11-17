@@ -137,6 +137,16 @@ fn create_routed_block(
     seat: SeatId,
     task: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
+    create_block(store, project, seat, task, true)
+}
+
+fn create_block(
+    store: &Store,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    route_to_user: bool,
+) -> (DecisionId, DecisionOptionId) {
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -196,16 +206,18 @@ fn create_routed_block(
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
-    store
-        .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(seat),
-            owner: Some(seat),
-            user_override_reason: None,
-        })
-        .unwrap();
+    if route_to_user {
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                command_id: CommandId::new(),
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(seat),
+                owner: Some(seat),
+                user_override_reason: None,
+            })
+            .unwrap();
+    }
     (decision, option)
 }
 
@@ -549,7 +561,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     clippy::too_many_lines,
     reason = "Exercise Away off and on through the same worker and verify the resulting continuation."
 )]
-async fn worker_can_answer_away_decision_but_not_while_present() {
+async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
     let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
@@ -566,7 +578,7 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
         "Continue the work",
     )
     .await;
-    let (decision, option) = create_routed_block(&store, project, requester, task);
+    let (decision, option) = create_block(&store, project, requester, task, false);
     let worker = SeatId::new();
     setup
         .create_seat(
@@ -615,6 +627,29 @@ async fn worker_can_answer_away_decision_but_not_while_present() {
     for away in [false, true] {
         if away {
             enable_away(&runtime).await;
+            let forged = AnswerDecisionInput {
+                answer: DecisionAnswer {
+                    decision,
+                    expected_revision: DecisionRevision::FIRST,
+                    command: CommandId::new(),
+                    actor: Actor::System,
+                    origin: AnswerOrigin::Automatic {
+                        delegating_authority: Actor::User,
+                    },
+                    selected_option: option,
+                    payload: DecisionResponsePayload::ResolveBlock {
+                        answer: "Use the reversible option".into(),
+                    },
+                    proposal: None,
+                    note: Some("Reversible and low risk".into()),
+                },
+                owner: Some(requester),
+                continuation_wake: Some(WakeId::new()),
+            };
+            assert!(runtime.answer_decision(forged.clone()).await.is_err());
+            let mut forged_without_owner = forged;
+            forged_without_owner.owner = None;
+            assert!(runtime.answer_decision(forged_without_owner).await.is_err());
         }
         let work = TaskId::new();
         runtime
