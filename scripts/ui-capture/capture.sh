@@ -64,14 +64,14 @@ if [[ $HAS_ENV_ARGS == 1 ]]; then
   done
 fi
 
-if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" >/dev/null 2>&1; then
-  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
-  exit 7
-fi
-SIGNATURE_DETAILS=$(codesign -dv --verbose=4 "$BIN" 2>&1 || true)
-if ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
-   ! grep -Fq 'Authority=Apple Development:' <<<"$SIGNATURE_DETAILS"; then
-  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
+# Any validly signed com.hull.desktop.app build may be captured, including an ad-hoc candidate build: the
+# scratch data dir and the fixed capture-<pid> Keychain suffix keep the run away from real data and logins.
+# Read codesign's whole output before matching: grep -q would close the pipe early and pipefail would
+# then fail a correct signature.
+SIGNATURE_DETAILS=$(codesign -dv "$BIN" 2>&1 || true)
+if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" >/dev/null 2>&1 ||
+   ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS"; then
+  echo "capture.sh: refusing to launch $BIN: expected a validly signed com.hull.desktop.app" >&2
   exit 7
 fi
 
