@@ -51,6 +51,7 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub from_seat: SeatId,
     pub to: &'a str,
     pub target: Option<(ProjectId, SeatId)>,
+    pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
 }
@@ -60,10 +61,10 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. Use to for a teammate or Hull; Hull can also address a project lead by name. For any project seat specify project_id and seat_id together. Successful calls create new messages; wait for a reply rather than resending.",
+            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull; Hull can also address a project lead by name. To address a seat in a specific project, provide project_id with either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
-                "project_id": {"type": "string", "description": "Target project ID, together with seat_id."},
+                "project_id": {"type": "string", "description": "Target project ID, together with either the seat name in to or seat_id."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "text": {"type": "string", "description": "The message."}
             },
@@ -102,22 +103,26 @@ pub(crate) async fn send_message(
         return tool_error("invalid_message", "`text` must not be empty.");
     }
     let project = context.run.project();
-    let target = match (
+    let (target, name_project) = match (
         arguments.project_id,
         arguments.seat_id,
         arguments.to.as_deref(),
     ) {
-        (Some(project), Some(seat), None) => Some((project, seat)),
-        (None, None, Some(to)) if !to.trim().is_empty() => None,
+        (Some(project), Some(seat), None) => (Some((project, seat)), None),
+        (Some(project), None, Some(to)) if !to.trim().is_empty() => (None, Some(project)),
+        (None, None, Some(to)) if !to.trim().is_empty() => (None, None),
         _ => {
             return tool_error(
                 "invalid_message",
-                "Provide either `to` or both `project_id` and `seat_id`.",
+                "Provide `to`, optionally with `project_id`, or both `project_id` and `seat_id` without `to`.",
             );
         }
     };
     let to = arguments.to.as_deref().unwrap_or("the selected seat");
-    if context.run.owner == runtime.hull_seat_id() && to.trim().eq_ignore_ascii_case("hull") {
+    if name_project.is_none()
+        && context.run.owner == runtime.hull_seat_id()
+        && to.trim().eq_ignore_ascii_case("hull")
+    {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
     match runtime
@@ -126,6 +131,7 @@ pub(crate) async fn send_message(
             from_seat: context.run.owner,
             to,
             target,
+            name_project,
             content: (arguments.text, None),
             run: Some(context.run.run),
         })
@@ -178,14 +184,17 @@ impl Runtime {
             from_seat,
             to,
             target,
+            name_project,
             content: (text, display_text),
             run,
         } = input;
         let recipient = if let Some((project, seat)) = target {
             Some((Some(project), seat))
         } else {
-            match project {
-                _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, self.hull_seat_id())),
+            match name_project.or(project) {
+                _ if name_project.is_none() && to.trim().eq_ignore_ascii_case("hull") => {
+                    Some((None, self.hull_seat_id()))
+                }
                 Some(project) => {
                     // This tool runs in an admitted turn, including while shutdown drains it.
                     let seats = self

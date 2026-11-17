@@ -57,6 +57,16 @@ fn move_composer_focus(order: &[FocusHandle], backwards: bool, window: &mut Wind
     }
 }
 
+fn dismiss_focused_model_menu(menu: &ModelMenuState, window: &mut Window, cx: &mut App) -> bool {
+    let menu = menu.borrow().clone();
+    if let Some(menu) = menu.filter(|menu| menu.focus_handle(cx).contains_focused(window, cx)) {
+        menu.update(cx, |_, cx| cx.emit(gpui::DismissEvent));
+        true
+    } else {
+        false
+    }
+}
+
 impl Composer {
     pub(super) fn unavailable_picker_policy(&self) -> UnavailablePickerPolicy {
         if self.status.model_chip_state == ModelChipState::Unavailable
@@ -170,15 +180,22 @@ impl Composer {
         let folder_focus = self.focus.open_folder.clone();
         let recovery_focus = self.focus.recovery_actions.first().cloned();
         let weak = cx.weak_entity();
+        let model_menu = self.status.model_menu.clone();
+        let forward_menu = model_menu.clone();
+        let reverse_menu = model_menu.clone();
         composer
             .capture_action(move |_: &IndentInline, window, cx| {
                 window.prevent_default();
-                move_composer_focus(&forward_order, false, window, cx);
+                if !dismiss_focused_model_menu(&forward_menu, window, cx) {
+                    move_composer_focus(&forward_order, false, window, cx);
+                }
                 cx.stop_propagation();
             })
             .capture_action(move |_: &OutdentInline, window, cx| {
                 window.prevent_default();
-                move_composer_focus(&reverse_order, true, window, cx);
+                if !dismiss_focused_model_menu(&reverse_menu, window, cx) {
+                    move_composer_focus(&reverse_order, true, window, cx);
+                }
                 cx.stop_propagation();
             })
             .capture_key_down(move |event, window, cx| {
@@ -215,8 +232,15 @@ impl Composer {
                     return;
                 }
                 if event.keystroke.key.eq_ignore_ascii_case("tab") {
+                    if !dismiss_focused_model_menu(&model_menu, window, cx) {
+                        move_composer_focus(
+                            &focus_order,
+                            event.keystroke.modifiers.shift,
+                            window,
+                            cx,
+                        );
+                    }
                     window.prevent_default();
-                    move_composer_focus(&focus_order, event.keystroke.modifiers.shift, window, cx);
                     cx.stop_propagation();
                 }
             })
