@@ -24,6 +24,11 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | Providers row | Shows "Signed in. Access is checked when a request runs.", "No saved sign-in" or "Checking saved credentials…", plus "Routes up to date" or "Couldn't refresh routes". Never says access is verified. Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
 | Providers partial | "Signed in, but Hull couldn't refresh its model routes." with ghost Retry (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
 | Providers failure | Cause when known (e.g. "Sign-in was not completed") with Try again; else "Sign in failed. Try again." Cancel changes nothing and shows no error. |
+| Voice model, not installed | Card "Parakeet v3": "Not installed", "487 MB download · NVIDIA · CC BY 4.0", button "Download voice model". Starts only on that click. The composer microphone shows the same need and opens this page. |
+| Voice model, installing | "Downloading" with "N of 487 MB" and a bar, then "Preparing voice model" with "Verifying and installing…" and the Hull spinner (no percentage). Button "Cancel"; Escape never cancels. |
+| Voice model, stopped | "Cancelling…" with "Stopping safely…" and no button until the installer has returned; then back to Not installed with no error. Keyboard focus returns to the button only after a keyboard cancel. |
+| Voice model, failed | "Download failed" for network errors, else "Installation failed", each with a plain cause and "Try again" (starts over, never resumes). Error text is fixed copy; the error itself is only logged. |
+| Voice model, ready or incomplete | "Ready to use". An existing incomplete model shows "Existing model is incomplete" and "Hull can't replace it automatically", with no button; nothing is ever removed. |
 
 ## Keys
 Tab: Filter then list. Up/Down, Home/End move rows. Enter or Space records; Escape cancels; Backspace/Delete clears. Cmd-F filters, Cmd-comma opens Settings. Not rebindable: Cmd-Q, text editing, Ctrl-P/N, Tab. Providers is the only place that signs in; seat and lead-chat routes return with draft and model unchanged, and never swap a route silently.
