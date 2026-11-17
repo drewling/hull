@@ -272,6 +272,15 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for heading in ["Project command", "Project skill"] {
+            assert!(
+                snapshots
+                    .iter()
+                    .any(|item| item.role() == Some(gpui::Role::Heading)
+                        && item.label() == Some(heading)),
+                "visible results are grouped by their actual source"
+            );
+        }
         assert!(
             snapshots.iter().any(|snapshot| snapshot
                 .label()
@@ -341,7 +350,28 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
     });
     window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     window.run_until_parked();
-    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review "));
+    window.update(|window, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/review ");
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.replace_all("/ins", window, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    let skill = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label.contains("/inspect") && label.contains("Project skill")
+                })
+            })
+            .expect("filtered project skill is available")
+            .bounds()
+    });
+    window.simulate_click(skill.center(), Modifiers::default());
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/inspect "));
     assert!(
         executor
             .block_on(runtime.seat_transcript_runs(target.project, target.seat))
@@ -1037,7 +1067,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         tokio_runtime.spawn(async move {
             runtime
                 .generate(
-                    CommandId::new(),
                     seat_id,
                     hull_runtime::SeatMessageExecution {
                         run,

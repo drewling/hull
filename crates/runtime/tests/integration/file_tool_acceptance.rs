@@ -54,7 +54,6 @@ async fn explicit_target_absolute_edit_keeps_read_receipt_after_project_root_rep
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
     let generation = runtime.generate(
-        CommandId::new(),
         owner,
         hull_runtime::SeatMessageExecution {
             run: RunId::new(),
@@ -137,7 +136,6 @@ async fn generate_project_read(
 ) -> Result<(), hull_runtime::RuntimeError> {
     runtime
         .generate(
-            CommandId::new(),
             owner,
             hull_runtime::SeatMessageExecution {
                 run: RunId::new(),
@@ -491,7 +489,6 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
     let generation = runtime.generate(
-        CommandId::new(),
         owner,
         hull_runtime::SeatMessageExecution {
             run,
@@ -566,7 +563,6 @@ async fn generate_after_root_change(
     acceptance
         .runtime
         .generate(
-            CommandId::new(),
             acceptance.owner,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -664,7 +660,6 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     acceptance
         .runtime
         .generate(
-            acceptance.command_id,
             acceptance.owner,
             hull_runtime::SeatMessageExecution {
                 run: acceptance.run,
@@ -818,7 +813,6 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             lead,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -862,7 +856,6 @@ struct FileAcceptance {
     task: TaskId,
     owner: SeatId,
     route_id: RouteId,
-    command_id: CommandId,
     run: RunId,
     message_id: MessageId,
 }
@@ -912,7 +905,6 @@ async fn setup_file_acceptance() -> FileAcceptance {
         task,
         owner,
         route_id,
-        command_id: CommandId::new(),
         run: RunId::new(),
         message_id: MessageId::new(),
     }
@@ -1030,7 +1022,6 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
     create_file_project_and_task(&runtime, project, task, owner, project_root).await;
     runtime
         .generate(
-            CommandId::new(),
             owner,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -1128,7 +1119,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             owner,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -1186,7 +1176,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             own_seat,
             hull_runtime::SeatMessageExecution {
                 run: own_run,

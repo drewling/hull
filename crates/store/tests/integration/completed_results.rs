@@ -41,7 +41,6 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
                 .unwrap();
             store
                 .declare_work_completed(
-                    CommandId::new(),
                     task,
                     run,
                     AttemptId::FIRST,
@@ -92,4 +91,64 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
     let mut expected = tasks;
     expected.sort();
     assert_eq!(observed, expected);
+}
+
+#[test]
+fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    store
+        .create_project(CommandId::new(), project, "Result", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            command_id: CommandId::new(),
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Result".into(),
+            outcome: "Complete".into(),
+            done_condition: "Result is recorded".into(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
+        .unwrap();
+    store
+        .declare_work_completed(
+            task,
+            run,
+            AttemptId::FIRST,
+            owner,
+            "Completed".into(),
+            Vec::new(),
+        )
+        .unwrap();
+    let recorded = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.declare_work_completed(
+            task,
+            run,
+            AttemptId::FIRST,
+            owner,
+            "Repeated completion".into(),
+            Vec::new(),
+        ),
+        Err(hull_store::StoreError::WrongOwner)
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), recorded);
 }

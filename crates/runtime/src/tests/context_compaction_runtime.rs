@@ -398,7 +398,6 @@ async fn generate_with_compaction_fixture_for_run(
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,

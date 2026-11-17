@@ -782,7 +782,6 @@ async fn scoped_changes_expose_seat_rename_and_inbox_question() {
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             lead,
             SeatMessageExecution {
                 run,
@@ -1389,6 +1388,342 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     });
 }
 
+async fn prepare_scoped_recipients(
+    garden: &Garden,
+    root: &std::path::Path,
+    other: ProjectId,
+    worker: SeatId,
+) {
+    let runtime = &garden.runtime;
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    runtime
+        .create_project(CommandId::new(), other, "Other".into(), root.join("other"))
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            worker,
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                other,
+                SeatId::new(),
+                "Planter".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+    let revision = runtime
+        .seat_model_selection(garden.project, worker)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            garden.project,
+            worker,
+            revision,
+            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+        )
+        .await
+        .unwrap();
+}
+
+fn scoped_message_provider(
+    project: ProjectId,
+    other: ProjectId,
+    worker: SeatId,
+) -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "scoped",
+            "send_message",
+            serde_json::json!({"project_id": project, "to": "planter", "text": "Water"}),
+        ),
+        tool_turn(
+            "ambiguous",
+            "send_message",
+            serde_json::json!({"project_id": other, "to": "Planter", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "missing",
+            "send_message",
+            serde_json::json!({"project_id": project, "to": "Missing", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "wrong-project",
+            "send_message",
+            serde_json::json!({"project_id": other, "to": "Lead", "text": "Do not send"}),
+        ),
+        tool_turn(
+            "mixed",
+            "send_message",
+            serde_json::json!({"project_id": project, "seat_id": worker, "to": "Planter", "text": "Do not send"}),
+        ),
+        text_turn("Done"),
+    ]))
+}
+
+#[tokio::test]
+async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
+    let hull_provider = scoped_message_provider(project, other, worker);
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
+    let garden = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    prepare_scoped_recipients(&garden, root.path(), other, worker).await;
+    let Garden {
+        runtime,
+        hull_provider,
+        lead_provider,
+        ..
+    } = garden;
+    let mut admitted = runtime.subscribe_run_admitted();
+    tell_hull(&runtime, "Send scoped messages").await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while admitted.recv().await.unwrap().owner != worker {}
+    })
+    .await
+    .expect("the selected worker must receive the message");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(
+        admitted.try_recv().is_err(),
+        "rejected targets must not start another run"
+    );
+    assert_eq!(lead_provider.request_count(), 1);
+    hull_provider.requests(|requests| {
+        let schema = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "send_message")
+            .unwrap()
+            .schema
+            .to_string();
+        assert!(schema.contains("either to (the seat name) or seat_id"));
+        for (index, expected) in [
+            (1, "Message accepted for delivery"),
+            (2, "unknown_recipient"),
+            (3, "unknown_recipient"),
+            (4, "unknown_recipient"),
+            (5, "invalid_message"),
+        ] {
+            let result = requests[index]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(format!("{:?}", result.outcome())),
+                    _ => None,
+                })
+                .next_back()
+                .unwrap();
+            assert!(result.contains(expected), "{result}");
+        }
+    });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify delegated guidance and a single explicit report through public Runtime turns."
+)]
+async fn delegated_worker_receives_reply_guidance_and_reports_once() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let (lead_route, lead_provider_id) = route("handoff-lead");
+    let (worker_route, worker_provider_id) = route("handoff-worker");
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({
+                "project_id": project, "seat_id": worker, "text": "Prepare proposal"
+            }),
+        ),
+        text_turn("Delegated"),
+        text_turn("Received worker report"),
+    ]));
+    let worker_provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "report",
+            "send_message",
+            serde_json::json!({
+                "to": "Lead", "text": "Proposal ready"
+            }),
+        ),
+        text_turn("Worker finished"),
+    ]));
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![lead_route, worker_route],
+        vec![
+            ProviderRegistration {
+                id: lead_provider_id,
+                name: "lead".into(),
+                adapter: lead_provider.clone(),
+            },
+            ProviderRegistration {
+                id: worker_provider_id,
+                name: "worker".into(),
+                adapter: worker_provider.clone(),
+            },
+        ],
+        vec![ToolRegistration::project_send_message(project)],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(
+            CommandId::new(),
+            project,
+            "Garden".into(),
+            root.path().to_path_buf(),
+        )
+        .await
+        .unwrap();
+    runtime.ensure_default_project_lead(project).await.unwrap();
+    let lead = runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap()
+        .seat
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for (seat, route) in [(lead, "handoff-lead"), (worker, "handoff-worker")] {
+        let revision = runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .revision;
+        runtime
+            .request_seat_model_change(
+                project,
+                seat,
+                revision,
+                SeatModelTarget::Explicit(SeatModelRoute::new(route).unwrap()),
+            )
+            .await
+            .unwrap();
+    }
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Delegate".into(), lead)
+        .await
+        .unwrap();
+    let lead_run = RunId::new();
+    let mut changes = runtime.subscribe_changes();
+    let mut admitted = runtime.subscribe_run_admitted();
+    runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: lead,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Delegate proposal".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: lead_run,
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("handoff-lead"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let worker_task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == worker {
+                break event.task.unwrap();
+            }
+        }
+    })
+    .await
+    .expect("worker was admitted");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut worker_done = false;
+        let mut reply_done = false;
+        while !worker_done || !reply_done {
+            if let RuntimeChange::Run(change) = changes.recv().await.unwrap() {
+                if change.owner == worker && change.state == Some(hull_core::RunState::Completed) {
+                    worker_done = true;
+                }
+                if change.owner == lead
+                    && change.run != lead_run
+                    && change.state == Some(hull_core::RunState::Completed)
+                {
+                    reply_done = true;
+                }
+            }
+        }
+    })
+    .await
+    .expect("expected turns finish");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let snapshot = runtime
+                .work_snapshot(project, worker_task, 100)
+                .await
+                .unwrap();
+            if snapshot.state == hull_core::TaskState::Completed {
+                break;
+            }
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("worker task completes");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(lead_provider.request_count(), 3);
+    worker_provider.requests(|requests| {
+        let schema = requests[0]
+            .tools
+            .iter()
+            .find(|tool| tool.name == "send_message")
+            .unwrap()
+            .schema
+            .to_string();
+        assert!(schema.contains("delegated work"));
+        assert!(schema.contains("before ending or completing"));
+        assert!(schema.contains("Casual messages do not always need a reply"));
+        assert!(schema.contains("outcome is unknown"));
+    });
+    lead_provider.requests(|requests| {
+        let reports = requests.iter().flat_map(|request| request.messages.iter())
+            .filter(|message| message.role() == Role::User && message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Proposal ready"))))
+            .count();
+        assert_eq!(reports, 1);
+    });
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -1733,7 +2068,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         let turn = tokio::spawn(async move {
             running
                 .generate(
-                    CommandId::new(),
                     lead,
                     SeatMessageExecution {
                         run: RunId::new(),
@@ -1820,7 +2154,6 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             lead,
             SeatMessageExecution {
                 run: RunId::new(),
@@ -2731,7 +3064,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             .unwrap();
         runtime
             .generate(
-                CommandId::new(),
                 lead,
                 SeatMessageExecution {
                     run: RunId::new(),

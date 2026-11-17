@@ -10,7 +10,6 @@ use crate::StoreError;
 
 mod create;
 
-const MAX_PROJECT_CONTEXT: usize = 10_000;
 const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -95,7 +94,7 @@ fn canonical_projects(
     if include_host && actor != Actor::User {
         return Err(StoreError::DecisionNotAuthorized);
     }
-    if (projects.is_empty() && !include_host) || projects.len() > MAX_PROJECT_CONTEXT {
+    if projects.is_empty() && !include_host {
         return Err(StoreError::LimitExceeded);
     }
     let mut canonical = projects.to_vec();

@@ -424,7 +424,7 @@ impl Runtime {
         }
         let designation = self.project_lead_designation(entry.id).await?;
         let designation = if designation.state == hull_core::ProjectLeadState::Uninitialized {
-            self.ensure_default_project_lead(entry.id)
+            self.provision_project_lead(entry.id, caller)
                 .await?
                 .designation
         } else {
