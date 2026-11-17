@@ -2009,7 +2009,7 @@ async fn hull_rename_garden(
         tool_turn(
             "rename",
             "project.rename_seat",
-            serde_json::json!({"project_id":project,"seat":worker,"name":"Renamed"}),
+            serde_json::json!({"project_id":project,"seat":worker,"name":"猫".repeat(160)}),
         ),
         tool_turn(
             "foreign",
@@ -2091,7 +2091,7 @@ async fn hull_can_rename_a_seat_in_an_explicit_project() {
             .find(|seat| seat.seat == worker)
             .unwrap()
             .display_name,
-        "Renamed"
+        "猫".repeat(160)
     );
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     garden.hull_provider.requests(|requests| {
