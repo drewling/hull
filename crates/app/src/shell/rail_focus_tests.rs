@@ -516,6 +516,131 @@ fn hull_chat_nonseat_rail_focus_does_not_roam_seats(cx: &mut gpui::TestAppContex
     assert_eq!(window.update(|_, cx| shell.read(cx).rail_index), 0);
 }
 
+fn stored_lookalike_seats() -> Vec<hull_core::SeatView> {
+    let root = tempfile::tempdir().unwrap();
+    let host =
+        crate::runtime_data::test_support::start_test_host(root.path().join("data")).unwrap();
+    let data = host.data();
+    let project = hull_core::ProjectId::new();
+    let project_root = root.path().join("project");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor
+        .block_on(data.submit_project_command(move |runtime| async move {
+            runtime
+                .create_project(
+                    hull_core::CommandId::new(),
+                    project,
+                    "Names".into(),
+                    project_root,
+                )
+                .await?;
+            for name in ["A\nB", "A\\nB"] {
+                runtime
+                    .create_seat(
+                        hull_core::CommandId::new(),
+                        project,
+                        hull_core::SeatId::new(),
+                        name.into(),
+                        "worker".into(),
+                    )
+                    .await?;
+            }
+            Ok(runtime.seat_view_snapshot(project, 10).await?.seats)
+        }))
+        .unwrap()
+}
+
+fn mount_lookalike_sidebar(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    project: hull_core::ProjectId,
+    seats: &[hull_core::SeatView],
+) {
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.snapshot.seats = seats.to_vec();
+            let project_item = hull_core::ProjectListItem {
+                id: project,
+                name: "Names".into(),
+                root: std::env::temp_dir(),
+                created_at: hull_core::Timestamp::now(),
+                order: 0,
+                archived_at: None,
+            };
+            let sidebar = cx.new(|_| Sidebar::new(vec![project_item]));
+            cx.subscribe_in(&sidebar, window, AppShell::on_sidebar_event)
+                .detach();
+            sidebar.update(cx, |sidebar, _| {
+                sidebar.set_props(sidebar_props(
+                    shell.overlay_focus_handle.clone(),
+                    seats.to_vec(),
+                    Some(project),
+                    false,
+                    None,
+                ))
+            });
+            shell.sidebar = sidebar;
+            shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Visible;
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui::test]
+fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext) {
+    let seats = stored_lookalike_seats();
+    let first = seats.first().unwrap();
+    let second = seats.get(1).unwrap();
+    assert_eq!(first.display_name, second.display_name);
+    assert_ne!(first.seat, second.seat);
+    let (project, first_id, second_id) = (first.project, first.seat, second.seat);
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    mount_lookalike_sidebar(&shell, window, project, &seats);
+    for (index, expected) in [(0, first_id), (1, second_id)] {
+        window.update(|window, cx| {
+            let sidebar = shell.read(cx).sidebar.clone();
+            let focus = shell.read(cx).overlay_focus_handle.clone();
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.set_props(sidebar_props(
+                    focus,
+                    seats.clone(),
+                    Some(project),
+                    false,
+                    None,
+                ));
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let selector: &'static str = Box::leak(format!("sidebar-seat-{index}").into_boxed_str());
+        let row = window
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("seat row {index} visible"));
+        window.simulate_click(row.center(), gpui::Modifiers::default());
+        let selected = window.update(|_, cx| {
+            let shell = shell.read(cx);
+            shell
+                .selected_index
+                .and_then(|selected| shell.snapshot.seats.get(selected))
+                .map(|seat| seat.seat)
+        });
+        assert_eq!(selected, Some(expected));
+    }
+}
+
 /// A 1280x600 window whose expanded sidebar lists one project, selected, with 40 more seats.
 fn long_roster_window(
     cx: &mut gpui::TestAppContext,
