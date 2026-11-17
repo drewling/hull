@@ -1674,6 +1674,23 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     });
 }
 
+async fn add_extra_seats(runtime: &Runtime, projects: [ProjectId; 2]) {
+    for _ in 0..500 {
+        for project in projects {
+            runtime
+                .create_seat(
+                    CommandId::new(),
+                    project,
+                    SeatId::new(),
+                    "Extra".into(),
+                    "worker".into(),
+                )
+                .await
+                .unwrap();
+        }
+    }
+}
+
 async fn prepare_scoped_recipients(
     garden: &Garden,
     root: &std::path::Path,
@@ -1696,18 +1713,27 @@ async fn prepare_scoped_recipients(
         )
         .await
         .unwrap();
-    for _ in 0..2 {
-        runtime
-            .create_seat(
-                CommandId::new(),
-                other,
-                SeatId::new(),
-                "Planter".into(),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
+    runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            SeatId::new(),
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    add_extra_seats(runtime, [garden.project, other]).await;
+    runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            SeatId::new(),
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
     let revision = runtime
         .seat_model_selection(garden.project, worker)
         .await
