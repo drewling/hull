@@ -54,10 +54,13 @@ state = Path(os.environ["CAPTURE_JOB"])
 if sys.argv[1] == "submit":
     state.write_text(sys.argv[sys.argv.index("-l") + 1])
     subprocess.run(sys.argv[sys.argv.index("--") + 1:], check=True)
-elif sys.argv[1] == "list":
-    print("- 0 " + state.read_text())
+elif sys.argv[1] == "remove":
+    pass
 ''')
     launchctl.chmod(0o700)
+    # The real job idles after the app exits; the fixture must not wait for it.
+    (tools / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    (tools / "sleep").chmod(0o700)
     environment = {
         **os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}",
         "HULL_DEV_TARGET": str(target), "HULL_APP_BIN": str(binary),
