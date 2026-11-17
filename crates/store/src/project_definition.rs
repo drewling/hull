@@ -108,16 +108,26 @@ impl Store {
                 [root_text],
                 |row| row.get(0),
             )?;
-            if root_in_use || any_graph_id_exists(&transaction, &input)? {
+            if root_in_use {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            insert_definition(
+            if let Err(error) = insert_definition(
                 &transaction,
                 &input,
                 &normalized_name,
                 root_text,
                 created_at,
-            )?;
+            ) {
+                // Other constraints and triggers are not evidence of an imported ID collision.
+                return Err(match error {
+                    StoreError::Sqlite(rusqlite::Error::SqliteFailure(ref cause, _))
+                        if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                    {
+                        StoreError::ProjectDefinitionConflict
+                    }
+                    error => error,
+                });
+            }
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created)
         })?;
@@ -212,45 +222,6 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
 
 fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
-}
-
-fn any_graph_id_exists(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-) -> Result<bool, StoreError> {
-    for (table, id) in std::iter::once(("seats", input.project_lead_seat_id.to_string()))
-        .chain(
-            input
-                .seats
-                .iter()
-                .map(|value| ("seats", value.id.to_string())),
-        )
-        .chain(
-            input
-                .pods
-                .iter()
-                .map(|value| ("pods", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .map(|value| ("missions", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .flat_map(|value| value.slices.iter())
-                .map(|value| ("slices", value.id.to_string())),
-        )
-    {
-        let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)");
-        if transaction.query_row(&sql, [id], |row| row.get::<_, bool>(0))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn project_matches(
