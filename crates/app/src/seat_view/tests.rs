@@ -5,7 +5,10 @@ use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
@@ -23,15 +26,63 @@ pub(crate) fn diagnostic(view: &SeatView, cx: &gpui::App) -> String {
 }
 
 pub(crate) fn submission_diagnostic(view: &SeatView, cx: &gpui::App) -> String {
+    let editor = view.editor.read(cx).value();
+    let current_run_state = match &view.current_run {
+        Ok(Some(_)) => "present",
+        Ok(None) => "absent",
+        Err(_) => "error",
+    };
+    let model_picker_present = view.model_picker.is_some();
+    let provider_recovery_blocks_send = view
+        .model_picker
+        .as_ref()
+        .is_none_or(|picker| super::provider_recovery::ready(&view.data, picker.read(cx)))
+        && view
+            .provider_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery.blocks_send || view.provider_recovery_busy);
+    let (picker_submission_blocked, picker_first_load_blocked) =
+        view.model_picker.as_ref().map_or((false, false), |picker| {
+            let picker = picker.read(cx);
+            (
+                picker.submission_blocker().is_some(),
+                picker.first_load_blocker().is_some(),
+            )
+        });
     format!(
-        "sending={}; pending_drafts={}; failed_drafts={}; send_task={}; editor_nonempty={}; composer_error_present={}",
+        "sending={}; pending_drafts={}; failed_drafts={}; send_task={}; send_generation={}; editor_nonempty={}; editor_trimmed_empty={}; dictation_active={}; schedule_selected={}; schedule_blocked={}; current_run_state={current_run_state}; unknown_run_blocks_send={}; model_picker_present={model_picker_present}; picker_submission_blocked={picker_submission_blocked}; picker_first_load_blocked={picker_first_load_blocked}; provider_recovery_blocks_send={}; composer_error_present={}",
         view.composer_sending,
         view.pending_sent_drafts.len(),
         view.failed_sent_drafts.len(),
         view.message_task.is_some(),
-        !view.editor.read(cx).value().is_empty(),
+        view.composer_send_generation,
+        !editor.is_empty(),
+        editor.trim().is_empty(),
+        view.dictation_active(cx),
+        view.schedule_selected,
+        view.schedule_block_reason().is_some(),
+        super::unknown_run_blocks_send(&view.current_run),
+        provider_recovery_blocks_send,
         view.composer_error.is_some(),
     )
+}
+
+pub(crate) fn observe_composer_send(
+    view: &Entity<SeatView>,
+    cx: &mut gpui::App,
+) -> (gpui::Subscription, Arc<AtomicUsize>) {
+    let composer = view.read(cx).composer.clone();
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed_count = Arc::clone(&count);
+    let subscription = cx.subscribe(
+        &composer,
+        move |_, event: &crate::composer_pill::ComposerEvent, _| {
+            if matches!(event, crate::composer_pill::ComposerEvent::Send) {
+                observed_count.fetch_add(1, Ordering::Relaxed);
+            }
+        },
+    );
+    (subscription, count)
 }
 
 pub(crate) fn transcript(view: &SeatView) -> Entity<crate::transcript::TranscriptView> {
