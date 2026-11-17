@@ -137,7 +137,6 @@ impl Runtime {
             let mut generation_activity_started = false;
             let mut stop_continuation_used = false;
             let mut awaiting_user_answer = false;
-            let mut todo_nudge_sent = false;
             let generation_result: Result<(), RuntimeError> = if let Some(error) =
                 pre_dispatch_error.take()
             {
@@ -183,7 +182,7 @@ impl Runtime {
                         break;
                     }
                     if call_kind == turn_loop::CallKind::ToolEnabled
-                        && !todo_nudge_sent
+                        && todo_nudge.is_none()
                         && !cancellation.is_cancelled()
                     {
                         let nudge = match project {
@@ -200,7 +199,6 @@ impl Runtime {
                         {
                             conversation.push(nudge.clone());
                             todo_nudge = Some(nudge);
-                            todo_nudge_sent = true;
                         }
                     }
                     let call_tools = if call_kind == turn_loop::CallKind::Landing {
