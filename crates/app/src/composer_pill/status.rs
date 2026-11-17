@@ -311,7 +311,7 @@ impl Composer {
         self.voice_status_messages(cx).into_iter().take(1).collect()
     }
 
-    fn recovery_action(
+    pub(super) fn recovery_action(
         &self,
         notice: &ComposerRecoveryNotice,
         cx: &mut Context<Self>,
@@ -334,7 +334,11 @@ impl Composer {
             Some(
                 gpui_kit::base::Button::new(format!("{id_prefix}.recovery-action"))
                     .track_focus(focus)
-                    .accessibility_label(notice.actions[0].clone())
+                    .accessibility_label(if notice.inline {
+                        "Connect a provider".to_owned()
+                    } else {
+                        notice.actions[0].clone()
+                    })
                     .tab_stop(true)
                     .on_click(move |event, window, cx| listener(event, window, cx))
                     .px(px(spacing::SM))
@@ -438,6 +442,9 @@ impl Composer {
     pub(super) fn recovery_notice_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let theme = cx.hull_theme();
         let notice = self.status.recovery_notice.clone()?;
+        if notice.inline {
+            return None;
+        }
         let action = self.recovery_action(&notice, cx);
         let id_prefix = self.config.id_prefix;
         Some(

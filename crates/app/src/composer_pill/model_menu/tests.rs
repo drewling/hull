@@ -334,6 +334,7 @@ fn model_chip_loading_and_unavailable_states_preserve_sign_in_accessibility(
                 action_label: "Connect Anthropic".to_owned(),
                 actions: vec!["Connect Anthropic".to_owned()],
                 busy: false,
+                inline: false,
             });
             cx.notify();
         });
