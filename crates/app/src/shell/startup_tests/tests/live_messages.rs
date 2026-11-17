@@ -132,8 +132,24 @@ async fn wait_for_clipboard(
     expected: &str,
 ) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut immediate = None;
     loop {
-        let actual = window.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        let actual = window.update(|_, cx| {
+            let actual = cx.read_from_clipboard().and_then(|item| item.text());
+            if immediate.is_none() && actual.as_deref() != Some(expected) {
+                let shell = shell.read(cx);
+                let transcript = crate::seat_view::tests::transcript(
+                    shell.hull_conversation.as_ref().unwrap().read(cx),
+                );
+                let diagnostic = crate::transcript::tests::diagnostic(transcript.read(cx), None);
+                let any_copy_feedback = diagnostic
+                    .split_once("copy_feedback=")
+                    .and_then(|(_, value)| value.split_once(';'))
+                    .and_then(|(value, _)| value.parse::<bool>().ok());
+                immediate = Some((actual.is_some(), any_copy_feedback));
+            }
+            actual
+        });
         if actual.as_deref() == Some(expected) {
             return;
         }
@@ -160,7 +176,7 @@ async fn wait_for_clipboard(
                 )
             });
             panic!(
-                "copy did not reach clipboard: category={category}; clipboard_matches_expected={}; visible_copy_button_count={copy_button_count}; hull_destination={hull_destination}; diagnostic={diagnostic}",
+                "copy did not reach clipboard: category={category}; immediate_clipboard_text_present_and_any_copy_feedback={immediate:?}; clipboard_matches_expected={}; visible_copy_button_count={copy_button_count}; hull_destination={hull_destination}; diagnostic={diagnostic}",
                 actual.as_deref() == Some(expected)
             );
         }
