@@ -669,7 +669,7 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         },
         RuntimeError::Store(crate::StoreError::InvalidSeatName) => ToolOutcome::Error {
             code: "invalid_seat_name".into(),
-            message: "seat names must be nonempty, contain no control characters, and be at most 128 characters".into(),
+            message: "seat names must be nonempty and contain no control characters".into(),
         },
         RuntimeError::Store(crate::StoreError::SeatNotFound) => ToolOutcome::Error {
             code: "seat_not_found".into(),
