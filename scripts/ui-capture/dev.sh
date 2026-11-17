@@ -41,7 +41,7 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"
+  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN" "$TARGET/debug/examples/capture_seed"
   git rev-parse --short HEAD >"$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
@@ -89,7 +89,9 @@ shot|recording)
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
+    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
+    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
@@ -99,7 +101,9 @@ shot|recording)
       exit 2
     fi
     DATA=$(make_scratch hull-recording.)
-    "$TARGET/debug/examples/capture_seed" "$DATA"
+    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
+    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
+    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "$DATA"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA"
     export HULL_VOICE_CAPTURE=recording
@@ -122,10 +126,12 @@ shot|recording)
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    "$ROOT/scripts/sign-dev" "$TARGET/debug/examples/capture_seed"
+    codesign --verify --strict "$TARGET/debug/examples/capture_seed"
+    HOME="$DATA" "$TARGET/debug/examples/capture_seed" "${SEED_ARGS[@]}" "$DATA"
     set -- --data-dir "$DATA"
   fi
-  ENV_ARGS=()
+  ENV_ARGS=("HOME=$DATA")
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in

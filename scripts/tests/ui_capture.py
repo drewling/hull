@@ -25,6 +25,8 @@ Path(os.environ["HULL_OFFSCREEN_OUT"], "state.png").touch()
 if "--data-dir" in sys.argv:
     data = Path(sys.argv[sys.argv.index("--data-dir") + 1])
     assert (data / "seeded").is_file()
+    if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
+        assert Path(os.environ["HOME"]) == data
 
 ''')
     binary.chmod(0o700)
@@ -33,19 +35,30 @@ if "--data-dir" in sys.argv:
     seed.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+assert Path(os.environ["CAPTURE_SIGN_OBSERVATION"]).read_text().splitlines()[-1] == sys.argv[0]
+assert os.environ["HOME"] == sys.argv[-1]
 Path(sys.argv[-1], "seeded").touch()
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 ''')
     seed.chmod(0o700)
     codesign = tools / "codesign"
     codesign.write_text('''#!/bin/sh
-if [ "$1" = -dv ]; then
+if [ "$1" = --force ]; then
+  [ "${CAPTURE_SIGN_FAIL:-0}" != 1 ] || exit 1
+  for last do :; done
+  printf '%s\\n' "$last" >> "$CAPTURE_SIGN_OBSERVATION"
+elif [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
   # Long output after the identifier: a pipe closed early by grep -q would SIGPIPE under pipefail.
   yes 'Authority=fixture' | head -n 200000
 fi
 ''')
     codesign.chmod(0o700)
+    security = tools / "security"
+    security.write_text('''#!/bin/sh
+printf '%s\\n' '  1) FAKEIDENTITY "Apple Development: Fixture"'
+''')
+    security.chmod(0o700)
     launchctl = tools / "launchctl"
     launchctl.write_text('''#!/usr/bin/env python3
 import os, subprocess, sys
@@ -61,7 +74,9 @@ elif sys.argv[1] == "list":
     environment = {
         **os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}",
         "HULL_DEV_TARGET": str(target), "HULL_APP_BIN": str(binary),
+        "HULL_DEV_SIGN_IDENTITY": "",
         "CAPTURE_SEED_OBSERVATION": str(root / "seed-observed"),
+        "CAPTURE_SIGN_OBSERVATION": str(root / "sign-observed"),
         "CAPTURE_JOB": str(root / "job"), "CAPTURE_OBSERVATION": str(root / "observed"),
     }
     scenario = root / "scenario.scn"
@@ -70,7 +85,7 @@ elif sys.argv[1] == "list":
     def run(script, arguments, overrides):
         return subprocess.run(
             ["bash", str(scripts / script), *map(str, arguments)],
-            env={**environment, **overrides}, capture_output=True, text=True,
+            env={**environment, "CAPTURE_REQUIRE_SCRATCH_HOME": "1" if script == "dev.sh" else "0", **overrides}, capture_output=True, text=True,
         )
 
     result = run("dev.sh", ["recording", root / "out", scenario], {"TMPDIR": str(owner)})
@@ -93,6 +108,9 @@ elif sys.argv[1] == "list":
         result = run("dev.sh", ["shot", root / "unsafe-out", scenario, "--", *arguments],
                      {"TMPDIR": str(scratch)})
         assert result.returncode == 2 and "private scratch" in result.stderr, result.stderr
+    result = run("dev.sh", ["shot", root / "sign-failed-out", scenario],
+                 {"TMPDIR": str(scratch), "CAPTURE_SIGN_FAIL": "1"})
+    assert result.returncode != 0 and not (root / "seed-observed").exists()
     for away, flag in [("", None), ("rows", "--away-fixture"), ("long", "--away-long-fixture")]:
         result = run("dev.sh", ["shot", root / "seeded-out", scenario],
                      {"TMPDIR": str(scratch), "HULL_AWAY_CAPTURE": away,
