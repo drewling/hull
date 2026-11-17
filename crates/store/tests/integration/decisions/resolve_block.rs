@@ -63,6 +63,15 @@ fn answer(
     }
 }
 
+fn record(store: &Store, project: ProjectId, decision: DecisionId) -> hull_store::DecisionRecord {
+    store
+        .get_decision(
+            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            decision,
+        )
+        .unwrap()
+}
+
 fn history(store: &Store, project: ProjectId, decision: DecisionId) -> DecisionHistoryPage {
     store
         .decision_history_page(
@@ -155,13 +164,10 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     assert_eq!(store.pending_wakes(project).unwrap(), Vec::new());
     assert_eq!(store.user_profile().unwrap(), profile_before);
     assert_eq!(history(&store, project, decision), history_before);
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
-    assert_eq!(record.snapshot.request.state, DecisionState::Open);
+    assert_eq!(
+        record(&store, project, decision).snapshot.request.state,
+        DecisionState::Open
+    );
 
     store
         .set_task_blocked(
@@ -206,12 +212,7 @@ fn duplicate_wake_rolls_back_unblock_and_answer() {
     );
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
-    let record = store
-        .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
-            decision,
-        )
-        .unwrap();
+    let record = record(&store, project, decision);
     assert_eq!(record.snapshot.request.state, DecisionState::Open);
     assert!(record.answer.is_none());
 }
