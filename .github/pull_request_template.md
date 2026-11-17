@@ -1,5 +1,5 @@
 ## What changed
-<!-- Plain English: what the user can now do. One paragraph. -->
+<!-- For release notes, write concise verified user-facing bullets under ### New, ### Improved or ### Fixed; omit empty groups. Otherwise describe the change plainly. -->
 
 ## Show it
 <!-- Screenshot (name the build) or the command and its output. -->
