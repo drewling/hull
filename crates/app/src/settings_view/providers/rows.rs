@@ -226,18 +226,11 @@ fn render_profile_action(
     let is_saved = has_saved_session(row.status);
     // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
     let provider = provider_label(row.option.provider);
+    let (loading_label, loading_accessible) = loading_names(row.busy, is_saved, provider);
     match action_kind {
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
-            .label(if row.busy {
-                if is_saved {
-                    "Updating…"
-                } else {
-                    "Waiting…"
-                }
-            } else {
-                "Checking…"
-            })
-            .accessibility_label(format!("Checking {provider}"))
+            .label(loading_label)
+            .accessibility_label(loading_accessible)
             .small()
             .outline()
             .disabled(true)
@@ -403,6 +396,15 @@ fn profile_action_kind(
     }
 }
 
+/// Visible text and the spoken name of the disabled in-progress action, so they never disagree.
+fn loading_names(busy: bool, is_saved: bool, provider: &str) -> (&'static str, String) {
+    match (busy, is_saved) {
+        (true, true) => ("Updating…", format!("Updating {provider}")),
+        (true, false) => ("Waiting…", format!("Waiting for {provider} sign-in")),
+        (false, _) => ("Checking…", format!("Checking {provider}")),
+    }
+}
+
 pub(super) fn provider_label(provider: AuthProvider) -> &'static str {
     match provider {
         AuthProvider::OpenAi => "OpenAI / ChatGPT",
@@ -439,4 +441,25 @@ fn status_presentation(status: ProfileStatus) -> String {
         ProfileStatus::Unavailable => "Couldn't check connection status. Retry.",
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loading_names;
+
+    #[test]
+    fn busy_actions_are_named_for_what_is_happening() {
+        assert_eq!(
+            loading_names(true, false, "Anthropic").1,
+            "Waiting for Anthropic sign-in"
+        );
+        assert_eq!(
+            loading_names(true, true, "Anthropic").1,
+            "Updating Anthropic"
+        );
+        assert_eq!(
+            loading_names(false, false, "Anthropic").1,
+            "Checking Anthropic"
+        );
+    }
 }
