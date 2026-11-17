@@ -244,6 +244,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                 )
                 .child(
                     Switch::new("hold-to-talk-switch")
+                        .accessibility_label("Hold to talk")
                         .checked(enabled)
                         .tab_stop(true)
                         .on_change(move |checked, _, cx| {
@@ -582,6 +583,41 @@ mod accessibility_tests {
             });
             assert_eq!(page, SettingsPage::Shortcuts);
             assert!(focused);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_filter_with_no_match_says_so_to_assistive_technology(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_global(crate::keymap::KeymapState::with_path(
+                keymap_dir.path().join("keymap.json"),
+            ));
+        });
+        let (settings, window) = test_cx.add_window_view(SettingsView::new);
+        window.update(|window, cx| {
+            settings.update(cx, |view, cx| {
+                view.select_page(SettingsPage::Shortcuts, cx);
+                view.filter
+                    .update(cx, |input, cx| input.set_value("zzzz", window, cx));
+            });
+        });
+        for _ in 0..3 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        window.update(|window, _| {
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("No shortcuts match “zzzz”.")),
+                "the no-match message is in the accessibility tree"
+            );
         });
     }
 

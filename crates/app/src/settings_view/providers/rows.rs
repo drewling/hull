@@ -96,7 +96,15 @@ pub(super) fn render_profile_row(
         .when_some(
             row.feedback
                 .filter(|feedback| feedback.retry_route_refresh && !row.busy)
-                .map(|_| render_route_retry_action(index, &row_id, &route_retry_focus, cx)),
+                .map(|_| {
+                    render_route_retry_action(
+                        index,
+                        &row_id,
+                        provider_label(row.option.provider),
+                        &route_retry_focus,
+                        cx,
+                    )
+                }),
             gpui::ParentElement::child,
         );
 
@@ -155,12 +163,14 @@ pub(super) fn render_profile_row(
 fn render_route_retry_action(
     index: usize,
     row_id: &str,
+    provider: &str,
     focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
 ) -> Button {
     let restore_focus = focus.clone();
     Button::new(format!("{row_id}-retry-routes"))
         .label("Refresh models")
+        .accessibility_label(format!("Refresh models for {provider}"))
         .small()
         .outline()
         .track_focus(focus)
@@ -214,6 +224,8 @@ fn render_profile_action(
 ) -> Button {
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
     let is_saved = has_saved_session(row.status);
+    // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
+    let provider = provider_label(row.option.provider);
     match action_kind {
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
             .label(if row.busy {
@@ -225,6 +237,7 @@ fn render_profile_action(
             } else {
                 "Checking…"
             })
+            .accessibility_label(format!("Checking {provider}"))
             .small()
             .outline()
             .disabled(true)
@@ -233,6 +246,7 @@ fn render_profile_action(
             let restore_focus = action_focus.clone();
             Button::new(format!("{row_id}-action"))
                 .label("Disconnect")
+                .accessibility_label(format!("Disconnect {provider}"))
                 .small()
                 .outline()
                 .tooltip("Removes saved credentials for this provider from this Mac")
@@ -247,6 +261,7 @@ fn render_profile_action(
         }
         ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
             .label("Retry")
+            .accessibility_label(format!("Retry checking {provider}"))
             .small()
             .outline()
             .track_focus(action_focus)
@@ -261,6 +276,11 @@ fn render_profile_action(
                 } else {
                     "Connect"
                 })
+                .accessibility_label(if kind == ProfileActionKind::TryAgain {
+                    format!("Try connecting {provider} again")
+                } else {
+                    format!("Connect {provider}")
+                })
                 .small()
                 .outline()
                 .track_focus(action_focus)
@@ -274,6 +294,7 @@ fn render_profile_action(
         }
         ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
             .label("Connect")
+            .accessibility_label(format!("Connect {provider}"))
             .small()
             .outline()
             .disabled(true)

@@ -15,6 +15,7 @@ use crate::{
         SURFACE_RADIUS, spacing,
     },
 };
+use gpui_kit::TestSupportExt as _;
 
 /// The hint line every shortcut row reserves under its text (one `META_SIZE` line).
 const HINT_LINE_HEIGHT: f32 = 16.0;
@@ -225,8 +226,12 @@ pub(super) fn render_no_shortcut_matches(
         .justify_between()
         .child(
             div()
+                .id("shortcut-no-match")
+                .role(gpui::Role::Label)
+                .aria_label(format!("No shortcuts match “{query}”."))
                 .text_color(theme.text_muted)
-                .child(format!("No shortcuts match “{query}”.")),
+                .child(format!("No shortcuts match “{query}”."))
+                .test_support(),
         )
         .child(
             Button::new("clear-shortcut-filter")
