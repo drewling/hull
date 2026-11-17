@@ -52,6 +52,9 @@ pub enum InstallPhase {
     Verifying,
 }
 
+/// Size in bytes of the pinned model archive: the total that `InstallPhase::Downloading` counts toward.
+pub const MODEL_DOWNLOAD_BYTES: u64 = MODEL_ARCHIVE_BYTES;
+
 /// Installs the pinned local model under the app's artifact root.
 ///
 /// This network operation runs only on an explicit user action (`hull voice install` or the Voice

@@ -102,7 +102,7 @@ The CLI and app share data.
 - `hull seat SEAT_ID send TEXT [--route ID] [--effort LEVEL] [--max-output-tokens N]`.
 - `hull work create [--seat ID] [--project ID] PROMPT`, `hull work list [--project ID] [--after TASK_ID]`, `hull work status TASK_ID`, `hull work accept TASK_ID` to accept a completed result. Work lists return a bounded page and a continuation when more tasks remain.
 - `hull inbox` lists decisions; `hull inbox answer DECISION OPTION [RESPONSE]` answers one.
-- `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
+- Settings > Voice (Download voice model) or `hull voice install` downloads the Parakeet v3 int8 dictation model (CC BY 4.0). It is never installed automatically.
 
 ## Related
 

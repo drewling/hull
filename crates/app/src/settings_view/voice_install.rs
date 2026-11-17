@@ -1,0 +1,455 @@
+//! The Voice page's model card. One explicit click starts the install; nothing downloads on its own.
+
+use gpui::{Context, InteractiveElement as _, Render, Task, Window, div, prelude::*, px};
+use gpui_component::{Icon, Sizable as _, button::Button, h_flex};
+use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
+use std::path::PathBuf;
+use tokio::{runtime::Handle, sync::watch};
+use tokio_util::sync::CancellationToken;
+
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+
+/// The action button's id. Its focus handle is the button's own, found again under this id.
+const ACTION_ID: &str = "voice-model-action";
+
+/// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
+const BYTES_PER_MEGABYTE: u64 = 1_000_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum InstallState {
+    NotInstalled,
+    Installing(InstallPhase),
+    /// A stop was requested; the install only counts as stopped once it has actually returned.
+    Cancelling,
+    Failed(FailureCause),
+    Incomplete,
+    Installed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum FailureCause {
+    Network,
+    Other,
+}
+
+pub(super) struct VoiceInstall {
+    artifact_root: PathBuf,
+    executor: Handle,
+    state: InstallState,
+    cancellation: Option<CancellationToken>,
+    task: Option<Task<()>>,
+}
+
+impl VoiceInstall {
+    pub(super) fn new(artifact_root: PathBuf, executor: Handle) -> Self {
+        let state = if hull_voice::model_installed(&artifact_root) {
+            InstallState::Installed
+        } else if hull_voice::model_directory(&artifact_root).exists() {
+            // Never replaced or removed by Hull: the user decides what to do with it.
+            InstallState::Incomplete
+        } else {
+            InstallState::NotInstalled
+        };
+        Self {
+            artifact_root,
+            executor,
+            state,
+            cancellation: None,
+            task: None,
+        }
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(
+            self.state,
+            InstallState::NotInstalled | InstallState::Failed(_)
+        ) {
+            return;
+        }
+        let cancellation = CancellationToken::new();
+        let (progress, mut phases) = watch::channel(InstallPhase::Downloading { bytes: 0 });
+        let root = self.artifact_root.clone();
+        let token = cancellation.clone();
+        let mut job = self.executor.spawn(async move {
+            hull_voice::install_voice_model(&root, token, Some(&progress)).await
+        });
+        self.cancellation = Some(cancellation);
+        self.state = InstallState::Installing(InstallPhase::Downloading { bytes: 0 });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = loop {
+                // Reduced to an owned value first so the pending `changed()` borrow ends here.
+                let finished = match futures_util::future::select(
+                    Box::pin(phases.changed()),
+                    &mut job,
+                )
+                .await
+                {
+                    futures_util::future::Either::Left((Ok(()), _)) => None,
+                    futures_util::future::Either::Left((Err(_), _)) => Some(None),
+                    futures_util::future::Either::Right((outcome, _)) => Some(Some(outcome)),
+                };
+                match finished {
+                    None => {
+                        let phase = *phases.borrow_and_update();
+                        this.update(cx, |this, cx| this.show_phase(phase, cx)).ok();
+                    }
+                    Some(Some(outcome)) => break outcome,
+                    // The sender is gone, so the install future is done or about to be.
+                    Some(None) => break (&mut job).await,
+                }
+            };
+            this.update_in(cx, |this, window, cx| this.finish(&outcome, window, cx))
+                .ok();
+        }));
+        self.focus_action_next_frame(window, cx);
+        cx.notify();
+    }
+
+    /// The one action on the card: stop while installing, otherwise start (or try again).
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.state, InstallState::Installing(_)) {
+            self.cancel(cx);
+        } else {
+            self.start(window, cx);
+        }
+    }
+
+    fn show_phase(&mut self, phase: InstallPhase, cx: &mut Context<Self>) {
+        if matches!(self.state, InstallState::Installing(_)) {
+            self.state = InstallState::Installing(phase);
+            cx.notify();
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancellation) = &self.cancellation {
+            cancellation.cancel();
+            self.state = InstallState::Cancelling;
+            cx.notify();
+        }
+    }
+
+    fn finish(
+        &mut self,
+        outcome: &Result<Result<bool, VoiceError>, tokio::task::JoinError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancellation = None;
+        self.state = match outcome {
+            Ok(Ok(_)) => InstallState::Installed,
+            // A stop is not an error: the card goes back to where it began.
+            Ok(Err(VoiceError::Cancelled)) => InstallState::NotInstalled,
+            Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Incomplete,
+            Ok(Err(VoiceError::Download(_))) => InstallState::Failed(FailureCause::Network),
+            Ok(Err(_)) | Err(_) => InstallState::Failed(FailureCause::Other),
+        };
+        self.focus_action_next_frame(window, cx);
+        cx.notify();
+    }
+
+    /// The button is hidden while cancelling and once installed, so focus returns to it after the next
+    /// draw. It keeps one id across its labels, and the button's own focus handle lives under that id.
+    fn focus_action_next_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |this, window, cx| {
+            if !matches!(
+                this.state,
+                InstallState::Installed | InstallState::Cancelling
+            ) {
+                let handle = window.use_keyed_state(ACTION_ID, cx, |_, cx| cx.focus_handle());
+                let handle = handle.read(cx).clone();
+                handle.focus(window, cx);
+            }
+        });
+    }
+
+    /// Status line, detail line and the action button's label, from the approved card states.
+    fn copy(&self) -> (&'static str, String, Option<&'static str>) {
+        match self.state {
+            InstallState::NotInstalled => (
+                "Not installed",
+                "487 MB download · NVIDIA · CC BY 4.0".into(),
+                Some("Download voice model"),
+            ),
+            InstallState::Installing(InstallPhase::Downloading { bytes }) => (
+                "Downloading",
+                format!(
+                    "{} of {} MB",
+                    bytes / BYTES_PER_MEGABYTE,
+                    MODEL_DOWNLOAD_BYTES / BYTES_PER_MEGABYTE
+                ),
+                Some("Cancel"),
+            ),
+            InstallState::Installing(InstallPhase::Verifying) => (
+                "Preparing voice model",
+                "Verifying and installing…".into(),
+                Some("Cancel"),
+            ),
+            InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
+            InstallState::Failed(FailureCause::Network) => (
+                "Download failed",
+                "Check your connection and try again.".into(),
+                Some("Try again"),
+            ),
+            InstallState::Failed(FailureCause::Other) => (
+                "Installation failed",
+                "Couldn’t install the model. Try again.".into(),
+                Some("Try again"),
+            ),
+            InstallState::Incomplete => (
+                "Existing model is incomplete",
+                "Hull can’t replace it automatically.".into(),
+                None,
+            ),
+            InstallState::Installed => (
+                "Ready to use",
+                "Installed · NVIDIA · CC BY 4.0".into(),
+                None,
+            ),
+        }
+    }
+}
+
+impl Render for VoiceInstall {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
+        let action = self.copy().2;
+        div()
+            .id("voice-model-card")
+            .w_full()
+            .rounded(px(SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                h_flex()
+                    .gap(px(spacing::SM))
+                    .items_center()
+                    .child(Icon::new(gpui_kit::assets::IconName::Bird))
+                    .child(self.render_text(cx))
+                    .when_some(action, |row, label| {
+                        row.child(
+                            Button::new(ACTION_ID)
+                                .label(label)
+                                .small()
+                                .outline()
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.activate(window, cx)),
+                                ),
+                        )
+                    }),
+            )
+            .children(
+                self.download_fraction()
+                    .map(|fraction| download_bar(fraction, cx)),
+            )
+    }
+}
+
+impl VoiceInstall {
+    /// Title, status and detail lines. The status line is announced; the spinner only marks the
+    /// phases that have no amount to show.
+    fn render_text(&self, cx: &gpui::App) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
+        let (status, detail, _) = self.copy();
+        let in_flight = matches!(
+            self.state,
+            InstallState::Installing(InstallPhase::Verifying) | InstallState::Cancelling
+        );
+        div()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(div().text_size(px(BODY_SIZE)).child("Parakeet v3"))
+            .child(
+                div()
+                    .id("voice-model-status")
+                    .role(gpui::Role::Status)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(status),
+            )
+            .child(
+                h_flex()
+                    .gap(px(spacing::XS))
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .when(in_flight, |row| {
+                        row.child(crate::hull_spinner::hull_spinner(16.0, true, cx))
+                    })
+                    .child(detail),
+            )
+    }
+
+    fn download_fraction(&self) -> Option<f32> {
+        match self.state {
+            InstallState::Installing(InstallPhase::Downloading { bytes }) => {
+                Some((bytes as f32 / MODEL_DOWNLOAD_BYTES as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn download_bar(fraction: f32, cx: &gpui::App) -> impl gpui::IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .h(px(spacing::XXS))
+        .rounded(px(spacing::XXS))
+        .bg(theme.border)
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(fraction))
+                .rounded(px(spacing::XXS))
+                .bg(theme.text),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(
+        test_cx: &mut gpui::TestAppContext,
+        root: PathBuf,
+    ) -> (
+        gpui::Entity<VoiceInstall>,
+        &mut gpui::VisualTestContext,
+        tokio::runtime::Runtime,
+    ) {
+        test_cx.update(crate::theme::init_test_app);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let handle = runtime.handle().clone();
+        let (view, window) = test_cx.add_window_view(|_, _| VoiceInstall::new(root, handle));
+        (view, window, runtime)
+    }
+
+    fn model_files(root: &std::path::Path) -> PathBuf {
+        let directory = hull_voice::model_directory(root);
+        std::fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    fn labels(window: &mut gpui::VisualTestContext) -> Vec<String> {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter_map(|item| item.label().map(str::to_owned))
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    async fn an_incomplete_existing_model_is_shown_and_left_alone(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = model_files(root.path());
+        std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Incomplete));
+        let shown = labels(window);
+        assert!(
+            !shown
+                .iter()
+                .any(|label| label.contains("Download") || label == "Try again"),
+            "{shown:?}"
+        );
+        assert_eq!(
+            std::fs::read(directory.join("tokens.txt")).unwrap(),
+            b"partial"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_complete_model_shows_ready_and_offers_no_action(test_cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = model_files(root.path());
+        for name in [
+            "encoder.int8.onnx",
+            "decoder.int8.onnx",
+            "joiner.int8.onnx",
+            "tokens.txt",
+        ] {
+            std::fs::write(directory.join(name), b"x").unwrap();
+        }
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Installed));
+        assert!(
+            !labels(window)
+                .iter()
+                .any(|label| label.contains("Download"))
+        );
+    }
+
+    #[gpui::test]
+    async fn tab_reaches_download_and_cancelling_is_not_an_error(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        assert!(
+            labels(window)
+                .iter()
+                .any(|label| label == "Download voice model")
+        );
+        window.update(|window, cx| window.focus_next(cx));
+        window.update(|window, _| {
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Download voice model")
+                        && item.focused() == Some(true)),
+                "Tab reaches the Download action"
+            );
+        });
+        // A stop reported by the installer returns the card to where it began, with no error text.
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.finish(&Ok(Err(VoiceError::Cancelled)), window, cx);
+            });
+            assert_eq!(view.read(cx).state, InstallState::NotInstalled);
+        });
+    }
+
+    #[gpui::test]
+    async fn enter_cancels_an_install_and_escape_does_not(test_cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        let cancellation = CancellationToken::new();
+        // The state a running install is in, without starting a download in a test.
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.cancellation = Some(cancellation.clone());
+                view.state = InstallState::Installing(InstallPhase::Verifying);
+                cx.notify();
+            });
+        });
+        labels(window);
+        window.update(|window, cx| window.focus_next(cx));
+        let press = |window: &mut gpui::VisualTestContext, key: &str| {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        press(window, "escape");
+        assert!(
+            !cancellation.is_cancelled(),
+            "Escape never stops an install"
+        );
+        press(window, "enter");
+        assert!(cancellation.is_cancelled());
+        window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Cancelling));
+    }
+}

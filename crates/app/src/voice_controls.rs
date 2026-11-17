@@ -32,7 +32,8 @@ pub(crate) enum DictateKeyPhase {
 
 pub(crate) const HOLD_TO_TALK_THRESHOLD: std::time::Duration =
     std::time::Duration::from_millis(250);
-pub(crate) const MODEL_MISSING_MESSAGE: &str = "To record, run hull voice install in Terminal.";
+pub(crate) const MODEL_MISSING_MESSAGE: &str =
+    "To record, download the voice model in Settings > Voice.";
 pub(crate) const MODEL_MISSING_TOOLTIP: &str = MODEL_MISSING_MESSAGE;
 pub(crate) const fn voice_record_enabled(model_missing: bool) -> bool {
     !model_missing
@@ -562,11 +563,11 @@ mod tests {
         assert!(!voice_record_enabled(true));
         assert_eq!(
             MODEL_MISSING_MESSAGE,
-            "To record, run hull voice install in Terminal."
+            "To record, download the voice model in Settings > Voice."
         );
         assert_eq!(
             MODEL_MISSING_TOOLTIP,
-            "To record, run hull voice install in Terminal."
+            "To record, download the voice model in Settings > Voice."
         );
         assert_eq!(
             record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
