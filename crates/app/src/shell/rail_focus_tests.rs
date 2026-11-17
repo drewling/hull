@@ -7,6 +7,32 @@ use crate::{
 };
 use gpui::{FocusHandle, size};
 
+#[gpui::test]
+fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    prepare_sidebar(&shell, window, true, 0, None);
+    let (_, seats) = rail_tab_stops(&shell, window, 1280.);
+    let mut previous = None;
+    for seat in seats.iter().take(3) {
+        window.update(|window, cx| {
+            seat.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let bounds = window
+            .debug_bounds("focused-rail-seat")
+            .expect("focused rail seat");
+        if let Some(bottom) = previous {
+            assert_eq!(bounds.origin.y - bottom, px(crate::theme::spacing::XXS));
+        }
+        previous = Some(bounds.origin.y + bounds.size.height);
+    }
+}
+
 fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
     let launch = crate::launch::AppLaunch {
         data_dir: Some(tempfile::tempdir().unwrap().keep()),
