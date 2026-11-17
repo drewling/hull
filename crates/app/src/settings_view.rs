@@ -6,7 +6,7 @@ use gpui_component::{
     switch::Switch,
 };
 
-use crate::components::{settings_section, settings_section_heading};
+use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
@@ -264,17 +264,15 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
 }
 
 fn render_voice_section(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .pt(px(spacing::SM))
-        .border_t_1()
-        .border_color(theme.border)
-        .flex()
-        .flex_col()
-        .gap(px(spacing::SM))
-        .child(settings_section_heading("Voice", None, cx))
-        .child(render_voice_preference(cx))
+    // Same page heading and subtitle as Providers, Learned and Shortcuts.
+    let content = render_voice_preference(cx).into_any_element();
+    settings_section(
+        "Voice",
+        "Choose how dictation starts and manage the voice model.",
+        None,
+        content,
+        cx,
+    )
 }
 
 #[cfg(test)]
