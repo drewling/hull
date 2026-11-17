@@ -144,6 +144,7 @@ impl AppShell {
             }
         }));
         self.hull_conversation = Some(view);
+        cx.notify();
     }
 
     pub(super) fn open_hull_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {

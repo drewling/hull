@@ -300,8 +300,7 @@ fn initial_model(registry: &RouteRegistry) -> Option<SeatModelRoute> {
 }
 
 pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {
-    let apply_pending = selection.pending.is_some()
-        && selection.outcome != Some(hull_core::SeatModelSelectionOutcome::Failed);
+    let apply_pending = selection.pending.is_some() && !selection.pending_failed;
     let target = if apply_pending {
         selection.pending.as_ref().unwrap_or(&selection.current)
     } else {

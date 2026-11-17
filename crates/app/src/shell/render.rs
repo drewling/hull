@@ -414,6 +414,20 @@ impl AppShell {
             if let Some(error) = self.runtime_startup_error.clone() {
                 return self.render_runtime_startup_error(error, cx);
             }
+            if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
+                return div()
+                    .id("hull-runtime-starting")
+                    .role(gpui::Role::Status)
+                    .aria_label("Starting Hull")
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(loading_state("Starting Hull…", cx))
+                    .test_support()
+                    .into_any_element();
+            }
             if let Some(view) = &self.hull_conversation {
                 let no_projects = self.sidebar.read(cx).has_no_projects();
                 let error = self

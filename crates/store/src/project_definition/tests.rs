@@ -373,6 +373,42 @@ fn failed_source_write_rolls_back_the_entire_imported_graph() {
 }
 
 #[test]
+fn graph_id_collisions_roll_back_the_whole_import() {
+    let (root, store) = open_store();
+    let original = definition(root.path().join("original"));
+    store.import_project_definition(original.clone()).unwrap();
+    let before = store.project_roster(original.project, 10).unwrap();
+    for kind in ["seat", "pod", "mission", "slice"] {
+        let mut input = definition(root.path().join(kind));
+        match kind {
+            "seat" => {
+                input.project_lead_seat_id = original.project_lead_seat_id;
+                input.seats[0].id = original.project_lead_seat_id;
+            }
+            "pod" => input.pods[0].id = original.pods[0].id,
+            "mission" => input.missions[0].id = original.missions[0].id,
+            "slice" => input.missions[0].slices[0].id = original.missions[0].slices[0].id,
+            _ => unreachable!(),
+        }
+        assert!(matches!(
+            store.import_project_definition(input.clone()),
+            Err(StoreError::ProjectDefinitionConflict)
+        ));
+        assert!(matches!(
+            store.project_roster(input.project, 10),
+            Err(StoreError::ProjectNotFound)
+        ));
+        assert!(
+            store
+                .portable_project_definition_sources(input.project)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.project_roster(original.project, 10).unwrap(), before);
+    }
+}
+
+#[test]
 fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
     let (root, store) = open_store();
     let existing_project = ProjectId::new();
