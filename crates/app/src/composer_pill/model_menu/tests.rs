@@ -171,6 +171,12 @@ fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppCont
                 .any(|label| label.contains("Earlier failed messages"))
         );
         assert!(labels.iter().any(|label| label == "Edit and resend"));
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("Could not send the failed message")),
+            "the failure stays visible alongside the separate notice"
+        );
     });
     let action = window.debug_bounds("composer-retry").unwrap();
     window.simulate_click(action.center(), gpui::Modifiers::default());
