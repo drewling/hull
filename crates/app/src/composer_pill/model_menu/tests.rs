@@ -174,10 +174,71 @@ fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppCont
                 .any(|label| label.contains("Earlier failed messages"))
         );
         assert!(labels.iter().any(|label| label == "Edit and resend"));
+        assert!(
+            labels
+                .iter()
+                .any(|label| label.contains("Could not send the failed message")),
+            "the failure stays visible alongside the separate notice"
+        );
     });
     let action = window.debug_bounds("composer-retry").unwrap();
     window.simulate_click(action.center(), gpui::Modifiers::default());
     window.update(|_, cx| assert!(view.read(cx).retry_requested));
+}
+
+#[gpui::test]
+fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.error = Some("Could not send the failed message".to_owned());
+            view.props.error_action = Some("Edit and resend");
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        view.read(cx)
+            .composer
+            .read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    for _ in 0..6 {
+        window.simulate_keystrokes("tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Edit and resend") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).retry_requested,
+            "failed-turn action must be keyboard reachable"
+        );
+        view.update(cx, |view, _| view.retry_requested = false);
+    });
+    window.simulate_keystrokes("space");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).retry_requested,
+            "Space activates failed-turn action"
+        );
+        view.update(cx, |view, _| view.retry_requested = false);
+    });
 }
 
 #[gpui::test]

@@ -136,7 +136,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .request_seat_model_change(project, seat, revision, pending_target.clone())
         .await
         .unwrap();
-    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    assert_eq!(pending.pending, Some(pending_target.clone()));
     let current_source = SourceRevision::new(
         ProjectRelativePath::new("host/provider-routes.json").unwrap(),
         ContentHash::sha256(b"host route registry v2"),
@@ -170,10 +170,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         SeatModelTarget::Explicit(SeatModelRoute::new(current_route.as_str()).unwrap())
     );
     assert_eq!(failed.selection.pending, Some(pending_target));
-    assert_eq!(
-        failed.selection.outcome,
-        Some(SeatModelSelectionOutcome::Failed)
-    );
+    assert!(failed.selection.pending_failed);
 
     let run = RunId::new();
     let next_generation = tokio::spawn(generate(run, "use the current route"));
