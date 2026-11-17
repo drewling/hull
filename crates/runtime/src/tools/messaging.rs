@@ -439,7 +439,6 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
         return Ok(None);
     };
     Ok(Some(CreateWorkInput {
-        command_id: CommandId::from_uuid(message.id.as_uuid()),
         task,
         scope: Scope::new(project, None, None).map_err(|_| RuntimeError::InvalidSeatMessage)?,
         title: message

@@ -304,6 +304,8 @@ fn seats_match(
     if actual.len() != input.seats.len() {
         return Ok(false);
     }
+    let expected_seats: HashMap<SeatId, _> =
+        input.seats.iter().map(|seat| (seat.id, seat)).collect();
     let expected_pods: HashMap<SeatId, PodId> = input
         .pods
         .iter()
@@ -311,7 +313,7 @@ fn seats_match(
         .collect();
     for (id, name, role, pod) in actual {
         let id = parse_id::<SeatId>(&id)?;
-        let Some(expected) = input.seats.iter().find(|seat| seat.id == id) else {
+        let Some(expected) = expected_seats.get(&id) else {
             return Ok(false);
         };
         let expected_pod = expected_pods.get(&id).map(ToString::to_string);
@@ -335,10 +337,11 @@ fn pods_match(
     if actual.len() != input.pods.len() {
         return Ok(false);
     }
+    let expected: HashMap<PodId, _> = input.pods.iter().map(|pod| (pod.id, pod)).collect();
     Ok(actual.into_iter().all(|(id, name)| {
         parse_id::<PodId>(&id)
             .ok()
-            .and_then(|id| input.pods.iter().find(|pod| pod.id == id))
+            .and_then(|id| expected.get(&id))
             .is_some_and(|pod| pod.name == name)
     }))
 }
@@ -356,9 +359,14 @@ fn missions_match(
     if actual_missions.len() != input.missions.len() {
         return Ok(false);
     }
+    let expected_missions: HashMap<MissionId, _> = input
+        .missions
+        .iter()
+        .map(|mission| (mission.id, mission))
+        .collect();
     for (id, name) in actual_missions {
         let id = parse_id::<MissionId>(&id)?;
-        let Some(expected) = input.missions.iter().find(|mission| mission.id == id) else {
+        let Some(expected) = expected_missions.get(&id) else {
             return Ok(false);
         };
         if name != expected.name {
@@ -373,12 +381,16 @@ fn missions_match(
         if actual_slices.len() != expected.slices.len() {
             return Ok(false);
         }
+        let expected_slices: HashMap<SliceId, _> = expected
+            .slices
+            .iter()
+            .map(|slice| (slice.id, slice))
+            .collect();
         for (slice_id, slice_name) in actual_slices {
             let slice_id = parse_id::<SliceId>(&slice_id)?;
-            if !expected
-                .slices
-                .iter()
-                .any(|slice| slice.id == slice_id && slice.name == slice_name)
+            if !expected_slices
+                .get(&slice_id)
+                .is_some_and(|slice| slice.name == slice_name)
             {
                 return Ok(false);
             }

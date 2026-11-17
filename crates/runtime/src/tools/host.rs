@@ -59,6 +59,9 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_create_slice(ProjectId::new())
             .schema()
             .clone(),
+        super::ToolRegistration::project_rename_seat(ProjectId::new())
+            .schema()
+            .clone(),
         schema(
             "project.create_pod",
             serde_json::json!({
@@ -90,7 +93,9 @@ pub(crate) async fn dispatch(
         let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
         return Ok((call, outcome));
     };
-    if !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments()) {
+    if (call.name() == "project.rename_seat" && call.provider_call_id().is_none())
+        || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
+    {
         return Ok((
             call,
             tool_error(
@@ -137,11 +142,20 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_seat"
             | "project.create_mission"
             | "project.create_slice"
+            | "project.rename_seat"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
             "not_authorized",
             "A hook cannot change the selected project.",
+        ));
+    }
+    if call.name() == "project.rename_seat"
+        && original.arguments().get("seat") != call.arguments().get("seat")
+    {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change the selected seat.",
         ));
     }
     if call.name() == "answer_decision"
@@ -199,7 +213,8 @@ async fn execute(
         "project.create_pod"
         | "project.create_seat"
         | "project.create_mission"
-        | "project.create_slice" => {
+        | "project.create_slice"
+        | "project.rename_seat" => {
             let target = match call.arguments().get("project_id") {
                 Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
                 None => context.run.project(),
@@ -217,6 +232,18 @@ async fn execute(
                 );
             }
             match call.name() {
+                "project.rename_seat" => {
+                    crate::team_composition::rename_seat(
+                        runtime,
+                        project,
+                        context.run.owner,
+                        context.run.run,
+                        context.run.owner,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
                 "project.create_seat" => {
                     crate::team_composition::create_seat(
                         runtime,

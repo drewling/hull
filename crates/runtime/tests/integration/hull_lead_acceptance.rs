@@ -1346,7 +1346,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     assert_ne!(Some(task), delegated.task);
     runtime
         .create_work(hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: hull_core::Scope::of_project(project),
             title: "Yes, summarize it.".into(),
@@ -1997,6 +1996,187 @@ fn scoped_message_provider(
         ),
         text_turn("Done"),
     ]))
+}
+
+async fn hull_rename_garden(
+    root: &std::path::Path,
+    project: ProjectId,
+    worker: SeatId,
+    other: ProjectId,
+    foreign: SeatId,
+) -> Garden {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "rename",
+            "project.rename_seat",
+            serde_json::json!({"project_id":project,"seat":worker,"name":"Renamed"}),
+        ),
+        tool_turn(
+            "foreign",
+            "project.rename_seat",
+            serde_json::json!({"project_id":project,"seat":foreign,"name":"Wrong"}),
+        ),
+        tool_turn(
+            "missing-project",
+            "project.rename_seat",
+            serde_json::json!({"seat":worker,"name":"Wrong"}),
+        ),
+        text_turn("Done"),
+    ]));
+    let garden = garden_with_project(
+        project,
+        root,
+        provider,
+        Arc::new(ScriptedProvider::new(vec![])),
+    )
+    .await;
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            worker,
+            "Original".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let other_root = root.join("other");
+    std::fs::create_dir_all(&other_root).unwrap();
+    garden
+        .runtime
+        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            foreign,
+            "Foreign".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    garden
+}
+
+#[tokio::test]
+async fn hull_can_rename_a_seat_in_an_explicit_project() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, worker) = (ProjectId::new(), SeatId::new());
+    let (other, foreign) = (ProjectId::new(), SeatId::new());
+    let garden = hull_rename_garden(root.path(), project, worker, other, foreign).await;
+    tell_hull(&garden.runtime, "Rename the worker").await;
+    let foreign_view = garden.runtime.seat_view_snapshot(other, 10).await.unwrap();
+    assert_eq!(
+        foreign_view
+            .seats
+            .iter()
+            .find(|seat| seat.seat == foreign)
+            .unwrap()
+            .display_name,
+        "Foreign"
+    );
+    let snapshot = garden
+        .runtime
+        .seat_view_snapshot(project, 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot
+            .seats
+            .iter()
+            .find(|seat| seat.seat == worker)
+            .unwrap()
+            .display_name,
+        "Renamed"
+    );
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    garden.hull_provider.requests(|requests| {
+        assert!(
+            requests[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "project.rename_seat")
+        );
+        for (index, expected) in [
+            (1, "Renamed seat"),
+            (2, "seat_not_found"),
+            (3, "project_required"),
+        ] {
+            let outcome = requests[index]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .filter_map(|block| match block {
+                    ContentBlock::ToolResult(result) => Some(format!("{:?}", result.outcome())),
+                    _ => None,
+                })
+                .next_back()
+                .unwrap();
+            assert!(outcome.contains(expected), "{outcome}");
+        }
+    });
+}
+
+#[tokio::test]
+async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
+    let root = tempfile::tempdir().unwrap();
+    let garden = garden_with_providers(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![])),
+        Arc::new(ScriptedProvider::new(vec![])),
+    )
+    .await;
+    let worker = SeatId::new();
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            worker,
+            "Original".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let run = RunId::new();
+    garden
+        .store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: garden.runtime.hull_seat_id(),
+            route_id: "hull-route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let wrong_owner = SeatId::new();
+    let result = garden.store.rename_seat_for_run_owner(
+        hull_core::RenameSeatInput {
+            command_id: CommandId::new(),
+            project: garden.project,
+            seat: worker,
+            name: "Wrong".into(),
+            actor: hull_core::Actor::Seat(wrong_owner),
+        },
+        run,
+        wrong_owner,
+    );
+    assert!(matches!(result, Err(hull_store::StoreError::WrongOwner)));
+    let roster = garden.store.project_roster(garden.project, 10).unwrap();
+    assert_eq!(
+        roster
+            .seats
+            .iter()
+            .find(|seat| seat.id == worker)
+            .unwrap()
+            .name,
+        "Original"
+    );
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -2833,7 +3013,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .await
         .unwrap();
     let work = hull_core::CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: hull_core::Scope::of_project(project),
         title: "do work".into(),
@@ -2924,7 +3103,6 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         .await
         .unwrap();
     let work = hull_core::CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: hull_core::Scope::of_project(project),
         title: "original".into(),

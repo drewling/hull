@@ -92,7 +92,6 @@ async fn seed_project_work(
         .unwrap();
     runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue a blocked task".into(),

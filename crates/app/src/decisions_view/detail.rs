@@ -373,6 +373,16 @@ impl DecisionsView {
                 .id("inbox-answer-editor-events")
                 .debug_selector(|| "inbox-answer-editor".to_owned())
                 .w_full()
+                .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
+                    window.focus_next(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
+                    window.focus_prev(cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
                 .capture_key_down(cx.listener(|this, event, window, cx| {
                     if this.handle_inbox_editor_key(event, window, cx) {
                         cx.stop_propagation();

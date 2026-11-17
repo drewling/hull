@@ -369,10 +369,6 @@ async fn create_first_instruction_work(
     instructions: String,
 ) -> Result<TaskId, ToolOutcome> {
     let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
-    let task_command = CommandId::from_uuid(uuid::Uuid::new_v5(
-        &call_uuid,
-        b"seat-first-message-command",
-    ));
     let message = Message::new(
         MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
         Role::User,
@@ -384,7 +380,6 @@ async fn create_first_instruction_work(
     let work = runtime
         .create_work_for_run_owner(
             CreateWorkInput {
-                command_id: task_command,
                 task,
                 scope,
                 title: "Initial seat instructions".into(),
@@ -426,6 +421,8 @@ struct RenamePodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameSeatArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
 }

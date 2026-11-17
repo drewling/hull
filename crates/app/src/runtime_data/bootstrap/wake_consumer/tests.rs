@@ -136,7 +136,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .unwrap();
     runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(project),
             title: "Work".into(),

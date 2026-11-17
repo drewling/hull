@@ -234,7 +234,6 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
     let wake = hull_core::WakeId::new();
     let input = hull_core::CreateProjectLeadWorkInput {
         work: hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(f.target),
             title: "First instructions".into(),

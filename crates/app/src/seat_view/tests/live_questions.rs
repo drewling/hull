@@ -102,7 +102,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                 .unwrap();
             runtime
                 .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope: Scope::of_project(project),
                     title: "Choose a direction".into(),
@@ -242,6 +241,71 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
         }
     };
     window.simulate_click(editor.center(), Modifiers::default());
+    window.simulate_input("North");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let editor = items
+            .iter()
+            .find(|item| item.label() == Some("Your answer"))
+            .unwrap();
+        assert_eq!(
+            editor.focused(),
+            Some(true),
+            "editor must receive real input focus"
+        );
+        assert_eq!(editor.value(), Some("North"));
+    });
+    for key in ["tab", "shift-tab"] {
+        window.simulate_keystrokes(key);
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let editor = items
+                .iter()
+                .find(|item| item.label() == Some("Your answer"))
+                .unwrap();
+            assert_eq!(
+                editor.value(),
+                Some("North"),
+                "{key} must not change the draft"
+            );
+            assert_ne!(editor.focused(), Some(true), "{key} must move focus");
+            assert!(window.focused(cx).is_some(), "{key} must focus a control");
+        });
+        assert_eq!(
+            executor
+                .block_on(runtime.get_decision(&context, target.project, decision))
+                .unwrap()
+                .unwrap()
+                .snapshot
+                .request
+                .state,
+            DecisionState::Open
+        );
+        window.simulate_click(editor.center(), Modifiers::default());
+    }
+    window.simulate_keystrokes("shift-enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let editor = items
+            .iter()
+            .find(|item| item.label() == Some("Your answer"))
+            .unwrap();
+        assert_eq!(editor.value(), Some("North\n"));
+    });
+    assert_eq!(
+        executor
+            .block_on(runtime.get_decision(&context, target.project, decision))
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .request
+            .state,
+        DecisionState::Open
+    );
+    window.simulate_keystrokes("cmd-a");
     window.simulate_input("North");
     window.simulate_keystrokes("secondary-enter");
     let mut timeout = Box::pin(window.executor().timer(Duration::from_secs(5)));
