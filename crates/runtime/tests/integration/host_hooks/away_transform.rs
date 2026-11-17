@@ -4,9 +4,10 @@ use hull_core::{
 };
 use hull_runtime::{DecisionReadContext, Store};
 
-fn serve_answer(
+pub(super) fn serve_tool(
     root: &std::path::Path,
     arguments: serde_json::Value,
+    name: &'static str,
 ) -> std::thread::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -14,7 +15,7 @@ fn serve_answer(
         "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":endpoint, "model":"test"}]
     })).unwrap()).unwrap();
     std::thread::spawn(move || {
-        let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_answer","type":"function","function":{"name":"answer_decision","arguments":arguments.to_string()}}]}}]});
+        let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_answer","type":"function","function":{"name":name,"arguments":arguments.to_string()}}]}}]});
         let bodies = [format!("data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"),
             "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".into()];
         for body in bodies {
@@ -76,7 +77,7 @@ fn prepare_transform(
     std::fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
         "hooks":{"PreToolUse":[{"matcher":"answer_decision","hooks":[{"type":"command","command":format!("printf '%s' '{hook_output}'")}]}]}
     })).unwrap()).unwrap();
-    (decision, serve_answer(root, arguments))
+    (decision, serve_tool(root, arguments, "answer_decision"))
 }
 
 #[tokio::test]

@@ -161,6 +161,7 @@ impl Runtime {
                 | "project.create_seat"
                 | "project.create_mission"
                 | "project.create_slice"
+                | "project.rename_seat"
         ) {
             let (call, outcome) =
                 crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;

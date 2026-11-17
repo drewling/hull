@@ -421,6 +421,8 @@ struct RenamePodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameSeatArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
 }
