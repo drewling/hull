@@ -59,7 +59,7 @@ impl SettingsView {
                     .tab_stop(true)
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::LG))
+                    .gap(px(spacing::XL))
                     .children(groups),
             );
         div()
@@ -270,7 +270,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
         .gap(px(spacing::XS))
         .child(
             div()
-                .text_size(px(META_SIZE))
+                .text_size(px(BODY_SIZE))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child(title.to_owned()),
