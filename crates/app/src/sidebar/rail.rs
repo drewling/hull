@@ -49,7 +49,7 @@ pub(super) fn rail_item(
 pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(SEAT_ROW_HEIGHT + spacing::XXS))
         .w(px(SIDEBAR_RAIL_WIDTH))
         .flex()
         .flex_shrink_0()
@@ -137,6 +137,9 @@ pub(super) fn seat_list(
     let list = div()
         .id("seat-rail-list")
         .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
         .w_full()
         .overflow_y_scroll()
         .track_scroll(scroll)
