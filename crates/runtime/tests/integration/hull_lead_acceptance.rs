@@ -1612,6 +1612,66 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 }
 
 #[tokio::test]
+async fn seat_display_escapes_stored_controls_without_changing_names() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("store.sqlite");
+    let project = ProjectId::new();
+    let control = SeatId::new();
+    let literal = SeatId::new();
+    let ordinary = SeatId::new();
+    let unicode = SeatId::new();
+    let long_name = "猫".repeat(160);
+    let names = [
+        (control, "A\nB\u{7}\u{7f}"),
+        (literal, "A\\nB\\u{7}\\u{7f}"),
+        (ordinary, "Builder"),
+        (unicode, long_name.as_str()),
+    ];
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Names", root.path())
+        .unwrap();
+    for (seat, name) in names {
+        store
+            .create_seat(CommandId::new(), project, seat, name, "worker")
+            .unwrap();
+    }
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let runtime =
+        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    let view = |seat| {
+        snapshot
+            .seats
+            .iter()
+            .find(|view| view.seat == seat)
+            .unwrap()
+            .display_name
+            .as_str()
+    };
+    assert!(view(control).contains("\\n"));
+    assert!(
+        !view(control)
+            .chars()
+            .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}'))
+    );
+    assert_ne!(view(control), view(literal));
+    assert_eq!(view(ordinary), "Builder");
+    assert_eq!(view(unicode), long_name);
+    let roster = store.project_roster(project, 10).unwrap();
+    for (seat, name) in names {
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|record| record.id == seat && record.name == name)
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     let root = tempfile::tempdir().unwrap();
     let (project, worker) = (ProjectId::new(), SeatId::new());
