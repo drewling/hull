@@ -1,4 +1,4 @@
-use hull_core::{CommandId, SeatId, SeatModelTarget};
+use hull_core::{SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
@@ -111,7 +111,7 @@ impl RuntimeModelData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .request_catalog_model_change(&data_dir, CommandId::new(), request)
+                    .request_catalog_model_change(&data_dir, request)
                     .await
                     .map_err(|error| error.to_string())
             })
@@ -195,13 +195,7 @@ impl RuntimeModelData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .request_seat_model_change(
-                        CommandId::new(),
-                        project,
-                        seat,
-                        expected_revision,
-                        target,
-                    )
+                    .request_seat_model_change(project, seat, expected_revision, target)
                     .await
                     .map_err(|error| error.to_string())
             })

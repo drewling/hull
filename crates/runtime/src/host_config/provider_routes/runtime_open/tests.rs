@@ -121,7 +121,7 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
         .unwrap();
     let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
     let pending = runtime
-        .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
+        .request_seat_model_change(project, seat, 0, target.clone())
         .await
         .unwrap();
     assert_eq!(pending.pending, Some(target));

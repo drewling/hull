@@ -133,13 +133,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .selection
         .revision;
     let pending = runtime
-        .request_seat_model_change(
-            CommandId::new(),
-            project,
-            seat,
-            revision,
-            pending_target.clone(),
-        )
+        .request_seat_model_change(project, seat, revision, pending_target.clone())
         .await
         .unwrap();
     assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
@@ -222,7 +216,7 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
         released.recv().unwrap();
     });
     ready.recv().unwrap();
-    let change = runtime.request_catalog_model_change(root.path(), CommandId::new(), request);
+    let change = runtime.request_catalog_model_change(root.path(), request);
     tokio::pin!(change);
     assert!(futures_util::poll!(change.as_mut()).is_pending());
     let shutdown = runtime.shutdown(ShutdownMode::Drain);

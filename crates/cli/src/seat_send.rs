@@ -241,7 +241,6 @@ async fn select_model(
 
     let updated_selection = runtime
         .request_seat_model_change(
-            CommandId::new(),
             project,
             seat,
             selection.selection.revision,
