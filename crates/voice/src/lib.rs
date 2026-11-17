@@ -28,7 +28,9 @@ pub enum VoiceError {
     ChecksumMismatch,
     #[error("the voice model archive is incomplete or has an unsupported layout")]
     InvalidArchive,
-    #[error("the existing voice model installation is incomplete; remove it before reinstalling")]
+    #[error(
+        "the voice model location is not a plain folder or holds files Hull does not manage; remove it before reinstalling"
+    )]
     IncompleteInstallation,
     #[error("voice model installation was canceled")]
     Cancelled,

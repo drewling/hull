@@ -7,7 +7,7 @@ use futures_util::{Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
 };
 use tar::Archive;
@@ -45,11 +45,13 @@ pub fn model_installed(artifact_root: &Path) -> bool {
 /// Installs the pinned local model under the app's artifact root.
 ///
 /// This network operation is called only by the explicit `hull voice install` command.
-/// It never accesses the microphone. An existing complete model is left untouched.
+/// It never accesses the microphone. An existing complete model is left untouched. An incomplete
+/// Hull-managed model is replaced only after the new one is downloaded and verified.
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
-/// or if the supplied cancellation token is canceled.
+/// if the supplied cancellation token is canceled, or (`IncompleteInstallation`) if the model
+/// location is a symlink, a plain file or holds files Hull does not manage; those are left as is.
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
@@ -59,10 +61,12 @@ pub async fn install_voice_model(
     }
     let voice_root = artifact_root.join(VOICE_DIRECTORY);
     let destination = model_directory(artifact_root);
-    if destination.exists() {
-        return model_files_are_complete(&destination)
-            .then_some(false)
-            .ok_or(VoiceError::IncompleteInstallation);
+    match fs::symlink_metadata(&destination) {
+        Ok(metadata) if !metadata.file_type().is_dir() => {
+            return Err(VoiceError::IncompleteInstallation);
+        }
+        Ok(_) if model_files_are_complete(&destination) => return Ok(false),
+        _ => {}
     }
     fs::create_dir_all(&voice_root)?;
 
@@ -109,7 +113,72 @@ pub async fn install_voice_model(
         return Err(VoiceError::Cancelled);
     }
     fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
-    fs::rename(staging.path(), &destination)?;
+    promote_verified_model(staging.path(), &destination, &voice_root)
+}
+
+/// Puts the verified model in place. Returns whether this call installed it.
+fn promote_verified_model(
+    staging: &Path,
+    destination: &Path,
+    voice_root: &Path,
+) -> Result<bool, VoiceError> {
+    match fs::symlink_metadata(destination) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::rename(staging, destination)?;
+            Ok(true)
+        }
+        Err(error) => Err(error.into()),
+        Ok(metadata) if !metadata.file_type().is_dir() => Err(VoiceError::IncompleteInstallation),
+        Ok(_) if model_files_are_complete(destination) => Ok(false),
+        Ok(_) => replace_incomplete_model(staging, destination, voice_root),
+    }
+}
+
+/// Moves the old directory aside in one atomic step and inspects what actually moved, because
+/// another installer may have completed it since the last check. A complete model or anything
+/// Hull does not manage goes straight back; nothing is deleted unless it is incomplete managed files.
+fn replace_incomplete_model(
+    staging: &Path,
+    destination: &Path,
+    voice_root: &Path,
+) -> Result<bool, VoiceError> {
+    let aside = TempDir::new_in(voice_root)?;
+    fs::rename(destination, aside.path())?;
+    let was_complete = model_files_are_complete(aside.path());
+    if was_complete || !holds_only_managed_files(aside.path())? {
+        if fs::rename(aside.path(), destination).is_err() {
+            // Something new took the place meanwhile; keep what we moved rather than delete it.
+            let _kept = aside.keep();
+        }
+        return if was_complete {
+            Ok(false)
+        } else {
+            Err(VoiceError::IncompleteInstallation)
+        };
+    }
+    if let Err(error) = fs::rename(staging, destination) {
+        if model_files_are_complete(destination) {
+            return Ok(false);
+        }
+        if fs::rename(aside.path(), destination).is_err() {
+            let _kept = aside.keep();
+        }
+        return Err(error.into());
+    }
+    Ok(true)
+}
+
+fn holds_only_managed_files(directory: &Path) -> Result<bool, VoiceError> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let managed = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| MODEL_FILES.contains(&name) || name == "NOTICE.txt");
+        if !managed || !entry.file_type()?.is_file() {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -419,6 +488,84 @@ mod tests {
             fs::read(model.join(MODEL_FILES[0])).expect("read existing file"),
             b"existing model data"
         );
+    }
+
+    fn write_model(directory: &Path, names: &[&str], content: &[u8]) {
+        fs::create_dir_all(directory).expect("create model directory");
+        for name in names {
+            fs::write(directory.join(name), content).expect("write model file");
+        }
+    }
+
+    #[test]
+    fn verified_model_replaces_an_incomplete_managed_one() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES[..1], b"old");
+        assert!(promote_verified_model(&staging, &destination, root.path()).expect("promote"));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[1])).expect("new file"),
+            b"new"
+        );
+        let leftovers = fs::read_dir(root.path()).expect("read root").count();
+        assert_eq!(leftovers, 1, "the old incomplete files are gone");
+    }
+
+    #[test]
+    fn a_model_another_installer_completed_is_never_replaced() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES, b"theirs");
+        // Straight into the aside-and-inspect step, as if the directory completed after our check.
+        assert!(!replace_incomplete_model(&staging, &destination, root.path()).expect("replace"));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("kept"),
+            b"theirs"
+        );
+        assert!(staging.exists(), "our verified copy is left for cleanup");
+    }
+
+    #[test]
+    fn unmanaged_files_symlinks_and_plain_files_are_left_alone() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES[..1], b"old");
+        fs::write(destination.join("mine.txt"), b"keep").expect("write extra file");
+        assert!(matches!(
+            promote_verified_model(&staging, &destination, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(destination.join("mine.txt")).expect("extra file"),
+            b"keep"
+        );
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
+            b"old"
+        );
+
+        let elsewhere = root.path().join("elsewhere");
+        write_model(&elsewhere, &MODEL_FILES[..1], b"external");
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("create symlink");
+        assert!(matches!(
+            promote_verified_model(&staging, &link, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(elsewhere.join(MODEL_FILES[0])).expect("external"),
+            b"external"
+        );
+
+        let file = root.path().join("file");
+        fs::write(&file, b"not a directory").expect("write plain file");
+        assert!(matches!(
+            promote_verified_model(&staging, &file, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
     }
 
     #[tokio::test]
