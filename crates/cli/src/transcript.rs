@@ -78,10 +78,7 @@ pub(super) async fn transcript(
             "through_high_water_sequence": cursor.high_water_sequence(),
         })
     });
-    let messages = hull_runtime::transcript_blocks_without_repeated_hook_configuration_diagnostics(
-        std::iter::empty::<&hull_core::Message>(),
-        scan.blocks,
-    );
+    let messages = scan.blocks;
     let has_fragment = !scan.fragments.is_empty();
     let mut response = json!({
         "project": project,

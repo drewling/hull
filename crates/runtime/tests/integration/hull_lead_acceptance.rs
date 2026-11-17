@@ -954,6 +954,292 @@ async fn hull_message_provisions_an_uninitialized_project_lead() {
 }
 
 #[tokio::test]
+async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_names() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"project_id": project, "text": "Please help"}),
+        ),
+        text_turn("Delegated"),
+        text_turn("Ready to help"),
+    ]));
+    let garden = garden_with_providers(
+        root.path(),
+        host.clone(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+    )
+    .await;
+    let project_root = root.path().join("second-garden");
+    std::fs::create_dir_all(&project_root).unwrap();
+    garden
+        .runtime
+        .create_project(CommandId::new(), project, "Garden".into(), project_root)
+        .await
+        .unwrap();
+    let mut admitted = garden.runtime.subscribe_run_admitted();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(project) {
+                break event;
+            }
+        }
+    })
+    .await
+    .expect("the project lead must receive the message");
+    let designation = garden
+        .runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap();
+    assert_eq!(designation.seat, Some(received.owner));
+    assert_eq!(
+        garden
+            .runtime
+            .project_lead_designation(garden.project)
+            .await
+            .unwrap()
+            .seat,
+        Some(garden.lead)
+    );
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    host.requests(|requests| {
+        assert!(requests.iter().any(|request| {
+            format!("{:?}", request.messages).contains("project operator and staffing agent")
+        }))
+    });
+}
+
+async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId {
+    garden
+        .runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            worker,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    let revision = garden
+        .runtime
+        .seat_model_selection(garden.project, worker)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    garden
+        .runtime
+        .request_seat_model_change(
+            garden.project,
+            worker,
+            revision,
+            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+        )
+        .await
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    garden
+        .runtime
+        .create_task(
+            CommandId::new(),
+            garden.project,
+            task,
+            "Delegate".into(),
+            worker,
+        )
+        .await
+        .unwrap();
+    task
+}
+
+#[tokio::test]
+async fn worker_can_message_a_project_lead_by_id_and_receive_its_reply() {
+    let root = tempfile::tempdir().unwrap();
+    let source = ProjectId::new();
+    let target = ProjectId::new();
+    let worker = SeatId::new();
+    let sender = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"project_id": target, "text": "Please help"}),
+        ),
+        text_turn("Delegated"),
+        text_turn("Thank you"),
+    ]));
+    let recipient = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "reply",
+            "send_message",
+            serde_json::json!({"project_id": source, "to": "Worker", "text": "Here is the result"}),
+        ),
+        text_turn("Replied"),
+    ]));
+    let garden = garden_with_project(source, root.path(), recipient, sender).await;
+    let target_root = root.path().join("target");
+    std::fs::create_dir_all(&target_root).unwrap();
+    garden
+        .runtime
+        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .register_host_project_context(root.path(), target)
+        .await
+        .unwrap();
+    let task = add_routed_worker(&garden, worker).await;
+    let (lead, reply_task) = send_worker_and_wait_for_reply(&garden, worker, target, task).await;
+    assert_eq!(
+        garden
+            .runtime
+            .project_lead_designation(target)
+            .await
+            .unwrap()
+            .seat,
+        Some(lead)
+    );
+    let reply = garden
+        .runtime
+        .task_execution_input(source, reply_task)
+        .await
+        .unwrap();
+    assert!(reply.messages.iter().flat_map(Message::content).any(
+        |block| matches!(block, ContentBlock::Text { text } if text.contains("Here is the result"))
+    ));
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn send_worker_and_wait_for_reply(
+    garden: &Garden,
+    worker: SeatId,
+    target: ProjectId,
+    task: hull_core::TaskId,
+) -> (SeatId, hull_core::TaskId) {
+    let mut admitted = garden.runtime.subscribe_run_admitted();
+    garden
+        .runtime
+        .generate(
+            worker,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((hull_core::Scope::of_project(garden.project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let mut lead = None;
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.project == Some(target) {
+                lead = Some(event.owner);
+            }
+            if event.owner == worker
+                && let Some(lead) = lead
+            {
+                break (lead, event.task.unwrap());
+            }
+        }
+    })
+    .await
+    .expect("lead and reply must be admitted")
+}
+
+#[tokio::test]
+async fn project_id_message_rejects_archived_target_without_creating_a_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let target = ProjectId::new();
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"project_id": target, "text": "Please help"}),
+        ),
+        text_turn("Cannot delegate"),
+    ]));
+    let garden = garden_with_providers(
+        root.path(),
+        host.clone(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+    )
+    .await;
+    let target_root = root.path().join("archived");
+    std::fs::create_dir_all(&target_root).unwrap();
+    garden
+        .runtime
+        .create_project(CommandId::new(), target, "Archived".into(), target_root)
+        .await
+        .unwrap();
+    garden.runtime.archive_project(target, true).await.unwrap();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let designation = garden
+        .runtime
+        .project_lead_designation(target)
+        .await
+        .unwrap();
+    assert_eq!(
+        designation.state,
+        hull_core::ProjectLeadState::Uninitialized
+    );
+    assert!(designation.seat.is_none());
+    host.requests(|requests| assert!(requests.iter().flat_map(|request| &request.messages).flat_map(Message::content).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "unknown_recipient"))
+    })));
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_id_message_never_restores_a_revoked_lead() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let host = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "delegate",
+            "send_message",
+            serde_json::json!({"project_id": project, "text": "Please help"}),
+        ),
+        text_turn("Cannot delegate"),
+    ]));
+    let garden = garden_with_project(
+        project,
+        root.path(),
+        host.clone(),
+        Arc::new(ScriptedProvider::new(Vec::new())),
+    )
+    .await;
+    garden
+        .runtime
+        .revoke_project_lead(project, garden.lead)
+        .await
+        .unwrap();
+    ask_hull_to_contact_project(&garden.runtime).await;
+    let designation = garden
+        .runtime
+        .project_lead_designation(project)
+        .await
+        .unwrap();
+    assert_eq!(designation.state, hull_core::ProjectLeadState::Revoked);
+    assert!(designation.seat.is_none());
+    host.requests(|requests| {
+        assert!(requests.iter().flat_map(|request| &request.messages).flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "unknown_recipient"))
+        }));
+    });
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn hull_message_does_not_restore_a_revoked_project_lead() {
     let root = tempfile::tempdir().unwrap();
     let host = Arc::new(ScriptedProvider::new(vec![
@@ -1326,6 +1612,70 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 }
 
 #[tokio::test]
+async fn seat_display_escapes_stored_controls_without_changing_names() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("store.sqlite");
+    let project = ProjectId::new();
+    let control = SeatId::new();
+    let literal = SeatId::new();
+    let ordinary = SeatId::new();
+    let unicode = SeatId::new();
+    let long_name = "猫".repeat(160);
+    let names = [
+        (control, "A\nB\u{7}\u{7f}"),
+        (literal, "A\\nB\\u{7}\\u{7f}"),
+        (ordinary, "Builder"),
+        (unicode, long_name.as_str()),
+    ];
+    let store = Store::open(&path).unwrap();
+    store
+        .create_project(CommandId::new(), project, "Names", root.path())
+        .unwrap();
+    for (seat, name) in names {
+        store
+            .create_seat(CommandId::new(), project, seat, name, "worker")
+            .unwrap();
+    }
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let runtime =
+        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
+    let view = |seat| {
+        snapshot
+            .seats
+            .iter()
+            .find(|view| view.seat == seat)
+            .unwrap()
+            .display_name
+            .as_str()
+    };
+    assert!(
+        !view(control)
+            .chars()
+            .any(|c| matches!(c, '\0'..='\u{1f}' | '\u{7f}'))
+    );
+    assert_eq!(view(literal), "A\\nB\\u{7}\\u{7f}");
+    assert_eq!(
+        view(control),
+        view(literal),
+        "display labels can look alike; actions use seat IDs"
+    );
+    assert_eq!(view(ordinary), "Builder");
+    assert_eq!(view(unicode), long_name);
+    let roster = store.project_roster(project, 10).unwrap();
+    for (seat, name) in names {
+        assert!(
+            roster
+                .seats
+                .iter()
+                .any(|record| record.id == seat && record.name == name)
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     let root = tempfile::tempdir().unwrap();
     let (project, worker) = (ProjectId::new(), SeatId::new());
@@ -1388,6 +1738,23 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     });
 }
 
+async fn add_extra_seats(runtime: &Runtime, projects: [ProjectId; 2]) {
+    for _ in 0..500 {
+        for project in projects {
+            runtime
+                .create_seat(
+                    CommandId::new(),
+                    project,
+                    SeatId::new(),
+                    "Extra".into(),
+                    "worker".into(),
+                )
+                .await
+                .unwrap();
+        }
+    }
+}
+
 async fn prepare_scoped_recipients(
     garden: &Garden,
     root: &std::path::Path,
@@ -1410,18 +1777,27 @@ async fn prepare_scoped_recipients(
         )
         .await
         .unwrap();
-    for _ in 0..2 {
-        runtime
-            .create_seat(
-                CommandId::new(),
-                other,
-                SeatId::new(),
-                "Planter".into(),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
+    runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            SeatId::new(),
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    add_extra_seats(runtime, [garden.project, other]).await;
+    runtime
+        .create_seat(
+            CommandId::new(),
+            other,
+            SeatId::new(),
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
     let revision = runtime
         .seat_model_selection(garden.project, worker)
         .await

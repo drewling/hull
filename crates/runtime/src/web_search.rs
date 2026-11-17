@@ -17,6 +17,9 @@ use std::{
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+mod tests;
+
 const CONFIG_FILE: &str = "web-search.json";
 const MAX_QUERY_BYTES: usize = 512;
 const MAX_RESULT_COUNT: usize = 20;
@@ -87,7 +90,8 @@ struct WebSearchTool {
     client: Result<Client, reqwest::Error>,
     providers: Vec<SearchProvider>,
     configuration_error: bool,
-    cooldowns: Arc<Mutex<HashMap<&'static str, tokio::time::Instant>>>,
+    // None means the reported deadline cannot be represented and stays blocked until restart.
+    cooldowns: Arc<Mutex<HashMap<&'static str, Option<tokio::time::Instant>>>>,
 }
 
 #[derive(Deserialize)]
@@ -459,14 +463,24 @@ impl WebSearchTool {
             .lock()
             .await
             .get(&provider)
-            .is_some_and(|until| *until > tokio::time::Instant::now())
+            .is_some_and(|until| until.is_none_or(|until| until > tokio::time::Instant::now()))
     }
 
     async fn set_cooldown(&self, provider: &'static str, delay: Duration) {
-        self.cooldowns
-            .lock()
-            .await
-            .insert(provider, tokio::time::Instant::now() + delay);
+        let deadline = if delay == Duration::MAX {
+            None
+        } else {
+            tokio::time::Instant::now().checked_add(delay)
+        };
+        let mut cooldowns = self.cooldowns.lock().await;
+        cooldowns
+            .entry(provider)
+            .and_modify(|current| match (*current, deadline) {
+                (Some(old), Some(new)) if new > old => *current = Some(new),
+                (Some(_), None) => *current = None,
+                _ => {}
+            })
+            .or_insert(deadline);
     }
 }
 
@@ -724,25 +738,21 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Duration {
     else {
         return DEFAULT_COOLDOWN;
     };
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Duration::from_secs(seconds.min(60 * 60));
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return value
+            .parse::<u64>()
+            .map_or(Duration::MAX, Duration::from_secs);
     }
     if let Ok(when) = httpdate::parse_http_date(value) {
-        return when
-            .duration_since(SystemTime::now())
-            .unwrap_or_default()
-            .min(Duration::from_hours(1));
+        return when.duration_since(SystemTime::now()).unwrap_or_default();
     }
     DEFAULT_COOLDOWN
 }
 
 fn provider_rate_limit_delay(error: &ProviderError) -> Option<Duration> {
     match error {
-        ProviderError::RateLimited { retry_after } => Some(
-            retry_after
-                .unwrap_or(DEFAULT_COOLDOWN)
-                .min(Duration::from_hours(1)),
-        ),
+        ProviderError::RateLimited { retry_after } => Some(retry_after.unwrap_or(DEFAULT_COOLDOWN)),
         ProviderError::HttpResponse { source, .. } => provider_rate_limit_delay(source),
         _ if error.failure_kind() == hull_providers::FailureKind::RateLimited => {
             Some(DEFAULT_COOLDOWN)

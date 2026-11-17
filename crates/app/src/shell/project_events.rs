@@ -65,8 +65,15 @@ impl AppShell {
                 .clone_from(&previous.root_recovery_path);
             home.root_recovery_feedback = previous.root_recovery_feedback;
         }
-        drop(self.completed_work_task.take());
-        self.completed_work_refresh_pending = false;
+        if let Some(previous) = self.completed_results.take() {
+            previous.update(cx, |results, _| {
+                drop(results.task.take());
+                results.refresh_pending = false;
+            });
+        }
+        self.completed_results = Some(cx.new(|cx| {
+            super::completed_results::CompletedResults::new(data.clone(), selection, cx)
+        }));
         self.project_home = Some(home);
         self.refresh_selected_mission_usage(cx);
         let project_name = data.project_name().to_owned();
@@ -107,16 +114,10 @@ impl AppShell {
                     if !current {
                         return;
                     }
-                    if shell.completed_work_task.is_none()
-                        && let Some(model) = shell.project_home.as_mut()
-                        && model.completed_work_offset == 0
-                        && model.accepting_work.is_none()
-                        && matches!(model.completed_work, ProjectHomeSection::Loading)
-                    {
-                        model.completed_work = match &outcome.completed_work {
-                            Ok(work) => ProjectHomeSection::Ready(work.clone()),
-                            Err(error) => ProjectHomeSection::Failed(error.clone()),
-                        };
+                    if let Some(results) = &shell.completed_results {
+                        results.update(cx, |results, cx| {
+                            results.apply_initial(&outcome.completed_work, cx);
+                        });
                     }
                     if let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome)

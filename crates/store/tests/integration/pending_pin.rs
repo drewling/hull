@@ -71,14 +71,14 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
     forged.from_seat = recipient;
     assert!(
         store
-            .insert_pending_message_for_run(&forged, Some(&work), None, run)
+            .insert_pending_message_for_run(&forged, Some(&work), None, (run, None))
             .is_err()
     );
     let mut wrong_target = pending.clone();
     wrong_target.seat = sender;
     assert!(
         store
-            .insert_pending_message_for_run(&wrong_target, Some(&work), None, run)
+            .insert_pending_message_for_run(&wrong_target, Some(&work), None, (run, None))
             .is_err()
     );
     store
@@ -86,17 +86,93 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
         .unwrap();
     assert!(
         store
-            .insert_pending_message_for_run(&pending, Some(&work), None, run)
+            .insert_pending_message_for_run(&pending, Some(&work), None, (run, None))
             .is_err()
     );
     assert!(store.pending_messages(Some(target)).unwrap().is_empty());
     assert!(store.work_snapshot(target, task, 1).is_err());
     let active = RunId::new();
     store.begin_run(&new_run(active)).unwrap();
+    assert_eq!(
+        store.unique_project_seat(target, "recipient").unwrap(),
+        Some(recipient)
+    );
+    let rename = |seat, name: &str| {
+        store
+            .rename_seat(hull_core::RenameSeatInput {
+                command_id: CommandId::new(),
+                project: target,
+                seat,
+                name: name.into(),
+                actor: Actor::User,
+            })
+            .unwrap()
+    };
+    rename(recipient, "Renamed");
+    assert!(matches!(
+        store.insert_pending_message_for_run(
+            &pending,
+            Some(&work),
+            None,
+            (active, Some("recipient"))
+        ),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(store.pending_messages(Some(target)).unwrap().is_empty());
+    assert!(store.work_snapshot(target, task, 1).is_err());
+    rename(recipient, "Recipient");
+    assert_eq!(
+        store.unique_project_seat(target, "recipient").unwrap(),
+        Some(recipient)
+    );
+    let duplicate = SeatId::new();
     store
-        .insert_pending_message_for_run(&pending, Some(&work), None, active)
+        .create_seat(CommandId::new(), target, duplicate, "RECIPIENT", "worker")
+        .unwrap();
+    assert!(matches!(
+        store.insert_pending_message_for_run(
+            &pending,
+            Some(&work),
+            None,
+            (active, Some("recipient"))
+        ),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert!(store.pending_messages(Some(target)).unwrap().is_empty());
+    assert!(store.work_snapshot(target, task, 1).is_err());
+    rename(duplicate, "Other");
+    store
+        .insert_pending_message_for_run(&pending, Some(&work), None, (active, Some("recipient")))
         .unwrap();
     assert_eq!(store.pending_messages(Some(target)).unwrap(), vec![pending]);
+}
+
+#[test]
+fn named_seat_lookup_uses_ascii_case_folding_without_unicode_folding() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Names", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "éCLAIR", "worker")
+        .unwrap();
+    assert_eq!(
+        store.unique_project_seat(project, "éclair").unwrap(),
+        Some(seat)
+    );
+    assert_eq!(store.unique_project_seat(project, "Éclair").unwrap(), None);
+    let nul_seat = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, nul_seat, "A\0x", "worker")
+        .unwrap();
+    assert_eq!(
+        store.unique_project_seat(project, "a\0x").unwrap(),
+        Some(nul_seat)
+    );
+    assert_eq!(store.unique_project_seat(project, "a\0y").unwrap(), None);
 }
 
 #[test]

@@ -422,7 +422,6 @@ fn project_seat_plan_result(plan: Result<hull_core::TodoPlan, RuntimeError>) -> 
         Err(RuntimeError::Store(
             crate::StoreError::TodoNotAuthorized
             | crate::StoreError::WrongOwner
-            | crate::StoreError::StaleFence
             | crate::StoreError::RunNotFound
             | crate::StoreError::InvalidTransition,
         )) => {
@@ -557,8 +556,9 @@ mod lead_plan_tests {
     }
 
     #[test]
-    fn stale_run_maps_to_generic_authorization_denial() {
-        let outcome = project_seat_plan_result(Err(RuntimeError::Store(StoreError::StaleFence)));
+    fn stopped_run_maps_to_generic_authorization_denial() {
+        let outcome =
+            project_seat_plan_result(Err(RuntimeError::Store(StoreError::InvalidTransition)));
         let ToolOutcome::Error { code, message } = outcome else {
             panic!("expected authorization error");
         };
