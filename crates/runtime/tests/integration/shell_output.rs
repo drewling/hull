@@ -177,6 +177,7 @@ fn shell_provider(
                     assert_eq!(result["gap"], false, "output must remain available");
                     output.push_str(result["output"].as_str().unwrap());
                     if output.contains("END") {
+                        assert_eq!(result["has_more"], false);
                         response(
                             &mut socket,
                             "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
