@@ -295,7 +295,7 @@ impl Runtime {
         input: DeliverSeatMessageInput,
         use_seat_model_selection: bool,
         pending_message: Option<hull_store::PendingMessage>,
-        operation: crate::runtime_lifecycle::RuntimeOperationGuard,
+        operation: tokio_util::task::task_tracker::TaskTrackerToken,
     ) -> Result<SeatMessageDelivery, RuntimeError> {
         let run = input.execution.run;
         let (started, started_receiver) = oneshot::channel();

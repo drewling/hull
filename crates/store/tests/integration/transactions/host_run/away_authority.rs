@@ -300,6 +300,67 @@ fn host_answer_authority_binds_current_assistant_message_not_earlier_reused_call
 }
 
 #[test]
+fn project_automatic_answer_binds_recorded_call_to_decision_project() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = super::super::create_project(&store, directory.path());
+    let other = super::super::create_project(&store, directory.path());
+    let owner = SeatId::new();
+    let (_, _, run) = super::super::create_run(&store, project, owner);
+    store.begin_run(&run).unwrap();
+    let decision = HostDecision {
+        run: run.id,
+        id: hull_core::DecisionId::new(),
+        option: hull_core::DecisionOptionId::new(),
+        owner,
+    };
+    let mut request = host_decision_request(decision.id, owner, decision.option);
+    request.scope = hull_core::DecisionScope::Project(hull_core::Scope::of_project(project));
+    request.route[0].holder = Actor::Seat(owner);
+    store
+        .create_decision(hull_store::CreateDecisionInput {
+            actor: Actor::Seat(owner),
+            owner,
+            request,
+        })
+        .unwrap();
+    enable_away(&store);
+    let call = ToolCallId::new();
+    let mut input = automatic_answer(&decision, call);
+    input.continuation_wake = None;
+    let append = |target| {
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(
+            ToolCall::new(call, "answer_decision", serde_json::json!({
+                "project_id": target, "decision_id": decision.id, "option_id": decision.option,
+                "answer": "Use the proposed option", "basis": "User preference"
+            })).unwrap(),
+        )],
+        );
+        store
+            .append_transcript(run.id, AttemptId::FIRST, &message)
+            .unwrap();
+        DecisionSource::ToolCall {
+            run: run.id,
+            attempt: AttemptId::FIRST,
+            assistant_message: message.id(),
+            call,
+        }
+    };
+    let wrong = append(other);
+    assert!(matches!(
+        store.answer_project_decision_from_run(input.clone(), wrong, owner),
+        Err(StoreError::DecisionNotAuthorized)
+    ));
+    let correct = append(project);
+    store
+        .answer_project_decision_from_run(input, correct, owner)
+        .unwrap();
+}
+
+#[test]
 fn automatic_host_answer_requires_away_and_live_other_host_run_with_recorded_call() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

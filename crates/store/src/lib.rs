@@ -223,8 +223,6 @@ pub enum StoreError {
     TaskNotActive,
     #[error("task owner does not match the command")]
     WrongOwner,
-    #[error("owner fence is stale or expired")]
-    StaleFence,
     #[error("seat already has an active owner")]
     OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]

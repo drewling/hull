@@ -405,6 +405,7 @@ mod briefing_authorization;
 mod coordinator;
 mod decisions;
 mod project_active_work;
+mod project_lead;
 mod project_roster;
 mod project_tree;
 mod restart_recovery;

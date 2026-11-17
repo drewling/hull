@@ -336,7 +336,7 @@ impl AppShell {
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
-                completed_work_focus: &self.project_completed_work_focus,
+                completed_results: self.completed_results.as_ref(),
                 data_reset_notice: self.data_reset_notice.as_deref(),
                 project_id: self
                     .runtime_data

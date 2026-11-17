@@ -257,7 +257,20 @@ impl Store {
         source: DecisionSource,
         owner: hull_core::SeatId,
     ) -> Result<(), StoreError> {
-        self.answer_decision_inner(input, Some((source, owner)))
+        self.answer_decision_inner(input, Some((source, owner, false)))
+    }
+
+    /// Answers a project decision from a verified live tool invocation.
+    ///
+    /// # Errors
+    /// Returns an error if the call, owner, decision, or Away policy is invalid.
+    pub fn answer_project_decision_from_run(
+        &self,
+        input: AnswerDecisionInput,
+        source: DecisionSource,
+        owner: hull_core::SeatId,
+    ) -> Result<(), StoreError> {
+        self.answer_decision_inner(input, Some((source, owner, true)))
     }
 
     #[expect(
@@ -271,7 +284,7 @@ impl Store {
     fn answer_decision_inner(
         &self,
         input: AnswerDecisionInput,
-        host_run: Option<(DecisionSource, hull_core::SeatId)>,
+        source_run: Option<(DecisionSource, hull_core::SeatId, bool)>,
     ) -> Result<(), StoreError> {
         let answer = &input.answer;
         self.with_connection(|connection| {
@@ -279,12 +292,17 @@ impl Store {
             let mut snapshot = latest_decision(&transaction, answer.decision)?;
             let host_automatic = snapshot.request.scope == DecisionScope::Host
                 && matches!(answer.origin, AnswerOrigin::Automatic { .. });
-            if host_run.is_some() && !host_automatic {
+            let project_automatic = matches!(snapshot.request.scope, DecisionScope::Project(_))
+                && matches!(answer.origin, AnswerOrigin::Automatic { .. });
+            if let Some((source, owner, project)) = source_run {
+                if (project && !project_automatic) || (!project && !host_automatic) {
+                    return Err(StoreError::DecisionNotAuthorized);
+                }
+                validate_automatic_answer(&transaction, &snapshot, answer, Some((source, owner)))?;
+            } else if host_automatic {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            if host_automatic {
-                validate_host_automatic_answer(&transaction, &snapshot, answer, host_run)?;
-            }
+            let verified_project = project_automatic && source_run.is_some();
             if snapshot.request.state != DecisionState::Open
                 || snapshot.request.revision != answer.expected_revision
             {
@@ -309,8 +327,10 @@ impl Store {
                 }
                 (Actor::User, None) if snapshot.request.scope == DecisionScope::Host => {}
                 (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
+                (Actor::System, None) if verified_project && matches!(current_holder, Actor::Seat(_)) => {}
                 (Actor::System, Some(owner))
-                    if current_holder == Actor::Seat(owner) =>
+                    if current_holder == Actor::Seat(owner)
+                        && matches!(answer.origin, AnswerOrigin::Automatic { delegating_authority } if delegating_authority == current_holder) =>
                 {
                     super::validate_decision_seat(&transaction, snapshot.request.scope, owner)?;
                 }
@@ -419,7 +439,7 @@ impl Store {
     }
 }
 
-fn validate_host_automatic_answer(
+fn validate_automatic_answer(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
     answer: &hull_core::DecisionAnswer,
@@ -440,13 +460,19 @@ fn validate_host_automatic_answer(
     }
     let record = crate::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &record, owner)?;
-    if record.context.target != hull_core::RunTarget::Host
-        || record.attempt != attempt
-        || snapshot.source.is_some_and(|source| source.run() == run)
-    {
+    if record.attempt != attempt {
         return Err(StoreError::DecisionNotAuthorized);
     }
-    crate::seat_view::validate_seat_scope(transaction, None, owner)?;
+    if snapshot.request.scope == DecisionScope::Host {
+        if record.context.target != hull_core::RunTarget::Host
+            || snapshot.source.is_some_and(|source| source.run() == run)
+        {
+            return Err(StoreError::DecisionNotAuthorized);
+        }
+        crate::seat_view::validate_seat_scope(transaction, None, owner)?;
+    } else {
+        super::validate_snapshot_scope(transaction, snapshot)?;
+    }
     let message: Option<String> = transaction
         .query_row(
             "SELECT message_json FROM transcripts WHERE run_id=?1 AND attempt=?2 AND message_id=?3",
@@ -462,7 +488,7 @@ fn validate_host_automatic_answer(
         serde_json::from_str(&message.ok_or(StoreError::DecisionNotAuthorized)?)?;
     if message.id() == assistant_message && message.role() == hull_core::Role::Assistant
         && message.content().iter().any(|block| {
-            matches!(block, hull_core::ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "answer_decision" && host_answer_matches_call(proposal.arguments(), answer, snapshot))
+            matches!(block, hull_core::ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "answer_decision" && answer_matches_call(proposal.arguments(), answer, snapshot))
         })
     {
         Ok(())
@@ -471,13 +497,13 @@ fn validate_host_automatic_answer(
     }
 }
 
-fn host_answer_matches_call(
+fn answer_matches_call(
     arguments: &serde_json::Value,
     answer: &hull_core::DecisionAnswer,
     snapshot: &DecisionSnapshot,
 ) -> bool {
     if arguments.as_object().is_none_or(|object| object.len() != 5)
-        || arguments.get("project_id") != Some(&serde_json::Value::Null)
+        || arguments.get("project_id") != Some(&serde_json::json!(snapshot.request.scope.project()))
         || arguments
             .get("decision_id")
             .and_then(serde_json::Value::as_str)

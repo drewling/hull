@@ -123,7 +123,7 @@ async fn capture_login_output(
         .stdout
         .take()
         .ok_or(RuntimeError::LoginShellEnvironment("output unavailable"))?;
-    let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None));
+    let mut reader = tokio::spawn(read_limited(stdout, OUTPUT_LIMIT, None, Default::default()));
     let mut guard = StartupProcessGuard {
         process_group: group,
         reader: reader.abort_handle(),

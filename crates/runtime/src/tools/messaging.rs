@@ -8,7 +8,7 @@ use hull_core::{
     Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, Timestamp, ToolCall,
     ToolOutcome, ToolSchema,
 };
-use hull_store::PendingMessage;
+use hull_store::{PendingMessage, StoreError};
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -18,8 +18,9 @@ pub(crate) enum SendMessageFailure {
 }
 
 impl SendMessageFailure {
-    fn from_persistence(error: &RuntimeError) -> Self {
+    fn from_persistence(error: &RuntimeError, named: bool) -> Self {
         match error {
+            RuntimeError::Store(StoreError::SeatNotFound) if named => Self::BeforePersistence,
             RuntimeError::ShuttingDown | RuntimeError::StoreWorkerAdmissionFailed => {
                 Self::BeforePersistence
             }
@@ -51,6 +52,7 @@ pub(crate) struct SendSeatMessageInput<'a> {
     pub from_seat: SeatId,
     pub to: &'a str,
     pub target: Option<(ProjectId, SeatId)>,
+    pub name_project: Option<ProjectId>,
     pub content: (String, Option<String>),
     pub run: Option<RunId>,
 }
@@ -60,10 +62,10 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull; Hull can also address a project lead by name. For any project seat specify project_id and seat_id together. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
+            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
-                "project_id": {"type": "string", "description": "Target project ID, together with seat_id."},
+                "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
                 "seat_id": {"type": "string", "description": "Target seat ID within project_id."},
                 "text": {"type": "string", "description": "The message."}
             },
@@ -102,22 +104,55 @@ pub(crate) async fn send_message(
         return tool_error("invalid_message", "`text` must not be empty.");
     }
     let project = context.run.project();
-    let target = match (
+    let (target, name_project) = match (
         arguments.project_id,
         arguments.seat_id,
         arguments.to.as_deref(),
     ) {
-        (Some(project), Some(seat), None) => Some((project, seat)),
-        (None, None, Some(to)) if !to.trim().is_empty() => None,
+        (Some(project), Some(seat), None) => (Some((project, seat)), None),
+        (Some(project), None, None) => {
+            match runtime
+                .provision_project_lead(project, Some((context.run.run, context.run.owner)))
+                .await
+            {
+                Ok(provision) => {
+                    let Some(seat) = provision.designation.seat else {
+                        return tool_error(
+                            "unknown_recipient",
+                            "The project's lead is unavailable.",
+                        );
+                    };
+                    (Some((project, seat)), None)
+                }
+                Err(RuntimeError::Store(
+                    StoreError::ProjectLeadUnavailable | StoreError::ProjectNotFound,
+                )) => {
+                    return tool_error("unknown_recipient", "The project's lead is unavailable.");
+                }
+                Err(_) => return tool_error("send_failed", "The message was not saved."),
+            }
+        }
+        (Some(project), None, Some(to)) if !to.trim().is_empty() => (None, Some(project)),
+        (None, None, Some(to)) if !to.trim().is_empty() => (None, None),
         _ => {
             return tool_error(
                 "invalid_message",
-                "Provide either `to` or both `project_id` and `seat_id`.",
+                "Provide `to`, `project_id` alone for its lead, or `project_id` with either `to` or `seat_id`.",
             );
         }
     };
-    let to = arguments.to.as_deref().unwrap_or("the selected seat");
-    if context.run.owner == runtime.hull_seat_id() && to.trim().eq_ignore_ascii_case("hull") {
+    let to = arguments
+        .to
+        .as_deref()
+        .unwrap_or(if arguments.seat_id.is_some() {
+            "the selected seat"
+        } else {
+            "the project lead"
+        });
+    if name_project.is_none()
+        && context.run.owner == runtime.hull_seat_id()
+        && to.trim().eq_ignore_ascii_case("hull")
+    {
         return tool_error("unknown_recipient", "Hull cannot send itself a message.");
     }
     match runtime
@@ -126,6 +161,7 @@ pub(crate) async fn send_message(
             from_seat: context.run.owner,
             to,
             target,
+            name_project,
             content: (arguments.text, None),
             run: Some(context.run.run),
         })
@@ -178,27 +214,27 @@ impl Runtime {
             from_seat,
             to,
             target,
+            name_project,
             content: (text, display_text),
             run,
         } = input;
+        let mut expected_name = None;
         let recipient = if let Some((project, seat)) = target {
             Some((Some(project), seat))
         } else {
-            match project {
-                _ if to.trim().eq_ignore_ascii_case("hull") => Some((None, self.hull_seat_id())),
+            match name_project.or(project) {
+                _ if name_project.is_none() && to.trim().eq_ignore_ascii_case("hull") => {
+                    Some((None, self.hull_seat_id()))
+                }
                 Some(project) => {
-                    // This tool runs in an admitted turn, including while shutdown drains it.
-                    let seats = self
-                        .store_call(move |store| store.seat_view_snapshot(project, 500))
-                        .await?
-                        .seats;
-                    let mut matches = seats
-                        .iter()
-                        .filter(|seat| seat.display_name.eq_ignore_ascii_case(to.trim()));
-                    match (matches.next(), matches.next()) {
-                        (Some(target), None) => Some((Some(project), target.seat)),
-                        _ => None,
-                    }
+                    // The write transaction revalidates this name before creating work.
+                    let name = to.trim().to_owned();
+                    let lookup_name = name.clone();
+                    let seat = self
+                        .store_call(move |store| store.unique_project_seat(project, &lookup_name))
+                        .await?;
+                    expected_name = Some(name);
+                    seat.map(|seat| (Some(project), seat))
                 }
                 None => self
                     .project_lead_named(to, run.map(|run| (run, from_seat)))
@@ -209,6 +245,9 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
+        if expected_name.is_some() && run.is_none() {
+            return Err(SendMessageFailure::BeforePersistence);
+        }
         let message = PendingMessage {
             id: MessageId::new(),
             seat,
@@ -240,15 +279,21 @@ impl Runtime {
             None
         };
         let stored = message.clone();
+        let named = expected_name.is_some();
         self.store_change(project, None, move |store| {
             if let Some(run) = run {
-                store.insert_pending_message_for_run(&stored, work.as_ref(), input.as_ref(), run)
+                store.insert_pending_message_for_run(
+                    &stored,
+                    work.as_ref(),
+                    input.as_ref(),
+                    (run, expected_name.as_deref()),
+                )
             } else {
                 store.insert_pending_message(&stored, work.as_ref(), input.as_ref())
             }
         })
         .await
-        .map_err(|error| SendMessageFailure::from_persistence(&error))?;
+        .map_err(|error| SendMessageFailure::from_persistence(&error, named))?;
         let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
         Ok(Some((seat, task)))
