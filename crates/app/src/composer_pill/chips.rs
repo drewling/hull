@@ -299,8 +299,20 @@ impl Composer {
                 }) as Listener
             })
         };
+        let missing = self
+            .dictation
+            .as_ref()
+            .is_some_and(|dictation| dictation.read(cx).model_missing());
+        // With no model there is nothing to record, so the button leads to where it can be installed.
+        let open_voice_settings: Listener = Rc::new(|_: &ClickEvent, window, cx| {
+            window.dispatch_action(Box::new(crate::keymap::OpenVoiceSettings), cx);
+        });
         let handlers = VoiceControlHandlers {
-            record: voice(|dictation, _, cx| dictation.begin(cx)),
+            record: if missing {
+                Some(open_voice_settings)
+            } else {
+                voice(|dictation, _, cx| dictation.begin(cx))
+            },
             stop: voice(|dictation, _, cx| dictation.stop(cx)),
             cancel: voice(|dictation, _, cx| dictation.cancel(cx)),
             discard: voice(Dictation::discard),
@@ -309,10 +321,6 @@ impl Composer {
                 .flatten(),
             hold_release: voice(|dictation, _, cx| dictation.hold_button_release(cx)),
         };
-        let missing = self
-            .dictation
-            .as_ref()
-            .is_some_and(|dictation| dictation.read(cx).model_missing());
         render_voice_controls(&crate::voice_controls::VoiceControlProps {
             id_prefix: &id("voice"),
             state: self.voice_state(cx),

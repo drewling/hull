@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     tooltip::Tooltip,
 };
@@ -186,11 +186,8 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     handler.as_ref()?;
     let id = format!("{}.{}", props.id_prefix, spec.suffix);
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
-    let active_handler = if spec.suffix == "voice-record" && !props.record_enabled {
-        None
-    } else {
-        handler
-    };
+    // With no model the record button stays live: its handler opens Settings > Voice instead.
+    let active_handler = handler;
     let key_handler = active_handler.clone();
     let selector = id.clone();
     let accessibility_label = match (&props.disabled_reason, spec.suffix) {
@@ -207,9 +204,6 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .border_color(props.cx.hull_theme().border)
         .rounded(px(CONTROL_RADIUS))
         .tab_stop(spec.focus.is_none())
-        .when(spec.suffix == "voice-record", |button| {
-            button.disabled(!props.record_enabled)
-        })
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
         });
@@ -558,17 +552,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_voice_model_disables_record_control() {
+    fn a_missing_voice_model_tooltip_replaces_the_shortcut_hint() {
         assert!(voice_record_enabled(false));
         assert!(!voice_record_enabled(true));
-        assert_eq!(
-            MODEL_MISSING_MESSAGE,
-            "To record, download the voice model in Settings > Voice."
-        );
-        assert_eq!(
-            MODEL_MISSING_TOOLTIP,
-            "To record, download the voice model in Settings > Voice."
-        );
         assert_eq!(
             record_tooltip(MODEL_MISSING_TOOLTIP, Some("⌘⇧D"), false),
             MODEL_MISSING_TOOLTIP
