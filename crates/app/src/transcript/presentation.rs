@@ -3,6 +3,7 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
+mod credential_redaction;
 mod message_content;
 mod research;
 mod tool_calls;
@@ -1007,7 +1008,11 @@ pub(super) fn message_text(message: &Message) -> String {
     {
         return display_copy;
     }
-    text
+    if message.role() == Role::Tool {
+        credential_redaction::redact_tool_text(&text)
+    } else {
+        text
+    }
 }
 
 fn tool_call_label(call: &hull_core::ToolCall) -> String {
