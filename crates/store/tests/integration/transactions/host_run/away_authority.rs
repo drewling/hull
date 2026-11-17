@@ -481,10 +481,6 @@ fn project_seat_does_not_answer_seat_held_host_question() {
         .unwrap();
     let call = ToolCallId::new();
     let mut input = automatic_answer(&decision, call);
-    input.owner = Some(owner);
-    input.answer.origin = AnswerOrigin::Automatic {
-        delegating_authority: Actor::Seat(owner),
-    };
     input.continuation_wake = None;
     let source = append_answer_call(&store, run.id, call, &input);
     enable_away(&store);
