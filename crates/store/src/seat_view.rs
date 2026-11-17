@@ -91,6 +91,18 @@ pub(super) fn timestamp_text(timestamp: Timestamp) -> String {
     timestamp.to_string()
 }
 
+pub(super) fn escape_c0_and_del(name: &str) -> String {
+    let mut label = String::with_capacity(name.len());
+    for character in name.chars() {
+        if matches!(character, '\0'..='\u{1f}' | '\u{7f}') {
+            label.extend(character.escape_default());
+        } else {
+            label.push(character);
+        }
+    }
+    label
+}
+
 fn project_seat_view(
     transaction: &Transaction<'_>,
     project: ProjectId,
@@ -100,14 +112,7 @@ fn project_seat_view(
 ) -> Result<SeatView, StoreError> {
     let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
-    let mut label = String::with_capacity(display_name.len());
-    for character in display_name.chars() {
-        if matches!(character, '\0'..='\u{1f}' | '\u{7f}') {
-            label.extend(character.escape_default());
-        } else {
-            label.push(character);
-        }
-    }
+    let label = escape_c0_and_del(display_name);
     Ok(SeatView {
         project,
         seat,
