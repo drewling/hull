@@ -14,6 +14,14 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, s
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
 
+/// Card geometry from the approved frames: 20px inset, a 36px icon tile with a 24px glyph, and text
+/// lines of 17px (title) and 15px (status and detail).
+const CARD_INSET: f32 = 20.0;
+const ICON_TILE: f32 = 36.0;
+const ICON_GLYPH: f32 = 24.0;
+const TITLE_LINE: f32 = 17.0;
+const DETAIL_LINE: f32 = 15.0;
+
 /// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
@@ -267,16 +275,27 @@ impl Render for VoiceInstall {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
+            .p(px(CARD_INSET))
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
             .child(
                 h_flex()
-                    .gap(px(spacing::SM))
+                    .gap(px(spacing::MD))
                     .items_center()
-                    .child(Icon::new(gpui_kit::assets::IconName::Bird))
+                    .child(
+                        div()
+                            .size(px(ICON_TILE))
+                            .flex_shrink_0()
+                            .rounded(px(SURFACE_RADIUS))
+                            .bg(theme.raised)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH)),
+                            ),
+                    )
                     .child(self.render_text(cx))
                     .when_some(action, |row, label| {
                         row.child(
@@ -311,11 +330,18 @@ impl VoiceInstall {
             .flex_1()
             .flex()
             .flex_col()
-            .child(div().text_size(px(BODY_SIZE)).child("Parakeet v3"))
+            .gap(px(spacing::XS))
+            .child(
+                div()
+                    .line_height(px(TITLE_LINE))
+                    .text_size(px(BODY_SIZE))
+                    .child("Parakeet v3"),
+            )
             .child(
                 div()
                     .id("voice-model-status")
                     .role(gpui::Role::Status)
+                    .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(status),
@@ -323,6 +349,7 @@ impl VoiceInstall {
             .child(
                 h_flex()
                     .gap(px(spacing::XS))
+                    .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .when(in_flight, |row| {
