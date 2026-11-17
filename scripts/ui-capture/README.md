@@ -2,6 +2,8 @@
 
 Use the shared dev app for screenshots. Do not build a separate app for a capture.
 
+To capture an unmerged branch, build it in your own target with `--features hull-app/offscreen-capture` (plus `cargo build -p hull-runtime --example capture_seed`), sign it ad-hoc (`codesign --force --sign - --identifier com.hull.desktop.app <hull-app>`) and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. It takes about 7 seconds and never uses the reserved Dev target.
+
 ```sh
 scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
 ```
