@@ -1,7 +1,70 @@
-#!/bin/sh
-# Cargo runner: keep `cargo run` app and CLI binaries stably signed, then run them.
-# Test binaries and anything else run as is. No identity means rustc's ad-hoc signature stays.
-case ${1##*/} in
-    hull|hull-app) "$(dirname "$0")/sign-dev" "$1" || echo 'sign-dev-run: running with the ad-hoc signature' >&2 ;;
-esac
-exec "$@"
+#!/usr/bin/env python3
+"""Cargo runner: sign Hull executables before running them, including test children."""
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def signed_by(candidate, requirement):
+    if subprocess.run(
+        ["codesign", "--verify", "--strict", "-R", requirement, str(candidate)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    ).returncode:
+        return False
+    expected = {"hull": "com.hull.desktop.dev", "hull-app": "com.hull.desktop.app"}.get(candidate.name)
+    if not expected:
+        return True
+    details = subprocess.run(
+        ["codesign", "-dv", str(candidate)], capture_output=True, text=True,
+    ).stderr
+    return f"Identifier={expected}\n" in details
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    profile = binary.parent.parent if binary.parent.name == "deps" else binary.parent
+    identities = subprocess.run(
+        ["security", "find-identity", "-v", "-p", "codesigning"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    entries = re.findall(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"(Apple Development:[^"]+)"', identities, re.MULTILINE)
+    requested = os.environ.get("HULL_DEV_SIGN_IDENTITY")
+    matching = [
+        fingerprint for fingerprint, name in entries
+        if not requested or requested in (fingerprint, name)
+    ]
+    if not matching:
+        sys.exit("sign-dev-run: no matching Apple Development identity found")
+    identity = matching[0]
+    requirement = '=certificate leaf = H"' + identity + '"'
+    candidates = [binary]
+    child = profile / "hull"
+    if binary.parent.name == "deps" and child.is_file():
+        candidates.append(child)
+    for candidate in candidates:
+        if signed_by(candidate, requirement):
+            continue
+        with (profile / ".hull-dev-sign.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if signed_by(candidate, requirement):
+                continue
+            in_use = subprocess.run(
+                ["lsof", "-t", "-nP", str(candidate)], capture_output=True,
+            )
+            if in_use.returncode != 1 or in_use.stdout or in_use.stderr:
+                sys.exit(f"sign-dev-run: cannot sign an executable in use: {candidate}")
+            env = os.environ.copy()
+            env["HULL_DEV_SIGN_IDENTITY"] = identity
+            subprocess.run(
+                [str(Path(__file__).with_name("sign-dev")), str(candidate)], env=env, check=True,
+            )
+            if not signed_by(candidate, requirement):
+                sys.exit(f"sign-dev-run: signature verification failed: {candidate}")
+    os.execv(binary, [str(binary), *sys.argv[2:]])
+
+
+if __name__ == "__main__":
+    main()
