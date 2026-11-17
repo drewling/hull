@@ -3708,7 +3708,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     .unwrap();
     let decision = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
@@ -3843,7 +3843,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let still_waiting = store
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 decision,
             )
             .unwrap();

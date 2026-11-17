@@ -2,8 +2,8 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId,
-    ProjectRelativePath, Scope, SeatId, Timestamp,
+    ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath,
+    Scope, SeatId, Timestamp,
 };
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
@@ -154,7 +154,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         media_type: Some("application/json".into()),
     };
     executor
-        .block_on(runtime.set_work_execution_input(project, task, Actor::User, 0, artifact))
+        .block_on(runtime.set_work_execution_input(project, task, 0, artifact))
         .unwrap();
     if completed {
         let finished_run = RunId::new();

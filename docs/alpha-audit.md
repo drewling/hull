@@ -233,11 +233,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: trace actual callers and remove unsupported limits, or expose a real resource bound with a continuation path where applicable; retain authorization and bounded memory. Do not treat a stale method name as a role gate.
 - Accept: public tests exercise authorized work above the former limits without silent truncation, or demonstrate a disclosed real resource failure; wrong-project and wrong-owner access remains rejected.
 
-**P2-54 Verify potentially restrictive decision and work-input gates**, medium, investigate, S
-- Evidence: `store/src/decision.rs:106-115`, `briefing.rs:66-69` and `work_lifecycle.rs:189-203` restrict Host reads, briefing reads and task execution input to User. Runtime currently supplies User on some paths, so effective agent-facing denials and original rationale are unverified.
-- How: trace public Runtime and UI callers, remove unsupported effective role restrictions, and retain explicit user work acceptance and run/project integrity checks. Do not remove a gate solely because its name suggests a role.
-- Accept: evidence identifies each reachable path and authority; tests show intended agent work is not denied solely by unsupported role restrictions, while explicit acceptance and wrong-scope rejections remain enforced.
-
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
 - Merges: RT-05, ARCH-14, RT-M02.
 - Evidence: `generation_inner.rs:35-902` has 31 `let mut` flags. `generate()` takes 21 positional arguments with runs of None and false, and passes a placeholder route (`generation_commands.rs:34-56`). Admission and activation are spread over about 16 files totalling about 5.2K LOC. `lib.rs` (957) holds ActiveRun, QueuedSeatMessages, RuntimeInner, the fallback predicate (`:237-245`), the submit match and constants.

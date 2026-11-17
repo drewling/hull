@@ -1,4 +1,72 @@
 use super::*;
+use crate::{
+    Provider, ProviderError, ProviderId, ProviderRequest, Route, RouteId, adapters::OpenAiAdapter,
+};
+use tokio_util::sync::CancellationToken;
+
+#[tokio::test]
+async fn missing_keychain_profile_is_distinct_from_denied_and_invalid() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let sessions = manager(
+        store.clone(),
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+    );
+    let adapter = OpenAiAdapter::with_siwc_and_timeouts(
+        ProviderId::from("openai"),
+        Arc::new(sessions.sessions.clone()),
+        std::time::Duration::from_secs(1),
+        None,
+    );
+    let request = |reference| {
+        let route = Route::new(
+            RouteId::from("fixture"),
+            ProviderId::from("openai"),
+            "https://api.openai.com/v1",
+            "fixture-model",
+            Some(reference),
+        );
+        ProviderRequest::new(route, Vec::new(), Vec::new(), Some(1))
+    };
+    let missing = CredentialRef::from("missing-test-profile");
+    let result = adapter
+        .stream(request(missing), CancellationToken::new())
+        .await;
+    assert!(matches!(result, Err(ProviderError::MissingOAuthProfile)));
+    let denied = CredentialRef::from("denied-test-profile");
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, &profile_account(&denied), None)
+        .unwrap();
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .unwrap()
+        .set_error(keyring_core::error::Error::NoStorageAccess(Box::new(
+            std::io::Error::other("private"),
+        )));
+    let result = adapter
+        .stream(request(denied), CancellationToken::new())
+        .await;
+    assert!(matches!(result, Err(ProviderError::KeychainAccessDenied)));
+    let invalid = CredentialRef::from("invalid-test-profile");
+    store
+        .keychain
+        .set(&profile_account(&invalid), "not-json")
+        .unwrap();
+    let Err(error) = adapter
+        .stream(request(invalid), CancellationToken::new())
+        .await
+    else {
+        panic!("invalid profile must not dispatch");
+    };
+    assert!(matches!(
+        error,
+        ProviderError::Caused {
+            kind: crate::FailureKind::Authentication,
+            ..
+        }
+    ));
+}
 
 #[tokio::test]
 async fn cached_access_token_is_not_returned_without_direct_use_grants() {
@@ -52,10 +120,8 @@ async fn refresh_persists_new_access_token_and_retains_omitted_refresh_token() {
         .expect("save expired profile");
     let sessions = manager(store.clone(), endpoint);
 
-    let token = sessions
-        .valid_access_token(&reference)
-        .await
-        .expect("refresh access token");
+    let token = sessions.valid_access_token(&reference).await.unwrap();
+    let token = token.unwrap();
     assert_eq!(token.expose(), "new-access-test");
     let request = server.await.expect("refresh fixture task");
     let request = String::from_utf8_lossy(&request);
@@ -270,7 +336,8 @@ async fn refresh_reloads_profile_rotated_after_its_initial_read() {
     let token = waiter
         .await
         .expect("refresh task")
-        .expect("fresh access token");
+        .expect("fresh access token")
+        .expect("profile exists");
     assert_eq!(token.expose(), "rotated-access-from-other-process");
 }
 

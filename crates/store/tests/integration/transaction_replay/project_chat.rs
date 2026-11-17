@@ -377,7 +377,7 @@ fn same_scope_source_run(fixture: &ProjectChatFixture) -> RunId {
 fn assert_continuation_stopped(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
