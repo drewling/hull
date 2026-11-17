@@ -102,6 +102,11 @@ impl Runtime {
                 );
             }
         }
+        if call.name() == "list_projects" {
+            let (call, outcome) =
+                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
+            return not_dispatched(&call, outcome);
+        }
         let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
             None if targetable_tool => {
@@ -154,8 +159,7 @@ impl Runtime {
         };
         if matches!(
             call.name(),
-            "list_projects"
-                | "answer_decision"
+            "answer_decision"
                 | "project.list_dir"
                 | "project.create_pod"
                 | "project.create_seat"

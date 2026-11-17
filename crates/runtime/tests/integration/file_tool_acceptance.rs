@@ -400,9 +400,9 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercise every project filesystem tool through one replaced-root turn."
+    reason = "Exercise project filesystem and coordination tools through one replaced-root turn."
 )]
-async fn default_file_tools_accept_absolute_paths_after_project_root_replacement() {
+async fn file_and_coordination_tools_handle_project_root_replacement() {
     use std::os::unix::fs::symlink;
 
     let scratch = tempfile::tempdir().unwrap();
@@ -453,6 +453,7 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
                 "project.glob",
                 serde_json::json!({"pattern":"*.txt"}),
             ),
+            ("projects", "list_projects", serde_json::json!({})),
         ]),
         text_turn("done"),
     ]).with_gate(started.clone(), release.clone()));
@@ -528,11 +529,11 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(results.len(), 7, "every proposed tool must finish");
+    assert_eq!(results.len(), 8, "every proposed tool must finish");
     assert!(matches!(results[0], hull_core::ToolOutcome::Success { .. }));
     assert!(matches!(results[1], hull_core::ToolOutcome::Success { .. }));
     assert!(matches!(results[2], hull_core::ToolOutcome::Success { .. }));
-    let codes = results[3..]
+    let codes = results[3..7]
         .iter()
         .map(|outcome| match outcome {
             hull_core::ToolOutcome::Error { code, .. } => code.as_str(),
@@ -547,6 +548,9 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
             "invalid_project_root",
             "invalid_project_root"
         ]
+    );
+    assert!(
+        matches!(results[7], hull_core::ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains(&project.to_string()))))
     );
     assert!(outside.join("write.txt").exists());
     assert!(outside.join("patch.txt").exists());
