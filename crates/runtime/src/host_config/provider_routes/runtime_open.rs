@@ -4,7 +4,7 @@ use super::{
     HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes,
     load_project_mcp_servers,
 };
-use crate::{Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::ProjectId;
 use hull_store::Store;
 use std::{fs, path::Path};
@@ -51,17 +51,14 @@ pub async fn open_project_free_host_runtime(
     let mut route_settings = host_routes.settings();
     route_settings.provider_config_unavailable = provider_config_unavailable;
     let data_reset = store.moved_aside_as().map(str::to_owned);
-    let result = async {
+    async {
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
             store,
             data_dir.join("artifacts"),
             host_routes.routes,
             host_routes.providers,
             vec![
-                crate::ToolRegistration::skill_with_roots(
-                    None,
-                    shell_environment.user_root.clone(),
-                ),
+                ToolRegistration::skill_with_roots(None, shell_environment.user_root.clone()),
                 crate::web_search::registration(data_dir),
                 crate::web_fetch::registration(),
             ],
@@ -84,8 +81,8 @@ pub async fn open_project_free_host_runtime(
             data_reset: data_reset.clone(),
         })
     }
-    .await;
-    result.map_err(|source| reset_error(data_reset, source))
+    .await
+    .map_err(|source| reset_error(data_reset, source))
 }
 
 /// Opens the shared host Store and registers project-bound tools, hooks and MCP alongside providers.

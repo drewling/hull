@@ -103,6 +103,10 @@ async fn project_free_host_can_register_a_project_with_web_tools() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Compare both seat kinds, routes and tool results in one shared Runtime."
+)]
 async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
