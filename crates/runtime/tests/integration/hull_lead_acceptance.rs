@@ -1388,15 +1388,63 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     });
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise scoped names and rejected recipients through public Runtime turns."
-)]
-async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
-    let root = tempfile::tempdir().unwrap();
-    let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
-    let hull_provider = Arc::new(ScriptedProvider::new(vec![
+async fn prepare_scoped_recipients(
+    garden: &Garden,
+    root: &std::path::Path,
+    other: ProjectId,
+    worker: SeatId,
+) {
+    let runtime = &garden.runtime;
+    std::fs::create_dir_all(root.join("other")).unwrap();
+    runtime
+        .create_project(CommandId::new(), other, "Other".into(), root.join("other"))
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            garden.project,
+            worker,
+            "Planter".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        runtime
+            .create_seat(
+                CommandId::new(),
+                other,
+                SeatId::new(),
+                "Planter".into(),
+                "worker".into(),
+            )
+            .await
+            .unwrap();
+    }
+    let revision = runtime
+        .seat_model_selection(garden.project, worker)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            garden.project,
+            worker,
+            revision,
+            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+        )
+        .await
+        .unwrap();
+}
+
+fn scoped_message_provider(
+    project: ProjectId,
+    other: ProjectId,
+    worker: SeatId,
+) -> Arc<ScriptedProvider> {
+    Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "scoped",
             "send_message",
@@ -1423,61 +1471,23 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
             serde_json::json!({"project_id": project, "seat_id": worker, "to": "Planter", "text": "Do not send"}),
         ),
         text_turn("Done"),
-    ]));
+    ]))
+}
+
+#[tokio::test]
+async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
+    let root = tempfile::tempdir().unwrap();
+    let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
+    let hull_provider = scoped_message_provider(project, other, worker);
     let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
+    let garden = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
+    prepare_scoped_recipients(&garden, root.path(), other, worker).await;
     let Garden {
         runtime,
         hull_provider,
         lead_provider,
         ..
-    } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
-    std::fs::create_dir_all(root.path().join("other")).unwrap();
-    runtime
-        .create_project(
-            CommandId::new(),
-            other,
-            "Other".into(),
-            root.path().join("other"),
-        )
-        .await
-        .unwrap();
-    runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Planter".into(),
-            "worker".into(),
-        )
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        runtime
-            .create_seat(
-                CommandId::new(),
-                other,
-                SeatId::new(),
-                "Planter".into(),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
-    let revision = runtime
-        .seat_model_selection(project, worker)
-        .await
-        .unwrap()
-        .selection
-        .revision;
-    runtime
-        .request_seat_model_change(
-            project,
-            worker,
-            revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
-        )
-        .await
-        .unwrap();
+    } = garden;
     let mut admitted = runtime.subscribe_run_admitted();
     tell_hull(&runtime, "Send scoped messages").await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {

@@ -479,8 +479,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
         return;
     };
     let mut truncated = projects_truncated || page.next_after_id.is_some();
-    let mut total = 0_usize;
-    let mut questions = Vec::new();
+    let (mut total, mut questions) = (0_usize, Vec::new());
     for snapshot in page.decisions {
         let request = snapshot.request;
         let item = json!({ "project_id": request.scope.project(), "decision_id": request.id, "question": request.question, "options": request.response_options });
