@@ -1142,6 +1142,136 @@ async fn project_listing_includes_projects_after_the_first_page() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercise a lead brief through seat creation, a completed turn, and reopening the runtime."
+)]
+async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
+    let root = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-seat",
+            "project.create_seat",
+            serde_json::json!({"name":"Helper", "instructions":"Investigate the blue garden gate"}),
+        ),
+        text_turn("Seat created"),
+        text_turn("I have read the brief"),
+        text_turn("Continuing the work"),
+    ]));
+    let route = RouteId::from("brief-route");
+    let provider_id = ProviderId::from("brief-provider");
+    let make_runtime = || {
+        Runtime::new_with_tools(
+            Store::open(root.path().join("store.sqlite")).unwrap(),
+            root.path().join("artifacts"),
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "scripted",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id.clone(),
+                name: "scripted".into(),
+                adapter: provider.clone(),
+            }],
+            vec![ToolRegistration::project_create_seat(project)],
+            None,
+        )
+        .unwrap()
+    };
+    let runtime = make_runtime();
+    runtime
+        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    run_team_request(&runtime, project, lead, &route).await;
+    let helper = runtime
+        .project_roster(project, 100)
+        .await
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.name == "Helper")
+        .unwrap()
+        .id;
+    let wakes = runtime
+        .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    let outcome = runtime
+        .dispatch_wake(hull_runtime::WakeDispatchInput {
+            project: Some(project),
+            wake: wakes[0].clone(),
+            route: Some(route.clone()),
+            effort: None,
+            max_output_tokens: Some(128),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        hull_runtime::WakeDispatchOutcome::Dispatched { .. }
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    // This checks ordinary history after reopening, not cleared or compacted context.
+    let runtime = make_runtime();
+    let follow_up = TaskId::new();
+    runtime
+        .create_task(
+            CommandId::new(),
+            project,
+            follow_up,
+            "Follow up".into(),
+            helper,
+        )
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: helper,
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Continue".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), follow_up)),
+                route: route.clone(),
+                max_output_tokens: Some(128),
+            },
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    provider.requests(|requests| {
+        assert_eq!(requests.len(), 4);
+        assert!(format!("{:?}", requests[2].messages).contains("Investigate the blue garden gate"));
+        assert!(format!("{:?}", requests[3].messages).contains("Investigate the blue garden gate"));
+        assert!(format!("{:?}", requests[3].messages).contains("Continue"));
+    });
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercise the seat creation and first-instruction tool through a worker run."
 )]
 async fn worker_can_create_a_seat_and_send_first_instructions() {
