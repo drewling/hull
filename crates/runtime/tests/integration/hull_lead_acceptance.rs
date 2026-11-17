@@ -2158,7 +2158,6 @@ async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
     let wrong_owner = SeatId::new();
     let result = garden.store.rename_seat_for_run_owner(
         hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project: garden.project,
             seat: worker,
             name: "Wrong".into(),
@@ -3028,7 +3027,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .unwrap();
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Renamed".into(),
