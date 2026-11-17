@@ -58,6 +58,10 @@ if [ "$1" = --force ]; then
   [ "$last" != "$CAPTURE_SHARED_SEED" ] || exit 1
   touch "$last.signed"
   printf '%s\\n' "$last" >> "$CAPTURE_SIGN_OBSERVATION"
+elif [ "$1" = --verify ] && [ "${3:-}" = -R ]; then
+  [ "$4" = '=certificate leaf = H"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ] || exit 1
+  [ "${CAPTURE_VERIFY_FAIL:-0}" != 1 ] || exit 1
+  printf '%s\\n' "$5" >> "$CAPTURE_VERIFY_OBSERVATION"
 elif [ "$1" = -dv ]; then
   echo 'Identifier=com.hull.desktop.app'
   # Long output after the identifier: a pipe closed early by grep -q would SIGPIPE under pipefail.
@@ -67,7 +71,7 @@ fi
     codesign.chmod(0o700)
     security = tools / "security"
     security.write_text('''#!/bin/sh
-printf '%s\\n' '  1) FAKEIDENTITY "Apple Development: Fixture"'
+printf '%s\\n' '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Fixture"'
 ''')
     security.chmod(0o700)
     launchctl = tools / "launchctl"
@@ -88,6 +92,7 @@ elif sys.argv[1] == "list":
         "HULL_DEV_SIGN_IDENTITY": "",
         "CAPTURE_SEED_OBSERVATION": str(root / "seed-observed"),
         "CAPTURE_SIGN_OBSERVATION": str(root / "sign-observed"),
+        "CAPTURE_VERIFY_OBSERVATION": str(root / "verify-observed"),
         "CAPTURE_SHARED_SEED": str(seed),
         "CAPTURE_JOB": str(root / "job"), "CAPTURE_OBSERVATION": str(root / "observed"),
     }
@@ -120,6 +125,12 @@ elif sys.argv[1] == "list":
         result = run("dev.sh", ["shot", root / "unsafe-out", scenario, "--", *arguments],
                      {"TMPDIR": str(scratch)})
         assert result.returncode == 2 and "private scratch" in result.stderr, result.stderr
+    result = run("dev.sh", ["shot", root / "invalid-identity-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_DEV_SIGN_IDENTITY": "-"})
+    assert result.returncode != 0 and not (root / "seed-observed").exists()
+    result = run("dev.sh", ["shot", root / "verify-failed-out", scenario],
+                 {"TMPDIR": str(scratch), "CAPTURE_VERIFY_FAIL": "1"})
+    assert result.returncode != 0 and not (root / "seed-observed").exists()
     result = run("dev.sh", ["shot", root / "sign-failed-out", scenario],
                  {"TMPDIR": str(scratch), "CAPTURE_SIGN_FAIL": "1"})
     assert result.returncode != 0 and not (root / "seed-observed").exists()
@@ -137,6 +148,8 @@ elif sys.argv[1] == "list":
         assert process.returncode == 0, stdout + stderr
     signed = (root / "sign-observed").read_text().splitlines()
     assert len(signed) == 2 and len(set(signed)) == 2 and all(path != str(seed) for path in signed)
+    verified = (root / "verify-observed").read_text().splitlines()
+    assert verified.count(str(binary)) >= 2 and all(path in verified for path in signed)
     assert all(not Path(path).exists() for path in signed), "private seed copies must be removed"
     held = root / "shared-seed-held"
     holder = subprocess.Popen([str(seed)], env={**environment, "CAPTURE_HOLD_SHARED_SEED": str(held)})

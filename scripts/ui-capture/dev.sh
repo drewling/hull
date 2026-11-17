@@ -34,6 +34,27 @@ print(scratch)
 PYTHON
 }
 
+run_capture_seed() {
+  local identity requirement
+  identity=$(security find-identity -v -p codesigning | python3 -c '
+import os, re, sys
+requested = os.environ.get("HULL_DEV_SIGN_IDENTITY")
+for line in sys.stdin.read().splitlines():
+    match = re.match(r"^\s*\d+\)\s+([0-9A-F]{40})\s+\"(Apple Development:[^\"]+)\"", line)
+    if match and (not requested or requested in match.groups()):
+        print(match.group(1))
+        break
+')
+  [[ -n $identity ]] || { echo "capture: no matching Apple Development identity" >&2; return 1; }
+  requirement="=certificate leaf = H\"$identity\""
+  codesign --verify --strict -R "$requirement" "$BIN"
+  SEED_DIR=$(make_scratch hull-seed.)
+  cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+  HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
+  codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
+  HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "$@" "$DATA"
+}
+
 case "${1:-}" in
 build)
   cd "$ROOT"
@@ -91,11 +112,7 @@ shot|recording)
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    SEED_DIR=$(make_scratch hull-seed.)
-    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
-    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
-    codesign --verify --strict "$SEED_DIR/capture_seed"
-    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    run_capture_seed "${SEED_ARGS[@]}"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
@@ -106,11 +123,7 @@ shot|recording)
     fi
     DATA=$(make_scratch hull-recording.)
     HOME_DIR=$(make_scratch hull-home.)
-    SEED_DIR=$(make_scratch hull-seed.)
-    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
-    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
-    codesign --verify --strict "$SEED_DIR/capture_seed"
-    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "$DATA"
+    run_capture_seed
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA"
     export HULL_VOICE_CAPTURE=recording
@@ -134,11 +147,7 @@ shot|recording)
       empty) SEED_ARGS=(--away-empty-fixture) ;;
       rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
     esac
-    SEED_DIR=$(make_scratch hull-seed.)
-    cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
-    "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
-    codesign --verify --strict "$SEED_DIR/capture_seed"
-    HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "${SEED_ARGS[@]}" "$DATA"
+    run_capture_seed "${SEED_ARGS[@]}"
     set -- --data-dir "$DATA"
   fi
   ENV_ARGS=("HOME=$HOME_DIR")
