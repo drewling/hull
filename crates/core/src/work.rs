@@ -1,12 +1,11 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, CommandId, ProjectId, RunId, Scope, SeatId, SourceRevision,
-    TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, ProjectId, RunId, Scope, SeatId, SourceRevision, TaskId,
+    Timestamp, ViewError, WakeId, WorkExecutionInputPin,
 };
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
-    pub command_id: CommandId,
     pub task: TaskId,
     pub scope: Scope,
     pub title: String,

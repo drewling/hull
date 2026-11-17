@@ -235,7 +235,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let started = data
         .start_work(WorkStartPlan {
             create: CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
                 title: "Use the app tool flow".into(),
@@ -504,7 +503,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         let task = TaskId::new();
         WorkStartPlan {
             create: CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
                 title: text.into(),
@@ -705,7 +703,6 @@ fn app_runtime_host_hook_veto_child_process() {
 fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStartPlan {
     WorkStartPlan {
         create: CreateWorkInput {
-            command_id: CommandId::new(),
             task: TaskId::new(),
             scope: Scope::new(project, None, None).unwrap(),
             title: title.into(),

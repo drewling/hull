@@ -58,7 +58,6 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::of_project(target),
         title: "hello".into(),
@@ -205,7 +204,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::of_project(project),
         title: "do work".into(),

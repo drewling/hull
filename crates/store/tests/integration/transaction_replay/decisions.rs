@@ -378,7 +378,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let foreign_task = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task: foreign_task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Unrelated same-scope task".into(),
