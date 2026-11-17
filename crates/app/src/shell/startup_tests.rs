@@ -51,16 +51,7 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
             shell.destination_restore_finished && shell.hull_conversation.is_some()
         })
         .await;
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
-        },
-    )
-    .await;
+    wait_for_connect(window).await;
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("draft stays here");
@@ -91,16 +82,7 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
     .await;
     std::fs::remove_file(&route_path).unwrap();
     emit_connection_completion(window, &shell);
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
-        },
-    )
-    .await;
+    wait_for_connect(window).await;
     std::fs::write(&route_path, route).unwrap();
     emit_connection_completion(window, &shell);
     crate::notification_test_support::wait_for_rendered_view(
@@ -110,6 +92,19 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
             items
                 .iter()
                 .any(|item| item.label() == Some("Send message"))
+        },
+    )
+    .await;
+}
+
+async fn wait_for_connect(window: &mut gpui::VisualTestContext) {
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
         },
     )
     .await;
@@ -316,51 +311,77 @@ async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui
         .await;
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
-    let dismiss =
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let snapshots = gpui_kit::base::test_support::snapshots(window);
-            for heading in ["Welcome to Hull", "Getting started"] {
-                assert!(
-                    snapshots.iter().any(|item| item.label() == Some(heading)
-                        && item.role() == Some(gpui::Role::Heading)),
-                    "missing heading {heading}"
-                );
-            }
+    let dismiss = assert_first_run_guide(window);
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    let connect = assert_first_run_dismissed(window);
+    window.simulate_click(connect.center(), Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == super::AppDestination::Settings
+        })
+        .await;
+    return_to_hull_chat(window, &shell, &chat).await;
+    window.update(|_, cx| {
+        assert_eq!(
+            shell
+                .read(cx)
+                .hull_conversation
+                .as_ref()
+                .unwrap()
+                .entity_id(),
+            chat.entity_id()
+        );
+    });
+    assert_first_run_dismissed(window);
+}
+
+fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for heading in ["Welcome to Hull", "Getting started"] {
+            assert!(
+                snapshots.iter().any(|item| item.label() == Some(heading)
+                    && item.role() == Some(gpui::Role::Heading))
+            );
+        }
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Getting started guide")
+                    && item.role() == Some(gpui::Role::Group))
+        );
+        for label in [
+            "01: Connect a provider",
+            "02: Talk to Hull",
+            "03: Open a project when you need one",
+        ] {
             assert!(
                 snapshots
                     .iter()
-                    .any(|item| item.label() == Some("Getting started guide")
-                        && item.role() == Some(gpui::Role::Group))
+                    .any(|item| item.label() == Some(label)
+                        && item.role() == Some(gpui::Role::Label))
             );
-            for label in [
-                "01: Connect a provider",
-                "02: Talk to Hull",
-                "03: Open a project when you need one",
-            ] {
-                assert!(
-                    snapshots.iter().any(|item| item.label() == Some(label)
-                        && item.role() == Some(gpui::Role::Label)),
-                    "missing guide row {label}"
-                );
-            }
-            assert_eq!(
-                snapshots
-                    .iter()
-                    .filter(|item| item.label() == Some("Connect a provider"))
-                    .count(),
-                1
-            );
-            assert!(snapshots.iter().any(|item| item.label()
-                == Some("Send message unavailable: Connect a provider to start work.")
-                && item.disabled() == Some(true)));
+        }
+        assert_eq!(
             snapshots
                 .iter()
-                .find(|item| item.label() == Some("Not now"))
-                .expect("first-run dismissal")
-                .bounds()
-        });
-    window.simulate_click(dismiss.center(), Modifiers::default());
+                .filter(|item| item.label() == Some("Connect a provider"))
+                .count(),
+            1
+        );
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("Send message unavailable: Connect a provider to start work.")
+            && item.disabled() == Some(true)));
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Not now"))
+            .unwrap()
+            .bounds()
+    })
+}
+
+fn assert_first_run_dismissed(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -373,55 +394,15 @@ async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui
         assert!(
             snapshots
                 .iter()
-                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider"))),
-            "labels: {:?}",
-            snapshots
-                .iter()
-                .filter_map(|item| item.label())
-                .collect::<Vec<_>>()
-        );
-        assert!(
-            snapshots
-                .iter()
                 .any(|item| item.label() == Some("Message Hull")
                     && item.value() == Some("Keep this draft"))
         );
-    });
-    let connect = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        snapshots
             .iter()
             .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
             .unwrap()
             .bounds()
-    });
-    window.simulate_click(connect.center(), Modifiers::default());
-    window
-        .condition(&shell, |shell, _| {
-            shell.destination == super::AppDestination::Settings
-        })
-        .await;
-    return_to_hull_chat(window, &shell, &chat).await;
-    window.update(|window, cx| {
-        assert_eq!(
-            shell
-                .read(cx)
-                .hull_conversation
-                .as_ref()
-                .unwrap()
-                .entity_id(),
-            chat.entity_id()
-        );
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Message Hull")
-                    && item.value() == Some("Keep this draft"))
-        );
-    });
+    })
 }
 
 #[gpui::test]
@@ -442,6 +423,7 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
+    assert_first_run_guide(window);
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
         r#"{"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":"http://127.0.0.1:9/v1","model":"fixture"}]}"#,
