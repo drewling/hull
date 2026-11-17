@@ -62,18 +62,7 @@ impl DecisionsView {
                             this.activate_review_link(project, decision, click_link.clone(), cx);
                         }))
                         .child(row_content);
-                    let key_link = link.clone();
-                    let key_handler =
-                        cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            if !event.is_held
-                                && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                            {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                this.activate_review_link(project, decision, key_link.clone(), cx);
-                            }
-                        });
-                    div().on_key_down(key_handler).child(row).into_any_element()
+                    row.into_any_element()
                 } else {
                     div().w_full().py_1().child(row_content).into_any_element()
                 };
@@ -142,6 +131,7 @@ impl DecisionsView {
             );
 
         let mut content = div()
+            .debug_selector(|| "review-link-row".to_owned())
             .w_full()
             .min_w_0()
             .flex()
@@ -580,14 +570,25 @@ mod review_link_display_tests {
             })
         });
 
-        window.update(|window, cx| window.draw(cx).clear(cx));
-        window.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                assert!(!view.detail_open);
-                assert!(view.detail_visible);
-                view.activate_review_link(Some(project), decision, link.clone(), cx);
-            });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(!view.read(cx).detail_open);
+            assert!(view.read(cx).detail_visible);
         });
+        let bounds = window
+            .debug_bounds("review-link-row")
+            .expect("review link row");
+        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        assert!(window.update(|_, cx| view.read(cx).pending_review_url_confirmation.is_some()));
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.cancel_review_url_confirmation(Some(project), decision, &link, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("shift-enter");
+        assert!(window.update(|_, cx| view.read(cx).pending_review_url_confirmation.is_none()));
+        window.simulate_keystrokes("enter");
         assert_eq!(window.opened_url(), None);
         window.update(|_, cx| {
             let view = view.read(cx);
@@ -599,6 +600,17 @@ mod review_link_display_tests {
             );
             assert_eq!(view.review_link_activation_pending, None);
         });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.cancel_review_url_confirmation(Some(project), decision, &link, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("shift-space");
+        assert!(window.update(|_, cx| view.read(cx).pending_review_url_confirmation.is_none()));
+        window.simulate_keystrokes("space");
+        assert!(window.update(|_, cx| view.read(cx).pending_review_url_confirmation.is_some()));
+        assert_eq!(window.opened_url(), None);
         let url_result = |target: &str| -> Result<
             Option<hull_runtime::ReviewLinkActivation>,
             crate::runtime_data::ProjectLoadError,
