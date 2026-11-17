@@ -11,7 +11,8 @@ use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT, SURFACE_RADIUS, spacing,
+        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SHORTCUT_ROW_HEIGHT,
+        SURFACE_RADIUS, spacing,
     },
 };
 
@@ -508,11 +509,17 @@ fn render_shortcut_chip(
             format!("Change shortcut for {}: {display}", binding.label)
         })
         .tooltip(format!("Change shortcut for {}", binding.label));
-    // Recording is shown by the focus ring and the "Type shortcut" label, never an inverted fill.
+    // Recording is shown by the "Type shortcut" label and a focus-coloured ring, never an inverted fill.
+    // The ring belongs to the recording state, so a pointer start shows it as well as a keyboard one.
     let button = if recording {
-        button.outline().on_click(click)
+        div()
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.focus)
+            .child(button.outline().on_click(click))
+            .into_any_element()
     } else {
-        button.ghost().on_click(click)
+        button.ghost().on_click(click).into_any_element()
     };
     let button = if let Some(chip_focus) = focus.chip {
         crate::theme::focus_ring(button, chip_focus, focus.window, cx).into_any_element()
