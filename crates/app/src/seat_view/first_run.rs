@@ -52,9 +52,13 @@ fn guide_row(
                 .gap(px(spacing::XXXS))
                 .child(
                     div()
+                        .id(number)
+                        .role(gpui::Role::Label)
+                        .aria_label(format!("{number}: {title}"))
                         .text_size(px(BODY_SIZE))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(title)
+                        .test_support(),
                 )
                 .child(
                     div()
@@ -81,17 +85,23 @@ impl SeatView {
             .as_ref()
             .is_some_and(|picker| picker.read(cx).selected_route_ready());
         let connect_available = !configured
-            && !self.provider_recovery_busy
             && matches!(
                 self.data.provider_recovery_status(),
                 hull_runtime::ProviderRecoveryStatus::NoRoute
             )
-            && self.provider_recovery.as_ref().is_some_and(|recovery| {
-                recovery.actions == [super::provider_recovery::Action::OpenSettings]
-            });
+            && (self.provider_recovery_busy
+                || self.provider_recovery.as_ref().is_some_and(|recovery| {
+                    recovery.actions == [super::provider_recovery::Action::OpenSettings]
+                }));
         let connect = connect_available.then(|| {
             gpui_kit::base::Button::new("first-run-connect")
-                .accessibility_label("Connect a provider")
+                .accessibility_label(if self.provider_recovery_busy {
+                    "Refreshing provider settings"
+                } else {
+                    "Connect a provider"
+                })
+                .disabled(self.provider_recovery_busy)
+                .when(self.provider_recovery_busy, |button| button.opacity(0.6))
                 .h(px(CONTROL_HEIGHT_SM))
                 .px(px(spacing::SM))
                 .rounded(px(crate::theme::CONTROL_RADIUS))
@@ -104,7 +114,11 @@ impl SeatView {
                 .on_click(cx.listener(|_, _, window, cx| {
                     window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
                 }))
-                .child("Connect")
+                .child(if self.provider_recovery_busy {
+                    "Refreshing…"
+                } else {
+                    "Connect"
+                })
                 .into_any_element()
         });
         let (title, description) = if configured {
@@ -154,9 +168,13 @@ impl SeatView {
                         .gap(px(spacing::XXS))
                         .child(
                             div()
+                                .id("first-run-title")
+                                .role(gpui::Role::Heading)
+                                .aria_label("Welcome to Hull")
                                 .text_size(px(PAGE_TITLE_SIZE))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Welcome to Hull"),
+                                .child("Welcome to Hull")
+                                .test_support(),
                         )
                         .child(
                             div()
@@ -168,6 +186,8 @@ impl SeatView {
                 .child(
                     div()
                         .id("first-run-panel")
+                        .role(gpui::Role::Group)
+                        .aria_label("Getting started guide")
                         .relative()
                         .w_full()
                         .max_w(px(GUIDE_WIDTH))
@@ -187,9 +207,13 @@ impl SeatView {
                                 .gap(px(spacing::XXXS))
                                 .child(
                                     div()
+                                        .id("first-run-panel-title")
+                                        .role(gpui::Role::Heading)
+                                        .aria_label("Getting started")
                                         .text_size(px(crate::theme::TITLE_SIZE))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .child("Getting started"),
+                                        .child("Getting started")
+                                        .test_support(),
                                 )
                                 .child(
                                     div()
