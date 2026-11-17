@@ -344,8 +344,17 @@ struct Job {
 }
 impl Drop for Job {
     fn drop(&mut self) {
+        // Remove this unique label first so terminating its process cannot launch a replacement.
+        match Command::new("launchctl")
+            .args(["remove", &self.label])
+            .status()
+        {
+            Ok(status) if status.success() => {}
+            Ok(status) => eprintln!("could not remove footprint launch service: {status}"),
+            Err(error) => eprintln!("could not remove footprint launch service: {error}"),
+        }
         if let Some(pid) = self.pid {
-            // Only the uniquely labelled scratch measurement process is signalled.
+            // Only signal the PID previously observed for this uniquely labelled scratch job.
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
             }
@@ -360,12 +369,6 @@ impl Drop for Job {
                     libc::kill(pid, libc::SIGKILL);
                 }
             }
-        }
-        if let Err(error) = Command::new("launchctl")
-            .args(["remove", &self.label])
-            .status()
-        {
-            eprintln!("could not remove footprint launch service: {error}");
         }
     }
 }
@@ -468,7 +471,105 @@ fn median_u64(mut values: Vec<u64>) -> Result<u64, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::within_growth_limit;
+    use super::{Job, within_growth_limit};
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        os::unix::fs::PermissionsExt,
+        process::{Command, Stdio},
+        thread,
+    };
+
+    const FIXTURE_CHILD: &str = "HULL_FOOTPRINT_TEARDOWN_CHILD";
+    const FIXTURE_EVENTS: &str = "HULL_FOOTPRINT_TEARDOWN_EVENTS";
+    const FIXTURE_REMOVED: &str = "HULL_FOOTPRINT_TEARDOWN_REMOVED";
+
+    #[test]
+    fn footprint_job_removes_its_label_before_signalling_its_tracked_pid() {
+        if std::env::var_os(FIXTURE_CHILD).is_some() {
+            let path = std::env::var_os("PATH").expect("read fixture PATH");
+            let launchctl = std::env::split_paths(&path)
+                .next()
+                .expect("fixture PATH starts with fake launchctl")
+                .join("launchctl");
+            assert!(
+                fs::read_to_string(launchctl)
+                    .expect("read fake launchctl")
+                    .contains(FIXTURE_REMOVED)
+            );
+            run_teardown_fixture_child();
+            return;
+        }
+
+        let scratch = tempfile::tempdir().expect("create teardown fixture directory");
+        let bin = scratch.path().join("bin");
+        fs::create_dir(&bin).expect("create fake launchctl directory");
+        let launchctl = bin.join("launchctl");
+        fs::write(
+            &launchctl,
+            "#!/bin/sh\n[ \"$1\" = remove ] && [ \"$2\" = fixture ] || exit 2\nprintf 'remove\\n' >> \"$HULL_FOOTPRINT_TEARDOWN_EVENTS\"\n: > \"$HULL_FOOTPRINT_TEARDOWN_REMOVED\"\n",
+        )
+        .expect("write fake launchctl");
+        fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o700))
+            .expect("make fake launchctl executable");
+
+        let events = scratch.path().join("events");
+        let removed = scratch.path().join("removed");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").expect("read PATH")
+        );
+        let output = Command::new(std::env::current_exe().expect("current test executable"))
+            .args([
+                "--exact",
+                "tests::footprint_job_removes_its_label_before_signalling_its_tracked_pid",
+                "--nocapture",
+            ])
+            .env(FIXTURE_CHILD, "1")
+            .env(FIXTURE_EVENTS, &events)
+            .env(FIXTURE_REMOVED, &removed)
+            .env("PATH", path)
+            .output()
+            .expect("run isolated teardown fixture");
+        assert!(
+            output.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(events).expect("read teardown events"),
+            "start\nremove\nterm\n"
+        );
+    }
+
+    fn run_teardown_fixture_child() {
+        let app = Command::new("python3")
+            .arg("-c")
+            .arg(
+                "import os, signal\nfrom pathlib import Path\nevents = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_EVENTS'])\nremoved = Path(os.environ['HULL_FOOTPRINT_TEARDOWN_REMOVED'])\nwith events.open('a') as log: log.write('start\\n')\ndef terminate(_signal, _frame):\n    with events.open('a') as log:\n        if not removed.exists(): log.write('relaunch\\n')\n        log.write('term\\n')\n    raise SystemExit(0)\nsignal.signal(signal.SIGTERM, terminate)\nprint('ready', flush=True)\nsignal.pause()\n",
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start fake footprint process");
+        let pid = i32::try_from(app.id()).expect("fixture PID fits i32");
+        let mut app = app;
+        let job = Job {
+            label: "fixture".into(),
+            pid: Some(pid),
+        };
+        let stdout = app.stdout.take().expect("capture fixture readiness");
+        let mut ready = String::new();
+        BufReader::new(stdout)
+            .read_line(&mut ready)
+            .expect("wait for fixture readiness");
+        assert_eq!(ready.trim(), "ready");
+        let waiter = thread::spawn(move || app.wait().expect("wait for fixture process"));
+
+        drop(job);
+        assert!(waiter.join().expect("join fixture waiter").success());
+    }
 
     #[test]
     fn footprint_growth_limit_allows_twenty_percent_but_rejects_more() {
