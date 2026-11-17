@@ -53,6 +53,11 @@ impl SettingsView {
             // A shortcut recording or its message belongs to the page that started it.
             self.recording = None;
             self.notice = None;
+            // A pending focus restore belongs to the Voice page being shown, not to a later visit.
+            #[cfg(feature = "voice")]
+            if let Some(card) = &self.voice_install {
+                card.update(cx, |card, _| card.restore_focus = false);
+            }
             self.scroll.set_offset(gpui::Point::default());
             cx.notify();
         }

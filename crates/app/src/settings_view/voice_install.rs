@@ -1,6 +1,8 @@
 //! The Voice page's model card. One explicit click starts the install; nothing downloads on its own.
 
-use gpui::{Context, InteractiveElement as _, Render, Task, Window, div, prelude::*, px};
+use gpui::{
+    Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
+};
 use gpui_component::{Icon, Sizable as _, button::Button, h_flex};
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
 use std::path::PathBuf;
@@ -80,10 +82,15 @@ pub(super) struct VoiceInstall {
     state: InstallState,
     cancellation: Option<CancellationToken>,
     task: Option<Task<()>>,
+    /// The card itself, not a tab stop. The button keeps its focus handle to itself, so focus is put
+    /// back by focusing the card and moving on to the next tab stop, which is the button.
+    focus_anchor: FocusHandle,
+    /// Set when Cancel was used from the keyboard: the next render that draws the button puts focus back.
+    pub(super) restore_focus: bool,
 }
 
 impl VoiceInstall {
-    pub(super) fn new(artifact_root: PathBuf, executor: Handle) -> Self {
+    pub(super) fn new(artifact_root: PathBuf, executor: Handle, cx: &mut Context<Self>) -> Self {
         let state = if hull_voice::model_installed(&artifact_root) {
             InstallState::Installed
         } else if hull_voice::model_directory(&artifact_root).exists() {
@@ -98,10 +105,12 @@ impl VoiceInstall {
             state,
             cancellation: None,
             task: None,
+            focus_anchor: cx.focus_handle(),
+            restore_focus: false,
         }
     }
 
-    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.state,
             InstallState::NotInstalled | InstallState::Failed(_)
@@ -140,19 +149,17 @@ impl VoiceInstall {
                     Some(None) => break (&mut job).await,
                 }
             };
-            this.update_in(cx, |this, window, cx| this.finish(&outcome, window, cx))
-                .ok();
+            this.update(cx, |this, cx| this.finish(&outcome, cx)).ok();
         }));
-        self.focus_action_next_frame(window, cx);
         cx.notify();
     }
 
     /// The one action on the card: stop while installing, otherwise start (or try again).
-    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate(&mut self, window: &Window, cx: &mut Context<Self>) {
         if matches!(self.state, InstallState::Installing(_)) {
-            self.cancel(cx);
+            self.cancel(window, cx);
         } else {
-            self.start(window, cx);
+            self.start(cx);
         }
     }
 
@@ -163,9 +170,11 @@ impl VoiceInstall {
         }
     }
 
-    fn cancel(&mut self, cx: &mut Context<Self>) {
+    fn cancel(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(cancellation) = &self.cancellation {
             cancellation.cancel();
+            // The button goes away while cancelling; keyboard focus on the card is put back afterwards.
+            self.restore_focus = self.focus_anchor.contains_focused(window, cx);
             self.state = InstallState::Cancelling;
             cx.notify();
         }
@@ -174,7 +183,6 @@ impl VoiceInstall {
     fn finish(
         &mut self,
         outcome: &Result<Result<bool, VoiceError>, tokio::task::JoinError>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.cancellation = None;
@@ -198,23 +206,7 @@ impl VoiceInstall {
                 InstallState::Failed(FailureCause::InstallerStopped)
             }
         };
-        self.focus_action_next_frame(window, cx);
         cx.notify();
-    }
-
-    /// The button is hidden while cancelling and once installed, so focus returns to it after the next
-    /// draw. It keeps one id across its labels, and the button's own focus handle lives under that id.
-    fn focus_action_next_frame(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.on_next_frame(window, |this, window, cx| {
-            if !matches!(
-                this.state,
-                InstallState::Installed | InstallState::Cancelling
-            ) {
-                let handle = window.use_keyed_state(ACTION_ID, cx, |_, cx| cx.focus_handle());
-                let handle = handle.read(cx).clone();
-                handle.focus(window, cx);
-            }
-        });
     }
 
     /// Status line, detail line and the action button's label, from the approved card states.
@@ -258,11 +250,19 @@ impl VoiceInstall {
 }
 
 impl Render for VoiceInstall {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let action = self.copy().2;
+        if action.is_some() && std::mem::take(&mut self.restore_focus) {
+            let anchor = self.focus_anchor.clone();
+            cx.on_next_frame(window, move |_, window, cx| {
+                anchor.focus(window, cx);
+                window.focus_next(cx);
+            });
+        }
         div()
             .id("voice-model-card")
+            .track_focus(&self.focus_anchor)
             .w_full()
             .rounded(px(SURFACE_RADIUS))
             .border_1()
@@ -373,7 +373,7 @@ mod tests {
         test_cx.update(crate::theme::init_test_app);
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let handle = runtime.handle().clone();
-        let (view, window) = test_cx.add_window_view(|_, _| VoiceInstall::new(root, handle));
+        let (view, window) = test_cx.add_window_view(|_, cx| VoiceInstall::new(root, handle, cx));
         (view, window, runtime)
     }
 
@@ -458,9 +458,9 @@ mod tests {
             );
         });
         // A stop reported by the installer returns the card to where it began, with no error text.
-        window.update(|window, cx| {
+        window.update(|_, cx| {
             view.update(cx, |view, cx| {
-                view.finish(&Ok(Err(VoiceError::Cancelled)), window, cx);
+                view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
             });
             assert_eq!(view.read(cx).state, InstallState::NotInstalled);
         });
@@ -511,8 +511,8 @@ mod tests {
         ];
         let mut shown = Vec::new();
         for failure in failures {
-            window.update(|window, cx| {
-                view.update(cx, |view, cx| view.finish(&Ok(Err(failure)), window, cx));
+            window.update(|_, cx| {
+                view.update(cx, |view, cx| view.finish(&Ok(Err(failure)), cx));
                 let (status, detail, action) = view.read(cx).copy();
                 assert_eq!(action, Some("Try again"));
                 assert!(!detail.contains("/private"), "local paths are never shown");
@@ -555,9 +555,9 @@ mod tests {
             })
             .finish();
         tracing::subscriber::with_default(subscriber, || {
-            window.update(|window, cx| {
+            window.update(|_, cx| {
                 let error = VoiceError::Io(std::io::Error::other("denied at /private/secret/path"));
-                view.update(cx, |view, cx| view.finish(&Ok(Err(error)), window, cx));
+                view.update(cx, |view, cx| view.finish(&Ok(Err(error)), cx));
             });
         });
         let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
@@ -566,5 +566,84 @@ mod tests {
             !log.contains("/private") && !log.contains("denied"),
             "{log}"
         );
+    }
+
+    #[gpui::test]
+    async fn focus_returns_to_the_button_after_a_cancelled_install(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.cancellation = Some(CancellationToken::new());
+                view.state = InstallState::Installing(InstallPhase::Verifying);
+                cx.notify();
+            });
+        });
+        labels(window);
+        window.update(|window, cx| window.focus_next(cx));
+        // While cancelling there is no button, so focus has nowhere to stay.
+        window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+        labels(window);
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+            });
+        });
+        for _ in 0..3 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        window.update(|window, _| {
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Download voice model")
+                        && item.focused() == Some(true)),
+                "focus is back on the Download button"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn a_pointer_cancel_does_not_pull_focus_onto_the_button(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.cancellation = Some(CancellationToken::new());
+                view.state = InstallState::Installing(InstallPhase::Verifying);
+                cx.notify();
+            });
+        });
+        labels(window);
+        // Nothing in the card has keyboard focus, as after a mouse click on Cancel.
+        window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+        labels(window);
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+            });
+        });
+        for _ in 0..3 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        window.update(|window, _| {
+            assert!(
+                !gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() == Some("Download voice model")
+                        && item.focused() == Some(true)),
+                "focus stays where the user left it"
+            );
+        });
     }
 }
