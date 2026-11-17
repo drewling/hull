@@ -1,10 +1,7 @@
 use gpui::{
     App, Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px, svg,
 };
-use gpui_component::{
-    Sizable,
-    button::{Button, ButtonVariants},
-};
+use gpui_component::{Disableable, Sizable, button::Button};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{
@@ -15,6 +12,7 @@ use crate::theme::{
 use super::SeatView;
 
 const GUIDE_WIDTH: f32 = 720.0;
+const GUIDE_ACTION_WIDTH: f32 = 100.0;
 const MARK_SIZE: f32 = 64.0;
 
 fn guide_row(
@@ -197,41 +195,24 @@ impl SeatView {
     }
 
     fn guide_connect_button(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
-        gpui_kit::base::Button::new("first-run-connect")
+        Button::new("first-run-connect")
             .accessibility_label(if self.provider_recovery_busy {
                 "Refreshing provider settings"
             } else {
                 "Connect a provider"
             })
-            .disabled(self.provider_recovery_busy)
-            .when(self.provider_recovery_busy, |button| button.opacity(0.6))
-            .h(px(CONTROL_HEIGHT_SM))
-            .px(px(spacing::SM))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .bg(theme.accent)
-            .text_color(theme.on_accent)
-            .text_size(px(META_SIZE))
-            .hover(|style| style.bg(theme.accent.opacity(0.9)))
-            .active(|style| style.bg(theme.accent.opacity(0.8)))
-            .focus_visible(|style| {
-                style.shadow(vec![
-                    gpui::BoxShadow::new(
-                        gpui::Pixels::ZERO,
-                        gpui::Pixels::ZERO,
-                        theme.focus.opacity(0.5).into(),
-                    )
-                    .spread_radius(px(spacing::XXXS)),
-                ])
-            })
-            .on_click(cx.listener(|_, _, window, cx| {
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
-            }))
-            .child(if self.provider_recovery_busy {
+            .label(if self.provider_recovery_busy {
                 "Refreshing…"
             } else {
                 "Connect"
             })
+            .small()
+            .outline()
+            .w(px(GUIDE_ACTION_WIDTH))
+            .disabled(self.provider_recovery_busy)
+            .on_click(cx.listener(|_, _, window, cx| {
+                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
+            }))
             .into_any_element()
     }
 
@@ -277,7 +258,8 @@ impl SeatView {
                         Button::new("first-run-dismiss")
                             .label("Not now")
                             .small()
-                            .ghost()
+                            .outline()
+                            .w(px(GUIDE_ACTION_WIDTH))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.first_run_dismissed = true;
                                 this.focus_composer(window, cx);

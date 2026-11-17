@@ -358,23 +358,7 @@ fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<
                 .any(|item| item.label() == Some("Getting started guide")
                     && item.role() == Some(gpui::Role::Group))
         );
-        for label in [
-            "01: Connect a provider",
-            "02: Talk to Hull",
-            "03: Open a project when you need one",
-            "Your AI team, led through one conversation.",
-            "A quick guide — you can explore without a project.",
-            "Configure a provider to power conversations.",
-            "Tell your lead what you need; Hull coordinates the team.",
-            "Add a folder when your work needs one.",
-        ] {
-            assert!(
-                snapshots
-                    .iter()
-                    .any(|item| item.label() == Some(label)
-                        && item.role() == Some(gpui::Role::Label))
-            );
-        }
+        assert_first_run_labels(&snapshots);
         assert_eq!(
             snapshots
                 .iter()
@@ -390,15 +374,44 @@ fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<
             item.label()
                 .is_some_and(|label| label.starts_with("Dictate"))
         }));
-        assert!(snapshots.iter().any(|item| item.label()
-            == Some("Send message unavailable: Connect a provider to start work.")
-            && item.disabled() == Some(true)));
+        assert!(
+            snapshots.iter().any(|item| item.label()
+                == Some("Send message unavailable: Connect a provider to start work.")
+                && item.disabled() == Some(true)),
+            "Send snapshots: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|item| item
+                    .label()
+                    .filter(|label| label.starts_with("Send message"))
+                    .map(|label| (label.to_owned(), item.disabled())))
+                .collect::<Vec<_>>()
+        );
         snapshots
             .iter()
             .find(|item| item.label() == Some("Not now"))
             .unwrap()
             .bounds()
     })
+}
+
+fn assert_first_run_labels(items: &[gpui_kit::base::test_support::ElementSnapshot]) {
+    for label in [
+        "01: Connect a provider",
+        "02: Talk to Hull",
+        "03: Open a project when you need one",
+        "Your AI team, led through one conversation.",
+        "A quick guide — you can explore without a project.",
+        "Configure a provider to power conversations.",
+        "Tell your lead what you need; Hull coordinates the team.",
+        "Add a folder when your work needs one.",
+    ] {
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some(label) && item.role() == Some(gpui::Role::Label))
+        );
+    }
 }
 
 fn assert_first_run_dismissed(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
