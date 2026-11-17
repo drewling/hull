@@ -228,5 +228,8 @@ fn block_source_task(
         Actor::Seat(request.origin.requester),
         crate::work_activity::WorkActivity::Blocked,
     )?;
-    load_blocker_pin(transaction, request, task)
+    Ok(DecisionBlockerPin {
+        task,
+        owner: request.origin.requester,
+    })
 }

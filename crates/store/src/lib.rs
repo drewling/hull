@@ -5,8 +5,7 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, Message, MissionId, ProjectId,
     ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    WakeId,
+    SeatModelSelection, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;

@@ -11,6 +11,8 @@ use hull_store::{
 };
 use tempfile::TempDir;
 
+mod resolve_block;
+
 #[test]
 fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     let (_directory, store, project, requester, task, item, owner) = setup();

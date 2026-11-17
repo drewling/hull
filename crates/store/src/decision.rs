@@ -335,29 +335,6 @@ fn latest_decision(
     Ok(serde_json::from_str(&json)?)
 }
 
-fn validate_pinned_blocker(
-    transaction: &Transaction<'_>,
-    snapshot: &DecisionSnapshot,
-) -> Result<(), StoreError> {
-    let pin = snapshot
-        .blocker_pin
-        .ok_or(StoreError::DecisionBlockerChanged)?;
-    let current: Option<(String, String, Option<String>)> = transaction
-        .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
-            [pin.task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((owner, state, reason)) = current else {
-        return Err(StoreError::DecisionBlockerChanged);
-    };
-    if owner != pin.owner.to_string() || state != "pending" || reason.is_none() {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
-    Ok(())
-}
-
 fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
     if limit == 0 || limit > MAX_DECISION_PAGE {
         Err(StoreError::LimitExceeded)
