@@ -105,7 +105,6 @@ impl DecisionsView {
         let input = AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: selected.request.id,
-                expected_revision: selected.request.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,

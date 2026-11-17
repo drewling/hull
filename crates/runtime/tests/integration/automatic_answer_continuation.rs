@@ -336,7 +336,6 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: h.decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::System,
             origin: AnswerOrigin::Automatic {
@@ -651,7 +650,6 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
             let forged = AnswerDecisionInput {
                 answer: DecisionAnswer {
                     decision,
-                    expected_revision: DecisionRevision::FIRST,
                     command: CommandId::new(),
                     actor: Actor::System,
                     origin: AnswerOrigin::Automatic {

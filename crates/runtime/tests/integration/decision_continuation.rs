@@ -162,6 +162,38 @@ async fn create_and_route_to_user_with_review_links(
 }
 
 #[tokio::test]
+async fn user_can_answer_current_question_after_it_routes_to_them() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) =
+        make_runtime(&directory, &directory.path().join("answer-current.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut wrong_holder = manual_answer(&request);
+    wrong_holder.answer.actor = Actor::Seat(requester);
+    wrong_holder.owner = Some(requester);
+    assert_eq!(
+        runtime
+            .answer_decision(wrong_holder)
+            .await
+            .unwrap_err()
+            .answer_rejection(),
+        Some(hull_runtime::AnswerRejection::NotAuthorized)
+    );
+    runtime
+        .answer_decision(manual_answer(&request))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
     use hull_runtime::AnswerRejection;
 
@@ -177,13 +209,7 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     )
     .await;
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
-    let mut input = manual_answer(&request, DecisionRevision::FIRST);
-    let stale = runtime.answer_decision(input.clone()).await.unwrap_err();
-    assert_eq!(
-        stale.answer_rejection(),
-        Some(AnswerRejection::QuestionChanged)
-    );
-    input.answer.expected_revision = DecisionRevision::FIRST.next().unwrap();
+    let mut input = manual_answer(&request);
     input.answer.selected_option = DecisionOptionId::new();
     let invalid = runtime.answer_decision(input.clone()).await.unwrap_err();
     assert_eq!(
@@ -200,6 +226,16 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     input.answer.selected_option = request.response_options[0].id;
     runtime.answer_decision(input.clone()).await.unwrap();
     runtime.answer_decision(input.clone()).await.unwrap();
+    let mut competing = input.clone();
+    competing.answer.command = CommandId::new();
+    assert_eq!(
+        runtime
+            .answer_decision(competing)
+            .await
+            .unwrap_err()
+            .answer_rejection(),
+        Some(AnswerRejection::QuestionChanged)
+    );
     input.answer.note = Some("different payload".into());
     let conflict = runtime.answer_decision(input).await.unwrap_err();
     assert_eq!(
@@ -207,6 +243,84 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
         None,
         "ambiguous command conflicts retain the command"
     );
+}
+
+#[tokio::test]
+async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(
+        &directory,
+        &directory.path().join("competing-answers.sqlite3"),
+    );
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let first = manual_answer(&request);
+    let second = manual_answer(&request);
+    let (first_result, second_result) = tokio::join!(
+        runtime.answer_decision(first.clone()),
+        runtime.answer_decision(second.clone()),
+    );
+    let (winner, rejection) = match (first_result, second_result) {
+        (Ok(()), Err(error)) => (first, error),
+        (Err(error), Ok(())) => (second, error),
+        _ => panic!("exactly one competing answer must commit"),
+    };
+    assert_eq!(
+        rejection.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::QuestionChanged)
+    );
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), 1);
+    runtime.answer_decision(winner).await.unwrap();
+    assert_eq!(store.user_profile().unwrap(), profile);
+}
+
+#[tokio::test]
+async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("previous-answer.sqlite3");
+    let (runtime, store) = make_runtime(&directory, &database);
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let input = manual_answer(&request);
+    runtime.answer_decision(input.clone()).await.unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute(
+        "UPDATE decisions SET answer_command_json=json_set(answer_command_json, '$.answer.expected_revision', 2) WHERE decision_id=?1",
+        [request.id.to_string()],
+    ).unwrap();
+    let before: String = connection
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE decision_id=?1",
+            [request.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    runtime.answer_decision(input).await.unwrap();
+    let after: String = connection
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE decision_id=?1",
+            [request.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -266,10 +380,7 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     )
     .await;
     runtime
-        .answer_decision(manual_answer(
-            &waiting,
-            DecisionRevision::FIRST.next().unwrap(),
-        ))
+        .answer_decision(manual_answer(&waiting))
         .await
         .unwrap();
     assert_inbox_filter(
@@ -281,14 +392,10 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     .await;
 }
 
-fn manual_answer(
-    request: &DecisionRequest,
-    revision: DecisionRevision,
-) -> hull_runtime::AnswerDecisionInput {
+fn manual_answer(request: &DecisionRequest) -> hull_runtime::AnswerDecisionInput {
     hull_runtime::AnswerDecisionInput {
         answer: hull_core::DecisionAnswer {
             decision: request.id,
-            expected_revision: revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,

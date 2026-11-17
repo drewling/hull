@@ -113,7 +113,6 @@ fn answer_host_tool_decision(
     let input = hull_store::AnswerDecisionInput {
         answer: hull_core::DecisionAnswer {
             decision: decision.id,
-            expected_revision: hull_core::DecisionRevision::FIRST,
             command: CommandId::new(),
             actor: hull_core::Actor::User,
             origin: hull_core::AnswerOrigin::Manual,

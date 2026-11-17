@@ -47,7 +47,6 @@ fn answer(
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::FIRST,
             command: CommandId::new(),
             actor: Actor::Seat(owner),
             origin: hull_core::AnswerOrigin::Manual,
@@ -154,7 +153,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let history_before = history(&store, project, decision);
     let mut answer = answer(decision, option, owner, WakeId::new());
     answer.answer.actor = Actor::User;
-    answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
     answer.owner = None;
     assert!(matches!(
         store.answer_decision(answer.clone()),

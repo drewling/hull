@@ -311,9 +311,7 @@ impl Store {
                 return Err(StoreError::DecisionNotAuthorized);
             }
             let verified_project = project_automatic && source_run.is_some();
-            if snapshot.request.state != DecisionState::Open
-                || snapshot.request.revision != answer.expected_revision
-            {
+            if snapshot.request.state != DecisionState::Open {
                 return acknowledge_answer_retry(&transaction, &snapshot, &input);
             }
             match answer.origin {

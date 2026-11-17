@@ -183,7 +183,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .answer_decision(hull_store::AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::FIRST,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,

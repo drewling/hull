@@ -247,7 +247,6 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
         .answer_decision(hull_store::AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,

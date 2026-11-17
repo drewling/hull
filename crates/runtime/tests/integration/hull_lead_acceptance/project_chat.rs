@@ -104,7 +104,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.request.id,
-            expected_revision: question.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
