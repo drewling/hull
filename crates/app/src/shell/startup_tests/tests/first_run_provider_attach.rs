@@ -66,6 +66,8 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
     let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
+    let (send_subscription, send_events) =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     type_message(window, &chat, FIRST_PROMPT);
     let _send_disabled_at_click = click_send_button(&shell, window).await;
     let timeout = window.executor().timer(Duration::from_secs(5));
@@ -107,14 +109,18 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
                 }
             }
         }
+        let submission = window
+            .update(|_, cx| crate::seat_view::tests::submission_diagnostic(chat.read(cx), cx));
         let summary = window.update(|_, cx| {
             crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
         });
         panic!(
-            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; {summary}",
-            run.is_some()
+            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; composer_send_events={}; submission={submission}; transcript={summary}",
+            run.is_some(),
+            send_events.load(Ordering::Relaxed)
         );
     }
+    drop(send_subscription);
     let completed = async {
         let mut started = None;
         loop {
@@ -188,7 +194,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
     let (mut admitted, _) = host.subscribe_run_streams();
-    let send_event_observer = (preset == "ollama" && keyed)
+    let send_event_observer = (preset == "ollama")
         .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
     type_message(window, &chat, FIRST_PROMPT);
     let send_disabled_at_click = click_send_button(&shell, window).await;
