@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
-    Actor, AnswerOrigin, ContentBlock, DecisionAnswer, DecisionResponsePayload, DecisionValue,
-    Message, MessageId, Role, RunId, SeatId,
+    Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
+    DecisionValue, Message, MessageId, Role, RunId, SeatId,
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,

@@ -161,7 +161,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         WakeDispatchInput {
             project: None,
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(RouteId::from("host-away")),
             effort: None,
             max_output_tokens: None,
@@ -239,7 +238,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("host-away")),
         effort: None,
         max_output_tokens: None,

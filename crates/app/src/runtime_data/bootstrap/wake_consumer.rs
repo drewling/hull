@@ -1,5 +1,5 @@
 use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
-use hull_core::{CommandId, ProjectId, Timestamp, WakeId};
+use hull_core::{ProjectId, Timestamp, WakeId};
 use hull_runtime::{
     MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
     WakeFailure, WakeRetryDecision,
@@ -200,7 +200,6 @@ async fn scan_due_wakes(
                 .dispatch_wake(WakeDispatchInput {
                     project,
                     wake: wake.clone(),
-                    generate_command_id: CommandId::new(),
                     route: route.clone(),
                     effort: None,
                     max_output_tokens: None,
