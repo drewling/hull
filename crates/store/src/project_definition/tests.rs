@@ -91,6 +91,124 @@ fn open_store() -> (tempfile::TempDir, Store) {
     (directory, store)
 }
 
+fn varied_definition(root: PathBuf) -> ImportProjectDefinition {
+    let mut input = definition(root);
+    let worker = SeatId::new();
+    input.seats.push(ImportProjectDefinitionSeat {
+        id: worker,
+        name: "Another worker".into(),
+        role: "worker".into(),
+        instructions: source("roles/another.md", b"another"),
+    });
+    input.pods.push(ImportProjectDefinitionPod {
+        id: PodId::new(),
+        name: "Another pod".into(),
+        members: vec![worker],
+    });
+    input.missions[0].slices.push(ImportProjectDefinitionSlice {
+        id: SliceId::new(),
+        name: "Second slice".into(),
+        spec: None,
+    });
+    input.missions.push(ImportProjectDefinitionMission {
+        id: MissionId::new(),
+        name: "Second mission".into(),
+        spec: None,
+        slices: vec![ImportProjectDefinitionSlice {
+            id: SliceId::new(),
+            name: "Other slice".into(),
+            spec: None,
+        }],
+    });
+    input
+}
+
+fn changed_graphs(input: &ImportProjectDefinition) -> Vec<ImportProjectDefinition> {
+    let mut seat = input.clone();
+    seat.seats[1].name = "Changed worker".into();
+    let mut pod = input.clone();
+    let first = pod.pods[0].members[0];
+    pod.pods[0].members[0] = pod.pods[1].members[0];
+    pod.pods[1].members[0] = first;
+    let mut mission = input.clone();
+    mission.missions[0].name = "Changed mission".into();
+    let mut slice = input.clone();
+    slice.missions[0].slices[1].name = "Changed slice".into();
+    vec![seat, pod, mission, slice]
+}
+
+#[test]
+fn reimport_is_order_independent_and_changed_graphs_do_not_overwrite() {
+    let (root, store) = open_store();
+    let input = varied_definition(root.path().join("workspace"));
+    store.import_project_definition(input.clone()).unwrap();
+    let before = store.project_roster(input.project, 10).unwrap();
+    let sources = store
+        .portable_project_definition_sources(input.project)
+        .unwrap();
+    let mut reordered = input.clone();
+    reordered.seats.reverse();
+    reordered.pods.reverse();
+    reordered.missions.reverse();
+    for mission in &mut reordered.missions {
+        mission.slices.reverse();
+    }
+    assert_eq!(
+        store.import_project_definition(reordered.clone()).unwrap(),
+        ProjectDefinitionImportOutcome::Unchanged
+    );
+    for changed in changed_graphs(&input) {
+        assert!(matches!(
+            store.import_project_definition(changed),
+            Err(StoreError::ProjectDefinitionConflict)
+        ));
+    }
+    drop(store);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert_eq!(reopened.project_roster(input.project, 10).unwrap(), before);
+    assert_eq!(
+        reopened
+            .portable_project_definition_sources(input.project)
+            .unwrap(),
+        sources
+    );
+    assert_eq!(
+        reopened.import_project_definition(reordered).unwrap(),
+        ProjectDefinitionImportOutcome::Unchanged
+    );
+}
+
+#[test]
+fn reimport_rejects_an_unexpected_existing_seat_without_deleting_it() {
+    let (root, store) = open_store();
+    let input = varied_definition(root.path().join("workspace"));
+    store.import_project_definition(input.clone()).unwrap();
+    let extra = SeatId::new();
+    store
+        .create_seat(
+            CommandId::new(),
+            input.project,
+            extra,
+            "Local seat",
+            "worker",
+        )
+        .unwrap();
+    assert!(matches!(
+        store.import_project_definition(input.clone()),
+        Err(StoreError::ProjectDefinitionConflict)
+    ));
+    drop(store);
+    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    assert!(
+        reopened
+            .project_roster(input.project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .any(|seat| seat.id == extra && seat.name == "Local seat")
+    );
+}
+
 #[test]
 fn portable_import_metadata_survives_store_reopen() {
     let (directory, store) = open_store();
@@ -195,6 +313,29 @@ fn malformed_definition_is_rejected_before_existing_project_conflict() {
         store.import_project_definition(invalid),
         Err(StoreError::InvalidProjectDefinition)
     ));
+    let mut duplicate_seat = input.clone();
+    duplicate_seat.seats.push(duplicate_seat.seats[0].clone());
+    let mut duplicate_pod = input.clone();
+    duplicate_pod.pods.push(duplicate_pod.pods[0].clone());
+    let mut duplicate_mission = input.clone();
+    duplicate_mission
+        .missions
+        .push(duplicate_mission.missions[0].clone());
+    let mut duplicate_slice = input.clone();
+    let slice = duplicate_slice.missions[0].slices[0].clone();
+    duplicate_slice.missions[0].slices.push(slice);
+    for mut duplicate in [
+        duplicate_seat,
+        duplicate_pod,
+        duplicate_mission,
+        duplicate_slice,
+    ] {
+        duplicate.root = root.path().join("different-root");
+        assert!(matches!(
+            store.import_project_definition(duplicate),
+            Err(StoreError::InvalidProjectDefinition)
+        ));
+    }
     assert_eq!(
         store.import_project_definition(input).unwrap(),
         ProjectDefinitionImportOutcome::Unchanged
