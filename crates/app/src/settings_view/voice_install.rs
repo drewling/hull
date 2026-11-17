@@ -29,7 +29,50 @@ pub(super) enum InstallState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FailureCause {
     Network,
+    DiskWrite,
+    ChecksumMismatch,
+    UnexpectedArchive,
+    InstallerStopped,
     Other,
+}
+
+impl FailureCause {
+    fn of(error: &VoiceError) -> Self {
+        match error {
+            VoiceError::Download(_) => Self::Network,
+            VoiceError::Io(_) => Self::DiskWrite,
+            VoiceError::ChecksumMismatch => Self::ChecksumMismatch,
+            VoiceError::InvalidArchive => Self::UnexpectedArchive,
+            VoiceError::Worker(_) => Self::InstallerStopped,
+            _ => Self::Other,
+        }
+    }
+
+    /// The first two causes use the approved card copy; the others say what actually went wrong in
+    /// the same plain form. Fixed text only: error values can carry local paths and are only logged.
+    fn status(self) -> &'static str {
+        match self {
+            Self::Network => "Download failed",
+            _ => "Installation failed",
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            Self::Network => "Check your connection and try again.",
+            Self::DiskWrite => {
+                "Hull couldn’t write the model to disk. Check free space and try again."
+            }
+            Self::ChecksumMismatch => {
+                "The download didn’t match its published checksum, so it was discarded. Try again."
+            }
+            Self::UnexpectedArchive => {
+                "The downloaded file wasn’t the expected model archive. Try again."
+            }
+            Self::InstallerStopped => "The installer stopped unexpectedly. Try again.",
+            Self::Other => "Couldn’t install the model. Try again.",
+        }
+    }
 }
 
 pub(super) struct VoiceInstall {
@@ -141,8 +184,14 @@ impl VoiceInstall {
             // A stop is not an error: the card goes back to where it began.
             Ok(Err(VoiceError::Cancelled)) => InstallState::NotInstalled,
             Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Incomplete,
-            Ok(Err(VoiceError::Download(_))) => InstallState::Failed(FailureCause::Network),
-            Ok(Err(_)) | Err(_) => InstallState::Failed(FailureCause::Other),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "voice model install failed");
+                InstallState::Failed(FailureCause::of(error))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "voice model installer task ended abnormally");
+                InstallState::Failed(FailureCause::InstallerStopped)
+            }
         };
         self.focus_action_next_frame(window, cx);
         cx.notify();
@@ -186,16 +235,9 @@ impl VoiceInstall {
                 Some("Cancel"),
             ),
             InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
-            InstallState::Failed(FailureCause::Network) => (
-                "Download failed",
-                "Check your connection and try again.".into(),
-                Some("Try again"),
-            ),
-            InstallState::Failed(FailureCause::Other) => (
-                "Installation failed",
-                "Couldn’t install the model. Try again.".into(),
-                Some("Try again"),
-            ),
+            InstallState::Failed(cause) => {
+                (cause.status(), cause.detail().into(), Some("Try again"))
+            }
             InstallState::Incomplete => (
                 "Existing model is incomplete",
                 "Hull can’t replace it automatically.".into(),
@@ -451,5 +493,33 @@ mod tests {
         press(window, "enter");
         assert!(cancellation.is_cancelled());
         window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Cancelling));
+    }
+
+    #[gpui::test]
+    async fn each_failure_cause_says_what_went_wrong(test_cx: &mut gpui::TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        let failures = [
+            VoiceError::Io(std::io::Error::other("disk is full at /private/path")),
+            VoiceError::ChecksumMismatch,
+            VoiceError::InvalidArchive,
+        ];
+        let mut shown = Vec::new();
+        for failure in failures {
+            window.update(|window, cx| {
+                view.update(cx, |view, cx| view.finish(&Ok(Err(failure)), window, cx));
+                let (status, detail, action) = view.read(cx).copy();
+                assert_eq!(action, Some("Try again"));
+                assert!(!detail.contains("/private"), "local paths are never shown");
+                shown.push(format!("{status}: {detail}"));
+            });
+        }
+        let distinct: std::collections::HashSet<_> = shown.iter().collect();
+        assert_eq!(distinct.len(), shown.len(), "{shown:?}");
+        assert!(
+            shown
+                .iter()
+                .all(|text| !text.contains("Couldn’t install the model"))
+        );
     }
 }
