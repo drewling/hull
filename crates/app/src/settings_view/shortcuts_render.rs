@@ -17,6 +17,8 @@ use crate::{
 
 /// The hint line every shortcut row reserves under its text (one `META_SIZE` line).
 const HINT_LINE_HEIGHT: f32 = 16.0;
+/// The label's line, which the row's controls are centred on.
+const LABEL_LINE_HEIGHT: f32 = 20.0;
 
 use super::{
     SettingsView,
@@ -325,7 +327,7 @@ fn render_row(
             .px(px(spacing::SM))
             .py(px(spacing::XS))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(spacing::SM))
             .border_color(theme.border)
             .when(separator_before, gpui::Styled::border_t_1)
@@ -353,7 +355,7 @@ fn render_row(
     };
     // Every row reserves the hint line under its text, so starting to record fills it without moving the
     // rows below; the cost is a taller row at rest.
-    let mut result = row.child(
+    let result = row.child(
         render_row_description(binding, id, conflict, notice, cx).child(
             div()
                 .h(px(HINT_LINE_HEIGHT))
@@ -364,9 +366,16 @@ fn render_row(
                 }),
         ),
     );
+    // The controls share the label's centre line: the hint line below the text is reserved space, so
+    // centring them on the whole row would leave the label sitting above them.
+    let mut controls = div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::SM))
+        .h(px(LABEL_LINE_HEIGHT));
     if customized && !recording {
         let weak = (*weak).clone();
-        result = result.child(
+        controls = controls.child(
             div()
                 .debug_selector(|| format!("shortcut-reset-{}", id.key()))
                 .child(
@@ -382,7 +391,7 @@ fn render_row(
                 ),
         );
     }
-    result = result.child(render_shortcut_chip(
+    controls = controls.child(render_shortcut_chip(
         binding,
         &display,
         keystroke.as_ref(),
@@ -392,9 +401,9 @@ fn render_row(
         cx,
     ));
     if conflict.is_some() {
-        result = result.child(div().text_color(theme.status_error).child("Conflict"));
+        controls = controls.child(div().text_color(theme.status_error).child("Conflict"));
     }
-    result
+    result.child(controls)
 }
 
 fn render_row_description(
@@ -410,7 +419,12 @@ fn render_row_description(
         .flex()
         .flex_col()
         .gap(px(spacing::XXXS))
-        .child(div().text_size(px(BODY_SIZE)).child(binding.label))
+        .child(
+            div()
+                .h(px(LABEL_LINE_HEIGHT))
+                .text_size(px(BODY_SIZE))
+                .child(binding.label),
+        )
         .when(binding.context != "Anywhere", |this| {
             this.child(
                 div()
