@@ -65,8 +65,13 @@ pub async fn install_voice_model(
         Ok(metadata) if !metadata.file_type().is_dir() => {
             return Err(VoiceError::IncompleteInstallation);
         }
-        Ok(_) if model_files_are_complete(&destination) => return Ok(false),
-        _ => {}
+        Ok(_) => match inspect_model(&destination)? {
+            ModelState::Complete => return Ok(false),
+            ModelState::Foreign => return Err(VoiceError::IncompleteInstallation),
+            ModelState::IncompleteManaged => {}
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     fs::create_dir_all(&voice_root)?;
 
@@ -129,46 +134,27 @@ fn promote_verified_model(
         }
         Err(error) => Err(error.into()),
         Ok(metadata) if !metadata.file_type().is_dir() => Err(VoiceError::IncompleteInstallation),
-        Ok(_) if model_files_are_complete(destination) => Ok(false),
-        Ok(_) => replace_incomplete_model(staging, destination, voice_root),
+        Ok(_) => match inspect_model(destination)? {
+            ModelState::Complete => Ok(false),
+            ModelState::Foreign => Err(VoiceError::IncompleteInstallation),
+            ModelState::IncompleteManaged => {
+                replace_incomplete_model(staging, destination, voice_root)
+            }
+        },
     }
 }
 
-/// Moves the old directory aside in one atomic step and inspects what actually moved, because
-/// another installer may have completed it since the last check. A complete model or anything
-/// Hull does not manage goes straight back; nothing is deleted unless it is incomplete managed files.
-fn replace_incomplete_model(
-    staging: &Path,
-    destination: &Path,
-    voice_root: &Path,
-) -> Result<bool, VoiceError> {
-    let aside = TempDir::new_in(voice_root)?;
-    fs::rename(destination, aside.path())?;
-    let was_complete = model_files_are_complete(aside.path());
-    if was_complete || !holds_only_managed_files(aside.path())? {
-        if fs::rename(aside.path(), destination).is_err() {
-            // Something new took the place meanwhile; keep what we moved rather than delete it.
-            let _kept = aside.keep();
-        }
-        return if was_complete {
-            Ok(false)
-        } else {
-            Err(VoiceError::IncompleteInstallation)
-        };
-    }
-    if let Err(error) = fs::rename(staging, destination) {
-        if model_files_are_complete(destination) {
-            return Ok(false);
-        }
-        if fs::rename(aside.path(), destination).is_err() {
-            let _kept = aside.keep();
-        }
-        return Err(error.into());
-    }
-    Ok(true)
+/// What is in a model directory. Anything that cannot be read is an error, never "incomplete".
+#[derive(Debug, PartialEq)]
+enum ModelState {
+    Complete,
+    /// Missing or empty model files and nothing else but Hull's own file names.
+    IncompleteManaged,
+    /// Entries Hull did not write: directories, links or other names.
+    Foreign,
 }
 
-fn holds_only_managed_files(directory: &Path) -> Result<bool, VoiceError> {
+fn inspect_model(directory: &Path) -> io::Result<ModelState> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let managed = entry
@@ -176,10 +162,64 @@ fn holds_only_managed_files(directory: &Path) -> Result<bool, VoiceError> {
             .to_str()
             .is_some_and(|name| MODEL_FILES.contains(&name) || name == "NOTICE.txt");
         if !managed || !entry.file_type()?.is_file() {
-            return Ok(false);
+            return Ok(ModelState::Foreign);
         }
     }
+    for name in MODEL_FILES {
+        match fs::metadata(directory.join(name)) {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
+            Ok(_) => return Ok(ModelState::IncompleteManaged),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(ModelState::IncompleteManaged);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(ModelState::Complete)
+}
+
+/// Moves the old directory aside in one atomic step and inspects what actually moved, because
+/// another installer may have completed it since the last check. The aside directory is kept, not
+/// a temporary that deletes itself, so no early return can delete anything: it is removed only
+/// when it is verified to hold nothing but incomplete managed files, and every other outcome
+/// (complete, unmanaged, unreadable) moves it straight back.
+fn replace_incomplete_model(
+    staging: &Path,
+    destination: &Path,
+    voice_root: &Path,
+) -> Result<bool, VoiceError> {
+    let aside = TempDir::new_in(voice_root)?.keep();
+    if let Err(error) = fs::rename(destination, &aside) {
+        fs::remove_dir(&aside).ok(); // only our own empty placeholder
+        return Err(error.into());
+    }
+    let outcome = match inspect_model(&aside) {
+        Ok(ModelState::IncompleteManaged) => None,
+        Ok(ModelState::Complete) => Some(Ok(false)),
+        Ok(ModelState::Foreign) => Some(Err(VoiceError::IncompleteInstallation)),
+        Err(error) => Some(Err(error.into())),
+    };
+    if let Some(result) = outcome {
+        restore_aside(&aside, destination);
+        return result;
+    }
+    if let Err(error) = fs::rename(staging, destination) {
+        if matches!(inspect_model(destination), Ok(ModelState::Complete)) {
+            return Ok(false);
+        }
+        restore_aside(&aside, destination);
+        return Err(error.into());
+    }
+    // Verified incomplete and managed: a leftover here costs only disk space, so a failure to
+    // remove it is not an installation failure.
+    fs::remove_dir_all(&aside).ok();
     Ok(true)
+}
+
+/// Puts the moved directory back. If something new now occupies the place it stays aside, kept.
+fn restore_aside(aside: &Path, destination: &Path) {
+    // A failed move back leaves the directory in its kept aside location, which is the safe outcome.
+    fs::rename(aside, destination).ok();
 }
 
 fn model_files_are_complete(directory: &Path) -> bool {
@@ -566,6 +606,78 @@ mod tests {
             promote_verified_model(&staging, &file, root.path()),
             Err(VoiceError::IncompleteInstallation)
         ));
+    }
+
+    #[test]
+    fn an_unreadable_model_directory_is_an_error_and_loses_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES[..2], b"old");
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o300))
+            .expect("make the directory unreadable");
+        let result = promote_verified_model(&staging, &destination, root.path());
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+        assert!(matches!(result, Err(VoiceError::Io(_))), "{result:?}");
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
+            b"old"
+        );
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[1])).expect("old file"),
+            b"old"
+        );
+        assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 2);
+        assert!(
+            staging.exists(),
+            "the verified copy is not consumed on failure"
+        );
+    }
+
+    #[test]
+    fn a_directory_that_turns_unreadable_after_the_move_is_put_back_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES[..2], b"old");
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o300))
+            .expect("make the directory unreadable");
+        // Straight into the aside-and-inspect step: the pre-checks would have refused earlier.
+        let result = replace_incomplete_model(&staging, &destination, root.path());
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o755))
+            .expect("restore permissions");
+        assert!(matches!(result, Err(VoiceError::Io(_))), "{result:?}");
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("old file"),
+            b"old"
+        );
+        assert_eq!(fs::read_dir(root.path()).expect("read root").count(), 2);
+        assert!(staging.exists());
+    }
+
+    #[test]
+    fn a_directory_that_looks_incomplete_only_by_name_is_not_replaced() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        write_model(&destination, &MODEL_FILES[1..], b"old");
+        fs::create_dir(destination.join(MODEL_FILES[0])).expect("directory with a model name");
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        assert!(matches!(
+            promote_verified_model(&staging, &destination, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert!(destination.join(MODEL_FILES[0]).is_dir());
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[1])).expect("old file"),
+            b"old"
+        );
     }
 
     #[tokio::test]
