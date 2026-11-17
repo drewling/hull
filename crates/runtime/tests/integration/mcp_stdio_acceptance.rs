@@ -825,4 +825,22 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
             "fixture writes its shutdown marker before notifying"
         );
     }
+    for marker in [&start_a, &start_b] {
+        let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+        assert!(pid > 1, "fixture must record a child process ID");
+        crate::eventually(
+            Duration::from_secs(5),
+            "fixture process must exit after Runtime drop",
+            || {
+                !std::process::Command::new("/bin/kill")
+                    .args(["-0", &pid.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .expect("could not query fixture process")
+                    .success()
+            },
+        )
+        .await;
+    }
 }
