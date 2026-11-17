@@ -1,19 +1,45 @@
 #!/usr/bin/env python3
-"""Exercise release-note selection in the main-download workflow without publishing."""
+"""Exercise the main-download gate and release contract without publishing."""
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import textwrap
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = (ROOT / ".github/workflows/main-download.yml").read_text(encoding="utf-8")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
+def publish_condition():
+    job = re.search(r"(?ms)^  publish:\s*\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", WORKFLOW)
+    assert job, "publish job is missing"
+    condition = re.search(r"(?m)^    if:\s*(.+)$", job.group(1))
+    assert condition, "publish job must be gated before runner allocation"
+    return condition.group(1)
+
+
+def condition_matches(expression, context):
+    """Evaluate the workflow's deliberately small equality-and gate subset."""
+    for comparison in expression.split("&&"):
+        left, separator, right = comparison.partition("==")
+        assert separator, f"unsupported publish condition: {comparison}"
+        left, right = left.strip(), right.strip()
+        assert left in context, f"unknown workflow value: {left}"
+        if right.startswith("'") and right.endswith("'"):
+            expected = right[1:-1]
+        else:
+            assert right in context, f"unknown workflow value: {right}"
+            expected = context[right]
+        if context[left] != expected:
+            return False
+    return True
+
+
 def step_script(name):
-    workflow = (ROOT / ".github/workflows/main-download.yml").read_text()
-    step = workflow.split(f"      - name: {name}\n", 1)[1]
+    step = WORKFLOW.split(f"      - name: {name}\n", 1)[1]
     run = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
     return textwrap.dedent(run)
 
@@ -35,6 +61,37 @@ def pull(body, sha=SHA):
     return {"merge_commit_sha": sha, "merged_at": "2026-01-01", "body": body}
 
 
+condition = publish_condition()
+same_repository = "example/hull"
+for values, expected in [
+    ({"event": "push", "head": same_repository, "repository": same_repository,
+      "conclusion": "success"}, True),
+    ({"event": "push", "head": same_repository, "repository": same_repository,
+      "conclusion": "failure"}, False),
+    ({"event": "push", "head": same_repository, "repository": same_repository,
+      "conclusion": "cancelled"}, False),
+    ({"event": "pull_request", "head": same_repository, "repository": same_repository,
+      "conclusion": "success"}, False),
+    ({"event": "push", "head": "fork/hull", "repository": same_repository,
+      "conclusion": "success"}, False),
+]:
+    context = {
+        "github.event.workflow_run.event": values["event"],
+        "github.event.workflow_run.head_repository.full_name": values["head"],
+        "github.repository": values["repository"],
+        "github.event.workflow_run.conclusion": values["conclusion"],
+    }
+    assert condition_matches(condition, context) is expected, values
+
+assert "skipped rather than failed" in WORKFLOW
+assert "CI_CONCLUSION" not in WORKFLOW
+assert "Require successful Rust CI" not in WORKFLOW
+assert "SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
+assert "ref: ${{ github.event.workflow_run.head_sha }}" in WORKFLOW
+assert '[ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]' in WORKFLOW
+assert 'shasum -a 256 "$(basename "$archive")" > SHA256SUMS.txt' in WORKFLOW
+assert '(cd "$verify_dir" && shasum -a 256 -c SHA256SUMS.txt)' in WORKFLOW
+
 with tempfile.TemporaryDirectory(prefix="hull-release-notes-") as directory:
     body = "## What changed\n### Fixed\n- Questions continue after an answer.\n## Show it\nTests\n"
     assert run_notes(directory, [pull(body)]) == "### Fixed\n- Questions continue after an answer.\n"
@@ -44,12 +101,6 @@ with tempfile.TemporaryDirectory(prefix="hull-release-notes-") as directory:
     assert run_notes(directory, [pull("## What changed\n### Fixed\nNot a bullet.\n")]) == ""
     assert run_notes(directory, [{"merge_commit_sha": SHA, "merged_at": None, "body": body}]) == ""
     assert run_notes(directory, [pull("## What changed\n### Fixed\n" + "- item\n" * 9)]) == ""
-    gate = step_script("Require successful Rust CI")
-    for conclusion in ("failure", "cancelled"):
-        result = subprocess.run(["bash", "-c", gate], env=dict(os.environ, CI_CONCLUSION=conclusion),
-                                capture_output=True, text=True)
-        assert result.returncode != 0
-    subprocess.run(["bash", "-c", gate], env=dict(os.environ, CI_CONCLUSION="success"), check=True)
 
 with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     root = Path(directory)
@@ -90,4 +141,4 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     assert second in notes and "not notarized" in notes and "older than current main" in notes
     assert "plain-language summary is not available" in notes
     assert f"/compare/{first}...{second}" in notes
-print("PASS main download: CI gate, release notes, immutable tag checks")
+print("PASS main download: success/failure/cancel gate, release notes, immutable tags and checksums")
