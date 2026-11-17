@@ -1,6 +1,7 @@
 use hull_core::{ProjectId, RunId, SeatId};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
+    os::unix::fs::FileExt,
     sync::{Arc, Mutex},
 };
 use tokio::{
@@ -11,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_ACTIVE_TASKS: usize = 128;
 pub(super) const MAX_READ_BYTES: usize = 64 * 1024;
-const MAX_RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub(super) struct ShellTaskOutput {
@@ -30,9 +30,9 @@ struct ShellTaskState {
     exit_code: Option<i32>,
     detail: Option<String>,
     cleanup_complete: Option<bool>,
-    output: VecDeque<u8>,
+    output: std::fs::File,
+    output_failed: bool,
     pending_output: HashMap<String, Vec<u8>>,
-    base_offset: u64,
     next_offset: u64,
     active_permit: Option<OwnedSemaphorePermit>,
 }
@@ -99,6 +99,7 @@ impl ShellTasks {
         project: ProjectId,
         owner: SeatId,
         run: RunId,
+        output: std::fs::File,
     ) -> Result<ShellTaskHandle, ()> {
         let mut tasks = self.tasks.lock().map_err(|_| ())?;
         let id = hull_core::CommandId::new().to_string();
@@ -112,9 +113,9 @@ impl ShellTasks {
                 exit_code: None,
                 detail: None,
                 cleanup_complete: None,
-                output: VecDeque::new(),
+                output,
+                output_failed: false,
                 pending_output: HashMap::new(),
-                base_offset: 0,
                 next_offset: 0,
                 active_permit: None,
             }),
@@ -178,9 +179,17 @@ impl ShellTasks {
         };
         if let Ok(mut state) = task.state.lock() {
             flush_pending_output(&mut state);
-            state.status = completion.status;
+            state.status = if state.output_failed {
+                "failed"
+            } else {
+                completion.status
+            };
             state.exit_code = completion.exit_code;
-            state.detail = completion.detail;
+            state.detail = if state.output_failed {
+                Some("shell output could not be retained; command outcome may be unknown".into())
+            } else {
+                completion.detail
+            };
             state.cleanup_complete = completion.cleanup_complete;
             let active_permit = state.active_permit.take();
             drop(state);
@@ -202,11 +211,21 @@ impl ShellTasks {
             .state
             .lock()
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
-        let gap = after_offset < state.base_offset;
-        let requested_start = after_offset.max(state.base_offset).min(state.next_offset);
-        let requested_start_index = usize::try_from(requested_start - state.base_offset)
+        if state.output_failed {
+            return Err(ShellTaskAccessError::OutputUnavailable);
+        }
+        let requested_start = after_offset.min(state.next_offset);
+        let buffer_start = requested_start.saturating_sub(3);
+        let requested_start_index = usize::try_from(requested_start - buffer_start)
             .map_err(|_| ShellTaskAccessError::Unavailable)?;
-        let retained = state.output.iter().copied().collect::<Vec<_>>();
+        let available = state.next_offset.saturating_sub(buffer_start);
+        let size = usize::try_from(available.min((MAX_READ_BYTES + 7) as u64))
+            .map_err(|_| ShellTaskAccessError::Unavailable)?;
+        let mut retained = vec![0; size];
+        state
+            .output
+            .read_exact_at(&mut retained, buffer_start)
+            .map_err(|_| ShellTaskAccessError::OutputUnavailable)?;
         let start_index = utf8_boundary_before(&retained, requested_start_index);
         let limit = max_bytes.min(MAX_READ_BYTES);
         let limit_end = start_index.saturating_add(limit).min(retained.len());
@@ -229,13 +248,13 @@ impl ShellTasks {
             detail: state.detail.clone(),
             cleanup_complete: state.cleanup_complete,
             output: String::from_utf8_lossy(bytes).into_owned(),
-            next_offset: state.base_offset.saturating_add(end_index as u64),
-            gap,
+            next_offset: buffer_start.saturating_add(end_index as u64),
+            gap: false,
         })
     }
 
     pub(super) async fn cancel(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         project: ProjectId,
         owner: SeatId,
@@ -253,7 +272,13 @@ impl ShellTasks {
             );
         }
         drop(join);
-        self.read(id, project, owner, run, 0, MAX_READ_BYTES)
+        let manager = self.clone();
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            manager.read(&id, project, owner, run, 0, MAX_READ_BYTES)
+        })
+        .await
+        .map_err(|_| ShellTaskAccessError::Unavailable)?
     }
 
     pub(super) async fn finish_run(&self, run: RunId) {
@@ -341,6 +366,10 @@ impl ShellTaskOutput {
         let Ok(mut state) = self.task.state.lock() else {
             return;
         };
+        // An aborted reader may have a blocking write queued after task completion.
+        if state.status != "running" {
+            return;
+        }
         let pending = state.pending_output.entry(stream.to_owned()).or_default();
         pending.extend_from_slice(bytes);
         let complete_len = complete_utf8_prefix_len(pending);
@@ -349,6 +378,20 @@ impl ShellTaskOutput {
         }
         let complete = pending.drain(..complete_len).collect::<Vec<_>>();
         append_output_bytes(&mut state, stream, &complete);
+    }
+
+    pub(super) fn fail_output(&self) {
+        self.task.cancellation.cancel();
+        if let Ok(mut state) = self.task.state.lock() {
+            state.output_failed = true;
+        }
+    }
+
+    pub(super) fn output_failed(&self) -> bool {
+        self.task
+            .state
+            .lock()
+            .map_or(true, |state| state.output_failed)
     }
 
     pub(super) fn set_exit_code(&self, exit_code: Option<i32>) {
@@ -407,22 +450,22 @@ fn append_output_bytes(state: &mut ShellTaskState, stream: &str, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
-    let prefix = format!("[{stream}] ");
-    let chunk_len = prefix.len().saturating_add(bytes.len());
-    state
-        .output
-        .extend(prefix.bytes().chain(bytes.iter().copied()));
-    state.next_offset = state.next_offset.saturating_add(chunk_len as u64);
-
-    let overflow = state.output.len().saturating_sub(MAX_RETAINED_OUTPUT_BYTES);
-    if overflow > 0 {
-        let retained = state.output.iter().copied().collect::<Vec<_>>();
-        let trim = utf8_boundary_at_or_after(&retained, overflow);
-        for _ in 0..trim {
-            state.output.pop_front();
-        }
-        state.base_offset = state.base_offset.saturating_add(trim as u64);
+    if state.output_failed {
+        return;
     }
+    let prefix = format!("[{stream}] ");
+    let offset = state.next_offset;
+    let body_offset = offset.saturating_add(prefix.len() as u64);
+    if state
+        .output
+        .write_all_at(prefix.as_bytes(), offset)
+        .is_err()
+        || state.output.write_all_at(bytes, body_offset).is_err()
+    {
+        state.output_failed = true;
+        return;
+    }
+    state.next_offset = body_offset.saturating_add(bytes.len() as u64);
 }
 
 fn flush_pending_output(state: &mut ShellTaskState) {
@@ -469,20 +512,12 @@ fn utf8_boundary_before(bytes: &[u8], target: usize) -> usize {
     boundary
 }
 
-fn utf8_boundary_at_or_after(bytes: &[u8], target: usize) -> usize {
-    let target = target.min(bytes.len());
-    let mut boundary = 0;
-    while boundary < target {
-        boundary = next_utf8_unit_end(bytes, boundary);
-    }
-    boundary
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ShellTaskAccessError {
     Missing,
     Denied,
     Unavailable,
+    OutputUnavailable,
 }
 
 #[cfg(test)]
@@ -501,7 +536,7 @@ mod tests {
         run: RunId,
     ) -> ShellTaskHandle {
         let handle = tasks
-            .start(project, owner, run)
+            .start(project, owner, run, tempfile::tempfile().unwrap())
             .expect("register background task");
         let permit = tasks
             .active_slots
@@ -525,7 +560,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(tasks.active_slots.available_permits(), 0);
         let queued = tasks
-            .start(project, owner, run)
+            .start(project, owner, run, tempfile::tempfile().unwrap())
             .expect("register task beyond active capacity");
         assert_eq!(
             tasks
@@ -583,7 +618,7 @@ mod tests {
             .map(|_| start_task(&tasks, project, owner, run))
             .collect::<Vec<_>>();
         let queued = tasks
-            .start(project, owner, run)
+            .start(project, owner, run, tempfile::tempfile().unwrap())
             .expect("register task beyond active capacity");
         let mut waiting = Box::pin(tasks.acquire_active_slot(&queued.cancellation));
         tokio::select! {
@@ -622,7 +657,7 @@ mod tests {
         let handle = start_task(&tasks, project, owner, run);
         handle
             .output
-            .append("stdout", &vec![b'x'; MAX_RETAINED_OUTPUT_BYTES + 100]);
+            .append("stdout", &vec![b'x'; MAX_READ_BYTES + 100]);
         tasks.finish(
             &handle.id,
             ShellTaskCompletion {
@@ -636,7 +671,7 @@ mod tests {
         let view = tasks
             .read(&handle.id, project, owner, run, 0, usize::MAX)
             .unwrap();
-        assert!(view.gap);
+        assert!(!view.gap);
         assert_eq!(view.output.len(), MAX_READ_BYTES);
 
         assert!(matches!(
@@ -731,27 +766,218 @@ mod tests {
     }
 
     #[test]
-    fn ring_gap_trimming_does_not_leave_a_partial_utf8_character() {
+    fn paged_output_retains_utf8_before_the_old_ring_limit() {
         let tasks = ShellTasks::default();
         let project = ProjectId::new();
         let owner = owner();
         let run = RunId::new();
         let handle = start_task(&tasks, project, owner, run);
         handle.output.append("stdout", "🦀".as_bytes());
-        handle
-            .output
-            .append("stdout", &vec![b'x'; MAX_RETAINED_OUTPUT_BYTES - 12]);
+        handle.output.append("stdout", &vec![b'x'; MAX_READ_BYTES]);
 
         let view = tasks
             .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
             .unwrap();
-        assert!(view.gap);
-        assert!(view.output.starts_with("[stdout] "));
+        assert!(!view.gap);
+        assert!(view.output.starts_with("[stdout] 🦀"));
         assert!(!view.output.contains('\u{FFFD}'));
-        assert_eq!(
-            view.next_offset,
-            handle.output.task.state.lock().unwrap().next_offset
+        assert!(view.next_offset < handle.output.task.state.lock().unwrap().next_offset);
+    }
+
+    #[tokio::test]
+    async fn failed_spool_terminates_a_no_timeout_process_ignoring_broken_pipe() {
+        use crate::bounded_process::{
+            ProcessAuthority, ProcessRunConfig, run_bounded_process_with_output,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = start_task(&tasks, project, owner, run);
+        handle.output.task.state.lock().unwrap().output = std::fs::File::open("/dev/null").unwrap();
+        let context = hull_core::RunContext {
+            run,
+            owner,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: hull_core::TaskId::new(),
+            },
+        };
+        let config = ProcessRunConfig {
+            authority: ProcessAuthority::Project(project),
+            root: root.path().to_path_buf(),
+            executable: "/bin/sh".into(),
+            fixed_args: vec![
+                "-c".into(),
+                "trap '' PIPE; printf x || :; exec /bin/sleep 100000".into(),
+            ]
+            .into(),
+            stdin_data: None,
+            timeout: None,
+            environment: Vec::new(),
+            max_input_bytes: 0,
+            max_output_bytes: MAX_READ_BYTES,
+            capture_error_output: false,
+        };
+        let cancellation = handle.cancellation.clone();
+        let output = handle.output.clone();
+        let worker_cancellation = cancellation.clone();
+        let mut worker = tokio::spawn(async move {
+            run_bounded_process_with_output(config, &context, worker_cancellation, Some(output))
+                .await
+        });
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(3), &mut worker).await;
+        if completed.is_err() {
+            cancellation.cancel();
+            tokio::time::timeout(std::time::Duration::from_secs(10), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            panic!("failed spool left the no-timeout process running");
+        }
+        assert!(matches!(
+            completed.unwrap().unwrap(),
+            hull_core::ToolOutcome::Cancelled
+        ));
+        assert!(handle.output.output_failed());
+        assert_eq!(handle.output.cleanup_complete(), Some(true));
+    }
+
+    #[tokio::test]
+    async fn background_reader_error_marks_output_failed_and_cancels_task() {
+        struct FailedReader;
+        impl tokio::io::AsyncRead for FailedReader {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Err(std::io::Error::other("injected read error")))
+            }
+        }
+        let tasks = ShellTasks::default();
+        let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());
+        let result = crate::bounded_process::read_limited(
+            FailedReader,
+            MAX_READ_BYTES,
+            Some((handle.output.clone(), "stdout")),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(handle.output.output_failed());
+        assert!(handle.cancellation.is_cancelled());
+    }
+
+    #[test]
+    fn failed_output_write_is_reported_instead_of_a_complete_page() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = start_task(&tasks, project, owner, run);
+        let readonly = std::fs::File::open("/dev/null").unwrap();
+        handle.output.task.state.lock().unwrap().output = readonly;
+        handle.output.append("stdout", b"lost");
+        assert!(handle.output.output_failed());
+        assert!(matches!(
+            tasks.read(&handle.id, project, owner, run, 0, MAX_READ_BYTES),
+            Err(ShellTaskAccessError::OutputUnavailable)
+        ));
+    }
+
+    struct ObservedRead {
+        inner: tokio::io::DuplexStream,
+        observed: Option<tokio::sync::oneshot::Sender<()>>,
+    }
+    impl tokio::io::AsyncRead for ObservedRead {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let result = std::pin::Pin::new(&mut self.inner).poll_read(cx, buf);
+            if buf.filled().len() > before
+                && let Some(observed) = self.observed.take()
+            {
+                observed.send(()).unwrap();
+            }
+            result
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_reader_waits_for_its_started_spool_write() {
+        use std::time::Duration;
+        use tokio::io::AsyncWriteExt;
+
+        let tasks = ShellTasks::default();
+        let handle = start_task(&tasks, ProjectId::new(), owner(), RunId::new());
+        let held_task = handle.output.task.clone();
+        let (locked, locked_receiver) = tokio::sync::oneshot::channel();
+        let (release, release_receiver) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _guard = held_task.state.lock().unwrap();
+            locked.send(()).unwrap();
+            release_receiver.recv().unwrap();
+        });
+        locked_receiver.await.unwrap();
+        let (mut writer, reader) = tokio::io::duplex(128);
+        let (observed, observed_receiver) = tokio::sync::oneshot::channel();
+        let token = CancellationToken::new();
+        let mut reader = tokio::spawn(crate::bounded_process::read_limited(
+            ObservedRead {
+                inner: reader,
+                observed: Some(observed),
+            },
+            MAX_READ_BYTES,
+            Some((handle.output.clone(), "stdout")),
+            token.clone(),
+        ));
+        writer.write_all(b"started").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), observed_receiver)
+            .await
+            .unwrap()
+            .unwrap();
+        token.cancel();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut reader)
+                .await
+                .is_err()
         );
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), reader)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        holder.join().unwrap();
+    }
+
+    #[test]
+    fn delayed_output_after_completion_does_not_change_the_record() {
+        let tasks = ShellTasks::default();
+        let project = ProjectId::new();
+        let owner = owner();
+        let run = RunId::new();
+        let handle = start_task(&tasks, project, owner, run);
+        tasks.finish(
+            &handle.id,
+            ShellTaskCompletion {
+                status: "cancelled",
+                exit_code: None,
+                detail: None,
+                cleanup_complete: Some(true),
+            },
+        );
+        handle.output.append("stdout", b"late");
+        let view = tasks
+            .read(&handle.id, project, owner, run, 0, MAX_READ_BYTES)
+            .unwrap();
+        assert_eq!(view.status, "cancelled");
+        assert!(view.output.is_empty());
     }
 
     #[tokio::test]
