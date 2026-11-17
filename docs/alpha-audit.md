@@ -146,9 +146,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
-- Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.
-- How: put these on seats: `model`, `max_turns`, `working_dir`, `lifecycle`, `last_active_at`, and `todo_json` validated by the existing `core/todo.rs` type (one active item). Read the model at turn admission. About 350 LOC.
-- Boundary: main's seat-model JSON and revision/outcome state remains; preserve pending-model behavior and turn-admission consistency.
+- Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
+- How: simplify remaining seat state without changing existing data or the visible current, next-turn and failed model behavior.
+- Boundary: preserve pending-model behavior and turn-admission consistency.
 - Depends on: P2-04.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L

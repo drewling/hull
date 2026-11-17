@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use hull_core::{SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget};
+use hull_core::{SeatModelRoute, SeatModelTarget};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
@@ -14,7 +14,8 @@ pub(super) fn choices(
     discovered_models: &[(hull_runtime::RouteId, String)],
 ) -> Vec<ModelPickerChoice> {
     let failed = selection.and_then(|view| {
-        (view.selection.outcome == Some(SeatModelSelectionOutcome::Failed))
+        view.selection
+            .pending_failed
             .then_some(view.selection.pending.as_ref())
             .flatten()
     });
@@ -413,7 +414,7 @@ mod tests {
                     route_id: catalog.as_str().to_owned(),
                 }),
                 pending: None,
-                outcome: None,
+                pending_failed: false,
             },
             route_settings: Some(settings.clone()),
             current_route: hull_runtime::SeatModelRouteStatus::Configured {
@@ -523,7 +524,7 @@ mod tests {
                     route_id: "openai:current".to_owned(),
                 }),
                 pending: Some(pending.clone()),
-                outcome: Some(hull_core::SeatModelSelectionOutcome::Pending),
+                pending_failed: false,
             },
             route_settings: Some(settings.clone()),
             current_route: hull_runtime::SeatModelRouteStatus::Configured {
@@ -606,7 +607,7 @@ mod tests {
                         .is_some_and(|label| label.contains("applies next turn")))
             );
         });
-        selection.selection.outcome = Some(SeatModelSelectionOutcome::Failed);
+        selection.selection.pending_failed = true;
         let failed = choices(&settings, Some(&selection), false, &[]);
         assert!(failed[0].selected);
         assert!(!failed[1].selected);
