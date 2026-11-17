@@ -13,9 +13,8 @@ use gpui_component::{
 use hull_core::ProjectId;
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_RADIUS, SIDEBAR_HEADER_INSET_X, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH,
-};
+use crate::sidebar::{SIDEBAR_HEADER_INSET_X, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 // The button's text side bearing contributes 1 px to the measured visual gap.
@@ -130,8 +129,12 @@ pub(super) fn project_actions_button(
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .child(if busy {
-            crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
-                .into_any_element()
+            crate::hull_spinner::hull_spinner(
+                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                true,
+                cx,
+            )
+            .into_any_element()
         } else {
             Icon::new(IconName::Ellipsis).into_any_element()
         })
