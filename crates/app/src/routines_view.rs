@@ -35,13 +35,13 @@ use hull_core::{
     SetRoutinePausedInput,
 };
 
+use crate::components::DIALOG_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{
-    BODY_SIZE, CONTROL_HEIGHT_SM, DIALOG_WIDTH, META_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS,
-    TITLE_SIZE, spacing,
+    BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing,
 };
 
 const ROUTINE_NEXT_RUN_WIDTH: f32 = 156.0;

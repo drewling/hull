@@ -9,10 +9,11 @@ use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
 
 use super::SettingsView;
+use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,
-    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, SHORTCUT_ROW_HEIGHT, spacing},
+    theme::{BODY_SIZE, LABEL_SIZE, META_SIZE, spacing},
 };
 use hull_runtime::{
     ProviderConnectionError, ProviderConnectionOption, ProviderReconnectOutcome,
@@ -769,7 +770,7 @@ fn render_profile_status_line(
     }
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             false,
             cx,
         ));

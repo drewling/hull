@@ -11,9 +11,8 @@ use gpui_component::{Icon, IconName};
 use super::rows::status_dot;
 use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, spacing,
-};
+use crate::sidebar::{SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;

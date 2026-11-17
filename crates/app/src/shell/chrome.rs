@@ -12,9 +12,9 @@ impl Render for SidebarResize {
 
 pub(super) fn clamped_sidebar_width(width: f32, window_width: f32) -> f32 {
     width.clamp(
-        crate::theme::SIDEBAR_MIN_WIDTH,
-        crate::theme::SIDEBAR_MAX_WIDTH.min(
-            (window_width - crate::theme::MAIN_MIN_WIDTH).max(crate::theme::SIDEBAR_MIN_WIDTH),
+        crate::sidebar::SIDEBAR_MIN_WIDTH,
+        crate::sidebar::SIDEBAR_MAX_WIDTH.min(
+            (window_width - crate::shell::MAIN_MIN_WIDTH).max(crate::sidebar::SIDEBAR_MIN_WIDTH),
         ),
     )
 }
@@ -82,7 +82,7 @@ pub(super) fn render_titlebar(
     let toggle = sidebar_toggle(shell, layout, window, cx);
     let switcher = (layout.narrow || layout.sidebar_visible).then(|| {
         let width = if layout.narrow || layout.sidebar_collapsed {
-            crate::theme::SIDEBAR_RAIL_WIDTH
+            crate::sidebar::SIDEBAR_RAIL_WIDTH
         } else {
             TITLEBAR_SWITCHER_WIDTH
         };
