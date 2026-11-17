@@ -14,7 +14,7 @@ mod tests;
 
 const TASK_RESULT_MAX_RECORDS: usize = 100;
 const TASK_RESULT_MAX_BYTES: usize = 1_048_576;
-type TaskRunResult = (RunRecord, Result<Option<String>, StoreError>);
+type TaskRunResult = (RunRecord, Result<Option<(MessageId, String)>, StoreError>);
 type RawTaskTranscript = (i64, Option<String>, i64, Option<String>, Option<String>);
 const PREVIOUS_TASK_TRANSCRIPT: &str =
     "SELECT sequence, CASE WHEN octet_length(message_id)<=64 THEN message_id END,
@@ -27,7 +27,7 @@ const PREVIOUS_TASK_TRANSCRIPT: &str =
 fn final_assistant_text(
     transaction: &Transaction<'_>,
     run: RunId,
-) -> Result<Option<String>, StoreError> {
+) -> Result<Option<(MessageId, String)>, StoreError> {
     let mut statement = transaction.prepare(PREVIOUS_TASK_TRANSCRIPT)?;
     let mut before: Option<i64> = None;
     let mut remaining = TASK_RESULT_MAX_BYTES;
@@ -74,7 +74,7 @@ fn final_assistant_text(
                 .collect::<Vec<_>>()
                 .join("");
             if !text.trim().is_empty() {
-                return Ok(Some(text));
+                return Ok(Some((id, text)));
             }
         }
         if sequence == 0 {
@@ -212,6 +212,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             crate::validate_run_owner(&transaction, run, project, owner)?;
+            super::ensure_project_active(&transaction, project)?;
             crate::validate_project_seat(&transaction, project, owner)?;
             let record = transaction
                 .query_row(

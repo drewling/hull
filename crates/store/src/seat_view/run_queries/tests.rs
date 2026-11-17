@@ -141,7 +141,10 @@ fn task_result_authorization_and_transcript_use_one_snapshot() {
         })
         .unwrap();
     assert_eq!(record.context.run, target_run);
-    assert_eq!(result.unwrap().as_deref(), Some("Original result"));
+    assert_eq!(
+        result.unwrap().map(|(_, text)| text),
+        Some("Original result".into())
+    );
     assert_eq!(
         store
             .latest_run_for_task(project, target_task)
