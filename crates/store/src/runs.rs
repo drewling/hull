@@ -150,6 +150,7 @@ pub(crate) fn begin_run_in_transaction(
                 return Err(StoreError::ProjectNotFound);
             }
             let source = execution_source_task_id(transaction, task, new.seat)?;
+            crate::work_validation::validate_seat_membership(transaction, project, new.seat)?;
             (Some(project.to_string()), Some(task.to_string()), source)
         }
         RunTarget::Host => {
