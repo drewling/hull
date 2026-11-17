@@ -567,6 +567,11 @@ impl AppShell {
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error);
                                 shell.runtime_startup_details_expanded = false;
+                                if let Some(view) = &shell.settings_view {
+                                    view.update(cx, |view, cx| {
+                                        view.set_runtime_state(None, false, cx)
+                                    });
+                                }
                                 cx.notify();
                                 return;
                             }

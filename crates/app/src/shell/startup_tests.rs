@@ -687,19 +687,24 @@ fn open_pending_startup(
     (view, window)
 }
 
-#[gpui::test]
-async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
+fn competing_host() -> (tempfile::TempDir, crate::runtime_data::RuntimeHost) {
     let other = tempfile::tempdir().unwrap();
     let other_shell = controlled_shell(other.path(), "exec /bin/sh -c \"$3\"");
     let other_launch = scratch_launch(other.path(), &other_shell);
-    let other_host = crate::runtime_data::RuntimeHost::start_at(
+    let host = crate::runtime_data::RuntimeHost::start_at(
         other.path().to_owned(),
         other_shell,
         other_launch.inherited_shell_environment,
         tokio_util::sync::CancellationToken::new(),
     )
     .unwrap();
+    (other, host)
+}
+
+#[gpui::test]
+async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let (_other, other_host) = competing_host();
     let (root, gate, shell) = gated_startup();
     let (view, window) = open_pending_startup(test_cx, root.path(), &shell);
     window.update(|window, cx| {
@@ -730,6 +735,46 @@ async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::
             !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Starting Hull"))
+        );
+    });
+}
+
+#[gpui::test]
+async fn competing_host_startup_error_releases_settings_retry(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let (_other, other_host) = competing_host();
+    let (root, gate, shell) = gated_startup();
+    let (view, window) = open_pending_startup(test_cx, root.path(), &shell);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Connecting…") && item.disabled() == Some(true))
+        );
+        cx.set_global(super::RuntimeHostGlobal(std::sync::Arc::new(other_host)));
+    });
+    let release = std::thread::spawn(move || std::fs::write(gate, b"continue\n"));
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    release.join().unwrap().unwrap();
+    window.run_until_parked();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Connecting…"))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Reconnect") && item.disabled() != Some(true))
         );
     });
 }
