@@ -52,6 +52,7 @@ for line in sys.stdin.read().splitlines():
   cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
   HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
   codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
+  shasum -a 256 "$SEED_DIR/capture_seed"
   HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "$@" "$DATA"
 }
 
