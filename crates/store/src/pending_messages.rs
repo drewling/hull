@@ -4,8 +4,8 @@ use crate::{
 };
 use crate::{Store, StoreError, parse_id, parse_timestamp, seat_view::timestamp_text};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, RunState,
-    SeatId, TaskId, Timestamp, WorkExecutionInputV1,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, SeatId,
+    TaskId, Timestamp, WorkExecutionInputV1,
 };
 use rusqlite::{OptionalExtension, params};
 
@@ -111,10 +111,6 @@ impl Store {
         self.insert_pending_message_inner(message, work, input, Some(run))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Keep run and target authorization, work input validation and message insertion in one transaction."
-    )]
     fn insert_pending_message_inner(
         &self,
         message: &PendingMessage,
@@ -129,27 +125,10 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(run) = run {
-                let record = crate::runs::load_run(&transaction, run)?;
-                if let Some(project) = record.context.project() {
-                    crate::runs::validate_run_owner(&transaction, run, project, message.from_seat)?;
-                    crate::work_validation::validate_seat_membership(&transaction, project, message.from_seat)?;
-                } else {
-                    if record.context.owner != message.from_seat || record.state != RunState::Running {
-                        return Err(StoreError::WrongOwner);
-                    }
-                    crate::seat_view::validate_seat_scope(&transaction, None, message.from_seat)
-                        .map_err(|error| match error {
-                            StoreError::SeatNotFound => StoreError::WrongOwner,
-                            other => other,
-                        })?;
-                }
+                crate::runs::validate_live_message_sender(&transaction, run, message.from_seat)?;
                 if let Some((project, _)) = message.work {
                     crate::work_validation::validate_seat_membership(&transaction, project, message.seat)?;
-                    let active: bool = transaction.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
-                        [project.to_string()], |row| row.get(0),
-                    )?;
-                    if !active { return Err(StoreError::ProjectNotFound); }
+                    crate::work_validation::validate_active_project(&transaction, project)?;
                 } else {
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
