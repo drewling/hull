@@ -144,6 +144,36 @@ fn tool_results_mask_recognizable_credentials_without_hiding_safe_output() {
 }
 
 #[test]
+fn wrapped_token_is_hidden_in_tool_display_and_copy_without_changing_message() {
+    for text in [
+        "Before credential: [sk-proj-REDACTED] After",
+        "Before `sk-fixture-code` After",
+    ] {
+        let result = ToolResult::new(
+            ToolCallId::new(),
+            ToolOutcome::Success {
+                content: vec![ContentBlock::Text { text: text.into() }],
+            },
+        );
+        let details = tool_result_details_text(Some(&result));
+        let message = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(result)],
+        );
+        let copy = message_text(&message);
+        for visible in [&details, &copy] {
+            assert!(visible.contains("Before") && visible.contains("After"));
+            assert!(!visible.contains("sk-proj-REDACTED") && !visible.contains("sk-fixture-code"));
+            assert!(visible.contains("[credential redacted]"));
+        }
+        assert!(
+            matches!(message.content().first(), Some(ContentBlock::ToolResult(result)) if matches!(result.outcome(), ToolOutcome::Success { content } if matches!(content.first(), Some(ContentBlock::Text { text: original }) if original == text)))
+        );
+    }
+}
+
+#[test]
 fn tool_result_copy_preserves_surrounding_punctuation_on_redacted_urls() {
     let result = ToolResult::new(ToolCallId::new(), ToolOutcome::Success {
         content: vec![ContentBlock::Text { text: "visit (https://alice:fixture-pass@host.test/?token=query-value-123&view=full) done".into() }],

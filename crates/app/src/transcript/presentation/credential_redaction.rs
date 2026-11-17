@@ -145,7 +145,7 @@ fn redact_plain(text: &str) -> String {
             for word in content.split_inclusive(char::is_whitespace) {
                 let trimmed = word.trim_end_matches(char::is_whitespace);
                 let spacing = &word[trimmed.len()..];
-                let token = trimmed.trim_start_matches(['(', '"', '\'']);
+                let token = trimmed.trim_start_matches(['(', '[', '`', '"', '\'']);
                 if bearer || token.starts_with("sk-") {
                     output.push_str(REDACTED);
                 } else if let Some(redacted) = redact_url(trimmed) {
