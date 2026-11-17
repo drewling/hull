@@ -16,9 +16,12 @@ use std::sync::Arc;
 
 fn tool_result(value: &Value) -> Option<Value> {
     match value {
-        Value::String(text) => serde_json::from_str::<Value>(text)
-            .ok()
-            .filter(|value| value.get("task_id").is_some()),
+        Value::String(text) => serde_json::from_str::<Value>(
+            text.split_once("Retained output page: ")
+                .map_or(text.as_str(), |(_, page)| page),
+        )
+        .ok()
+        .filter(|value| value.get("task_id").is_some()),
         Value::Array(items) => items.iter().rev().find_map(tool_result),
         Value::Object(items) => items.values().find_map(tool_result),
         _ => None,
@@ -107,13 +110,8 @@ async fn scripted_runtime(
     runtime
 }
 
-fn continue_after_denied_read(
-    socket: &mut std::net::TcpStream,
-    request: &Value,
-    project: ProjectId,
-    task_id: &str,
-) {
-    let last = request["messages"]
+fn last_tool_text(request: &Value) -> &str {
+    request["messages"]
         .as_array()
         .unwrap()
         .iter()
@@ -121,18 +119,37 @@ fn continue_after_denied_read(
         .find(|message| message["role"] == "tool")
         .unwrap()["content"]
         .as_str()
-        .unwrap();
+        .unwrap()
+}
+
+fn continue_after_denied_read(
+    socket: &mut std::net::TcpStream,
+    request: &Value,
+    project: ProjectId,
+    task_id: &str,
+    after_offset: u64,
+) {
     assert!(
-        last.contains("different project"),
+        last_tool_text(request).contains("different project"),
         "wrong-project read must be denied"
     );
     response(
         socket,
         &tool_call(
             2,
-            &json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":0,"max_bytes":65536}),
+            &json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":after_offset,"max_bytes":65536}),
         ),
     );
+}
+
+fn assert_first_page(request: &Value, result: &Value, fail: bool) {
+    assert_eq!(result["status"], if fail { "failed" } else { "completed" });
+    assert_eq!(result["has_more"], true);
+    if fail {
+        assert_eq!(result["exit_code"], 2);
+        let last = last_tool_text(request);
+        assert!(last.contains("unsuccessfully") && last.contains("Retained output page: "));
+    }
 }
 
 fn shell_provider(
@@ -140,26 +157,30 @@ fn shell_provider(
     project: ProjectId,
     other: ProjectId,
     action: &'static str,
+    fail: bool,
 ) -> std::thread::JoinHandle<String> {
     std::thread::spawn(move || {
         let mut task_id = String::new();
         let mut output = String::new();
         let mut completed = false;
+        let mut first_after = 0;
         for index in 0..100 {
             let (mut socket, _) = listener.accept().unwrap();
             let request = request(&mut socket);
             if action == "run" && index == 2 {
-                continue_after_denied_read(&mut socket, &request, project, &task_id);
+                continue_after_denied_read(&mut socket, &request, project, &task_id, first_after);
                 continue;
             }
             let arguments = if index == 0 {
-                json!({"project_id":project,"action":action,"command":"printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END"})
+                let suffix = if fail { "; exit 2" } else { "" };
+                json!({"project_id":project,"action":action,"command":format!("printf a >> execution-count; printf 'START🦀'; head -c 100000 /dev/zero | tr '\\0' x; printf END{suffix}")})
             } else {
                 let result = tool_result(&request).expect("shell result in provider context");
                 if action == "run" && index == 1 {
-                    assert_eq!(result["status"], "completed");
-                    assert_eq!(result["has_more"], true);
+                    assert_first_page(&request, &result, fail);
                     task_id = result["task_id"].as_str().unwrap().to_owned();
+                    output.push_str(result["output"].as_str().unwrap());
+                    first_after = result["next_offset"].as_u64().unwrap();
                     completed = true;
                     response(
                         &mut socket,
@@ -310,12 +331,17 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
 
 #[tokio::test]
 async fn foreground_shell_output_can_be_continued_without_replaying_the_command() {
-    shell_output_can_be_reconstructed("run").await;
+    shell_output_can_be_reconstructed("run", false).await;
 }
 
 #[tokio::test]
 async fn background_shell_output_can_be_read_from_the_start_after_large_output() {
-    shell_output_can_be_reconstructed("start").await;
+    shell_output_can_be_reconstructed("start", false).await;
+}
+
+#[tokio::test]
+async fn failed_foreground_output_can_be_continued_without_replaying_the_command() {
+    shell_output_can_be_reconstructed("run", true).await;
 }
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
@@ -338,7 +364,7 @@ fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessa
     }
 }
 
-async fn shell_output_can_be_reconstructed(action: &'static str) {
+async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
     let root = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let project = ProjectId::new();
@@ -350,7 +376,7 @@ async fn shell_output_can_be_reconstructed(action: &'static str) {
     std::fs::write(root.path().join("provider-routes.json"), serde_json::to_vec(&json!({
         "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":format!("http://{}/v1", listener.local_addr().unwrap()), "model":"test"}]
     })).unwrap()).unwrap();
-    let server = shell_provider(listener, project, other, action);
+    let server = shell_provider(listener, project, other, action, fail);
     let environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), root.path().as_os_str().to_owned())],
