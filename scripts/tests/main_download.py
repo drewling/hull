@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/main-download.yml").read_text(encoding="utf-8")
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
+trigger = re.search(r"(?ms)^on:\n(?P<body>.*?)(?=^[^ \t]|\Z)", WORKFLOW)
+assert trigger, "workflow trigger block is missing"
+trigger_lines = [line for line in trigger.group("body").splitlines() if line]
+assert trigger_lines == [
+    "  workflow_run:",
+    "    workflows: [Rust CI]",
+    "    types: [completed]",
+    "    branches: [main]",
+], trigger_lines
+
 
 def publish_condition():
     job = re.search(r"(?ms)^  publish:\s*\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", WORKFLOW)
@@ -141,4 +151,4 @@ with tempfile.TemporaryDirectory(prefix="hull-release-tags-") as directory:
     assert second in notes and "not notarized" in notes and "older than current main" in notes
     assert "plain-language summary is not available" in notes
     assert f"/compare/{first}...{second}" in notes
-print("PASS main download: success/failure/cancel gate, release notes, immutable tags and checksums")
+print("PASS main download: trigger filters, success/failure/cancel gate, release notes, immutable tags and checksums")
