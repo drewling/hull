@@ -283,9 +283,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
-- Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
-- Boundary: Hull chat now uses the shared seat transcript; inline answer controls in both chats remain unverified.
-- How: build the answer block on `gpui_component::questionnaire` if it fits, otherwise move it to `components/answer.rs`. Render it under the question row in both chats, submitting through the same decision command. The Inbox stays as the aggregate view.
+- Evidence: Hull and project-seat transcripts render the shared inline `DecisionsView` for questions (`transcript/questions.rs`). Mounted scripted journeys in `seat_view/tests/live_questions.rs` answer in each chat and observe automatic continuation. The Inbox remains the aggregate view.
+- Boundary: native clean-install answering and continuation with a real model remain unverified in both chats.
+- How: verify the existing inline answer and continuation path on a clean install with a real model. Preserve the shared decision command and Inbox aggregate.
 - Depends on: P2-09.
 
 **P3-04 Show edits as diffs**, high, fix, S
