@@ -375,7 +375,23 @@ async fn open_provider_settings(
     }))
     .catch_unwind()
     .await
-    .unwrap_or_else(|_| panic!("provider recovery did not open Settings"));
+    .unwrap_or_else(|_| {
+        let evidence = snapshots
+            .iter()
+            .filter(|item| item.label() == Some("Connect"))
+            .map(|item| {
+                format!(
+                    "path={:?}, visible={}, disabled={:?}, bounds={:?}",
+                    item.path(),
+                    item.visible(),
+                    item.disabled(),
+                    item.bounds()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        panic!("provider recovery did not open Settings; Connect targets: {evidence}")
+    });
 }
 
 fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
