@@ -6,6 +6,57 @@ use hull_core::{
 use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage, StoreError};
 
 #[test]
+fn sender_frames_escape_legacy_project_controls_without_changing_labels() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let (project, sender) = (ProjectId::new(), SeatId::new());
+    let name = format!("{}\\literal", "猫".repeat(160));
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Garden",
+            &directory.path().join("garden"),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, sender, &name, "worker")
+        .unwrap();
+    let (host_frame, label) = store.message_sender_label(None, sender).unwrap();
+    assert_eq!(host_frame, format!("{name} on Garden"));
+    assert_eq!(label, name);
+    let (local_frame, _) = store.message_sender_label(Some(project), sender).unwrap();
+    assert_eq!(local_frame, format!("{name} (a teammate on this project)"));
+    drop(store);
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET name=?1 WHERE id=?2",
+            rusqlite::params!["Garden\0\n\u{7}\u{7f}old", project.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    let reopened = open_store(&directory);
+    let (frame, label) = reopened.message_sender_label(None, sender).unwrap();
+    assert_eq!(
+        frame,
+        format!(
+            "{name} on Garden\\u{{0}}\\n\\u{{7}}\\u{{7f}}old (reply using project_id {project} and seat_id {sender})"
+        )
+    );
+    assert_eq!(label, name);
+    let (local, _) = reopened
+        .message_sender_label(Some(project), sender)
+        .unwrap();
+    assert_eq!(
+        local,
+        format!(
+            "{name} (a teammate on this project) (reply using project_id {project} and seat_id {sender})"
+        )
+    );
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "Verify sender and recipient authority and cancellation through one cross-project message."

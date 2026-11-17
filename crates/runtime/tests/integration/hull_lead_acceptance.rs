@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 pub(crate) mod host_away;
 mod project_chat;
+mod sender_frame;
 
 fn route(id: &str) -> (Route, ProviderId) {
     let provider = ProviderId::from(format!("{id}-provider").as_str());
