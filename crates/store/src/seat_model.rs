@@ -1,5 +1,5 @@
 use super::{
-    CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
+    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
     SeatModelTarget, Store, StoreError, TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -73,7 +73,6 @@ impl Store {
     /// target is invalid, or the Store cannot persist the selection.
     pub fn request_seat_model_change(
         &self,
-        _command_id: CommandId,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,

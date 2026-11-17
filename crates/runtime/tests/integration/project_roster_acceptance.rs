@@ -1496,7 +1496,6 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         .revision;
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             target,
             recipient,
             revision,

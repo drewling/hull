@@ -224,7 +224,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .selection;
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             current.revision,
