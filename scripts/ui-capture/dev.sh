@@ -80,7 +80,7 @@ shot|recording)
     HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
     if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
-      if [[ -n ${HULL_AWAY_CAPTURE:-} ]]; then
+      if [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
         echo "empty Hull capture cannot use an Away fixture" >&2
         exit 2
       fi

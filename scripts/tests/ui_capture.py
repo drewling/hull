@@ -165,6 +165,10 @@ elif sys.argv[1] == "list":
     seeded = json.loads((root / "seed-observed").read_text())
     assert seeded[0] == "--empty-hull-fixture"
     assert (Path(seeded[-1]) / "seeded").is_file()
+    result = run("dev.sh", ["shot", root / "empty-hull-no-away-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "none"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((root / "seed-observed").read_text())[0] == "--empty-hull-fixture"
     result = run("dev.sh", ["shot", root / "conflicting-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "rows"})
     assert result.returncode == 2 and "cannot use an Away fixture" in result.stderr
