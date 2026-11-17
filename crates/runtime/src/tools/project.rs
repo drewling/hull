@@ -333,6 +333,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                     "seat": {"type": "string"},
                     "name": {"type": "string"}
                 },
