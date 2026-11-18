@@ -1,12 +1,14 @@
 name: Rust CI
 
-# Every push to any branch runs fmt, strict Clippy, scripts/check and the tests, so a PR's
-# head commit is checked even while GitHub is still computing whether the PR conflicts.
+# Upstream pushes keep the exact-head check while GitHub computes PR mergeability.
+# No pull_request trigger: fork code must never reach the self-hosted runner.
+# Docs-only branches skip compiled checks only after matching a fully green main tree.
 on:
   push:
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -21,6 +23,8 @@ env:
 jobs:
   rust:
     name: fmt, clippy, test
+    # Keep fork pushes off the upstream self-hosted runners.
+    if: github.repository == 'tayoonabule/hull'
     # Self-hosted macOS runner on the owner's Mac (label hull-local): GitHub-hosted
     # minutes for this private repo are capped. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
@@ -29,7 +33,16 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 1
+
+      # Classification errors leave the output unset, selecting the full check path.
+      - name: Classify docs-only push
+        id: docs-fast-path
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_docs_fast_path.py
 
       # The setup-rust-toolchain action runs `brew install bash`, which fails on a
       # self-hosted Mac. Use the runner's own rustup. Two runners share the label,
@@ -47,11 +60,20 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
+        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # Counted metrics may only go down (scripts/check.baseline).
       - name: Quality ratchet
-        run: scripts/check
+        env:
+          DOCS_ONLY_FAST_PATH: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
+        run: |
+          if [ "$DOCS_ONLY_FAST_PATH" = "true" ]; then
+            scripts/check --fast
+          else
+            scripts/check
+          fi
 
       - name: Run tests
+        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
         run: cargo nextest run --locked --workspace --profile ci
