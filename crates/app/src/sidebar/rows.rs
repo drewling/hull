@@ -222,7 +222,7 @@ pub(super) fn settings_row(
         .selected(active)
         .accessibility_label("Settings and shortcuts")
         .on_click(move |_, _, cx| Sidebar::send(&weak, SidebarEvent::OpenSettings, cx));
-    row.h(px(36.))
+    row.h(px(SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
         .px(px(SIDEBAR_ROW_PAD_X))
