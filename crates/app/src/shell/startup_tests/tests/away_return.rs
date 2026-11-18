@@ -51,12 +51,29 @@ async fn away_switch_recovers_when_foreground_reads_are_busy(cx: &mut gpui::Test
             away.footer_state().status == AwayFooterStatus::Away && !away.footer_state().busy
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Away is on")
+                    && item.role() == Some(gpui::Role::Status))
+        );
+    });
     window.update(|_, cx| away.update(cx, |away, cx| away.request_mode(false, cx)));
     window
         .condition(&away, |away, _| {
             away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Away is on"))
+        );
+    });
     drop(guards);
 }
 

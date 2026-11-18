@@ -192,6 +192,58 @@ fn host_decisions_are_readable_with_no_project_authorization() {
 }
 
 #[test]
+fn host_inbox_cursor_requires_host_authorization() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let first = create_host_tool_decision(&store);
+    store
+        .finish_run(first.run, hull_core::RunState::Completed, first.owner, None)
+        .unwrap();
+    let second = create_host_tool_decision(&store);
+    let page = store
+        .decision_inbox_page(
+            hull_core::Actor::User,
+            &[],
+            true,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            None,
+            1,
+        )
+        .unwrap();
+    let cursor = page.next_after_id.unwrap();
+    let remaining = store
+        .decision_inbox_page(
+            hull_core::Actor::User,
+            &[],
+            true,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            Some(cursor),
+            1,
+        )
+        .unwrap();
+    let mut ids = vec![
+        page.decisions[0].request.id,
+        remaining.decisions[0].request.id,
+    ];
+    ids.sort_unstable();
+    let mut expected = vec![first.id, second.id];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    let project = create_project(&store, directory.path());
+    assert!(matches!(
+        store.decision_inbox_page(
+            hull_core::Actor::User,
+            &[project],
+            false,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            Some(cursor),
+            1,
+        ),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+}
+
+#[test]
 fn host_decision_scope_rejects_implicit_authority() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

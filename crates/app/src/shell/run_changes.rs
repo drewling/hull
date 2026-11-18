@@ -202,7 +202,8 @@ impl AppShell {
             && let Some(view) = &self.hull_conversation
         {
             view.update(cx, |view, cx| {
-                view.refresh_questions(decisions.as_ref().map(|ids| ids.as_slice()), cx)
+                view.refresh_questions(decisions.as_ref().map(|ids| ids.as_slice()), cx);
+                view.refresh_todo(window, cx);
             });
         }
         let data = self.runtime_data.clone()?;

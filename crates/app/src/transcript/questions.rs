@@ -9,7 +9,7 @@ mod tests;
 impl TranscriptView {
     pub(crate) fn hide_question_answers(&self, cx: &mut Context<Self>) {
         for answer in self.question_answers.values() {
-            answer.update(cx, |answer, _| answer.set_inline_visibility(false));
+            answer.update(cx, |answer, cx| answer.set_inline_visibility(false, cx));
         }
     }
 
@@ -28,8 +28,8 @@ impl TranscriptView {
             .flat_map(|(_, row)| row_question_decisions(row, &pairs))
             .collect();
         for (decision, answer) in &self.question_answers {
-            answer.update(cx, |answer, _| {
-                answer.set_inline_visibility(visible.contains(decision))
+            answer.update(cx, |answer, cx| {
+                answer.set_inline_visibility(visible.contains(decision), cx)
             });
         }
     }

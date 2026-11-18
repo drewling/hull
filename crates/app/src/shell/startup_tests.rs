@@ -116,6 +116,22 @@ async fn wait_for_connect(window: &mut gpui::VisualTestContext) {
     .await;
 }
 
+/// The first-run guide is up only once Connect shows and the composer reports its NoRoute Send state.
+async fn wait_for_first_run_guide(window: &mut gpui::VisualTestContext) {
+    wait_for_connect(window).await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Send message unavailable: Connect a provider to start work.")
+                    && item.disabled() == Some(true)
+            })
+        },
+    )
+    .await;
+}
+
 fn emit_connection_completion(
     window: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<AppShell>,
@@ -401,7 +417,7 @@ async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
-    wait_for_connect(window).await;
+    wait_for_first_run_guide(window).await;
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
     let dismiss = assert_first_run_guide(window);
@@ -546,7 +562,7 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
-    wait_for_connect(window).await;
+    wait_for_first_run_guide(window).await;
     assert_first_run_guide(window);
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),

@@ -13,7 +13,7 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
+    runtime_data::{ProjectLoadError, RuntimeHostData, RuntimeProjectData, TodoPlanLoadState},
     seat_view::SeatViewTarget,
     theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
 };
@@ -24,7 +24,7 @@ const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
 const SEAT_RECOVERY_SUMMARY: &str = "Waiting: this seat needs to be restarted";
 
 pub(crate) struct SeatTodoView {
-    data: RuntimeProjectData,
+    data: RuntimeHostData,
     target: SeatViewTarget,
     state: TodoPlanLoadState,
     expanded: bool,
@@ -37,7 +37,7 @@ pub(crate) struct SeatTodoView {
 
 impl SeatTodoView {
     pub(crate) fn new(
-        data: RuntimeProjectData,
+        data: RuntimeHostData,
         target: SeatViewTarget,
         attention: SeatAttention,
         window: &mut Window,
@@ -60,7 +60,7 @@ impl SeatTodoView {
 
     pub(crate) fn set_target(
         &mut self,
-        data: RuntimeProjectData,
+        data: &RuntimeProjectData,
         seat: &hull_core::SeatView,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -77,7 +77,7 @@ impl SeatTodoView {
             }
             return;
         }
-        self.data = data;
+        self.data = data.host_data();
         self.target = target;
         self.attention = attention;
         self.state = TodoPlanLoadState::Loading;
@@ -97,7 +97,7 @@ impl SeatTodoView {
         let target = self.target;
         self.state = TodoPlanLoadState::Loading;
         self.load_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = data.load_seat_todo_plan(target.seat).await;
+            let result = data.load_seat_todo_plan(target.project, target.seat).await;
             let expanded = this.update(cx, |this, cx| {
                 if this.target != target {
                     return false;
