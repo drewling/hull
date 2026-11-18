@@ -397,14 +397,21 @@ impl Composer {
     ) -> AnyElement {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
+        // The legend is transient guidance for keyboard use of an open picker. It sits under the
+        // chip in the flow, so no status line beneath it is covered.
+        let legend = (open && window.last_input_was_keyboard()).then(|| picker_legend(cx));
         div()
             .id(format!("{id}.keyboard"))
             .min_w_0()
             .flex_shrink_1()
+            .flex()
+            .flex_col()
+            .items_start()
             .on_key_down(move |event, window, cx| {
                 Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
             .child(crate::theme::focus_ring(popover, focus, window, cx))
+            .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()
     }
 
@@ -477,4 +484,33 @@ impl Composer {
     fn open_listener(cx: &Context<Self>) -> OpenListener {
         Rc::new(cx.listener(|_, open: &bool, _, cx| cx.emit(ComposerEvent::ModelMenuOpen(*open))))
     }
+}
+
+/// Keyboard hints for the open picker, as designed in the loaded picker frame with its legend.
+fn picker_legend(cx: &gpui::App) -> impl IntoElement {
+    let hints = [
+        ("↑↓", "move"),
+        ("↵", "select"),
+        ("esc", "close"),
+        ("←", "search"),
+    ];
+    div()
+        .id("model-picker-legend")
+        .role(gpui::Role::Status)
+        .aria_label("Keys: up and down move, Return selects, Escape closes, Left goes to search")
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
+        .pt(px(spacing::XXS))
+        .px(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .text_color(cx.hull_theme().text_muted)
+        .children(hints.into_iter().map(|(keys, action)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XXS))
+                .child(keys)
+                .child(action)
+        }))
 }
