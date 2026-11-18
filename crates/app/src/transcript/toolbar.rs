@@ -68,6 +68,7 @@ impl TranscriptView {
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.raised)
+                        .shadow(vec![crate::theme::follow_latest_shadow()])
                         .text_color(theme.text)
                         .hover(|style| style.bg(theme.hover))
                         .active(|style| style.bg(theme.selected))
