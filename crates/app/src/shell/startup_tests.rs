@@ -1310,7 +1310,29 @@ async fn the_missing_model_microphone_is_reachable_and_activated_from_the_keyboa
             })
             .await;
         let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
-        window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+        // Focus can be taken back while the first-run guide and composer settle, so wait until the
+        // composer really holds it; otherwise Tab starts from the sidebar and Enter hits another control.
+        let mut focused = false;
+        for _ in 0..200 {
+            window.update(|window, cx| {
+                chat.update(cx, |chat, cx| chat.focus_composer(window, cx));
+                window.draw(cx).clear(cx);
+                focused = gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.label() == Some("Message Hull") && item.focused() == Some(true)
+                    });
+            });
+            if focused {
+                break;
+            }
+            window.run_until_parked();
+            window
+                .executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
+        }
+        assert!(focused, "the composer takes focus");
         for _ in 0..tabs {
             window.simulate_keystrokes("tab");
         }
