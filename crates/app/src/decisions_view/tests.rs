@@ -115,6 +115,7 @@ fn scoped_inbox_queries_use_only_the_authorized_project() {
 
 mod approval;
 mod correction;
+mod correction_pending;
 mod handling;
 mod inline;
 mod keyboard_overrides;

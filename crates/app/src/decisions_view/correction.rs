@@ -21,6 +21,9 @@ pub(super) struct CorrectionState {
 impl DecisionsView {
     pub(super) fn clear_correction(&mut self, cx: &mut Context<Self>) {
         if let Some(state) = self.correction.take() {
+            if state.submitting {
+                self.correction_unconfirmed.insert(state.decision);
+            }
             self.correction_drafts
                 .insert(state.decision, state.editor.read(cx).value().to_string());
         }
@@ -124,6 +127,9 @@ impl DecisionsView {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return };
                 state.task = None;
                 state.submitting = false;
+                if result.is_err() {
+                    this.correction_unconfirmed.insert(decision);
+                }
                 state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
@@ -181,7 +187,7 @@ impl DecisionsView {
             div()
                 .text_color(theme.text_muted)
                 .child(format!("Automatically answered: {original}")),
-        );
+        ).when(self.correction_unconfirmed.contains(decision), |panel| panel.child(div().id("correction-unconfirmed").role(gpui::Role::Status).aria_label("An earlier correction attempt may have saved. Check Settings > Learned before retrying.").text_color(theme.status_error).child("An earlier correction attempt may have saved. Check Settings > Learned before retrying.").test_support()));
         if let Some(state) = self
             .correction
             .as_ref()
