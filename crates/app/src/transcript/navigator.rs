@@ -210,7 +210,7 @@ impl TranscriptView {
             .active(|style| style.opacity(0.7))
             .flex()
             .items_center()
-            .justify_center()
+            .justify_start()
             .on_hover(move |hovered: &bool, _, cx| {
                 hover_owner
                     .update(cx, |this, cx| {
