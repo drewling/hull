@@ -303,6 +303,14 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
             .iter()
             .any(|entry| entry.name == "hull-work")
     );
+    let builtins = hull_runtime::skills::SkillRegistry::discover(None, None);
+    assert!(
+        builtins
+            .load("hull-questions")
+            .unwrap()
+            .body
+            .contains("project.ask_user")
+    );
     let run = RunId::new();
     runtime
         .send_to_seat(input(&runtime, "Use the Hull work skill", run))
