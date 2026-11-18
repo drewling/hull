@@ -132,42 +132,48 @@ fn redact_url(text: &str) -> Option<String> {
     Some(format!("{prefix}{url}{suffix}"))
 }
 
+fn append_redacted_assignment(
+    output: &mut String,
+    prefix: &str,
+    value: &str,
+    delimiter: char,
+) -> bool {
+    output.push_str(prefix);
+    output.push(delimiter);
+    output.push_str(REDACTED);
+    let name = prefix.split_whitespace().last().unwrap_or_default();
+    let suffix = aws_credential_suffix(name, value);
+    if let Some(suffix) = suffix {
+        output.push_str("; ");
+        output.push_str(suffix);
+    }
+    suffix.is_none()
+        && (value.trim().is_empty()
+            || value.trim().eq_ignore_ascii_case("bearer")
+            || value.trim_start().starts_with(['{', '['])
+            || value.trim_start().starts_with(['"', '\''])
+                && !value.trim_end().ends_with(['"', '\'']))
+}
+
 fn redact_plain(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let content = line.strip_suffix('\n').unwrap_or(line);
-        if let Some((prefix, value)) = content.char_indices().find_map(|(index, character)| {
-            if !matches!(character, '=' | ':') {
-                return None;
-            }
-            let prefix = content.get(..index)?;
-            let value = content.get(index + character.len_utf8()..)?;
-            prefix
-                .split_whitespace()
-                .last()
-                .is_some_and(sensitive_name)
-                .then_some((prefix, value))
-        }) {
-            output.push_str(prefix);
-            output.push_str(if content.as_bytes().get(prefix.len()) == Some(&b'=') {
-                "="
-            } else {
-                ":"
-            });
-            output.push_str(REDACTED);
-            let name = prefix.split_whitespace().last().unwrap_or_default();
-            let suffix = aws_credential_suffix(name, value);
-            if let Some(suffix) = suffix {
-                output.push_str("; ");
-                output.push_str(suffix);
-            }
-            if suffix.is_none()
-                && (value.trim().is_empty()
-                    || value.trim().eq_ignore_ascii_case("bearer")
-                    || value.trim_start().starts_with(['{', '['])
-                    || value.trim_start().starts_with(['"', '\''])
-                        && !value.trim_end().ends_with(['"', '\'']))
-            {
+        if let Some((prefix, value, delimiter)) =
+            content.char_indices().find_map(|(index, character)| {
+                if !matches!(character, '=' | ':') {
+                    return None;
+                }
+                let prefix = content.get(..index)?;
+                let value = content.get(index + character.len_utf8()..)?;
+                prefix
+                    .split_whitespace()
+                    .last()
+                    .is_some_and(sensitive_name)
+                    .then_some((prefix, value, character))
+            })
+        {
+            if append_redacted_assignment(&mut output, prefix, value, delimiter) {
                 return output;
             }
         } else {
