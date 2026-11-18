@@ -24,6 +24,14 @@ impl AppShell {
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
         }
+        // The Settings sidebar is a sibling of the Settings view, so its arrow keys arrive here.
+        if self.destination == AppDestination::Settings
+            && let Some(settings) = self.settings_view.clone()
+            && settings.update(cx, |view, cx| view.handle_nav_key(event, window, cx))
+        {
+            window.prevent_default();
+            return;
+        }
         if self.handle_named_shortcut(event, window, cx) {
             return;
         }
