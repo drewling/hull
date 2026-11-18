@@ -147,6 +147,84 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "The actual error and original pointer target share one mounted scenario."
+)]
+async fn late_model_error_keeps_the_editor_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, executor, runtime, data) = fixture();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.host_data().hull_seat_id(),
+    };
+    let (harness, window) = cx.add_window_view(|_, _| DeferredChat {
+        view: None,
+        settings_opened: false,
+    });
+    let view = window.update(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        harness.update(cx, |harness, cx| {
+            harness.view = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("shutting down"))
+            })
+        },
+    )
+    .await;
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    let error = window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            let error = picker.error.take().unwrap();
+            cx.notify();
+            error
+        })
+    });
+    window.run_until_parked();
+    window.simulate_keystrokes("tab");
+    let point = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let input = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Message Hull"))
+            .unwrap();
+        assert_eq!(input.focused(), Some(false));
+        let bounds = input.bounds();
+        gpui::point(
+            bounds.center().x,
+            bounds.origin.y + bounds.size.height - gpui::px(2.),
+        )
+    });
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.error = Some(error);
+            cx.notify();
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point, Modifiers::default());
+    window.simulate_input("keep this draft");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
+        assert!(!view.read(cx).composer_sending);
+    });
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "The same mounted failure and retry must retain the composer."
 )]
 async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
@@ -192,9 +270,8 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             !view.transcript.read(cx).is_initial_hull_history_pending()
         })
         .await;
-    // With the Runtime stopped, the model picker's load fails after the first paint and its error
-    // notice appears below the composer (moving it up), and the Hull work plan shows its own
-    // retry row; measure the composer only after both have settled.
+    // The stopped Runtime also causes a model error and a work-plan retry row. Wait for both so
+    // the history retry is distinguishable from the separate work-plan retry.
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
