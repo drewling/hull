@@ -7,6 +7,10 @@ async fn project_worker(
     runtime: &Runtime,
     root: &std::path::Path,
 ) -> (ProjectId, SeatId, hull_core::TaskId) {
+    // Exercise the worker answer independently of the automatic Hull triage path.
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
+        .unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
     let task = hull_core::TaskId::new();

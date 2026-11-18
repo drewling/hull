@@ -53,8 +53,9 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
-    DecisionHistoryPage, DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, AwayTriageClaim, AwayTriageClaimMode,
+    CreateDecisionForRunInput, CreateDecisionInput, DecisionHistoryPage, DecisionReadScope,
+    DecisionRecord, StopRunWithDecisionInput,
 };
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
