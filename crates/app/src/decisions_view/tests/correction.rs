@@ -155,7 +155,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
             .center(),
         gpui::Modifiers::default(),
     );
-    let button = crate::notification_test_support::wait_for_rendered_view(
+    crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| {
@@ -165,15 +165,37 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         },
     )
     .await;
-    window.simulate_click(
-        button
-            .iter()
-            .find(|item| item.label() == Some("Record correction"))
-            .unwrap()
-            .bounds()
-            .center(),
-        gpui::Modifiers::default(),
-    );
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert!(
+            !view
+                .read(cx)
+                .correction
+                .as_ref()
+                .unwrap()
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Record correction") && item.focused() == Some(true)
+            })
+        },
+    )
+    .await;
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),

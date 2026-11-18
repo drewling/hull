@@ -205,7 +205,15 @@ impl DecisionsView {
         div().flex().flex_col().gap(px(spacing::XS))
             .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
                 "If an earlier attempt may have saved, check Learned first. Recording again can duplicate or restore forgotten evidence."))
-            .child(Textarea::new(&state.editor).aria_label("Correction").disabled(state.submitting).h(px(INBOX_ANSWER_INPUT_HEIGHT)))
+            .child(div().capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
+                window.focus_next(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }).capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }).child(Textarea::new(&state.editor).aria_label("Correction").disabled(state.submitting).h(px(INBOX_ANSWER_INPUT_HEIGHT))))
             .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("The question, automatic answer and your correction are saved as Learned evidence. They must fit without removing existing evidence. The answer is not changed or rerun."))
             .when(value.len() > USER_PROFILE_MAX_BYTES, |panel| panel.child(
                 div().text_color(theme.status_error).child("This correction exceeds the total Learned storage budget.")
