@@ -119,7 +119,12 @@ fn leaving_narrow_inbox_detail_stops_recording_without_losing_draft(
         !*microphone.capturing.borrow(),
         "leaving detail must release the microphone"
     );
-    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft"));
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "Keep this draft");
+        assert!(view.submitted_decisions.is_empty());
+        assert!(view.answer_task.is_none());
+    });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
@@ -167,7 +172,12 @@ fn hiding_inline_question_stops_recording_without_losing_draft(test_cx: &mut gpu
         !*microphone.capturing.borrow(),
         "hiding a question must release the microphone"
     );
-    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Keep this draft"));
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "Keep this draft");
+        assert!(view.submitted_decisions.is_empty());
+        assert!(view.answer_task.is_none());
+    });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
@@ -183,6 +193,93 @@ fn start_inbox_recording(window: &mut gpui::VisualTestContext) {
     });
     window.simulate_click(record, gpui::Modifiers::default());
     window.run_until_parked();
+}
+
+#[gpui::test]
+async fn history_loading_during_mic_press_keeps_the_target(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let initial = data.clone();
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            &initial,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            window,
+            cx,
+        )
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
+    window
+        .condition(&view, |view, _| {
+            view.state.rows.len() == 2 && !view.history.is_empty()
+        })
+        .await;
+    let reads = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let (microphone, selected) = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let first = view.state.selected.unwrap();
+            let next = view
+                .state
+                .rows
+                .iter()
+                .map(|row| row.request.id)
+                .find(|id| *id != first)
+                .unwrap();
+            let (dictation, microphone) =
+                crate::dictation::tests::recording_fixture(view.editor.clone(), window, cx);
+            view.dictation = dictation;
+            view.select(next, true, window, cx);
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Keep this draft", window, cx)
+            });
+            assert!(view.history.is_empty());
+            (microphone, next)
+        })
+    });
+    let position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dictate"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_down(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    drop(reads);
+    window
+        .condition(&view, |view, _| {
+            view.history_for == Some(selected) && !view.history.is_empty()
+        })
+        .await;
+    window.simulate_mouse_up(
+        position,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window.run_until_parked();
+    assert!(
+        *microphone.capturing.borrow(),
+        "the same click starts recording after history loads"
+    );
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "Keep this draft");
+        assert_eq!(
+            view.state.selected().unwrap().request.state,
+            hull_core::DecisionState::Open
+        );
+        assert!(view.submitted_decisions.is_empty());
+        assert!(view.answer_task.is_none());
+    });
 }
 
 #[gpui::test]
