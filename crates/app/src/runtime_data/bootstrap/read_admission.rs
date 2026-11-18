@@ -205,6 +205,8 @@ impl Drop for ReadGuard {
         if self.foreground {
             reads.foreground -= 1;
         }
-        self.tracker.changed.notify_one();
+        // Every waiter rechecks under the lock. Waking one is not enough: a capacity waiter reserves
+        // nothing, so it could take the only wake and leave a load asleep beside a free slot.
+        self.tracker.changed.notify_waiters();
     }
 }
