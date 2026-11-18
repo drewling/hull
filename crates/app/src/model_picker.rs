@@ -16,6 +16,7 @@ use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, Mo
 use crate::runtime_data::RuntimeModelData;
 
 mod choices;
+pub(crate) use choices::REMOVED_MODEL_LABEL;
 mod credentials;
 mod discovery;
 

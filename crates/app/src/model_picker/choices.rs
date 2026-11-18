@@ -103,13 +103,16 @@ fn annotate_choices(
             heading: None,
             // Same shape as every unavailable saved row: what it was, why, then what to do. The
             // menu appends "· Saved" to the label, so the label must not say "saved" itself.
-            label: "Removed model".to_owned(),
+            label: REMOVED_MODEL_LABEL.to_owned(),
             detail: "The saved model was removed".to_owned(),
             target: None,
             selected: true,
             disabled_reason: Some("Choose another configured model".to_owned()), ..Default::default() });
     }
 }
+
+/// Label of the saved row whose route no longer exists. The menu keys its non-interactive block on it.
+pub(crate) const REMOVED_MODEL_LABEL: &str = "Removed model";
 
 fn selected_discovered_identity(
     settings: &HostProviderRouteSettings,
@@ -388,7 +391,7 @@ mod tests {
         let shown = choices(&settings, Some(&selection), false, &[]);
         let removed = &shown[0];
         assert!(removed.selected && removed.target.is_none());
-        assert_eq!(removed.label, "Removed model");
+        assert_eq!(removed.label, REMOVED_MODEL_LABEL);
         assert_eq!(removed.detail, "The saved model was removed");
         assert_eq!(
             removed.disabled_reason.as_deref(),

@@ -18,6 +18,7 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
+use super::model_warning;
 use rows::{choice_accessible_label, loading_status, provider_mark};
 
 use crate::theme::ActiveHullTheme as _;
@@ -213,6 +214,11 @@ impl ModelMenu {
             }
         }
     }
+}
+
+/// The saved row for a route that no longer exists; shown as a block, never as a row.
+pub(super) fn is_removed(choice: &ModelPickerChoice) -> bool {
+    choice.target.is_none() && choice.label == crate::model_picker::REMOVED_MODEL_LABEL
 }
 
 pub(super) fn is_model(choice: &ModelPickerChoice) -> bool {
@@ -445,10 +451,13 @@ impl Render for ModelMenu {
                                     )
                                 })
                                 .pb(px(MODEL_ROW_GAP))
-                                .child(
+                                .child(if is_removed(choice) {
+                                    model_warning::removed_notice(choice, cx).into_any_element()
+                                } else {
                                     self.item(index, choice, cx)
-                                        .child(self.row(index, choice, keyboard, cx)),
-                                )
+                                        .child(self.row(index, choice, keyboard, cx))
+                                        .into_any_element()
+                                })
                         })
                     }))
                     .child(
