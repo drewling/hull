@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "Both answer origins and switching share one mounted Inbox journey."
 )]
-async fn answered_inbox_attributes_only_away_answers_to_hull(cx: &mut gpui::TestAppContext) {
+async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
     use hull_core::{
         Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, SetPresenceInput,
@@ -61,7 +61,7 @@ async fn answered_inbox_attributes_only_away_answers_to_hull(cx: &mut gpui::Test
             view.read(cx)
                 .history
                 .iter()
-                .any(|entry| entry.contains("Answered by Hull while you were away"))
+                .any(|entry| entry.contains("Answered automatically while you were away"))
         );
         view.update(cx, |view, cx| select_row(view, manual_id, window, cx));
     });
@@ -74,13 +74,19 @@ async fn answered_inbox_attributes_only_away_answers_to_hull(cx: &mut gpui::Test
                     .any(|entry| entry.starts_with("Answered ·"))
         })
         .await;
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         assert!(
             view.read(cx)
                 .history
                 .iter()
-                .all(|entry| !entry.contains("Answered by Hull while you were away"))
-        )
+                .all(|entry| !entry.contains("Answered automatically while you were away"))
+        );
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Correct this answer"))
+        );
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

@@ -11,6 +11,13 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self
+            .correction
+            .as_ref()
+            .is_some_and(|state| state.editor.read(cx).focus_handle(cx).is_focused(window))
+        {
+            return Self::handle_inbox_tab_key(event, window, cx);
+        }
         let key = event.keystroke.key.to_ascii_lowercase();
         if key == "escape"
             && !event.is_held

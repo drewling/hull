@@ -20,6 +20,37 @@ impl Runtime {
         Ok(())
     }
 
+    /// Records an explicit human correction to an already-automatic answer.
+    ///
+    /// # Errors
+    /// Rejects stale profile revisions, unauthorized or non-automatic decisions, and Store errors.
+    pub async fn record_user_correction(
+        &self,
+        context: &crate::DecisionReadContext,
+        project: Option<hull_core::ProjectId>,
+        correction: hull_core::user_profile::UserCorrection,
+    ) -> Result<hull_core::user_profile::UserCorrectionOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
+        let decision = correction.decision;
+        let changes = self.inner.changes.clone();
+        let scheduler = self.inner.routine_scheduler_changed.clone();
+        self.store_call(move |store| {
+            let scope = hull_store::DecisionReadScope::new(&projects, include_host, project);
+            let outcome = store.record_user_correction(scope, &correction)?;
+            if outcome == hull_core::user_profile::UserCorrectionOutcome::Recorded {
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: Some(decision),
+                }));
+                scheduler.notify_one();
+            }
+            Ok(outcome)
+        })
+        .await
+    }
+
     /// Creates a project task and its initial obligation.
     ///
     /// # Errors

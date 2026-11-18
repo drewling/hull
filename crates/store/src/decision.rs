@@ -82,6 +82,7 @@ pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
 mod answer_authority;
 mod commands;
+mod correction;
 mod queries;
 mod triage;
 mod triage_status;
