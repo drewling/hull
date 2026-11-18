@@ -81,11 +81,13 @@ fn annotate_choices(
     }) {
         choices.insert(0, ModelPickerChoice {
             heading: None,
-            label: "Saved model was removed".to_owned(),
-            detail: "Choose another configured model".to_owned(),
+            // Same shape as every unavailable saved row: what it was, why, then what to do. The
+            // menu appends "· Saved" to the label, so the label must not say "saved" itself.
+            label: "Removed model".to_owned(),
+            detail: "The saved model was removed".to_owned(),
             target: None,
             selected: true,
-            disabled_reason: Some("The saved model was removed".to_owned()),
+            disabled_reason: Some("Choose another configured model".to_owned()),
         });
     }
 }
@@ -357,6 +359,35 @@ mod tests {
         assert!(
             discovered_choices(&signed_out, &[(route_id, "not-connected".to_owned())], None)
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_removed_saved_model_row_does_not_repeat_itself() {
+        let (settings, mut selection, _) = selected_catalog_fixture();
+        selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: "deleted-route".to_owned(),
+        });
+        let shown = choices(&settings, Some(&selection), false, &[]);
+        let removed = &shown[0];
+        assert!(removed.selected && removed.target.is_none());
+        assert_eq!(removed.label, "Removed model");
+        assert_eq!(removed.detail, "The saved model was removed");
+        assert_eq!(
+            removed.disabled_reason.as_deref(),
+            Some("Choose another configured model")
+        );
+        // Three lines, three different facts: none of them repeats another.
+        let lines = [
+            &removed.label,
+            &removed.detail,
+            removed.disabled_reason.as_ref().unwrap(),
+        ];
+        assert!(
+            lines
+                .iter()
+                .enumerate()
+                .all(|(index, line)| { lines.iter().skip(index + 1).all(|other| other != line) })
         );
     }
 
