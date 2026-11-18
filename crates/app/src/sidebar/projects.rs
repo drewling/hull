@@ -35,11 +35,7 @@ impl Sidebar {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.next_offset.is_some() && !self.projects.is_empty() {
-            self.load_more(cx);
-        } else {
-            self.request_page(0, cx);
-        }
+        self.request_page(self.failed_offset.unwrap_or(0), cx);
     }
 
     fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -50,6 +46,7 @@ impl Sidebar {
             return;
         };
         self.loading = true;
+        self.loading_offset = Some(offset);
         self.error = false;
         self.page_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_projects(offset, PROJECT_PAGE_SIZE).await;
@@ -67,9 +64,11 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) {
         self.loading = false;
+        self.loading_offset = None;
         drop(self.page_task.take());
         match result {
             Ok(page) => {
+                self.failed_offset = None;
                 let first_page = offset == 0;
                 if first_page {
                     self.projects = page.projects;
@@ -83,6 +82,7 @@ impl Sidebar {
                 }
             }
             Err(_) => {
+                self.failed_offset = Some(offset);
                 self.error = true;
                 cx.emit(SidebarEvent::ProjectListFailed);
             }
@@ -100,6 +100,7 @@ impl Sidebar {
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         this.update(cx, |sidebar, cx| {
+                            sidebar.failed_offset = Some(0);
                             sidebar.error = true;
                             cx.emit(SidebarEvent::ProjectListFailed);
                             cx.notify();
@@ -170,6 +171,7 @@ async fn refresh_list(
         } else {
             cx.emit(SidebarEvent::ProjectListFailed);
         }
+        sidebar.failed_offset = (!applied).then_some(0);
         sidebar.error = !applied;
         cx.notify();
         applied

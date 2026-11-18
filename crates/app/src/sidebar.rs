@@ -31,9 +31,10 @@ use gpui::{
     ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window,
     WindowAppearance, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::menu::PopupMenu;
 use hull_core::ProjectId;
 use hull_core::ProjectListItem;
+use menu::SwitcherMenu;
+pub(crate) use menu::{OpenSwitcher, switcher_bindings};
 
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
@@ -126,9 +127,11 @@ pub(crate) struct Sidebar {
     refreshing: bool,
     error: bool,
     page_task: Option<Task<()>>,
+    loading_offset: Option<usize>,
+    failed_offset: Option<usize>,
     event_task: Option<Task<()>>,
     menu_project: Option<ProjectId>,
-    switcher_menu: Rc<RefCell<Option<Entity<PopupMenu>>>>,
+    switcher_menu: Rc<RefCell<Option<Entity<SwitcherMenu>>>>,
     switcher_open: bool,
     width: f32,
     props: Option<SidebarProps>,
@@ -149,6 +152,8 @@ impl Sidebar {
             refreshing: false,
             error: false,
             page_task: None,
+            loading_offset: None,
+            failed_offset: None,
             event_task: None,
             menu_project: None,
             switcher_menu: Rc::new(RefCell::new(None)),
@@ -192,11 +197,22 @@ impl Sidebar {
         self.render_rail(&props, window, cx, true)
     }
 
-    pub(crate) fn titlebar_switcher(&self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn titlebar_switcher(
+        &self,
+        width: f32,
+        return_focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(props) = &self.props else {
             return div().into_any_element();
         };
-        self.switcher(props, width, Focus::new(props, false).switcher, cx)
+        self.switcher(
+            props,
+            width,
+            Focus::new(props, false).switcher,
+            return_focus,
+            cx,
+        )
     }
 
     pub(crate) fn set_props(&mut self, props: SidebarProps) {

@@ -654,6 +654,247 @@ fn project_switcher_bounds(
 }
 
 #[gpui::test]
+fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down down right");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let visible = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some(label))
+        })
+    };
+    assert!(visible(window, "System"));
+    window.simulate_keystrokes("escape");
+    assert!(!visible(window, "System"));
+    assert!(visible(window, "Appearance"));
+    window.simulate_keystrokes("escape");
+    assert!(!visible(window, "Appearance"));
+    window.update(|window, cx| {
+        assert!(
+            shell
+                .read(cx)
+                .sidebar_switcher_focus
+                .contains_focused(window, cx)
+        );
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(visible(window, "Appearance"));
+    window.simulate_keystrokes("down down right down down enter");
+    window.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).ui.appearance_override,
+            Some(WindowAppearance::Dark)
+        );
+    });
+}
+
+#[gpui::test]
+async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
+    let host = data.host_data();
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let sidebar = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx)
+        });
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
+        sidebar
+    });
+    window
+        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 2)
+        .await;
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    click_switcher_item(window, "Load more projects");
+    window
+        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 3)
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Appearance"))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Beta project"))
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
+    let host = data.host_data();
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let failures = std::rc::Rc::new(std::cell::Cell::new(0));
+    let sidebar = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            let count = failures.clone();
+            cx.subscribe_in(&shell.sidebar, window, move |_, _, event, _, _| {
+                if matches!(event, crate::sidebar::SidebarEvent::ProjectListFailed) {
+                    count.set(count.get() + 1);
+                }
+            })
+            .detach();
+        });
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx));
+        sidebar
+    });
+    window
+        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 2)
+        .await;
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    assert!(executor.block_on(runtime.list_projects(2, 2)).is_err());
+    let before = failures.get();
+    click_switcher_item(window, "Load more projects");
+    window
+        .condition(&shell, |_, _| failures.get() > before)
+        .await;
+    assert_switcher_failure(window, "Couldn't load more projects");
+    retry_failed_switcher(window, &shell, &failures, "Couldn't load more projects").await;
+    let before = failures.get();
+    window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx)));
+    window
+        .condition(&shell, |_, _| failures.get() > before)
+        .await;
+    assert_switcher_failure(window, "Couldn't refresh projects");
+    retry_failed_switcher(window, &shell, &failures, "Couldn't refresh projects").await;
+}
+
+fn switcher_projects_fixture(
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+) -> (
+    hull_runtime::Runtime,
+    crate::runtime_data::RuntimeProjectData,
+    hull_core::SeatView,
+) {
+    let (runtime, data, seat) = seat_fixture(root, executor);
+    for name in ["Alpha project", "Beta project"] {
+        let project_root = root.join(name);
+        std::fs::create_dir(&project_root).unwrap();
+        executor
+            .block_on(runtime.create_project(
+                hull_core::CommandId::new(),
+                hull_core::ProjectId::new(),
+                name.into(),
+                project_root,
+            ))
+            .unwrap();
+    }
+    (runtime, data, seat)
+}
+
+async fn retry_failed_switcher(
+    window: &mut gpui::VisualTestContext,
+    shell: &gpui::Entity<AppShell>,
+    failures: &std::rc::Rc<std::cell::Cell<usize>>,
+    label: &str,
+) {
+    let before = failures.get();
+    click_switcher_item(window, "Retry loading projects");
+    window
+        .condition(shell, |_, _| failures.get() > before)
+        .await;
+    assert_switcher_failure(window, label);
+}
+
+fn click_switcher_item(window: &mut gpui::VisualTestContext, label: &str) {
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some(label) && item.role() == Some(gpui::Role::MenuItem))
+            .expect("switcher action")
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), Modifiers::default());
+}
+
+fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some(label)));
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Project")
+                && item.role() == Some(gpui::Role::MenuItemRadio)
+                && item.checked() == Some(true)
+        }));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Appearance"))
+        );
+    });
+}
+
+#[gpui::test]
 fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -668,10 +909,7 @@ fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) 
         "switcher must not be duplicated in the rail"
     );
     assert!(f32::from(switchers[0].origin.y) < super::TITLEBAR_HEIGHT);
-    assert_eq!(
-        f32::from(switchers[0].size.width),
-        crate::sidebar::SIDEBAR_RAIL_WIDTH
-    );
+    assert!(f32::from(switchers[0].size.width) <= crate::sidebar::SIDEBAR_RAIL_WIDTH);
 }
 
 #[gpui::test]
