@@ -1,0 +1,90 @@
+//! Mapping of a finished provider action to the feedback and follow-up the row shows.
+
+use super::{ActionCompletion, ProfileFeedback};
+use hull_runtime::{ProviderConnectionError, ProviderReconnectOutcome, auth::AuthError};
+
+fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
+    match outcome {
+        ProviderReconnectOutcome::SignInCompleted { .. } => {
+            "Connected. Provider access is not verified until a request succeeds."
+        }
+        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
+            "Connected, but Hull could not refresh provider models. Refresh models."
+        }
+    }
+}
+
+pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> ActionCompletion {
+    if error.is_user_cancelled() {
+        ActionCompletion {
+            feedback: None,
+            return_to_context: false,
+            observe_status: false,
+        }
+    } else {
+        let message = match error {
+            ProviderConnectionError::Authentication(
+                AuthError::Browser | AuthError::BrowserWorker(_),
+            ) => "Hull couldn't open the system browser. Try again.",
+            ProviderConnectionError::Authentication(AuthError::NoClaudeCodeLogin) => {
+                hull_runtime::auth::NO_CLAUDE_CODE_LOGIN_MESSAGE
+            }
+            ProviderConnectionError::Authentication(AuthError::Provider) => {
+                "Provider connection couldn't be completed. Check your provider account and try again."
+            }
+            ProviderConnectionError::Authentication(
+                AuthError::InvalidMetadata
+                | AuthError::InvalidMetadataJson(_)
+                | AuthError::SerializeMetadata(_),
+            ) => "Provider connection metadata is invalid. Review provider settings and try again.",
+            ProviderConnectionError::Authentication(
+                AuthError::MetadataIo
+                | AuthError::MetadataIoCause(_)
+                | AuthError::MetadataWorker(_),
+            ) => "Hull couldn't update provider connection details. Try again.",
+            ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
+            | ProviderConnectionError::ProfileUnavailable => {
+                "The selected provider profile is no longer configured. Refresh provider settings and try again."
+            }
+            ProviderConnectionError::Configuration(_) => {
+                "Provider settings are invalid or unavailable. Review the configuration and try again."
+            }
+            ProviderConnectionError::SafeUpdateUnavailable => {
+                "Provider settings could not be updated safely. Refresh and try again."
+            }
+            ProviderConnectionError::RuntimeUnavailable => {
+                "Hull is unavailable. Reopen the project and try again."
+            }
+            ProviderConnectionError::Authentication(_) => {
+                "Provider connection could not be completed. Review the provider settings and try again."
+            }
+        };
+        ActionCompletion {
+            feedback: Some(ProfileFeedback {
+                message,
+                is_error: true,
+                retry_sign_in: true,
+                retry_route_refresh: false,
+            }),
+            return_to_context: false,
+            observe_status: true,
+        }
+    }
+}
+
+pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> ActionCompletion {
+    let refresh_failed = matches!(
+        outcome,
+        ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
+    );
+    ActionCompletion {
+        feedback: Some(ProfileFeedback {
+            message: reconnect_message(outcome),
+            is_error: refresh_failed,
+            retry_sign_in: false,
+            retry_route_refresh: refresh_failed,
+        }),
+        return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
+        observe_status: true,
+    }
+}
