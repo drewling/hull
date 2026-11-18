@@ -68,6 +68,7 @@ impl AppShell {
             self.settings_return = None;
         }
         if self.destination != destination {
+            self.pending_inbox_seat = None;
             if let Some((notice, _task)) = self.lead_notice_task.take()
                 && self.new_work_notice.as_deref() == Some(notice.as_str())
             {
@@ -427,8 +428,37 @@ impl AppShell {
                     cx.notify();
                 },
             ));
+            self.inbox_seat_subscription = Some(cx.subscribe_in(
+                &inbox,
+                window,
+                |shell, _, event: &crate::decisions_view::OpenRequestingSeat, window, cx| {
+                    shell.open_requesting_seat(event.project, event.seat, window, cx);
+                },
+            ));
             self.inbox = Some(inbox);
             self.refresh_inbox_count(cx);
+        }
+    }
+
+    fn open_requesting_seat(
+        &mut self,
+        project: Option<ProjectId>,
+        seat: hull_core::SeatId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(project) = project {
+            let name = self.project_name(project, cx);
+            self.switch_project(project, name, false, cx);
+            self.pending_inbox_seat = Some((project, seat));
+            self.request_project_load(cx);
+        } else if self
+            .host_runtime_data()
+            .is_some_and(|host| host.hull_seat_id() == seat)
+        {
+            self.open_hull_conversation(window, cx);
+        } else {
+            self.show_lead_notice("The requesting seat is unavailable.", cx);
         }
     }
 
