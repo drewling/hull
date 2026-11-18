@@ -216,20 +216,22 @@ impl DecisionsView {
         );
         if !self.inline && requester_available {
             content = content.child(
-                inbox_button_tooltip(
-                    Button::new("open-requesting-seat")
-                        .label("Open seat")
-                        .accessibility_label(format!("Open {requester}"))
-                        .small()
-                        .outline(),
-                    format!("Open {requester}"),
-                )
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.emit(OpenRequestingSeat {
-                        project: project_id,
-                        seat: requester_id,
-                    });
-                })),
+                div().flex().items_start().child(
+                    inbox_button_tooltip(
+                        Button::new("open-requesting-seat")
+                            .label("Open seat")
+                            .accessibility_label(format!("Open {requester}"))
+                            .small()
+                            .outline(),
+                        format!("Open {requester}"),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(OpenRequestingSeat {
+                            project: project_id,
+                            seat: requester_id,
+                        });
+                    })),
+                ),
             );
         }
         if self.state.can_answer() {
