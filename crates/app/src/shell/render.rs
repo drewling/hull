@@ -11,6 +11,8 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
 const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
+const RUNTIME_STARTUP_NEXT_STEP: &str =
+    "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.";
 
 impl Render for AppShell {
     #[expect(
@@ -582,8 +584,13 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let retry_disabled = self.runtime_bootstrap_task.is_some();
         let details_expanded = self.runtime_startup_details_expanded;
+        // Collapsed, say what to do if Retry keeps failing; expanded, the reason replaces that line.
+        let shown = if details_expanded {
+            error
+        } else {
+            RUNTIME_STARTUP_NEXT_STEP.to_owned()
+        };
         let retry_shell = cx.entity().downgrade();
         let details_shell = cx.entity().downgrade();
         div()
@@ -597,7 +604,7 @@ impl AppShell {
             .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
                 RUNTIME_STARTUP_SUMMARY,
-                retry_disabled,
+                self.runtime_bootstrap_task.is_some(),
                 move |_, _, app| {
                     // The view or window may already be closed.
                     retry_shell
@@ -627,19 +634,17 @@ impl AppShell {
                             .ok();
                     }),
             )
-            .when(details_expanded, |element| {
-                element.child(
-                    div()
-                        .id("runtime-bootstrap-error-detail")
-                        .role(gpui::Role::Label)
-                        .max_w_full()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .aria_label(error.clone())
-                        .child(error)
-                        .test_support(),
-                )
-            })
+            .child(
+                div()
+                    .id("runtime-bootstrap-error-detail")
+                    .role(gpui::Role::Label)
+                    .max_w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .aria_label(shown.clone())
+                    .child(shown)
+                    .test_support(),
+            )
             .into_any_element()
     }
 
