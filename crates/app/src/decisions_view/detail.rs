@@ -7,6 +7,7 @@ use crate::theme::{
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{Icon, IconName};
+use gpui_kit::TestSupportExt;
 
 mod list;
 mod review_links;
@@ -73,6 +74,7 @@ impl DecisionsView {
             .when(self.state.can_answer(), |view| {
                 view.child(self.render_answer_footer(window, cx))
             })
+            .children(self.render_triage_retry(cx))
     }
 
     pub(super) fn render_detail(
@@ -133,14 +135,14 @@ impl DecisionsView {
             .id("decision-detail-scroll")
             .min_h_0()
             .min_w_0()
+            .flex_1()
             .overflow_y_scroll()
             .py(px(spacing::LG))
             .pb(px(spacing::LG))
             .flex()
             .flex_col()
             .items_center()
-            .child(content)
-            .when(!self.state.can_answer(), gpui::Styled::flex_1);
+            .child(content);
         let detail = div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
@@ -153,7 +155,9 @@ impl DecisionsView {
             .overflow_hidden()
             .child(body);
         if self.state.can_answer() {
-            detail.child(self.render_answer_footer(window, cx))
+            detail
+                .child(self.render_answer_footer(window, cx))
+                .children(self.render_triage_retry(cx))
         } else {
             detail
         }
@@ -204,6 +208,20 @@ impl DecisionsView {
                     .text_color(theme.text_muted)
                     .child(format!("{requester} · {project} · {blocking}")),
             );
+        if self.state.can_answer() {
+            let status = self.triage_status(snapshot);
+            content = content.child(
+                div()
+                    .id("triage-status")
+                    .debug_selector(|| "triage-status".to_owned())
+                    .role(gpui::Role::Status)
+                    .aria_label(status)
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(status)
+                    .test_support(),
+            );
+        }
         if !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
@@ -607,6 +625,7 @@ impl DecisionsView {
                             Button::new("confirm-approval")
                                 .label("Approve exact action")
                                 .small()
+                                .disabled(!self.state.can_answer())
                                 .tab_stop(false)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.begin_submission(input.clone(), cx);

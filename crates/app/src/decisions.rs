@@ -475,7 +475,22 @@ impl InboxState {
         match result {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
-                if self.selected() == Some(&snapshot) {
+                let request_unchanged = self.selected().is_some_and(|selected| {
+                    selected.request == snapshot.request
+                        && selected.blocker_pin == snapshot.blocker_pin
+                        && selected.source == snapshot.source
+                });
+                if request_unchanged {
+                    if self.direct_detail_id == Some(decision) {
+                        self.direct_detail = Some(snapshot);
+                    } else if let Some(row) = self
+                        .rows
+                        .iter_mut()
+                        .chain(&mut self.handling_rows)
+                        .find(|row| row.request.id == decision)
+                    {
+                        *row = snapshot;
+                    }
                     self.answer_status = None;
                     return true;
                 }

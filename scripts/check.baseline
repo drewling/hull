@@ -7,7 +7,7 @@ clippy:indexing_slicing 143
 clippy:struct_excessive_bools 17
 clippy:too_many_arguments 116
 clippy:too_many_lines 306
-command_id_new 96
+command_id_new 97
 const_max 83
 dead_pub_fn 1
 docs_md_lines 1953

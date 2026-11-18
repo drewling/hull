@@ -272,6 +272,7 @@ impl DecisionsView {
                         this.state.status = InboxStatus::Disconnected;
                     }
                     this.refresh_history(cx);
+                    this.refresh_triage_delivery(cx);
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
                     load_succeeded
@@ -325,6 +326,7 @@ impl DecisionsView {
     ) {
         let decision = snapshot.request.id;
         let project = snapshot.request.scope.project();
+        let original_snapshot = snapshot.clone();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         let window_handle = self.window_handle;
@@ -348,8 +350,24 @@ impl DecisionsView {
                     }) {
                         this.interrupted_decisions.insert(decision);
                     }
+                    let refreshed = result.as_ref().is_ok_and(Option::is_some);
+                    let unchanged = result.as_ref().is_ok_and(|record| {
+                        record.as_ref().is_some_and(|record| {
+                            record.snapshot.request == original_snapshot.request
+                                && record.snapshot.blocker_pin == original_snapshot.blocker_pin
+                                && record.snapshot.source == original_snapshot.source
+                        })
+                    });
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
+                        this.finish_triage_refresh(decision, refreshed);
+                        this.refresh_triage_delivery(cx);
+                        if !unchanged && this.confirmation.as_ref().is_some_and(|input| input.answer.decision == decision) {
+                            this.confirmation = None;
+                            this.confirmation_focus = super::ConfirmationFocusState::Idle;
+                            this.state.answer_status = Some("This question changed while you were confirming. Review it before answering.".to_owned());
+                            this.row_focus_handle.focus(window, cx);
+                        }
                         if this.state.selected != selected {
                             this.invalidate_review_link_activation();
                             this.sync_answer_editor(window, cx);
@@ -452,6 +470,7 @@ impl DecisionsView {
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
                             this.refresh_history_with_projects(projects, cx);
+                            this.refresh_triage_delivery(cx);
                         }
                     }
                     Ok((projects, _, None)) => {
