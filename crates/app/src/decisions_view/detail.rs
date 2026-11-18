@@ -325,7 +325,8 @@ impl DecisionsView {
         if let Some(status) = &status {
             content = content.child(self.render_answer_status(status, cx));
         }
-        self.render_answers(content, snapshot, window, cx)
+        let content = self.render_answers(content, snapshot, window, cx);
+        content.children(self.render_correction(cx))
     }
 }
 
