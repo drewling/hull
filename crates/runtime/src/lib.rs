@@ -68,9 +68,14 @@ mod seat_view;
 mod seat_working_directory_tool;
 mod shell;
 mod shell_environment;
+mod skill_management;
 mod skill_preparation;
 mod skill_tool;
 pub mod skills;
+pub use skill_management::{
+    SkillDefinitionStatus, SkillDefinitionView, SkillManagementSnapshot, SkillSourceAvailability,
+    SkillSourceKind, SkillSourceScope, SkillSourceView,
+};
 mod store_workers;
 mod team_composition;
 mod todo;
@@ -327,6 +332,7 @@ struct RuntimeInner {
     host_project: Mutex<Option<ProjectId>>,
     route_registry: RwLock<RouteRegistry>,
     provider_config_writes: Mutex<()>,
+    skill_config_lock: Arc<Mutex<()>>,
     provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,

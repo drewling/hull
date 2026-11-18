@@ -5,7 +5,9 @@
 //! filesystem snapshot; the registry does not retain file contents.
 
 mod index;
+pub(crate) mod management;
 
+use hull_core::ContentHash;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -36,6 +38,22 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
+pub struct SkillSourceId(pub String);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum SkillDefinitionIdentity {
+    File {
+        source_id: SkillSourceId,
+        canonical_path: PathBuf,
+    },
+    BuiltIn {
+        key: String,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillScope {
     BuiltIn,
@@ -49,10 +67,27 @@ pub struct SkillMetadata {
     pub description: String,
     pub source: PathBuf,
     pub scope: SkillScope,
+    pub source_id: SkillSourceId,
+    pub definition_hash: Option<ContentHash>,
     /// `true` skills remain explicitly loadable but are excluded from model invocation indexes.
     pub disable_model_invocation: bool,
     /// Lower-priority definitions with the same name, retained for visible collision diagnostics.
     pub shadowed_sources: Vec<PathBuf>,
+}
+
+impl SkillMetadata {
+    pub(crate) fn identity(&self) -> SkillDefinitionIdentity {
+        if self.scope == SkillScope::BuiltIn {
+            SkillDefinitionIdentity::BuiltIn {
+                key: self.name.clone(),
+            }
+        } else {
+            SkillDefinitionIdentity::File {
+                source_id: self.source_id.clone(),
+                canonical_path: self.source.clone(),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,6 +121,7 @@ pub struct SkillListPage {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
     entries: Vec<SkillMetadata>,
+    definitions: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
     invalid_definition_names: Vec<String>,
 }
@@ -185,6 +221,7 @@ impl SkillRegistry {
                 let diagnostic_start = diagnostics.len();
                 discover_from_root(
                     &skills_root,
+                    SkillSourceId(format!("fixed:{}", skills_root.display())),
                     scope,
                     priority,
                     directory_limit,
@@ -218,6 +255,8 @@ impl SkillRegistry {
                             description: (*description).to_owned(),
                             source: PathBuf::from(format!("hull:skill/{name}")),
                             scope: SkillScope::BuiltIn,
+                            source_id: SkillSourceId("builtin".to_owned()),
+                            definition_hash: None,
                             disable_model_invocation: false,
                             shadowed_sources: Vec::new(),
                         },
@@ -225,13 +264,52 @@ impl SkillRegistry {
                     }),
             );
         }
+        Self::from_candidates(candidates, &[], diagnostics, invalid_definition_names)
+    }
+
+    #[must_use]
+    pub fn entries(&self) -> &[SkillMetadata] {
+        &self.entries
+    }
+
+    #[must_use]
+    pub fn diagnostics(&self) -> &[SkillDiagnostic] {
+        &self.diagnostics
+    }
+
+    #[must_use]
+    pub(crate) fn definitions(&self) -> &[SkillMetadata] {
+        &self.definitions
+    }
+
+    pub(crate) fn discover_managed(
+        roots: &[management::SkillSourceRoot],
+        disabled: &[SkillDefinitionIdentity],
+        directory_limit: usize,
+    ) -> Self {
+        management::discover(roots, disabled, directory_limit)
+    }
+
+    fn from_candidates(
+        candidates: Vec<Candidate>,
+        disabled: &[SkillDefinitionIdentity],
+        mut diagnostics: Vec<SkillDiagnostic>,
+        invalid_definition_names: Vec<String>,
+    ) -> Self {
+        let definitions = candidates
+            .iter()
+            .map(|candidate| candidate.metadata.clone())
+            .collect();
+        let mut candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| !disabled.contains(&candidate.metadata.identity()))
+            .collect();
         candidates.sort_by(|left, right| {
             left.priority
                 .cmp(&right.priority)
                 .then_with(|| left.metadata.name.cmp(&right.metadata.name))
                 .then_with(|| left.metadata.source.cmp(&right.metadata.source))
         });
-
         let mut chosen = BTreeMap::<String, SkillMetadata>::new();
         for candidate in candidates {
             let name = candidate.metadata.name.clone();
@@ -250,22 +328,12 @@ impl SkillRegistry {
                 chosen.insert(name, candidate.metadata);
             }
         }
-
         Self {
             entries: chosen.into_values().collect(),
+            definitions,
             diagnostics,
             invalid_definition_names,
         }
-    }
-
-    #[must_use]
-    pub fn entries(&self) -> &[SkillMetadata] {
-        &self.entries
-    }
-
-    #[must_use]
-    pub fn diagnostics(&self) -> &[SkillDiagnostic] {
-        &self.diagnostics
     }
 
     /// Loads the chosen skill body from disk. Re-discover first when the filesystem may have
@@ -322,6 +390,7 @@ impl SkillRegistry {
 
 fn discover_from_root(
     skills_root: &Path,
+    source_id: SkillSourceId,
     scope: SkillScope,
     priority: usize,
     directory_limit: usize,
@@ -389,6 +458,7 @@ fn discover_from_root(
     for directory in directories {
         discover_skill(
             &directory,
+            source_id.clone(),
             scope,
             priority,
             candidates,
@@ -400,6 +470,7 @@ fn discover_from_root(
 
 fn discover_skill(
     directory: &Path,
+    source_id: SkillSourceId,
     scope: SkillScope,
     priority: usize,
     candidates: &mut Vec<Candidate>,
@@ -433,7 +504,7 @@ fn discover_skill(
         }
     }
     match read_frontmatter(&source) {
-        Ok(frontmatter) => {
+        Ok((frontmatter, definition_hash)) => {
             let Some(name) = frontmatter.name else {
                 diagnostics.push(SkillDiagnostic {
                     source,
@@ -468,6 +539,8 @@ fn discover_skill(
                     description: description.trim().to_owned(),
                     source,
                     scope,
+                    source_id,
+                    definition_hash: Some(definition_hash),
                     disable_model_invocation: frontmatter.disable_model_invocation,
                     shadowed_sources: Vec::new(),
                 },
@@ -514,7 +587,7 @@ fn metadata_read_diagnostic(
     (message, kind)
 }
 
-fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
+fn read_frontmatter(path: &Path) -> Result<(Frontmatter, ContentHash), MetadataReadError> {
     let content = read_bounded_text(path)
         .map_err(|error| match error.kind() {
             std::io::ErrorKind::InvalidData => MetadataReadError::Invalid {
@@ -527,13 +600,16 @@ fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
     let Some((yaml, _body)) = split_frontmatter(&content) else {
         return Err(MetadataReadError::MissingFrontmatter);
     };
-    serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
-        name: recover_name(yaml),
-        // The YAML starts just after the opening `---` line in the skill file.
-        line: error
-            .location()
-            .map(|location| location.line().saturating_add(1)),
-    })
+    let definition_hash = ContentHash::sha256(content.as_bytes());
+    let frontmatter =
+        serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
+            name: recover_name(yaml),
+            // The YAML starts just after the opening `---` line in the skill file.
+            line: error
+                .location()
+                .map(|location| location.line().saturating_add(1)),
+        })?;
+    Ok((frontmatter, definition_hash))
 }
 
 fn recover_name(yaml: &str) -> Option<String> {
