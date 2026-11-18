@@ -338,11 +338,12 @@ impl Runtime {
         });
     }
 
-    fn spawn_delivery(&self, message: PendingMessage) {
+    pub(crate) fn spawn_delivery(&self, message: PendingMessage) {
         let runtime = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = runtime.deliver_pending_message(message).await {
-                tracing::warn!(%error, "message delivery did not complete");
+            match runtime.deliver_pending_message(message).await {
+                Ok(()) => crate::ask_user::route_waiting_away_questions(&runtime).await,
+                Err(error) => tracing::warn!(%error, "message delivery did not complete"),
             }
         });
     }

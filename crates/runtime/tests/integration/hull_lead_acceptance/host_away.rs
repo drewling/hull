@@ -566,8 +566,29 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
             })
             .await
             .unwrap();
-        wait_for_automatic_answer(&runtime, decision, &mut changes).await;
         let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+        let revision = runtime
+            .get_decision(&context, None, decision)
+            .await
+            .unwrap()
+            .unwrap()
+            .snapshot
+            .request
+            .revision;
+        runtime
+            .retry_away_triage(
+                &context,
+                None,
+                decision,
+                hull_core::AwayTriageRetry {
+                    command: CommandId::new(),
+                    expected_revision: revision,
+                    expected: hull_core::AwayTriageExpectation::Unattributed,
+                },
+            )
+            .await
+            .unwrap();
+        wait_for_automatic_answer(&runtime, decision, &mut changes).await;
         let answer = runtime
             .get_decision(&context, None, decision)
             .await

@@ -51,11 +51,8 @@ impl AwayTriageClaim {
             AwayTriageClaimMode::Retry { retry, .. } => Some(retry),
             AwayTriageClaimMode::Automatic { .. } => None,
         };
-        let (earlier_attempts, unattributed_history) = if retry.is_some() {
-            prior_attempt(snapshot)?
-        } else {
-            (0, false)
-        };
+        let earlier_unavailable =
+            retry.is_some() && snapshot.away_triage != Some(AwayTriage::Ready);
         if self.message.seat != hull
             || self.message.from_seat != hull
             || self.message.work.is_some()
@@ -95,8 +92,7 @@ impl AwayTriageClaim {
             initial_message_fingerprint,
             retry,
             retry_payload_hash: retry.map(|_| self.payload_hash()).transpose()?,
-            earlier_attempts,
-            unattributed_history,
+            earlier_unavailable,
         });
         save_snapshot(transaction, snapshot)?;
         Ok(self.message.id)
@@ -106,7 +102,8 @@ impl AwayTriageClaim {
 impl Store {
     /// Marks a new question eligible after its original post-tool hook has completed.
     ///
-    /// Missing older state is never promoted. A stale or already settled decision is a no-op.
+    /// Only a still-live source with its exact successful result can be marked ready.
+    /// A claimed or settled decision is a no-op; startup never calls this operation.
     ///
     /// # Errors
     /// Returns an error when the decision cannot be read or the source does not match.
@@ -130,6 +127,15 @@ impl Store {
                 return Err(StoreError::InvalidDecisionState);
             };
             if snapshot.source != Some(source) {
+                return Err(StoreError::InvalidDecisionState);
+            }
+            if snapshot.request.state != DecisionState::Open || snapshot.away_triage.is_some() {
+                transaction.commit()?;
+                return Ok(false);
+            }
+            let record = crate::load_run(&transaction, run)?;
+            crate::runs::validate_live_run(&transaction, &record, snapshot.request.origin.requester)?;
+            if record.attempt != attempt {
                 return Err(StoreError::InvalidDecisionState);
             }
             let (total, succeeded) = {
@@ -157,14 +163,10 @@ impl Store {
             if total != 1 || succeeded != 1 {
                 return Err(StoreError::InvalidDecisionState);
             }
-            let ready = snapshot.request.state == DecisionState::Open
-                && snapshot.away_triage == Some(AwayTriage::HookPending);
-            if ready {
-                snapshot.away_triage = Some(AwayTriage::Ready);
-                save_snapshot(&transaction, &snapshot)?;
-            }
+            snapshot.away_triage = Some(AwayTriage::Ready);
+            save_snapshot(&transaction, &snapshot)?;
             transaction.commit()?;
-            Ok(ready)
+            Ok(true)
         })
     }
 
@@ -220,7 +222,7 @@ impl Store {
                         if snapshot.request.state != DecisionState::Open
                             || snapshot.request.current_holder() != Some(Actor::User)
                             || snapshot.request.revision != retry.expected_revision
-                            || expectation(snapshot.away_triage) != retry.expected
+                            || expectation(snapshot.away_triage) != Some(retry.expected)
                         {
                             return Err(StoreError::RevisionConflict);
                         }
@@ -234,29 +236,12 @@ impl Store {
     }
 }
 
-fn expectation(value: Option<AwayTriage>) -> AwayTriageExpectation {
+fn expectation(value: Option<AwayTriage>) -> Option<AwayTriageExpectation> {
     match value {
-        None => AwayTriageExpectation::Unattributed,
-        Some(AwayTriage::HookPending) => AwayTriageExpectation::HookPending,
-        Some(AwayTriage::Ready) => AwayTriageExpectation::Ready,
-        Some(AwayTriage::Manual) => AwayTriageExpectation::Manual,
-        Some(AwayTriage::Claimed { message, .. }) => AwayTriageExpectation::Claimed { message },
-    }
-}
-
-fn prior_attempt(snapshot: &hull_core::DecisionSnapshot) -> Result<(u64, bool), StoreError> {
-    match snapshot.away_triage {
-        None => Ok((0, true)),
-        Some(AwayTriage::Ready | AwayTriage::Manual | AwayTriage::HookPending) => Ok((0, false)),
-        Some(AwayTriage::Claimed {
-            earlier_attempts,
-            unattributed_history,
-            ..
-        }) => Ok((
-            earlier_attempts
-                .checked_add(1)
-                .ok_or(StoreError::LimitExceeded)?,
-            unattributed_history,
-        )),
+        None => Some(AwayTriageExpectation::Unattributed),
+        Some(AwayTriage::Ready) => None,
+        Some(AwayTriage::Claimed { message, .. }) => {
+            Some(AwayTriageExpectation::Claimed { message })
+        }
     }
 }

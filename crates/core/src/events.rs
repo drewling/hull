@@ -27,12 +27,8 @@ pub struct DecisionSnapshot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum AwayTriage {
-    /// The source question committed, but its post-tool hook has not completed.
-    HookPending,
     /// The question is eligible for a future Away triage claim.
     Ready,
-    /// No automatic triage is scheduled for this question.
-    Manual,
     /// The message and claim were saved atomically; older links are no longer retained.
     Claimed {
         message: MessageId,
@@ -40,8 +36,7 @@ pub enum AwayTriage {
         initial_message_fingerprint: [u8; 32],
         retry: Option<AwayTriageRetry>,
         retry_payload_hash: Option<[u8; 32]>,
-        earlier_attempts: u64,
-        unattributed_history: bool,
+        earlier_unavailable: bool,
     },
 }
 
@@ -66,9 +61,6 @@ pub struct AwayTriageRetry {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum AwayTriageExpectation {
     Unattributed,
-    HookPending,
-    Ready,
-    Manual,
     Claimed { message: MessageId },
 }
 

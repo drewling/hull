@@ -226,7 +226,7 @@ fn stopped_run_stays_manual_until_hull_repair_is_demonstrated() {
         )
         .unwrap()
         .snapshot;
-    assert_eq!(snapshot.away_triage, Some(AwayTriage::Manual));
+    assert_eq!(snapshot.away_triage, None);
     assert!(store.next_away_triage().unwrap().is_none());
     assert!(store.pending_messages(None).unwrap().is_empty());
 }
@@ -653,7 +653,9 @@ fn unattributed_question_is_not_automatic_and_explicit_retry_is_exact() {
     ));
     assert_eq!(store.claim_away_triage(input).unwrap(), Some(id));
     let conflicting = AwayTriageRetry {
-        expected: AwayTriageExpectation::Ready,
+        expected: AwayTriageExpectation::Claimed {
+            message: MessageId::new(),
+        },
         ..retry
     };
     assert!(matches!(

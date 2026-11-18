@@ -100,7 +100,7 @@ impl Store {
                     run: input.run,
                     attempt: input.attempt,
                 }),
-                away_triage: Some(hull_core::AwayTriage::Manual),
+                away_triage: None,
             };
             save_snapshot(&transaction, &snapshot)?;
             super::append_decision_activity(

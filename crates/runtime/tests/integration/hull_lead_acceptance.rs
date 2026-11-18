@@ -3663,6 +3663,28 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         })
         .await
         .unwrap();
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let revision = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot
+        .request
+        .revision;
+    runtime
+        .retry_away_triage(
+            &context,
+            Some(project),
+            decision,
+            hull_core::AwayTriageRetry {
+                command: CommandId::new(),
+                expected_revision: revision,
+                expected: hull_core::AwayTriageExpectation::Unattributed,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
     let policy = runtime.away_policy().await.unwrap();
     runtime

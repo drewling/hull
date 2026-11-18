@@ -1125,27 +1125,49 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .unwrap()
         .active_interval
         .unwrap();
+    let revision = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot
+        .request
+        .revision;
+    runtime
+        .retry_away_triage(
+            &context,
+            Some(project),
+            decision,
+            hull_core::AwayTriageRetry {
+                command: CommandId::new(),
+                expected_revision: revision,
+                expected: hull_core::AwayTriageExpectation::Unattributed,
+            },
+        )
+        .await
+        .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            if let hull_runtime::RuntimeChange::Data {
-                decision: Some(changed),
-                ..
-            } = changes.recv().await.unwrap()
-                && changed == decision
-            {
+            let current = runtime
+                .get_decision(&context, project, decision)
+                .await
+                .unwrap()
+                .unwrap();
+            if current.snapshot.request.state == DecisionState::Answered {
                 break;
             }
+            changes.recv().await.unwrap();
         }
     })
     .await
-    .expect("Away should route and answer the waiting question");
+    .expect("The user-requested review should answer the waiting question");
     host.requests(|requests| {
         let text = format!("{:?}", requests[2].messages);
         assert!(text.contains(&decision.to_string()));
-        assert!(text.contains(&other_decision.to_string()));
+        assert!(!text.contains(&other_decision.to_string()));
         assert!(requests[2].messages.iter().any(|message| {
-            message.display_text() == Some("Away: reviewing waiting Inbox questions.")
-                && message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED waiting Inbox questions")))
+            message.display_text() == Some("Away: reviewing an Inbox question.")
+                && message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED Inbox question")))
         }));
     });
     let other = runtime
