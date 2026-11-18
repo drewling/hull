@@ -414,7 +414,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
-- [ ] Cold launch to first usable frame within the ADR-0007 target, measured by a tracing span.
+- [ ] Cold launch to first usable frame within the [architecture performance target](architecture.md#performance-budgets), measured by a tracing span.
 - [ ] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%. Idle CPU is near zero, with no 250ms polling (P2-13).
 - [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
 - [ ] Per-tool-call overhead has no extra DB round trips.
