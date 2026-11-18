@@ -11,6 +11,8 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
 const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
+const RUNTIME_STARTUP_NEXT_STEP: &str =
+    "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.";
 
 impl Render for AppShell {
     #[expect(
@@ -576,13 +578,17 @@ impl AppShell {
             .into_any_element()
     }
 
+    fn toggle_runtime_startup_details(&mut self, cx: &mut Context<Self>) {
+        self.runtime_startup_details_expanded = !self.runtime_startup_details_expanded;
+        cx.notify();
+    }
+
     fn render_runtime_startup_error(
         &self,
         error: String,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let retry_disabled = self.runtime_bootstrap_task.is_some();
         let details_expanded = self.runtime_startup_details_expanded;
         let retry_shell = cx.entity().downgrade();
         let details_shell = cx.entity().downgrade();
@@ -597,7 +603,7 @@ impl AppShell {
             .child(error_state_with_debug_selector(
                 "runtime-bootstrap-retry",
                 RUNTIME_STARTUP_SUMMARY,
-                retry_disabled,
+                self.runtime_bootstrap_task.is_some(),
                 move |_, _, app| {
                     // The view or window may already be closed.
                     retry_shell
@@ -607,6 +613,13 @@ impl AppShell {
                 "runtime-bootstrap-retry",
                 cx,
             ))
+            .child(
+                div()
+                    .debug_selector(|| "runtime-bootstrap-next-step".to_owned())
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(RUNTIME_STARTUP_NEXT_STEP),
+            )
             .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
                     .label(if details_expanded {
@@ -619,11 +632,7 @@ impl AppShell {
                     .on_click(move |_, _, app| {
                         // The view or window may already be closed.
                         details_shell
-                            .update(app, |shell, cx| {
-                                shell.runtime_startup_details_expanded =
-                                    !shell.runtime_startup_details_expanded;
-                                cx.notify();
-                            })
+                            .update(app, super::AppShell::toggle_runtime_startup_details)
                             .ok();
                     }),
             )

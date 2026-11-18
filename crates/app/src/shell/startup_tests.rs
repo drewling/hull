@@ -1191,6 +1191,10 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             .expect("collapsed details action")
             .bounds()
     });
+    assert!(
+        window.debug_bounds("runtime-bootstrap-next-step").is_some(),
+        "the page says what to do when Retry does not help"
+    );
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(details_bounds.center(), Modifiers::default());
     window.update(|window, cx| {
