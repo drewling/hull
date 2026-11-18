@@ -18,11 +18,16 @@ use crate::hull_row::HullRow;
 use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, LABEL_SIZE, META_SIZE, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, spacing,
+};
 
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
+/// Where seat text and its status lines start, measured inside the inset row highlight.
+const SIDEBAR_TREE_PAD_LEFT: f32 =
+    SIDEBAR_ROW_PAD_X + spacing::MD + SIDEBAR_STATUS_GAP - crate::sidebar::SIDEBAR_ROW_INSET;
 
 impl Sidebar {
     pub(super) fn project_list(
@@ -97,7 +102,7 @@ impl Sidebar {
                 .map(|width| {
                     div()
                         .h(px(PROJECT_LIST_ROW_HEIGHT))
-                        .pl(px(34.))
+                        .pl(px(SIDEBAR_TREE_PAD_LEFT))
                         .flex()
                         .items_center()
                         .child(
@@ -235,9 +240,11 @@ impl Sidebar {
             .w(px(width))
             .h(px(PROJECT_LIST_ROW_HEIGHT))
             .items_center()
+            .rounded(px(CONTROL_RADIUS))
             .child(
                 Button::new(format!("project-row-{id:?}"))
                     .ghost()
+                    .rounded(px(CONTROL_RADIUS))
                     .h(px(PROJECT_LIST_ROW_HEIGHT))
                     .flex_1()
                     .min_w_0()
@@ -298,7 +305,7 @@ impl Sidebar {
             .child(
                 div()
                     .flex_none()
-                    .mr(px(spacing::XS))
+                    .mr(px(spacing::XXXS))
                     .child(project_actions_button(menu, &group, weak, cx)),
             );
         let context = weak.clone();
@@ -364,7 +371,7 @@ fn project_tree(
                 .role(gpui::Role::Status)
                 .w_full()
                 .h(px(SEAT_ROW_HEIGHT))
-                .pl(px(36.))
+                .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
                 .gap(px(SIDEBAR_STATUS_GAP))
                 .items_center()
                 .text_size(px(LABEL_SIZE))
@@ -429,9 +436,10 @@ fn seat_row(
         .accessibility_label(label.clone())
         .tooltip(label)
         .h(px(SIDEBAR_DETAIL_ROW_HEIGHT))
-        .pl(px(SIDEBAR_ROW_PAD_X + spacing::MD + SIDEBAR_STATUS_GAP))
+        .pl(px(SIDEBAR_TREE_PAD_LEFT))
         .pr(px(spacing::XS))
         .py_0()
+        .rounded(px(CONTROL_RADIUS))
         .items_center()
         .text_size(px(BODY_SIZE))
         .child(
@@ -477,7 +485,7 @@ fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {
     div()
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))
-        .pl(px(36.))
+        .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
         .flex()
         .items_center()
         .text_size(px(LABEL_SIZE))
