@@ -37,6 +37,7 @@ python3 scripts/tests/smoke.py || fail=1
 python3 scripts/tests/sign_dev_run.py || fail=1
 python3 scripts/tests/ui_capture.py || fail=1
 python3 scripts/tests/main_download.py || fail=1
+python3 scripts/tests/ci_docs_fast_path.py || fail=1
 
 # ---- counted metrics ----------------------------------------------------------
 not_test=(--glob '!**/tests/**' --glob '!**/tests.rs' --glob '!**/*_tests.rs' --glob '!**/test_support.rs')
