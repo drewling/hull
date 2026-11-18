@@ -194,6 +194,88 @@ async fn user_can_answer_current_question_after_it_routes_to_them() {
 }
 
 #[tokio::test]
+async fn user_can_answer_host_seat_holder_but_not_project_seat_holder() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("holder-scope.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (task, _, owner) = create_work(&store, project, requester);
+    let project_request = decision_request(project, requester, task, Timestamp::now());
+    store
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(requester),
+            owner,
+            request: project_request.clone(),
+        })
+        .unwrap();
+    let error = runtime
+        .answer_decision(manual_answer(&project_request))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::NotAuthorized)
+    );
+    let context = DecisionReadContext::for_local_user_including_host(vec![project]);
+    let retry = |request: &DecisionRequest| hull_core::AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: request.revision,
+        expected: hull_core::AwayTriageExpectation::Unattributed,
+    };
+    assert!(
+        runtime
+            .retry_away_triage(
+                &context,
+                Some(project),
+                project_request.id,
+                retry(&project_request)
+            )
+            .await
+            .is_err()
+    );
+    let hull = runtime.hull_seat_id();
+    let mut host_request = decision_request(project, hull, task, Timestamp::now());
+    host_request.scope = hull_core::DecisionScope::Host;
+    host_request.origin.task = None;
+    store
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(hull),
+            owner: hull,
+            request: host_request.clone(),
+        })
+        .unwrap();
+    assert!(
+        runtime
+            .retry_away_triage(&context, None, host_request.id, retry(&host_request))
+            .await
+            .is_err()
+    );
+    runtime
+        .answer_decision(manual_answer(&host_request))
+        .await
+        .unwrap();
+    let host = runtime
+        .get_decision(&context, None, host_request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(host.snapshot.request.state, DecisionState::Answered);
+    let project_record = runtime
+        .get_decision(&context, project, project_request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(project_record.snapshot.request.state, DecisionState::Open);
+}
+
+#[tokio::test]
 async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
     use hull_runtime::AnswerRejection;
 
