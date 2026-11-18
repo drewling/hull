@@ -288,11 +288,9 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
     );
 }
 
-#[test]
-fn host_plan_survives_reopen_and_archived_target_is_not_changed() {
+fn host_plan_fixture() -> (tempfile::TempDir, Store, SeatId, RunId) {
     let directory = tempfile::tempdir().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let hull = store.hull_seat_id();
     let run = RunId::new();
     store
@@ -304,15 +302,16 @@ fn host_plan_survives_reopen_and_archived_target_is_not_changed() {
             model: "model".into(),
         })
         .unwrap();
-    let project = ProjectId::new();
-    let worker = SeatId::new();
-    store
-        .create_project(CommandId::new(), project, "Target", directory.path())
-        .unwrap();
-    store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
-        .unwrap();
-    let write = |seat, title: &str| ReplaceSeatTodoPlanInput {
+    (directory, store, hull, run)
+}
+
+fn host_plan_write(
+    seat: SeatId,
+    hull: SeatId,
+    run: RunId,
+    title: &str,
+) -> ReplaceSeatTodoPlanInput {
+    ReplaceSeatTodoPlanInput {
         seat,
         run,
         attempt: hull_core::AttemptId::FIRST,
@@ -326,19 +325,46 @@ fn host_plan_survives_reopen_and_archived_target_is_not_changed() {
                 blocked_reason: None,
             }],
         },
-    };
+    }
+}
+
+#[test]
+fn host_plan_survives_reopen() {
+    let (directory, store, hull, run) = host_plan_fixture();
     let host = store
-        .replace_seat_todo_plan(write(hull, "Host plan"))
+        .replace_seat_todo_plan(host_plan_write(hull, hull, run, "Host plan"))
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    assert_eq!(reopened.hull_seat_id(), hull);
+    assert_eq!(
+        reopened
+            .get_seat_todo_plan(Actor::Seat(hull), &[], None, hull)
+            .unwrap(),
+        host
+    );
+}
+
+#[test]
+fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
+    let (directory, store, hull, run) = host_plan_fixture();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Target", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
         .unwrap();
     let saved = store
-        .replace_seat_todo_plan(write(worker, "Worker plan"))
+        .replace_seat_todo_plan(host_plan_write(worker, hull, run, "Worker plan"))
         .unwrap();
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
         store.get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker),
         Err(StoreError::SeatNotFound)
     ));
-    let mut rejected = write(worker, "Must not save");
+    let mut rejected = host_plan_write(worker, hull, run, "Must not save");
     rejected.expected_revision = saved.revision;
     assert!(matches!(
         store.replace_seat_todo_plan(rejected),
@@ -350,14 +376,5 @@ fn host_plan_survives_reopen_and_archived_target_is_not_changed() {
             .get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker)
             .unwrap(),
         saved
-    );
-    drop(store);
-    let reopened = Store::open(&database).unwrap();
-    assert_eq!(reopened.hull_seat_id(), hull);
-    assert_eq!(
-        reopened
-            .get_seat_todo_plan(Actor::Seat(hull), &[], None, hull)
-            .unwrap(),
-        host
     );
 }
