@@ -332,7 +332,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         std::time::Duration::from_secs(5),
         |items| {
             items.iter().any(|item| {
-                item.label() == Some("Learning is off. Enable it in Settings > Learned to record this correction.")
+                item.label() == Some("Learning is off. Enable it in Settings > Learned, then close and reopen this correction.")
             })
         },
     )

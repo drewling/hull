@@ -78,7 +78,7 @@ impl DecisionsView {
                         state.revision = Some(profile.revision);
                         None
                     }
-                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned to record this correction."),
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then close and reopen this correction."),
                     Err(_) => Some("Could not check learning settings. Close and try again."),
                 };
                 cx.notify();
@@ -133,7 +133,7 @@ impl DecisionsView {
                 state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
-                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then close and reopen this correction." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
                     Err(_) => "Could not confirm whether the correction was saved. Check Learned before trying again.",
                 });
