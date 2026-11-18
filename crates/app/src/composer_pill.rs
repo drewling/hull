@@ -399,15 +399,14 @@ impl Render for Composer {
                 editor_height,
                 outline::GlowLevel::of(self.status.glow, editor_focused),
                 voice_busy,
+                status_messages,
                 cx,
             )
             .when(keyboard_ring, |pill| {
                 pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
-            .when(!status.initial_history_pending, |pill| {
-                // Status above the toolbar keeps Send fixed when the line comes and goes (#3572).
-                pill.children(status_messages).child(toolbar)
-            });
+            // Status above the editor keeps both the editor and toolbar fixed as it changes.
+            .when(!status.initial_history_pending, |pill| pill.child(toolbar));
         let open_folder = (!status.initial_history_pending)
             .then(|| self.open_folder_element(cx))
             .flatten();
