@@ -168,12 +168,25 @@ fn promote_verified_model(
 
 /// What is in a model directory. Anything that cannot be read is an error, never "incomplete".
 #[derive(Debug, PartialEq)]
-enum ModelState {
+pub enum ModelState {
     Complete,
-    /// Missing or empty model files and nothing else but Hull's own file names.
+    /// Missing or empty model files, with Hull's own file names and Hull's own NOTICE.txt (or nothing
+    /// at all), so Hull can tell it wrote them and may replace them.
     IncompleteManaged,
-    /// Entries Hull did not write: directories, links or other names.
+    /// Anything else: directories, links, other names, or model-named files with no Hull NOTICE.txt.
+    /// Hull cannot show it wrote these, so it never replaces them.
     Foreign,
+}
+
+/// The state of the model folder under `artifact_root`, or `None` when there is no folder. A folder
+/// that cannot be read counts as `Foreign`, so the card never offers to replace what it cannot see.
+pub fn model_state(artifact_root: &Path) -> Option<ModelState> {
+    let directory = model_directory(artifact_root);
+    match fs::symlink_metadata(&directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => Some(ModelState::Foreign),
+        Ok(_) => Some(inspect_model(&directory).unwrap_or(ModelState::Foreign)),
+    }
 }
 
 fn inspect_model(directory: &Path) -> io::Result<ModelState> {
@@ -182,27 +195,26 @@ fn inspect_model(directory: &Path) -> io::Result<ModelState> {
     if !fs::symlink_metadata(directory)?.file_type().is_dir() {
         return Ok(ModelState::Foreign);
     }
+    let (mut entries, mut hull_notice) = (0, false);
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        let managed = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| MODEL_FILES.contains(&name) || name == "NOTICE.txt");
-        if !managed || !entry.file_type()?.is_file() {
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        if !(MODEL_FILES.contains(&name) || name == "NOTICE.txt") || !entry.file_type()?.is_file() {
             return Ok(ModelState::Foreign);
         }
-    }
-    for name in MODEL_FILES {
-        match fs::metadata(directory.join(name)) {
-            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
-            Ok(_) => return Ok(ModelState::IncompleteManaged),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(ModelState::IncompleteManaged);
-            }
-            Err(error) => return Err(error),
+        entries += 1;
+        if name == "NOTICE.txt" {
+            hull_notice = fs::read(entry.path())? == ATTRIBUTION.as_bytes();
         }
     }
-    Ok(ModelState::Complete)
+    if model_files_are_complete(directory) {
+        Ok(ModelState::Complete)
+    } else if entries == 0 || hull_notice {
+        Ok(ModelState::IncompleteManaged)
+    } else {
+        Ok(ModelState::Foreign)
+    }
 }
 
 /// Moves the old directory aside in one atomic step and inspects what actually moved, because
@@ -642,6 +654,7 @@ mod tests {
         let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
         write_model(&staging, &MODEL_FILES, b"new");
         write_model(&destination, &MODEL_FILES[..1], b"old");
+        fs::write(destination.join("NOTICE.txt"), ATTRIBUTION).expect("Hull's own notice");
         assert!(promote_verified_model(&staging, &destination, root.path()).expect("promote"));
         assert_eq!(
             fs::read(destination.join(MODEL_FILES[1])).expect("new file"),
@@ -858,6 +871,32 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(fs::read(aside.join(MODEL_FILES[0])).expect("kept"), b"old");
+    }
+
+    #[test]
+    fn model_named_files_without_hulls_notice_are_never_replaced() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        // Same names as Hull's files, but nothing shows Hull wrote them: the person's own.
+        write_model(&destination, &MODEL_FILES[..1], b"mine");
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        fs::write(destination.join("NOTICE.txt"), b"someone else's notice").expect("write notice");
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        assert!(matches!(
+            promote_verified_model(&staging, &destination, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("kept"),
+            b"mine"
+        );
     }
 
     #[test]

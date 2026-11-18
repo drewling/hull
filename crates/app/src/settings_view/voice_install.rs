@@ -105,15 +105,17 @@ pub(super) struct VoiceInstall {
     pub(super) restore_focus: bool,
 }
 
-/// Where the card stands from what is on disk. An incomplete model is replaced only when the person
-/// presses Download again, never on render.
+/// Where the card stands from what is on disk. Only a folder Hull can show it wrote is offered for
+/// replacement, and only when the person presses Download again, never on render; any other folder is
+/// shown as left untouched from the start.
 fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
     if hull_voice::model_installed(artifact_root) {
-        InstallState::Installed
-    } else if std::fs::symlink_metadata(hull_voice::model_directory(artifact_root)).is_ok() {
-        InstallState::Incomplete
-    } else {
-        InstallState::NotInstalled
+        return InstallState::Installed;
+    }
+    match hull_voice::model_state(artifact_root) {
+        None => InstallState::NotInstalled,
+        Some(hull_voice::ModelState::IncompleteManaged) => InstallState::Incomplete,
+        Some(_) => InstallState::Blocked,
     }
 }
 
@@ -423,6 +425,10 @@ mod tests {
         (view, window, runtime)
     }
 
+    /// The notice Hull writes beside every model it installs; the card treats a partial folder as
+    /// Hull's own only when this exact text is there (kept in step with `hull_voice`'s attribution).
+    const HULL_NOTICE: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
+
     fn model_files(root: &std::path::Path) -> PathBuf {
         let directory = hull_voice::model_directory(root);
         std::fs::create_dir_all(&directory).unwrap();
@@ -446,6 +452,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let directory = model_files(root.path());
         std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+        std::fs::write(directory.join("NOTICE.txt"), HULL_NOTICE).unwrap();
         let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
         window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Incomplete));
         let shown = labels(window);
@@ -465,12 +472,33 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn model_named_files_with_no_hull_notice_show_as_untouched_from_the_start(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = model_files(root.path());
+        std::fs::write(directory.join("tokens.txt"), b"mine").unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
+        let shown = labels(window);
+        assert!(
+            !shown.iter().any(|label| label.contains("Download")),
+            "{shown:?}"
+        );
+        assert_eq!(
+            std::fs::read(directory.join("tokens.txt")).unwrap(),
+            b"mine"
+        );
+    }
+
+    #[gpui::test]
     async fn a_stopped_replacement_leaves_the_incomplete_model_and_its_card_as_they_were(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().unwrap();
         let directory = model_files(root.path());
         std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+        std::fs::write(directory.join("NOTICE.txt"), HULL_NOTICE).unwrap();
         let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
         window.update(|_, cx| {
             view.update(cx, |view, cx| {
@@ -493,19 +521,8 @@ mod tests {
         std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
         std::fs::write(&directory, b"not a folder").unwrap();
         let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
-        // The click needs no network: the installer refuses a location it must not replace.
-        // The installer runs on a tokio thread the test clock cannot advance, so await the card's own
-        // task (it ends in `finish`) and let the test executor park until that thread reports.
-        window.executor().allow_parking();
-        let task = window.update(|_, cx| {
-            view.update(cx, |view, cx| {
-                view.start(cx);
-                view.task.take()
-            })
-        });
-        if let Some(task) = task {
-            task.await;
-        }
+        // Hull cannot show it wrote a plain file, so the card says so on first render and offers no
+        // action; the installer's own refusal is covered in hull-voice.
         window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
         assert_eq!(std::fs::read(&directory).unwrap(), b"not a folder");
         let shown = labels(window);
