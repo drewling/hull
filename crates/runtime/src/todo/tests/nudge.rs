@@ -133,7 +133,7 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
         .unwrap()
         .as_ref()
         .unwrap()
-        .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+        .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
         .unwrap();
     assert_eq!(plan.revision, 1);
     assert_eq!(plan.items, vec![active_item.clone(), pending_item.clone()]);
@@ -161,7 +161,7 @@ async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_repla
     let original_plan = runtime
         .seat_todo_plan_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            project,
+            Some(project),
             seat,
         )
         .await
@@ -219,7 +219,7 @@ async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_repla
     let retained_plan = runtime
         .seat_todo_plan_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            project,
+            Some(project),
             seat,
         )
         .await
@@ -254,7 +254,7 @@ async fn open_todo_nudge_includes_the_saved_blocker_reason() {
     let saved_plan = runtime
         .seat_todo_plan_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
-            project,
+            Some(project),
             seat,
         )
         .await
@@ -303,7 +303,7 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
 
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let plan = runtime
-        .seat_todo_plan_for_user(&context, project, seat)
+        .seat_todo_plan_for_user(&context, Some(project), seat)
         .await
         .unwrap();
     assert_eq!(plan.revision, 2);
@@ -355,7 +355,7 @@ async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert_eq!(
         restarted
-            .seat_todo_plan_for_user(&context, project, seat)
+            .seat_todo_plan_for_user(&context, Some(project), seat)
             .await
             .unwrap()
             .items,

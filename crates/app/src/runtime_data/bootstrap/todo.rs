@@ -27,7 +27,7 @@ impl RuntimeProjectData {
                 let context = DecisionReadContext::for_local_user(vec![project])
                     .map_err(ProjectLoadError::from)?;
                 runtime
-                    .seat_todo_plan_for_user(&context, project, seat)
+                    .seat_todo_plan_for_user(&context, Some(project), seat)
                     .await
                     .map_err(ProjectLoadError::from)
             })
@@ -41,8 +41,7 @@ mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::*;
     use hull_core::{
-        Actor, CommandId, RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent,
-        TodoStatus,
+        CommandId, RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
     };
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf};
@@ -102,10 +101,9 @@ mod tests {
         ];
         let saved = store
             .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-                project,
                 seat,
                 run,
-                actor: Actor::Seat(seat),
+                attempt: hull_core::AttemptId::FIRST,
                 owner: seat,
                 expected_revision: 0,
                 content: TodoPlanContent {

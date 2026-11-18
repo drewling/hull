@@ -519,7 +519,7 @@ async fn assert_host_read_is_project_scoped(
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert_eq!(
         runtime
-            .seat_todo_plan_for_user(&context, project, seat)
+            .seat_todo_plan_for_user(&context, Some(project), seat)
             .await
             .unwrap(),
         *expected
@@ -527,7 +527,7 @@ async fn assert_host_read_is_project_scoped(
     let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(
         runtime
-            .seat_todo_plan_for_user(&unrelated, project, seat)
+            .seat_todo_plan_for_user(&unrelated, Some(project), seat)
             .await,
         Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
     ));

@@ -18,7 +18,7 @@ pub(super) async fn prepare_dispatch(
 ) -> Result<Vec<Message>, RuntimeError> {
     let ProviderDispatchContext::Store { project, owner } = context;
 
-    let nudge = if let (true, Some(project)) = (include_plan, project) {
+    let nudge = if include_plan {
         runtime
             .unfinished_todo_nudge(*project, *owner)
             .await

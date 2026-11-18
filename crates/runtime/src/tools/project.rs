@@ -576,24 +576,4 @@ impl ToolRegistration {
             ),
         }
     }
-
-    /// Registers a read-only saved-plan lookup for the project.
-    #[must_use]
-    pub fn project_read_seat_plan(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.read_seat_plan",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "seat_id": {"type": "string", "description": "ID of a seat in the current project."}
-                },
-                "required": ["seat_id"],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectReadSeatPlan { project },
-            schema,
-        }
-    }
 }
