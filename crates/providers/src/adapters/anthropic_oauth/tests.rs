@@ -206,11 +206,26 @@ async fn wrong_state_and_sign_out_never_save_pending_authorizations() {
 }
 
 #[tokio::test]
-async fn explicit_consent_denial_is_reported_as_user_cancellation() {
+async fn cancelling_reauthentication_preserves_the_existing_session() {
     let store = Arc::new(MemoryStore::default());
-    let (sessions, _lock_root) = manager(store, Url::parse(TOKEN_URL).expect("token endpoint"));
+    let reference = CredentialRef::from("anthropic-account-cancelled");
+    store
+        .save(
+            &reference,
+            &StoredTokens {
+                access_token: "old-access-test".to_owned(),
+                refresh_token: "old-refresh-test".to_owned(),
+                expires_at: unix_now() + 3600,
+                scopes: vec!["user:inference".to_owned()],
+            },
+        )
+        .expect("save existing session");
+    let (sessions, _lock_root) = manager(
+        Arc::clone(&store),
+        Url::parse(TOKEN_URL).expect("token endpoint"),
+    );
     let attempt = sessions
-        .begin_sign_in(CredentialRef::from("anthropic-account-cancelled"))
+        .begin_sign_in(reference.clone())
         .await
         .expect("begin sign-in");
     let query: HashMap<_, _> = attempt
@@ -229,6 +244,12 @@ async fn explicit_consent_denial_is_reported_as_user_cancellation() {
         .await,
         Err(OAuthError::UserCancelled)
     ));
+    let saved = store
+        .load(&reference)
+        .expect("load session")
+        .expect("session remains");
+    assert_eq!(saved.access_token, "old-access-test");
+    assert_eq!(saved.refresh_token, "old-refresh-test");
 }
 
 #[tokio::test]
