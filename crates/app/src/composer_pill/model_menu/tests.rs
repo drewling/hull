@@ -93,6 +93,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     target: None,
                     selected: false,
                     disabled_reason: Some("Choose another model".to_owned()),
+                    ..Default::default()
                 },
                 ModelPickerChoice {
                     heading: None,
@@ -101,6 +102,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     target: Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault)),
                     selected: true,
                     disabled_reason: None,
+                    ..Default::default()
                 },
                 ModelPickerChoice {
                     heading: None,
@@ -109,6 +111,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                     target: Some(explicit_target()),
                     selected: false,
                     disabled_reason: None,
+                    ..Default::default()
                 },
             ],
             model_menu_status: Some(
@@ -256,6 +259,7 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
+                ..Default::default()
             }];
             cx.notify();
         })
@@ -304,6 +308,7 @@ fn keyboard_retry_dispatches_model_reload(cx: &mut TestAppContext) {
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
+                ..Default::default()
             }];
             cx.notify();
         });
@@ -647,6 +652,7 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
                     }),
                     selected: false,
                     disabled_reason: None,
+                    ..Default::default()
                 }));
             cx.notify();
         });

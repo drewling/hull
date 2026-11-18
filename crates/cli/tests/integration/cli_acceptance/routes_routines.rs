@@ -138,6 +138,18 @@ fn cli_command(data: &Path, home: &Path, args: &[&str]) -> std::process::Output 
     hull_command(data, home).args(args).output().unwrap()
 }
 
+// In-process setup/readback avoids the test runner shell; spawned CLI commands still exercise
+// shell capture.
+fn open_test_runtime(data: &Path) -> Runtime {
+    Runtime::new(
+        Store::open(data.join("hull.sqlite")).unwrap(),
+        data.join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap()
+}
+
 fn pin_route_b_then_change_default(
     data: &Path,
     home: &Path,
@@ -162,13 +174,7 @@ async fn seed_workspace(data: &Path, home: &Path, root: &Path) -> (ProjectId, Se
     let project = ProjectId::new();
     let seat = SeatId::new();
     fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
-    let runtime = Runtime::new(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = open_test_runtime(data);
     runtime
         .create_project(
             CommandId::new(),
@@ -362,7 +368,7 @@ fn failed_provider_wait(mut child: std::process::Child, reason: &str) -> ! {
 }
 
 async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hull_core::RoutineId {
-    let (runtime, _) = cli::open_runtime(data).await.unwrap();
+    let runtime = open_test_runtime(data);
     let authored = runtime
         .author_routine_input(project, "Complete the scheduled check".into())
         .await
@@ -418,7 +424,7 @@ async fn run_due_routine(
         .await
         .unwrap();
     assert!(status.success(), "hull run exited with {status}");
-    let (runtime, _) = cli::open_runtime(data).await.unwrap();
+    let runtime = open_test_runtime(data);
     assert_eq!(
         runtime
             .routine(project, routine)
