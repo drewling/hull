@@ -208,6 +208,30 @@ impl DecisionsView {
                     .text_color(theme.text_muted)
                     .child(format!("{requester} · {project} · {blocking}")),
             );
+        let project_id = request.scope.project();
+        let requester_id = request.origin.requester;
+        let requester_available = project_id.map_or_else(
+            || requester_id == self.data.hull_seat_id(),
+            |project| self.state.seat_names.contains_key(&(project, requester_id)),
+        );
+        if !self.inline && requester_available {
+            content = content.child(
+                inbox_button_tooltip(
+                    Button::new("open-requesting-seat")
+                        .label("Open seat")
+                        .accessibility_label(format!("Open {requester}"))
+                        .small()
+                        .outline(),
+                    format!("Open {requester}"),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(OpenRequestingSeat {
+                        project: project_id,
+                        seat: requester_id,
+                    });
+                })),
+            );
+        }
         if self.state.can_answer() {
             let status = match snapshot.away_triage {
                 None => "Hull’s review of this question isn’t confirmed.",

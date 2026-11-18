@@ -79,6 +79,11 @@ fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
 
 pub(crate) struct InboxCountInvalidated;
 
+pub(crate) struct OpenRequestingSeat {
+    pub project: Option<ProjectId>,
+    pub seat: SeatId,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ConfirmationFocusState {
     #[default]
@@ -201,6 +206,7 @@ struct ReviewLinkNotice {
 }
 
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
+impl gpui::EventEmitter<OpenRequestingSeat> for DecisionsView {}
 
 impl DecisionsView {
     pub(crate) fn shell_should_defer_escape(&self) -> bool {
