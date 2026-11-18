@@ -2,6 +2,8 @@ use super::super::*;
 use super::super::{Composer, ComposerConfig, ComposerEvent};
 use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
+mod loading_hit;
+
 fn explicit_target() -> ModelChoiceTarget {
     ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
         hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
