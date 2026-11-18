@@ -1,0 +1,277 @@
+//! Empty Hull chat and its draft-only example prompts.
+
+use super::SeatView;
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
+use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, spacing};
+use gpui::{Context, Render, Window, div, prelude::*, px, svg};
+use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{Icon, Sizable};
+use gpui_kit::TestSupportExt;
+use gpui_kit::assets::IconName;
+
+const WELCOME_TITLE: &str = "What do you want to achieve today?";
+const WELCOME_MARK_SIZE: f32 = 64.0;
+const EXAMPLE_MIN_WIDTH: f32 = 200.0;
+const EXAMPLE_HEIGHT: f32 = 60.0;
+const EXAMPLES: [(&str, &str, IconName); 3] = [
+    (
+        "Review priorities",
+        "What needs my attention?",
+        IconName::ListChecks,
+    ),
+    ("Project overview", "Summarise my projects", IconName::Files),
+    ("Plan next steps", "Break down a task", IconName::Target),
+];
+
+impl SeatView {
+    fn fill_welcome_prompt(&mut self, prompt: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editor.read(cx).value().is_empty() {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            editor.replace_all(prompt, window, cx);
+            editor.set_selected_range(prompt.len()..prompt.len(), cx);
+        });
+        self.focus_composer(window, cx);
+    }
+
+    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let show_examples = self.loaded_project_count.is_some_and(|count| count > 0)
+            && self.editor.read(cx).value().is_empty();
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px(px(spacing::MD))
+            .child(
+                div()
+                    .w(px(CHAT_COLUMN_MAX_WIDTH))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(spacing::XL))
+                    .child(
+                        svg()
+                            .data(include_bytes!(
+                                "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                            ))
+                            .size(px(WELCOME_MARK_SIZE))
+                            .text_color(theme.text),
+                    )
+                    .child(
+                        div()
+                            .id("hull-welcome-title")
+                            .role(gpui::Role::Heading)
+                            .aria_label(WELCOME_TITLE)
+                            .text_size(px(PAGE_TITLE_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_center()
+                            .child(WELCOME_TITLE)
+                            .test_support(),
+                    )
+                    .when(self.away, |column| {
+                        column.child(
+                            div()
+                                .id("hull-welcome-away-status")
+                                .role(gpui::Role::Status)
+                                .aria_label("Away is on")
+                                .text_color(theme.accent)
+                                .child("Away is on")
+                                .test_support(),
+                        )
+                    })
+                    .when_some(
+                        self.render_command_suggestions(cx),
+                        gpui::ParentElement::child,
+                    )
+                    .child(self.composer.clone())
+                    .when(show_examples, |column| {
+                        column.child(self.render_welcome_examples(cx))
+                    }),
+            )
+    }
+
+    fn render_welcome_examples(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(
+                div()
+                    .id("hull-welcome-examples-label")
+                    .role(gpui::Role::Label)
+                    .aria_label("Try asking")
+                    .text_color(theme.text_muted)
+                    .child("Try asking")
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(spacing::XS))
+                    .children(
+                        EXAMPLES.into_iter().enumerate().map(|(index, example)| {
+                            self.render_welcome_example(index, example, cx)
+                        }),
+                    ),
+            )
+    }
+
+    fn render_welcome_example(
+        &self,
+        index: usize,
+        (title, prompt, icon): (&'static str, &'static str, IconName),
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let theme = cx.hull_theme();
+        let icon = Icon::new(icon).small().text_color(theme.text_muted);
+        let title_line = div().font_weight(gpui::FontWeight::SEMIBOLD).child(title);
+        let prompt_line = div()
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .child(prompt);
+        Button::new(format!("hull-welcome-example-{index}"))
+            .debug_selector(move || format!("hull-welcome-example-{index}"))
+            .ghost()
+            .min_w(px(EXAMPLE_MIN_WIDTH))
+            .h(px(EXAMPLE_HEIGHT))
+            .flex_1()
+            .border_1()
+            .border_color(theme.border)
+            .accessibility_label(format!("{title}: {prompt}"))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(icon.flex_shrink_0())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(title_line)
+                            .child(prompt_line),
+                    ),
+            )
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        this.fill_welcome_prompt(prompt, window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.fill_welcome_prompt(prompt, window, cx);
+            }))
+    }
+}
+
+impl Render for SeatView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_composer(window, cx);
+        let first_run = self.first_run_guide(cx);
+        let showing_first_run = first_run.is_some();
+        let transcript = self.transcript.read(cx);
+        // The first-run guide has its own welcome, so the plain welcome is for chats with projects.
+        let welcome =
+            transcript.is_empty_hull_chat() && !transcript.is_find_open() && !showing_first_run;
+        let initial_history_pending = transcript.is_initial_hull_history_pending();
+        div()
+            .key_context("SeatChat")
+            .on_action(
+                cx.listener(|this, _: &crate::keymap::FindInChat, window, cx| {
+                    this.transcript
+                        .update(cx, |transcript, cx| transcript.open_find(window, cx));
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if cx
+                    .try_global::<crate::keymap::KeymapState>()
+                    .is_some_and(|state| {
+                        crate::keymap::matches_state(
+                            event,
+                            crate::keymap::ActionId::FindInChat,
+                            state,
+                        )
+                    })
+                {
+                    window.dispatch_action(Box::new(crate::keymap::FindInChat), cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && this
+                        .transcript
+                        .update(cx, |transcript, cx| transcript.close_find(window, cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                if event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && !event.is_held
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                    && let Some(run) = this.active_run()
+                {
+                    let target = this.target;
+                    this.stop_run(target, run, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(cx.hull_theme().bg)
+            .when(welcome, |view| view.child(self.render_welcome(cx)))
+            .when(!welcome, |view| {
+                view.child(self.render_header(window, cx))
+                    .when_some(self.todo_view.clone(), gpui::ParentElement::child)
+                    .children(first_run)
+                    .when(!showing_first_run, |view| {
+                        view.child(self.transcript.clone())
+                    })
+                    .child(self.render_composer_area(initial_history_pending, cx))
+            })
+    }
+}
+
+impl SeatView {
+    /// The composer with its command suggestions above it, shared by every non-welcome layout.
+    fn render_composer_area(
+        &self,
+        initial_history_pending: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .when_some(
+                (!initial_history_pending)
+                    .then(|| self.render_command_suggestions(cx))
+                    .flatten(),
+                gpui::ParentElement::child,
+            )
+            .child(self.composer.clone())
+    }
+}

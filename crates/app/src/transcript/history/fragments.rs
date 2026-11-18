@@ -13,10 +13,19 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         if page.fragment.is_some() {
-            self.accept_fragment_page(requested_run, requested_cursor, page, cx)
+            self.accept_fragment_page(requested_run, requested_cursor, page, cx)?;
         } else {
-            self.accept_unfragmented_page(requested_run, requested_cursor, page, cx)
+            self.accept_unfragmented_page(requested_run, requested_cursor, page, cx)?;
         }
+        if requested_cursor.is_none()
+            && self
+                .run_descriptors
+                .first()
+                .is_some_and(|item| item.run == requested_run)
+        {
+            self.initial_history = InitialHistory::Loaded;
+        }
+        Ok(())
     }
 
     fn accept_unfragmented_page(

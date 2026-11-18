@@ -102,9 +102,12 @@ impl Render for SeatViewFocusHarness {
 mod catalog;
 mod commands;
 mod drafts;
+mod first_page;
+mod initial_layout;
 mod live_failure;
 mod live_questions;
 mod queued_failure;
 mod schedule_transcript;
 mod send;
 mod two_failures;
+mod welcome;

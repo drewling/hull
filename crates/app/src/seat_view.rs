@@ -5,6 +5,7 @@ mod first_run;
 mod presentation;
 mod provider_recovery;
 mod send;
+mod welcome;
 
 use std::path::{Path, PathBuf};
 
@@ -101,6 +102,7 @@ impl EventEmitter<SeatViewEvent> for SeatView {}
 
 pub(crate) struct SeatView {
     show_open_folder: bool,
+    loaded_project_count: Option<usize>,
     first_run_dismissed: bool,
     open_folder_error: Option<String>,
     data: RuntimeHostData,
@@ -158,11 +160,16 @@ impl SeatView {
     pub(crate) fn set_open_folder_prompt(
         &mut self,
         show: bool,
+        project_count: Option<usize>,
         error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.show_open_folder != show || self.open_folder_error != error {
+        if self.show_open_folder != show
+            || self.loaded_project_count != project_count
+            || self.open_folder_error != error
+        {
             self.show_open_folder = show;
+            self.loaded_project_count = project_count;
             self.open_folder_error = error;
             cx.notify();
         }
@@ -378,6 +385,7 @@ impl SeatView {
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
         let mut view = Self {
             show_open_folder: false,
+            loaded_project_count: None,
             first_run_dismissed: false,
             open_folder_error: None,
             data,
