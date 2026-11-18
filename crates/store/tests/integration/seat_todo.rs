@@ -22,6 +22,15 @@ fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     run
 }
 
+fn in_progress_todo(title: String) -> TodoItem {
+    TodoItem {
+        id: TodoItemId::new(),
+        title,
+        status: TodoStatus::InProgress,
+        blocked_reason: None,
+    }
+}
+
 #[test]
 fn seat_todo_plan_survives_reopen() {
     let directory = tempfile::tempdir().unwrap();
@@ -229,12 +238,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
                 owner,
                 expected_revision: 0,
                 content: TodoPlanContent {
-                    items: vec![TodoItem {
-                        id: TodoItemId::new(),
-                        title: owner.to_string(),
-                        status: TodoStatus::InProgress,
-                        blocked_reason: None,
-                    }],
+                    items: vec![in_progress_todo(owner.to_string())],
                 },
             })
         })
@@ -253,6 +257,36 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
     assert!(
         saved.items[0].title == first.to_string() || saved.items[0].title == second.to_string()
     );
+}
+
+#[test]
+fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let first = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Shared", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, first, "Seat", "worker")
+        .unwrap();
+    let first_run = active_run(&store, project, first);
+    store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            seat: first,
+            run: first_run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: first,
+            expected_revision: 0,
+            content: TodoPlanContent {
+                items: vec![in_progress_todo("Keep".into())],
+            },
+        })
+        .unwrap();
+    let saved = store
+        .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+        .unwrap();
     let stale = hull_core::AttemptId::FIRST.next().unwrap();
     assert!(matches!(
         store.get_seat_todo_plan_for_run_owner(first_run, stale, first, first),
