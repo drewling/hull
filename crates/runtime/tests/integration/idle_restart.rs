@@ -169,7 +169,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
     .await;
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let before = runtime
-        .seat_todo_plan_for_user(&context, project, seat)
+        .seat_todo_plan_for_user(&context, Some(project), seat)
         .await
         .unwrap();
     assert_eq!(before.items, vec![item]);
@@ -184,7 +184,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
     let reopened = open_runtime(root.path(), project, resumed_provider.clone());
     assert_eq!(
         reopened
-            .seat_todo_plan_for_user(&context, project, seat)
+            .seat_todo_plan_for_user(&context, Some(project), seat)
             .await
             .unwrap(),
         before
