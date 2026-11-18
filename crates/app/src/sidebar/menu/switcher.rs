@@ -3,6 +3,7 @@ use gpui::{
     WindowAppearance,
 };
 use hull_core::ProjectId;
+use std::{cell::Cell, rc::Rc};
 
 use super::super::{Sidebar, SidebarEvent};
 
@@ -72,6 +73,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     appearance_focus: FocusHandle,
+    appearance_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     highlighted: Option<Choice>,
     appearance_open: bool,
 }
@@ -93,6 +95,7 @@ impl SwitcherMenu {
             focus: cx.focus_handle(),
             return_focus,
             appearance_focus: cx.focus_handle(),
+            appearance_bounds: Rc::new(Cell::new(None)),
             highlighted,
             appearance_open: false,
         }
@@ -121,6 +124,10 @@ impl SwitcherMenu {
                 Choice::Contrast,
             ];
         }
+        self.root_choices()
+    }
+
+    fn root_choices(&self) -> Vec<Choice> {
         let mut choices = self
             .data
             .projects
@@ -150,7 +157,9 @@ impl SwitcherMenu {
     }
 
     fn activate(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.choices().contains(&choice) {
+        if !self.choices().contains(&choice)
+            && !(self.appearance_open && self.root_choices().contains(&choice))
+        {
             return;
         }
         match choice {

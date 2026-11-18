@@ -74,7 +74,7 @@ impl Sidebar {
         let open_menu = self.switcher_menu.clone();
         Popover::new("hull-project-switcher-popover")
             .appearance(false)
-            .overlay_closable(true)
+            .overlay_closable(false)
             .trigger(button)
             .anchor(Anchor::TopLeft)
             .open(menu_open)

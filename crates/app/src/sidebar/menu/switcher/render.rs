@@ -206,6 +206,7 @@ impl SwitcherMenu {
             ),
             (Choice::Contrast, "Increase contrast", self.data.contrast),
         ];
+        let bounds = self.appearance_bounds.clone();
         div()
             .id("project-appearance-menu")
             .track_focus(&self.appearance_focus)
@@ -216,6 +217,13 @@ impl SwitcherMenu {
             .flex_col()
             .popover_style(cx)
             .rounded(px(SURFACE_RADIUS))
+            .child(
+                gpui::canvas(move |rect, _, _| bounds.set(Some(rect)), |_, _, _, _| {})
+                    .absolute()
+                    .size_full()
+                    .top_0()
+                    .left_0(),
+            )
             .children(rows.into_iter().map(|(choice, label, checked)| {
                 self.appearance_option(menu, choice, label, checked, cx)
             }))
@@ -357,6 +365,17 @@ impl SwitcherMenu {
             .popover_style(cx)
             .rounded(px(SURFACE_RADIUS))
             .map(|panel| navigation(panel, cx.entity()))
+            // The submenu is a deferred popup outside this menu's hitbox.
+            .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                let inside_submenu = this.appearance_open
+                    && this
+                        .appearance_bounds
+                        .get()
+                        .is_some_and(|bounds| bounds.contains(&event.position));
+                if !inside_submenu {
+                    cx.emit(DismissEvent);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);

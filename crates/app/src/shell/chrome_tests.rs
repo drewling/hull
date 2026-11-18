@@ -714,6 +714,64 @@ fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn project_switcher_pointer_selects_appearance_and_dismisses_outside(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    click_switcher_item(window, "Appearance");
+    let dark = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.label() == Some("Dark") && item.role() == Some(gpui::Role::MenuItemCheckBox)
+            })
+            .expect("dark appearance")
+            .bounds()
+    });
+    window.simulate_click(dark.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            shell.read(cx).ui.appearance_override,
+            Some(WindowAppearance::Dark)
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Appearance"))
+        );
+    });
+    window.simulate_click(switcher.center(), Modifiers::default());
+    click_switcher_item(window, "Appearance");
+    window.simulate_click(point(px(1100.), px(700.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Appearance"))
+        );
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Dark")));
+    });
+    window.simulate_click(switcher.center(), Modifiers::default());
+    click_switcher_item(window, "Appearance");
+    click_switcher_item(window, "Add project…");
+    assert!(window.did_prompt_for_paths());
+    window.simulate_path_prompt_response(|_| None);
+}
+
+#[gpui::test]
 async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
