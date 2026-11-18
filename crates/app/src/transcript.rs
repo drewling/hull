@@ -68,12 +68,7 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
-    navigator_focus: FocusHandle,
-    navigator_scroll: gpui::UniformListScrollHandle,
-    navigator_selection: Option<TranscriptMessageKey>,
-    navigator_selected_index: Option<usize>,
-    navigator_hover: Option<TranscriptMessageKey>,
-    navigator_viewport: Option<TranscriptMessageKey>,
+    navigator: navigator::NavigatorState,
     load_task: Option<Task<()>>,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -460,12 +455,7 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
-            navigator_focus: cx.focus_handle().tab_stop(true),
-            navigator_scroll: gpui::UniformListScrollHandle::default(),
-            navigator_selection: None,
-            navigator_selected_index: None,
-            navigator_hover: None,
-            navigator_viewport: None,
+            navigator: navigator::NavigatorState::new(cx),
             load_task: None,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -496,11 +486,7 @@ impl TranscriptView {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
                     }
-                    let viewport = view.navigator_viewport_key();
-                    if viewport != view.navigator_viewport {
-                        view.navigator_viewport = viewport;
-                        cx.notify();
-                    }
+                    view.refresh_navigator_viewport(cx);
                 })
                 .ok();
             });
@@ -542,10 +528,10 @@ impl TranscriptView {
         self.live_failure = None;
         self.loaded_runs.clear();
         self.rows.clear();
-        self.navigator_selection = None;
-        self.navigator_selected_index = None;
-        self.navigator_hover = None;
-        self.navigator_viewport = None;
+        self.navigator.selection = None;
+        self.navigator.selected_index = None;
+        self.navigator.hover = None;
+        self.navigator.viewport = None;
         self.next_older_run_index = 0;
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;

@@ -528,6 +528,27 @@ fn assert_first_run_dismissed(window: &mut gpui::VisualTestContext) -> gpui::Bou
     })
 }
 
+fn assert_provider_refresh_is_busy(window: &mut gpui::Window) {
+    let snapshots = gpui_kit::base::test_support::snapshots(window);
+    assert!(
+        snapshots
+            .iter()
+            .any(|item| item.label() == Some("Refreshing provider settings")
+                && item.role() == Some(gpui::Role::Button)
+                && item.disabled() == Some(true))
+    );
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.label() == Some("Connect a provider")
+                && item.role() == Some(gpui::Role::Button))
+    );
+    assert!(!snapshots.iter().any(|item| {
+        item.label()
+            .is_some_and(|label| label.starts_with("Model:"))
+    }));
+}
+
 #[gpui::test]
 async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -566,24 +587,7 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
     window.update(|window, cx| {
         chat.update(cx, |chat, cx| chat.provider_settings_changed(cx));
         window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Refreshing provider settings")
-                    && item.role() == Some(gpui::Role::Button)
-                    && item.disabled() == Some(true))
-        );
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label() == Some("Connect a provider")
-                    && item.role() == Some(gpui::Role::Button))
-        );
-        assert!(!snapshots.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label.starts_with("Model:"))
-        }));
+        assert_provider_refresh_is_busy(window);
     });
     crate::notification_test_support::wait_for_rendered_view(
         window,
