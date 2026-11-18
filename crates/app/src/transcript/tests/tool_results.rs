@@ -304,6 +304,26 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
             "Tool error",
         ),
         (
+            "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000",
+            "AKIA0000000000000000",
+            "Tool error",
+        ),
+        (
+            "Tool error: AWS_SECRET_ACCESS_KEY=aws-secret-fixture-value",
+            "aws-secret-fixture-value",
+            "Tool error",
+        ),
+        (
+            r#"{"status":"ready","AWS_ACCESS_KEY_ID":"AKIA0000000000000000"}"#,
+            "AKIA0000000000000000",
+            "ready",
+        ),
+        (
+            r#"{"status":"ready","AWS_SECRET_ACCESS_KEY":"aws-secret-fixture-value"}"#,
+            "aws-secret-fixture-value",
+            "ready",
+        ),
+        (
             "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
             "fixture-pass",
             "done",
@@ -326,6 +346,48 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
     ] {
         assert_tool_result_masks(input, hidden, visible);
     }
+}
+
+#[test]
+fn aws_credential_assignments_preserve_safe_trailing_text_in_details_and_copy() {
+    assert_tool_result_masks(
+        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed",
+        "AKIA0000000000000000",
+        "; request completed",
+    );
+
+    let secret = "A".repeat(40);
+    let input = format!("Tool error: AWS_SECRET_ACCESS_KEY={secret}; request completed");
+    assert_tool_result_masks(&input, &secret, "; request completed");
+}
+
+#[test]
+fn aws_suffixes_redact_later_aws_assignments_in_details_and_copy() {
+    let secret = "A".repeat(40);
+    let input = format!(
+        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; AWS_SECRET_ACCESS_KEY={secret}; execution finished"
+    );
+    assert_tool_result_masks(&input, "AKIA0000000000000000", "; request completed");
+    assert_tool_result_masks(&input, &secret, "; execution finished");
+}
+
+#[test]
+fn aws_suffixes_redact_token_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; token=fixture-token-456";
+    assert_tool_result_masks(input, "fixture-token-456", "; request completed");
+}
+
+#[test]
+fn aws_suffix_prefix_redacts_tokens_before_later_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed sk-proj-fixture-token AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    assert_tool_result_masks(input, "sk-proj-fixture-token", "; request completed");
+}
+
+#[test]
+fn aws_suffix_prefix_redacts_urls_before_later_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed https://alice:fixture-pass@host.test/path?token=query-value-987 AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    assert_tool_result_masks(input, "fixture-pass", "; request completed");
+    assert_tool_result_masks(input, "query-value-987", "; request completed");
 }
 
 #[test]
