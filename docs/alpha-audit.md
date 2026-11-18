@@ -179,7 +179,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-16 CommandId and revision CAS only where a user edit can race**, medium, simplify, M
 - Merges: RT-09, STORE-18.
-- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
+- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
 
@@ -229,7 +229,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: public Runtime tests reconstruct mixed UTF-8 output above 64 KiB from the beginning for background and foreground paths, reject wrong scopes, and show cancellation, cleanup and disk/I/O failures without silent loss or replay. Do not close on background-only coverage.
 
 **P2-53 Remove or justify unsupported work-size limits**, medium, fix, S-M
-- Evidence: `store/src/decision.rs:13,114` caps authorized projects at 10,000; `store/src/todo.rs:90-94` and `core/src/todo.rs:6` cap serialized plans at 1 MiB. No product rationale for those exact limits was found; GOAL 20 prohibits hidden work ceilings.
+- Evidence: `core/src/todo.rs` and `store/src/todo.rs` cap serialized plans at 1,000,000 bytes; project-seat plan oversight returns a 64 KiB prefix with an omitted count but no continuation (`runtime/src/team_composition/reads.rs`). Work completion and cancellation reject result or reason text above 8 KiB and more than 32 evidence references, with an additional 64 KiB serialized payload cap (`runtime/src/tools/work_outcome.rs`, `store/src/work_outcome.rs`). The tool error mentions 32 references but not the byte limits, and offers no continuation for the rejected outcome. The former 10,000-project decision cap has been removed. No product rationale for these remaining exact limits was found; GOAL 20 prohibits hidden work ceilings.
 - How: trace actual callers and remove unsupported limits, or expose a real resource bound with a continuation path where applicable; retain authorization and bounded memory. Do not treat a stale method name as a role gate.
 - Accept: public tests exercise authorized work above the former limits without silent truncation, or demonstrate a disclosed real resource failure; wrong-project and wrong-owner access remains rejected.
 
