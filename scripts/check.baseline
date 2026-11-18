@@ -30,7 +30,7 @@ schema_tables_without_goal 19
 source_revision_new 9
 store_error_variants 78
 store_fs_io 7
-store_json_extract 11
+store_json_extract 12
 test_targets 0
 tokio_runtime_builder 4
 ui_colour 3
