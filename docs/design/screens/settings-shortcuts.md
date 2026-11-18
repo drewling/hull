@@ -21,9 +21,9 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | No filter match | Muted "No shortcuts match "{query}"." with a "Clear filter" link. |
 | File error | Banner: "Your keymap file has an error on line {line}. Hull is using the default shortcuts." plus "Open keymap file" (hidden from the heading meanwhile). Never claim an edit saved. |
 | Long content | Names and scope lines truncate with a tooltip; chip stays visible. |
-| Providers row | Shows "Signed in. Access is checked when a request runs.", "No saved sign-in" or "Checking saved credentials…", plus "Routes up to date" or "Couldn't refresh routes". Never says access is verified. Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
-| Providers partial | "Signed in, but Hull couldn't refresh its model routes." with ghost Retry (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
-| Providers failure | Cause when known (e.g. "Sign-in was not completed") with Try again; else "Sign in failed. Try again." Cancel changes nothing and shows no error. |
+| Providers row | Shows "Connected. Access is checked when a request runs.", "Not connected." or "Checking saved credentials…". Never says access is verified. Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
+| Providers partial | "Connected, but Hull could not refresh provider models. Refresh models." with a Refresh models button (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
+| Providers failure | One fixed sentence per cause with Try again, e.g. "Hull couldn't open the system browser. Try again." or "Provider connection couldn't be completed. Check your provider account and try again."; never the raw error. Cancel changes nothing and shows no error. |
 
 ## Keys
 Tab: Filter then list. Up/Down, Home/End move rows. Enter or Space records; Escape cancels; Backspace/Delete clears. Cmd-F filters, Cmd-comma opens Settings. Not rebindable: Cmd-Q, text editing, Ctrl-P/N, Tab. Providers is the only place that signs in; seat and lead-chat routes return with draft and model unchanged, and never swap a route silently.
