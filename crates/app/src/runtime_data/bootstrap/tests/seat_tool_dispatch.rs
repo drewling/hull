@@ -323,7 +323,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .get_seat_todo_plan(
             hull_core::Actor::Seat(started.owner),
             &[],
-            project,
+            Some(project),
             started.owner,
         )
         .unwrap();
