@@ -109,13 +109,13 @@ pub(super) async fn prepare(
     generation_payload::validate(&input)?;
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
-    let mut route_registry = input.route_registry.take();
-    if route_registry.is_none() {
-        route_registry = Some(runtime.route_registry_snapshot()?);
-    }
+    let mut route_registry = match input.route_registry.take() {
+        Some(registry) => registry,
+        None => runtime.route_registry_snapshot()?,
+    };
     if route_registry
+        .host_settings
         .as_ref()
-        .and_then(|registry| registry.host_settings.as_ref())
         .is_some_and(|settings| settings.provider_config_unavailable)
     {
         return Err(RuntimeError::ProviderConfigurationUnavailable);
@@ -127,7 +127,7 @@ pub(super) async fn prepare(
         prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
     }
     if input.use_seat_model_selection && input.seat_model_admission.is_some() {
-        apply_selected_route_request_defaults(&mut input, route_registry.as_ref());
+        apply_selected_route_request_defaults(&mut input, &route_registry);
     }
 
     let routes = runtime
@@ -137,7 +137,7 @@ pub(super) async fn prepare(
                 .as_ref()
                 .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
             tool_dispatch: input.tool_dispatch,
-            route_registry: route_registry.as_ref(),
+            route_registry: &route_registry,
         })
         .await?;
 
@@ -165,32 +165,28 @@ pub(super) async fn prepare(
 async fn prepare_seat_model_selection(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
-    route_registry: &mut Option<crate::RouteRegistry>,
+    route_registry: &mut crate::RouteRegistry,
 ) -> Result<(), RuntimeError> {
     let project = input.project();
     let owner = input.owner;
-    let mut registry = match route_registry.take() {
-        Some(registry) => registry,
-        None => runtime.route_registry_snapshot()?,
-    };
-    if registry.host_settings.is_none()
+    if route_registry.host_settings.is_none()
         && let Some(route) = input
             .route_id
             .as_ref()
-            .filter(|route| registry.routes.contains_key(*route))
+            .filter(|route| route_registry.routes.contains_key(*route))
     {
-        registry.host_settings = Some(crate::HostProviderRouteSettings {
+        route_registry.host_settings = Some(crate::HostProviderRouteSettings {
             default_route: Some(route.clone()),
-            configured_routes: registry.routes.keys().cloned().collect(),
+            configured_routes: route_registry.routes.keys().cloned().collect(),
             ..crate::HostProviderRouteSettings::default()
         });
     }
     let selection = runtime
-        .load_pinned_seat_model(project, owner, &registry)
+        .load_pinned_seat_model(project, owner, route_registry)
         .await?;
     let (target, apply_pending) = crate::seat_model::admission_target(&selection);
     let target = target.clone();
-    let route = match crate::seat_model::resolve_target_route(&registry, &target) {
+    let route = match crate::seat_model::resolve_target_route(route_registry, &target) {
         Ok(route) => route,
         Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
             runtime
@@ -207,15 +203,14 @@ async fn prepare_seat_model_selection(
         target,
         apply_pending,
     });
-    *route_registry = Some(registry);
     Ok(())
 }
 
 fn apply_selected_route_request_defaults(
     input: &mut GenerateInnerInput,
-    route_registry: Option<&crate::RouteRegistry>,
+    route_registry: &crate::RouteRegistry,
 ) {
-    let Some(settings) = route_registry.and_then(|registry| registry.host_settings.as_ref()) else {
+    let Some(settings) = route_registry.host_settings.as_ref() else {
         return;
     };
     if let Some((_, defaults)) = settings
