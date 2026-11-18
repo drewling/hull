@@ -32,7 +32,7 @@ pub enum VoiceError {
     #[error("the voice model archive is incomplete or has an unsupported layout")]
     InvalidArchive,
     #[error(
-        "the voice model location is not a plain folder or holds files Hull does not manage; remove it before reinstalling"
+        "Hull could not confirm it can safely replace the voice model folder; move it away before reinstalling"
     )]
     IncompleteInstallation,
     #[error(

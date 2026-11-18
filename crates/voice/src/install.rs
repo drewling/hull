@@ -65,7 +65,7 @@ pub const MODEL_DOWNLOAD_BYTES: u64 = MODEL_ARCHIVE_BYTES;
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
 /// if the supplied cancellation token is canceled, or (`IncompleteInstallation`) if the model
-/// location is a symlink, a plain file or holds files Hull does not manage; those are left as is.
+/// location is a symlink, a plain file or a folder Hull cannot confirm it wrote; those are left as is.
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,

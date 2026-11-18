@@ -33,7 +33,7 @@ pub(super) enum InstallState {
     Cancelling,
     Failed(FailureCause),
     Incomplete,
-    /// The model location is a link, a plain file or holds files Hull did not write: left untouched.
+    /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
     Blocked,
     Installed,
 }
@@ -261,12 +261,12 @@ impl VoiceInstall {
             }
             InstallState::Incomplete => (
                 "Model incomplete",
-                "The saved voice model is incomplete. Downloading again replaces it.".into(),
+                "The voice model folder is empty or incomplete. Downloading again replaces it.".into(),
                 Some("Download again"),
             ),
             InstallState::Blocked => (
                 "Model folder left untouched",
-                "It isn’t a plain folder or holds files Hull didn’t write. Move it away, then reopen this page.".into(),
+                "Hull could not confirm it can safely replace this folder. Move it away, then reopen this page.".into(),
                 None,
             ),
             InstallState::Installed => (
