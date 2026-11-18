@@ -304,6 +304,26 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
             "Tool error",
         ),
         (
+            "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000",
+            "AKIA0000000000000000",
+            "Tool error",
+        ),
+        (
+            "Tool error: AWS_SECRET_ACCESS_KEY=aws-secret-fixture-value",
+            "aws-secret-fixture-value",
+            "Tool error",
+        ),
+        (
+            r#"{"status":"ready","AWS_ACCESS_KEY_ID":"AKIA0000000000000000"}"#,
+            "AKIA0000000000000000",
+            "ready",
+        ),
+        (
+            r#"{"status":"ready","AWS_SECRET_ACCESS_KEY":"aws-secret-fixture-value"}"#,
+            "aws-secret-fixture-value",
+            "ready",
+        ),
+        (
             "visit (https://alice:fixture-pass@host.test/?token=query-value-123) done",
             "fixture-pass",
             "done",
