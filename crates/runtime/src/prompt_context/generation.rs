@@ -39,7 +39,7 @@ pub(crate) async fn prepare_generation_instructions(
 ) -> Result<Vec<Message>, RuntimeError> {
     let (messages, warnings) = if let Some(scope) = activation.scope {
         runtime
-            .prompt_instruction_messages(scope.project(), activation.owner, true)
+            .prompt_instruction_messages(scope.project(), activation.context.owner, true)
             .await?
     } else {
         let data_dir = runtime
@@ -71,7 +71,7 @@ pub(crate) async fn prepare_generation_instructions(
         );
         let sequence = activation.prior_transcript_sequence.saturating_add(1);
         runtime
-            .persist_transcript(activation.run, activation.attempt, message.clone())
+            .persist_transcript(activation.context.run, activation.attempt, message.clone())
             .await?;
         activation.prior_transcript_sequence = sequence;
         activation.transcript_history.push(message);

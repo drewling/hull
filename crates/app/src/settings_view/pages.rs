@@ -10,10 +10,10 @@ use gpui_component::{Icon, IconName};
 
 use super::{SettingsEvent, SettingsView};
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT,
-    SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP, spacing,
+use crate::sidebar::{
+    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {

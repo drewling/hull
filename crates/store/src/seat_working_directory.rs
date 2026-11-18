@@ -185,7 +185,6 @@ mod tests {
             .unwrap();
         store
             .create_work(super::super::CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
                 title: "Set working directory".into(),

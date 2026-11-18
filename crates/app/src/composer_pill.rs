@@ -15,6 +15,8 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::theme::spacing;
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
+pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
+
 mod chips;
 mod focus;
 mod model_chip;
@@ -45,7 +47,7 @@ pub(crate) enum ModelChoiceTarget {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
     pub label: String,
@@ -79,10 +81,12 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
+    pub inline: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ModelChipState {
+    Hidden,
     Ready,
     #[default]
     Quiet,
@@ -374,6 +378,10 @@ impl Render for Composer {
         let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
         let focus_order = self.focus_order(&presentation, cx);
         let status_messages = self.status_messages(window, cx);
+        let turn_failure = self
+            .status
+            .error_action
+            .and_then(|_| self.error_view(cx).map(IntoElement::into_any_element));
         let recovery_notice = self.recovery_notice_element(cx);
         let keyboard_ring = outline::keyboard_ring_visible(
             self.status.glow,
@@ -392,7 +400,9 @@ impl Render for Composer {
             .child(toolbar)
             .children(status_messages);
         let open_folder = self.open_folder_element(cx);
-        let composer = self.container(recovery_notice, open_folder, pill);
+        let composer = self
+            .container(recovery_notice, open_folder, pill)
+            .children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
 }
@@ -408,6 +418,7 @@ mod tests {
             action_label: String::new(),
             actions: Vec::new(),
             busy: false,
+            inline: false,
         };
 
         assert!(!status::recovery_action_is_visible(&notice));

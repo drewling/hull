@@ -288,6 +288,21 @@ async fn set_credential_async(
     .await
 }
 
+// Keep diagnostics to fixed stage/class fields; never format OAuth causes or request data.
+fn log_auth_failure(stage: &'static str, error_class: &'static str) {
+    tracing::warn!(stage, error_class, "provider sign-in step failed");
+}
+
+fn provider_auth_failure(stage: &'static str, error: &OAuthError) -> AuthError {
+    let error_class = if error.is_keychain_denied() {
+        "keychain_access_denied"
+    } else {
+        "other"
+    };
+    log_auth_failure(stage, error_class);
+    AuthError::Provider
+}
+
 /// Run the provider-owned OAuth browser flow, then atomically bind the resulting reference to a
 /// route profile. The authorization URL and all tokens are intentionally never printed.
 ///
@@ -299,23 +314,25 @@ pub async fn login(
     route_profile: &str,
     import_claude_code: bool,
 ) -> Result<(), AuthError> {
-    let existing = credential_for_async(data_dir, provider, route_profile).await?;
+    let existing = credential_for_async(data_dir, provider, route_profile)
+        .await
+        .inspect_err(|_| log_auth_failure("metadata", "read_failed"))?;
     let credential = match provider {
         AuthProvider::OpenAi => {
             let sessions = Arc::new(
                 OpenAiSiwcSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-                    .map_err(|_| AuthError::Provider)?,
+                    .map_err(|error| provider_auth_failure("manager", &error))?,
             );
             let attempt = sessions
                 .begin_sign_in(existing.clone())
                 .await
-                .map_err(|_| AuthError::Provider)?;
+                .map_err(|error| provider_auth_failure("begin", &error))?;
             open_browser(attempt.authorization_url().as_str()).await?;
             sessions.complete_sign_in(attempt).await.map_err(|error| {
                 if error.is_user_cancelled() {
                     AuthError::SignInCancelled
                 } else {
-                    AuthError::Provider
+                    provider_auth_failure("complete", &error)
                 }
             })?
         }
@@ -327,7 +344,9 @@ pub async fn login(
             reference
         }
     };
-    set_credential_async(data_dir, provider, route_profile, &credential).await
+    set_credential_async(data_dir, provider, route_profile, &credential)
+        .await
+        .inspect_err(|_| log_auth_failure("metadata", "write_failed"))
 }
 
 async fn login_anthropic(
@@ -337,7 +356,7 @@ async fn login_anthropic(
 ) -> Result<(), AuthError> {
     let sessions = Arc::new(
         AnthropicOAuthSessionManager::new_with_lock_root(data_dir.join("oauth-refresh-locks"))
-            .map_err(|_| AuthError::Provider)?,
+            .map_err(|error| provider_auth_failure("manager", &error))?,
     );
     if import_claude_code {
         sessions
@@ -351,13 +370,13 @@ async fn login_anthropic(
         let attempt = sessions
             .begin_sign_in(reference.clone())
             .await
-            .map_err(|_| AuthError::Provider)?;
+            .map_err(|error| provider_auth_failure("begin", &error))?;
         open_browser(attempt.authorization_url().as_str()).await?;
         sessions.complete_sign_in(attempt).await.map_err(|error| {
             if error.is_user_cancelled() {
                 AuthError::SignInCancelled
             } else {
-                AuthError::Provider
+                provider_auth_failure("complete", &error)
             }
         })?;
     }
@@ -555,10 +574,10 @@ where
 {
     tokio::task::spawn_blocking(move || launch(&url))
         .await
-        .map_err(AuthError::BrowserWorker)?
-        .map_err(|_| AuthError::Browser)?
-        .then_some(())
-        .ok_or(AuthError::Browser)
+        .map_err(AuthError::BrowserWorker)
+        .and_then(|result| result.map_err(|_| AuthError::Browser))
+        .and_then(|launched| launched.then_some(()).ok_or(AuthError::Browser))
+        .inspect_err(|_| log_auth_failure("browser", "browser_open_failed"))
 }
 
 fn launch_browser(url: &str) -> Result<bool, std::io::Error> {

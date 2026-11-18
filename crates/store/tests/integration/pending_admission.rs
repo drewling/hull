@@ -19,7 +19,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let next = hull_core::SeatModelRoute::new("next").unwrap();
     let selected = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             0,
@@ -36,7 +35,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     store.begin_run(&first).unwrap();
     let pending = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             selected.revision,
@@ -129,7 +127,6 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
     let pending = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             pending.revision,
@@ -224,7 +221,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         created_at: Timestamp::now(),
     };
     let work = CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::of_project(project),
         title: "One message".into(),
@@ -412,7 +408,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
 
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Renamed sender".into(),
@@ -444,7 +439,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     );
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Sender".into(),

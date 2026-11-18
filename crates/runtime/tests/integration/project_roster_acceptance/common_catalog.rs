@@ -113,6 +113,11 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
                         "project.apply_patch",
                         serde_json::json!({"project_id": target, "patch": format!("*** Begin Patch\n*** Add File: patch-{index}.txt\n+patched by seat\n*** End Patch")}),
                     ),
+                    tool_turn(
+                        &format!("rename-{index}"),
+                        "project.rename_seat",
+                        serde_json::json!({"project_id": target, "seat": target_seat, "name": format!("Renamed {index}")}),
+                    ),
                     text_turn("Read and updated the target project"),
                 ]
             })
@@ -148,6 +153,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
             ToolRegistration::project_create_mission(source),
             ToolRegistration::project_create_seat(source),
             ToolRegistration::project_create_slice(source),
+            ToolRegistration::project_rename_seat(source),
             ToolRegistration::project_file_read(source, source_root.clone()),
             ToolRegistration::project_file_write(source, source_root.clone()),
             ToolRegistration::project_edit(source, source_root.clone()),
@@ -197,6 +203,12 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     }
     assert_catalog_and_results(&provider, target, target_seat, &target_root);
     let roster = runtime.project_roster(target, 100).await.unwrap();
+    assert!(
+        roster
+            .seats
+            .iter()
+            .any(|seat| seat.id == target_seat && seat.name == "Renamed 2")
+    );
     for index in 0..3 {
         assert!(
             roster
@@ -260,52 +272,57 @@ fn assert_catalog_and_results(
 ) {
     provider.requests(|requests| {
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
-        for name in ["project.list_seats", "project.list_active_work", "project.create_pod", "project.create_mission", "project.create_seat", "project.create_slice", "project.read_file", "project.write_file", "project.edit", "project.apply_patch", "project.grep", "project.glob", "shell"] {
-            assert_eq!(schema(0, name), schema(15, name));
-            assert_eq!(schema(0, name), schema(30, name));
+        for name in ["project.list_seats", "project.list_active_work", "project.create_pod", "project.create_mission", "project.create_seat", "project.create_slice", "project.rename_seat", "project.read_file", "project.write_file", "project.edit", "project.apply_patch", "project.grep", "project.glob", "shell"] {
+            assert_eq!(schema(0, name), schema(16, name));
+            assert_eq!(schema(0, name), schema(32, name));
         }
-        for index in [1, 16, 31] {
+        for index in [1, 17, 33] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
                         if text.contains(&target_seat.to_string())))))));
         }
-        for index in [2, 17, 32] {
+        for index in [2, 18, 34] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text }
                         if text.contains(&target.to_string()) || text.contains("items")))))));
         }
-        for index in [4, 19, 34] {
+        for index in [4, 20, 36] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created mission")))))));
         }
-        for index in [5, 20, 35] {
+        for index in [5, 21, 37] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created seat")))))));
         }
-        for index in [6, 21, 36] {
+        for index in [6, 22, 38] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Created slice")))))));
         }
-        for index in [7, 22, 37] {
+        for index in [7, 23, 39] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Target project brief")))))));
         }
-        for index in [9, 24, 39] {
+        for index in [9, 25, 41] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"))));
         }
-        for index in [11, 26, 41] {
+        for index in [11, 27, 43] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains(target_root.to_str().unwrap())))))));
         }
-        for index in [12, 27, 42, 13, 28, 43] {
+        for index in [15, 31, 47] {
+            assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Renamed seat")))))));
+        }
+        for index in [12, 28, 44, 13, 29, 45] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("created-")))))));

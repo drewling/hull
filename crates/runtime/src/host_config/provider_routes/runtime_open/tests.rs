@@ -2,7 +2,7 @@ use super::*;
 use crate::{CommandId, HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, Scope, SeatId,
-    SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget, TaskId,
+    SeatModelRoute, SeatModelTarget, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use std::sync::Arc;
@@ -121,11 +121,10 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
         .unwrap();
     let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
     let pending = runtime
-        .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
+        .request_seat_model_change(project, seat, 0, target.clone())
         .await
         .unwrap();
     assert_eq!(pending.pending, Some(target));
-    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
     store
         .finish_run(active_run, RunState::Completed, seat, None)
         .unwrap();
@@ -275,10 +274,6 @@ async fn invalid_provider_settings_preserve_pending_model_during_generation() {
             SeatModelRoute::new("route-b").unwrap()
         ))
     );
-    assert_eq!(
-        selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
     assert!(matches!(
         selection.pending_route,
         Some(crate::SeatModelRouteStatus::Unavailable {
@@ -315,7 +310,6 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
         .dispatch_wake(crate::WakeDispatchInput {
             project: Some(project),
             wake,
-            generate_command_id: CommandId::new(),
             route: Some(RouteId::from("route-a")),
             effort: None,
             max_output_tokens: Some(32),
@@ -334,10 +328,6 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
         .seat_model_selection(project, seat)
         .await
         .unwrap();
-    assert_eq!(
-        selection.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
     assert_eq!(
         selection.selection.pending,
         Some(SeatModelTarget::Explicit(
@@ -376,10 +366,6 @@ async fn repaired_provider_routes_apply_the_pending_model() {
     let expected = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
     assert_eq!(applied.selection.current, expected);
     assert_eq!(applied.selection.pending, None);
-    assert_eq!(
-        applied.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
-    );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

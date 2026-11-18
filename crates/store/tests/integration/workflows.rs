@@ -33,7 +33,6 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
     let task = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Implement a feature".to_owned(),
@@ -114,9 +113,7 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     let mission = MissionId::new();
     let slice = SliceId::new();
     let task = TaskId::new();
-    let work_command = CommandId::new();
     let create_work = CreateWorkInput {
-        command_id: work_command,
         task,
         scope: Scope::new(project, Some(mission), Some(slice)).unwrap(),
         title: "Scoped task".to_owned(),
@@ -154,8 +151,15 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
             name: "Slice".to_owned(),
         })
         .unwrap();
-    store.create_work(create_work).unwrap();
+    store.create_work(create_work.clone()).unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
+    let mut duplicate = create_work;
+    duplicate.title = "Must not replace original work".to_owned();
+    assert!(matches!(
+        store.create_work(duplicate),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), snapshot);
     assert_eq!(snapshot.scope.mission(), Some(mission));
     assert_eq!(snapshot.scope.slice(), Some(slice));
     assert_eq!(snapshot.task, task);
@@ -191,7 +195,6 @@ fn foreign_scope_and_owner_rejections_leave_no_work() {
     let before = store.project_work_page(project, None, 10).unwrap();
     let task = TaskId::new();
     let result = store.create_work(CreateWorkInput {
-        command_id: CommandId::new(),
         task,
         scope: Scope::new(other_project, None, None).unwrap(),
         title: "Foreign".to_owned(),

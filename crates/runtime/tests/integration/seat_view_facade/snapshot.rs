@@ -170,7 +170,6 @@ fn spawn_observed_generation(
     tokio::spawn(async move {
         runtime
             .generate(
-                CommandId::new(),
                 seat,
                 hull_runtime::SeatMessageExecution {
                     run,

@@ -1,8 +1,8 @@
 use super::run_decision_request;
 use hull_core::{
     Actor, AnswerOrigin, AttemptId, CommandId, ContentBlock, DecisionAnswer, DecisionId,
-    DecisionResponsePayload, DecisionRevision, DecisionValue, Message, MessageId, ProjectId, Role,
-    RunId, RunState, RunTarget, SeatId, TaskId, ToolCall, ToolCallId, WakeId, WakeTarget,
+    DecisionResponsePayload, DecisionValue, Message, MessageId, ProjectId, Role, RunId, RunState,
+    RunTarget, SeatId, TaskId, ToolCall, ToolCallId, WakeId, WakeTarget,
 };
 use hull_store::{
     AnswerDecisionInput, CreateDecisionForRunInput, GenerateAdmissionOptions, NewRun, Store,
@@ -214,7 +214,6 @@ fn answer_project_chat_question(
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::FIRST,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -377,7 +376,7 @@ fn same_scope_source_run(fixture: &ProjectChatFixture) -> RunId {
 fn assert_continuation_stopped(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();

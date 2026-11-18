@@ -152,7 +152,6 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .unwrap();
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             project,
             seat,
             0,

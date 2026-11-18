@@ -1,5 +1,5 @@
 use super::{ToolBackend, ToolRegistration, schema};
-use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
+use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
 use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
 use serde::Deserialize;
@@ -191,7 +191,6 @@ pub(crate) async fn complete_work(
     record_work_outcome(
         runtime,
         context,
-        call,
         WorkOutcomeDeclaration::Completion {
             result: arguments.result,
             evidence: arguments.evidence,
@@ -220,7 +219,6 @@ pub(crate) async fn cancel_work(
     record_work_outcome(
         runtime,
         context,
-        call,
         WorkOutcomeDeclaration::Cancellation {
             reason: arguments.reason,
             evidence: arguments.evidence,
@@ -242,14 +240,12 @@ fn work_outcome_not_started(
 async fn record_work_outcome(
     runtime: &Runtime,
     context: ToolExecutionContext,
-    call: &ToolCall,
     declaration: WorkOutcomeDeclaration,
 ) -> ToolOutcome {
     let kind = declaration.kind();
     let RunTarget::Project { project, task } = context.run.target else {
         return kind.rejected();
     };
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     // The admitted turn already owns this read; public admission may be closed during Drain.
     let snapshot = match runtime
         .store_call(move |store| {
@@ -290,7 +286,6 @@ async fn record_work_outcome(
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_completed(
-                        command_id,
                         task,
                         run,
                         attempt,
@@ -305,7 +300,6 @@ async fn record_work_outcome(
             runtime
                 .store_change(Some(project), None, move |store| {
                     store.declare_work_cancelled(
-                        command_id,
                         task,
                         run,
                         attempt,

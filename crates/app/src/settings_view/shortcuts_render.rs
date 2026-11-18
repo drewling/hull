@@ -7,13 +7,11 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SHORTCUT_ROW_HEIGHT,
-        SURFACE_RADIUS, spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing},
 };
 use gpui_kit::TestSupportExt as _;
 

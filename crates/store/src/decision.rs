@@ -10,7 +10,6 @@ use crate::StoreError;
 
 mod create;
 
-const MAX_PROJECT_CONTEXT: usize = 10_000;
 const MAX_DECISION_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -58,7 +57,6 @@ pub struct AnswerDecisionInput {
 /// Authorization and target scope for one decision read.
 #[derive(Clone, Copy)]
 pub struct DecisionReadScope<'a> {
-    actor: Actor,
     authorized_projects: &'a [ProjectId],
     include_host: bool,
     project: Option<ProjectId>,
@@ -68,13 +66,11 @@ impl<'a> DecisionReadScope<'a> {
     /// Creates a decision read scope from the caller's authorized projects and target.
     #[must_use]
     pub const fn new(
-        actor: Actor,
         authorized_projects: &'a [ProjectId],
         include_host: bool,
         project: Option<ProjectId>,
     ) -> Self {
         Self {
-            actor,
             authorized_projects,
             include_host,
             project,
@@ -84,18 +80,15 @@ impl<'a> DecisionReadScope<'a> {
 
 pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 
+mod answer_authority;
 mod commands;
 mod queries;
 
 fn canonical_projects(
     projects: &[ProjectId],
     include_host: bool,
-    actor: Actor,
 ) -> Result<Vec<ProjectId>, StoreError> {
-    if include_host && actor != Actor::User {
-        return Err(StoreError::DecisionNotAuthorized);
-    }
-    if (projects.is_empty() && !include_host) || projects.len() > MAX_PROJECT_CONTEXT {
+    if projects.is_empty() && !include_host {
         return Err(StoreError::LimitExceeded);
     }
     let mut canonical = projects.to_vec();
@@ -340,29 +333,6 @@ fn latest_decision(
         return Err(StoreError::DecisionNotFound);
     };
     Ok(serde_json::from_str(&json)?)
-}
-
-fn validate_pinned_blocker(
-    transaction: &Transaction<'_>,
-    snapshot: &DecisionSnapshot,
-) -> Result<(), StoreError> {
-    let pin = snapshot
-        .blocker_pin
-        .ok_or(StoreError::DecisionBlockerChanged)?;
-    let current: Option<(String, String, Option<String>)> = transaction
-        .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
-            [pin.task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((owner, state, reason)) = current else {
-        return Err(StoreError::DecisionBlockerChanged);
-    };
-    if owner != pin.owner.to_string() || state != "pending" || reason.is_none() {
-        return Err(StoreError::DecisionBlockerChanged);
-    }
-    Ok(())
 }
 
 fn validate_page_limit(limit: usize) -> Result<(), StoreError> {

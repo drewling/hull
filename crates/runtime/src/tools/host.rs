@@ -1,7 +1,9 @@
 //! Cross-project listing, messaging and Away-decision tools.
 
 use super::{schema, tool_error};
-use crate::{ContentBlock, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
+use crate::{
+    ContentBlock, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext,
+};
 use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -59,6 +61,9 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_create_slice(ProjectId::new())
             .schema()
             .clone(),
+        super::ToolRegistration::project_rename_seat(ProjectId::new())
+            .schema()
+            .clone(),
         schema(
             "project.create_pod",
             serde_json::json!({
@@ -83,6 +88,7 @@ pub(crate) async fn dispatch(
     context: ToolExecutionContext,
     mut call: ToolCall,
     cancellation: CancellationToken,
+    native_search: Option<NativeSearchContext>,
 ) -> Result<(ToolCall, ToolOutcome), RuntimeError> {
     let schema = host_schema(runtime, call.name());
     let Some(schema) = schema else {
@@ -90,7 +96,12 @@ pub(crate) async fn dispatch(
         let outcome = tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool."));
         return Ok((call, outcome));
     };
-    if !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments()) {
+    if (matches!(
+        call.name(),
+        "project.rename_seat" | "web_search" | "web_fetch"
+    ) && call.provider_call_id().is_none())
+        || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
+    {
         return Ok((
             call,
             tool_error(
@@ -126,7 +137,7 @@ pub(crate) async fn dispatch(
     if let Some(outcome) = validate_hook_input(&original, &call) {
         return Ok((call, outcome));
     }
-    let outcome = execute(runtime, context, &call, cancellation).await;
+    let outcome = execute(runtime, context, &call, cancellation, native_search).await;
     Ok((call, outcome))
 }
 
@@ -137,11 +148,20 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_seat"
             | "project.create_mission"
             | "project.create_slice"
+            | "project.rename_seat"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
             "not_authorized",
             "A hook cannot change the selected project.",
+        ));
+    }
+    if call.name() == "project.rename_seat"
+        && original.arguments().get("seat") != call.arguments().get("seat")
+    {
+        return Some(tool_error(
+            "not_authorized",
+            "A hook cannot change the selected seat.",
         ));
     }
     if call.name() == "answer_decision"
@@ -169,6 +189,8 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
                 .filter(|tool| {
                     (name == "project.ask_user"
                         && matches!(tool.backend, crate::ToolBackend::Host(_)))
+                        || (matches!(name, "web_search" | "web_fetch")
+                            && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
                         || matches!(
                             tool.backend,
                             crate::ToolBackend::Skill {
@@ -186,6 +208,7 @@ async fn execute(
     context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
+    native_search: Option<NativeSearchContext>,
 ) -> ToolOutcome {
     let _activity = runtime.inner.tool_activity.begin(
         context.run.run,
@@ -199,7 +222,8 @@ async fn execute(
         "project.create_pod"
         | "project.create_seat"
         | "project.create_mission"
-        | "project.create_slice" => {
+        | "project.create_slice"
+        | "project.rename_seat" => {
             let target = match call.arguments().get("project_id") {
                 Some(value) => serde_json::from_value::<ProjectId>(value.clone()).ok(),
                 None => context.run.project(),
@@ -217,6 +241,18 @@ async fn execute(
                 );
             }
             match call.name() {
+                "project.rename_seat" => {
+                    crate::team_composition::rename_seat(
+                        runtime,
+                        project,
+                        context.run.owner,
+                        context.run.run,
+                        context.run.owner,
+                        call,
+                        cancellation,
+                    )
+                    .await
+                }
                 "project.create_seat" => {
                     crate::team_composition::create_seat(
                         runtime,
@@ -287,6 +323,30 @@ async fn execute(
             .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "web_search" | "web_fetch" => {
+            let Some(crate::ToolBackend::BuiltinWeb(tool)) = runtime
+                .inner
+                .tools
+                .get(&(None, call.name().to_owned()))
+                .map(|registration| &registration.backend)
+            else {
+                return tool_error("unknown_tool", "Web tool is unavailable.");
+            };
+            if !tool.validate(&context.run, call) {
+                return tool_error(
+                    "invalid_tool_arguments",
+                    "tool arguments are invalid; correct them and try again",
+                );
+            }
+            tool.invoke_with_native_search(context, call.clone(), cancellation, native_search)
+                .await
+                .unwrap_or_else(|_| {
+                    tool_error(
+                        "tool_failed",
+                        "tool execution failed; check state before retrying",
+                    )
+                })
+        }
         "project.ask_user" => {
             let Some(crate::ToolBackend::Host(tool)) = runtime
                 .inner
@@ -424,7 +484,7 @@ impl Runtime {
         }
         let designation = self.project_lead_designation(entry.id).await?;
         let designation = if designation.state == hull_core::ProjectLeadState::Uninitialized {
-            self.ensure_default_project_lead(entry.id)
+            self.provision_project_lead(entry.id, caller)
                 .await?
                 .designation
         } else {

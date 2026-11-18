@@ -64,14 +64,14 @@ if [[ $HAS_ENV_ARGS == 1 ]]; then
   done
 fi
 
-if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" >/dev/null 2>&1; then
-  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
-  exit 7
-fi
-SIGNATURE_DETAILS=$(codesign -dv --verbose=4 "$BIN" 2>&1 || true)
-if ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS" ||
-   ! grep -Fq 'Authority=Apple Development:' <<<"$SIGNATURE_DETAILS"; then
-  echo "capture.sh: refusing to launch $BIN: expected a valid Apple Development signature for com.hull.desktop.app" >&2
+# Any validly signed com.hull.desktop.app build may be captured, including an ad-hoc candidate build: the
+# scratch data dir and the fixed capture-<pid> Keychain suffix keep the run away from real data and logins.
+# Read codesign's whole output before matching: grep -q would close the pipe early and pipefail would
+# then fail a correct signature.
+SIGNATURE_DETAILS=$(codesign -dv "$BIN" 2>&1 || true)
+if ! command -v codesign >/dev/null 2>&1 || ! codesign --verify --strict "$BIN" >/dev/null 2>&1 ||
+   ! grep -Fxq 'Identifier=com.hull.desktop.app' <<<"$SIGNATURE_DETAILS"; then
+  echo "capture.sh: refusing to launch $BIN: expected a validly signed com.hull.desktop.app" >&2
   exit 7
 fi
 
@@ -94,20 +94,24 @@ if [[ $HAS_APP_ARGS == 1 ]]; then
   APP_ENV_ARGS+=("${APP_ARGS[@]}")
 fi
 # Run the app as a launchd job. Started from an agent's terminal tree it is sent SIGTERM at launch
-# (exit 143, empty app.log); a launchd job is outside that tree. Removing the job kills it.
+# (exit 143, empty app.log); a launchd job is outside that tree. launchd restarts a submitted job
+# whenever it exits (at once if it ran 10 s or more), which replayed the scenario, so the job runs the
+# app once, records its exit status, then idles until this script removes it.
 LABEL="hull.capture.$$"
+DONE="$OUT/.exit-status"
+rm -f "$DONE"
 trap 'launchctl remove "$LABEL" 2>/dev/null || true' EXIT
-launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /usr/bin/env "${APP_ENV_ARGS[@]}"
-job_state() { launchctl list | awk -v label="$LABEL" '$3 == label { print $1, $2 }'; }
+launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /bin/sh -c \
+  'done=$1; shift; "$@"; echo $? > "$done"; exec sleep 3600' sh "$DONE" /usr/bin/env "${APP_ENV_ARGS[@]}"
 for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do
-  [[ $(job_state) == "- "* ]] && break
+  [[ -s $DONE ]] && break
   sleep 0.2
 done
-read -r PID STATUS <<<"$(job_state)"
-if [[ $PID != - ]]; then
+if [[ ! -s $DONE ]]; then
   echo "app still running: is hull-app built with --features offscreen-capture?" >&2
   exit 6
 fi
+STATUS=$(<"$DONE")
 if [[ $STATUS -ne 0 ]]; then
   tail -n 5 "$OUT/app.log" >&2
 fi

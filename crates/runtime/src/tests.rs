@@ -133,16 +133,10 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .selection
         .revision;
     let pending = runtime
-        .request_seat_model_change(
-            CommandId::new(),
-            project,
-            seat,
-            revision,
-            pending_target.clone(),
-        )
+        .request_seat_model_change(project, seat, revision, pending_target.clone())
         .await
         .unwrap();
-    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    assert_eq!(pending.pending, Some(pending_target.clone()));
     let current_source = SourceRevision::new(
         ProjectRelativePath::new("host/provider-routes.json").unwrap(),
         ContentHash::sha256(b"host route registry v2"),
@@ -176,10 +170,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         SeatModelTarget::Explicit(SeatModelRoute::new(current_route.as_str()).unwrap())
     );
     assert_eq!(failed.selection.pending, Some(pending_target));
-    assert_eq!(
-        failed.selection.outcome,
-        Some(SeatModelSelectionOutcome::Failed)
-    );
+    assert!(failed.selection.pending_failed);
 
     let run = RunId::new();
     let next_generation = tokio::spawn(generate(run, "use the current route"));
@@ -222,7 +213,7 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
         released.recv().unwrap();
     });
     ready.recv().unwrap();
-    let change = runtime.request_catalog_model_change(root.path(), CommandId::new(), request);
+    let change = runtime.request_catalog_model_change(root.path(), request);
     tokio::pin!(change);
     assert!(futures_util::poll!(change.as_mut()).is_pending());
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
@@ -614,7 +605,7 @@ pub(crate) async fn create_project_and_task(
 )]
 async fn generate_command(
     runtime: &Runtime,
-    command_id: CommandId,
+    _command_id: CommandId,
     run: RunId,
     task: TaskId,
     scope: Scope,
@@ -625,7 +616,6 @@ async fn generate_command(
 ) -> Result<(), RuntimeError> {
     runtime
         .generate(
-            command_id,
             owner,
             crate::SeatMessageExecution {
                 run,

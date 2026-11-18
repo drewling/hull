@@ -127,7 +127,8 @@ pub struct McpSession {
     key: SessionKey,
     peer: Peer<RoleClient>,
     /// Held only to close the connection; calls go through `peer`.
-    service: Mutex<Service>,
+    // why: RMCP loses its cleanup handle on timeout or cancellation, so a later close must not report success.
+    service: Mutex<(Service, Option<bool>)>,
     catalog_dirty: Arc<AtomicBool>,
     catalog: RwLock<Catalog>,
     cancellation: CancellationToken,
@@ -291,7 +292,7 @@ impl McpSession {
         Ok(Self {
             key,
             peer: service.peer().clone(),
-            service: Mutex::new(service),
+            service: Mutex::new((service, None)),
             catalog_dirty,
             catalog: RwLock::new(Catalog::default()),
             cancellation,
@@ -484,14 +485,24 @@ impl McpSession {
     /// Returns an error if RMCP cannot close the transport within its timeout.
     pub async fn close(&self) -> Result<(), McpError> {
         self.cancellation.cancel();
-        let mut service = self.service.lock().await;
-        service
+        let mut state = self.service.lock().await;
+        if let Some(completed) = state.1 {
+            return completed
+                .then_some(())
+                .ok_or_else(|| McpError::Connection("MCP close did not complete".into()));
+        }
+        // RMCP detaches its cleanup on timeout, so later calls cannot establish completion.
+        state.1 = Some(false);
+        state
+            .0
             .close_with_timeout(Duration::from_secs(2))
             .await
-            .map(|_| ())
             .map_err(|source| {
                 McpError::caused(McpError::Connection("MCP close failed".into()), source)
-            })
+            })?
+            .ok_or_else(|| McpError::Connection("MCP close timed out".into()))?;
+        state.1 = Some(true);
+        Ok(())
     }
 }
 

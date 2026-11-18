@@ -265,6 +265,16 @@ async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    assert!(matches!(
+        runtime
+            .send_to_seat(message(runtime.hull_seat_id(), RunId::new()))
+            .await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
+    assert!(matches!(
+        runtime.run_record(None, first).await,
+        Err(hull_runtime::RuntimeError::ShuttingDown)
+    ));
 
     release.notify_one();
     let second_admission = tokio::time::timeout(std::time::Duration::from_secs(10), second_started)
@@ -400,7 +410,6 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
         max_output_tokens: None,
     };
     let generation = runtime.generate(
-        CommandId::new(),
         lead,
         execution,
         vec![Message::new(

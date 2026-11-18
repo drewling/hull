@@ -288,20 +288,15 @@ impl AppShell {
             return;
         };
         if let Some(home) = self.project_home.as_mut() {
-            if self.completed_work_task.is_none()
-                && home.completed_work_offset == 0
-                && home.accepting_work.is_none()
-                && matches!(home.completed_work, ProjectHomeSection::Loading)
-            {
-                home.completed_work = match &outcome.completed_work {
-                    Ok(work) => ProjectHomeSection::Ready(work.clone()),
-                    Err(error) => ProjectHomeSection::Failed(error.clone()),
-                };
-            }
             home.apply_event_sections(outcome);
         }
+        if let Some(results) = &self.completed_results {
+            results.update(cx, |results, cx| {
+                results.apply_initial(&outcome.completed_work, cx);
+                results.refresh(cx);
+            });
+        }
         self.apply_project_event_seat_snapshot(snapshot);
-        self.refresh_completed_work(cx);
         self.sync_seat_view(window, cx);
         if let Some(view) = &self.seat_view {
             view.update(cx, |view, cx| view.refresh_project_state(window, cx));

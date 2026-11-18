@@ -1,4 +1,4 @@
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, SeatId, SourceRevision};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use crate::{PortableDefinitionEntity, PortableSourceReference, Store, StoreError, project_paths};
+use crate::{Store, StoreError, project_paths};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProjectFileWriteError {
@@ -320,7 +320,7 @@ pub struct ReplaceLeadSeatInstruction {
     pub project_root: PathBuf,
     pub project: ProjectId,
     pub run: RunId,
-    pub expected_source: PortableSourceReference,
+    pub expected_source: SourceRevision,
     pub before_bytes: Vec<u8>,
     pub bytes: Vec<u8>,
     pub owner: SeatId,
@@ -334,15 +334,10 @@ impl Store {
         &self,
         input: ReplaceLeadSeatInstruction,
     ) -> Result<ContentHash, StoreError> {
-        let PortableDefinitionEntity::Seat(seat) = input.expected_source.entity else {
-            return Err(StoreError::InvalidProjectDefinition);
-        };
-        let source = input.expected_source.source;
+        let seat = input.owner;
+        let source = input.expected_source;
         if ContentHash::sha256(&input.before_bytes) != source.content_hash {
             return Err(StoreError::SourceRevisionChanged);
-        }
-        if seat != input.owner {
-            return Err(StoreError::WrongOwner);
         }
         let root = project_paths::canonical_project_root(&input.project_root)?;
 

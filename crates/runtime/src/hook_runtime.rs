@@ -123,6 +123,68 @@ impl Runtime {
         }
     }
 
+    async fn persist_hook_config_diagnostics(
+        &self,
+        context: &RunContext,
+        attempt: AttemptId,
+        diagnostics: Vec<hooks::HookDiagnostic>,
+        session_start: bool,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&context.run)
+            .cloned();
+        if let Some(active) = &active {
+            active
+                .hook_diagnostics
+                .lock()
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                .retain(|previous| diagnostics.contains(previous));
+        }
+        let mut messages = Vec::new();
+        // Hook events for a run are awaited serially by the generation loop. The lock is never
+        // held over persistence, and a failed append is not recorded as delivered.
+        for diagnostic in diagnostics {
+            if let Some(active) = &active
+                && active
+                    .hook_diagnostics
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    .contains(&diagnostic)
+            {
+                continue;
+            }
+            let message = if session_start {
+                Message::new(
+                    MessageId::new(),
+                    Role::HookNote,
+                    vec![ContentBlock::Text {
+                        text: format!(
+                            "Hook configuration diagnostic from {}: {}",
+                            diagnostic.source, diagnostic.message
+                        ),
+                    }],
+                )
+            } else {
+                hook_diagnostic_message(diagnostic.source, diagnostic.message)
+            };
+            self.persist_transcript(context.run, attempt, message.clone())
+                .await?;
+            if let Some(active) = &active {
+                active
+                    .hook_diagnostics
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    .push(diagnostic);
+            }
+            messages.push(message);
+        }
+        Ok(messages)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "Keep hook execution, cancellation checks, and pre-dispatch decisions in order."
@@ -140,11 +202,8 @@ impl Runtime {
             cancellation,
         } = spec;
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
-        for diagnostic in config.diagnostics {
-            let message = hook_diagnostic_message(diagnostic.source, diagnostic.message);
-            self.persist_transcript(context.run, attempt, message)
-                .await?;
-        }
+        self.persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
+            .await?;
         let handlers = config
             .handlers
             .into_iter()

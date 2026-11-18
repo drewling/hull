@@ -13,7 +13,6 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
     garden
         .runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(garden.project),
             title: "Already completed".into(),
@@ -105,7 +104,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.request.id,
-            expected_revision: question.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -139,7 +137,6 @@ async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
     WakeDispatchInput {
         project: Some(garden.project),
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("lead-route")),
         effort: None,
         max_output_tokens: None,
@@ -268,7 +265,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
         let record = reopened
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 question.request.id,
             )
             .unwrap();

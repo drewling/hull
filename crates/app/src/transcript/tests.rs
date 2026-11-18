@@ -160,6 +160,7 @@ fn transcript_block(sequence: u64, text: &str) -> TranscriptMessageBlock {
 
 mod compaction;
 mod history;
+mod hook_history;
 mod message_rendering;
 mod projection;
 mod research_results;

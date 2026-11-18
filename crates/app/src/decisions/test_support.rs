@@ -45,7 +45,6 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: id,
-            expected_revision: DecisionRevision::FIRST,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,

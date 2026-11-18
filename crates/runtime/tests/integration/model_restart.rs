@@ -2,8 +2,7 @@ use std::sync::Arc;
 
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SeatModelRoute, SeatModelSelectionOutcome, SeatModelTarget,
-    SourceRevision, TaskId,
+    RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -104,13 +103,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
     );
     let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
     let pending = runtime
-        .request_seat_model_change(
-            CommandId::new(),
-            None,
-            seat,
-            selection.revision,
-            target.clone(),
-        )
+        .request_seat_model_change(None, seat, selection.revision, target.clone())
         .await
         .unwrap();
     assert_eq!(pending.pending, Some(target.clone()));
@@ -685,7 +678,7 @@ async fn signed_out_base_cannot_create_catalog_route() {
     let request = catalog_request(project, seat, settings);
     assert!(
         runtime
-            .request_catalog_model_change(root.path(), CommandId::new(), request)
+            .request_catalog_model_change(root.path(), request)
             .await
             .is_err()
     );
@@ -743,11 +736,7 @@ async fn active_turn_keeps_catalog_change_pending() {
         .unwrap();
     let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
     let saved = runtime
-        .request_catalog_model_change(
-            root.path(),
-            CommandId::new(),
-            catalog_request(project, seat, settings),
-        )
+        .request_catalog_model_change(root.path(), catalog_request(project, seat, settings))
         .await
         .unwrap();
     assert_eq!(
@@ -855,7 +844,7 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let request = catalog_request(project, seat, settings);
     let saved = runtime
-        .request_catalog_model_change(root.path(), CommandId::new(), request.clone())
+        .request_catalog_model_change(root.path(), request.clone())
         .await
         .unwrap();
     assert!(saved.pending.is_none());
@@ -879,7 +868,7 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
     );
     assert!(
         runtime
-            .request_catalog_model_change(root.path(), CommandId::new(), request)
+            .request_catalog_model_change(root.path(), request)
             .await
             .is_err(),
         "stale source cannot overwrite route configuration"
@@ -1223,7 +1212,7 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         .unwrap();
     let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
     let pending = runtime
-        .request_seat_model_change(CommandId::new(), project, seat, 0, target.clone())
+        .request_seat_model_change(project, seat, 0, target.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -1231,7 +1220,24 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
     );
     assert_eq!(pending.pending, Some(target.clone()));
-    assert_eq!(pending.outcome, Some(SeatModelSelectionOutcome::Pending));
+    let cleared = runtime
+        .request_seat_model_change(project, seat, pending.revision, pending.current.clone())
+        .await
+        .unwrap();
+    assert_eq!(cleared.pending, None);
+    assert!(matches!(
+        runtime
+            .request_seat_model_change(project, seat, pending.revision, target.clone())
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::RevisionConflict
+        ))
+    ));
+    let replaced = runtime
+        .request_seat_model_change(project, seat, cleared.revision, target.clone())
+        .await
+        .unwrap();
+    assert_eq!(replaced.pending, Some(target.clone()));
     assert_eq!(
         runtime
             .run_record(Some(project), active_run)
@@ -1258,10 +1264,6 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         SeatModelTarget::Explicit(SeatModelRoute::new("route-a").unwrap())
     );
     assert_eq!(saved.selection.pending, Some(target.clone()));
-    assert_eq!(
-        saved.selection.outcome,
-        Some(SeatModelSelectionOutcome::Pending)
-    );
     let next_run = RunId::new();
     restarted
         .generate_with_seat_model_selection(
@@ -1293,9 +1295,5 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
     let applied = restarted.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(applied.selection.current, target);
     assert_eq!(applied.selection.pending, None);
-    assert_eq!(
-        applied.selection.outcome,
-        Some(SeatModelSelectionOutcome::Applied)
-    );
     restarted.shutdown(ShutdownMode::Drain).await.unwrap();
 }

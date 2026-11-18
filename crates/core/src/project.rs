@@ -123,7 +123,6 @@ pub struct RenamePodInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RenameSeatInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub name: String,

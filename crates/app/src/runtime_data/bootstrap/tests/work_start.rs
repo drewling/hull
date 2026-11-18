@@ -76,7 +76,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
         fixture
             .runtime
             .create_work(CreateWorkInput {
-                command_id: CommandId::new(),
                 task: other_task,
                 scope: Scope::new(other_project, None, None).unwrap(),
                 title: "Unrelated task".into(),
@@ -152,7 +151,6 @@ fn admitted_work_keeps_its_receipt_when_the_global_stream_lags() {
             .expect("the project seat is ready");
         for _ in 0..129 {
             let mut plan = fixture.plan("Complete this request");
-            plan.create.command_id = CommandId::new();
             plan.create.task = TaskId::new();
             plan.run = RunId::new();
             generate_prepared_work(&fixture, plan).await;
@@ -162,14 +160,12 @@ fn admitted_work_keeps_its_receipt_when_the_global_stream_lags() {
             Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_))
         ));
         let mut plan = fixture.plan("Complete after lag");
-        plan.create.command_id = CommandId::new();
         plan.create.task = TaskId::new();
         plan.run = RunId::new();
         generate_prepared_work(&fixture, plan).await;
 
         let mut plan = fixture.plan("Finish after lag");
         plan.create.task = TaskId::new();
-        plan.create.command_id = CommandId::new();
         plan.run = RunId::new();
         let expected_task = plan.create.task;
         let expected_run = plan.run;

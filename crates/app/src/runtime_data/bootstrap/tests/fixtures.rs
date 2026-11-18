@@ -158,7 +158,6 @@ impl ComposerStartFixture {
     pub(super) fn plan(&self, authored: &str) -> WorkStartPlan {
         WorkStartPlan {
             create: CreateWorkInput {
-                command_id: CommandId::new(),
                 task: self.task,
                 scope: Scope::new(self.project, None, None).unwrap(),
                 title: "Say only: Started reply".into(),

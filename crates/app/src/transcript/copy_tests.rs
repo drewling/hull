@@ -3,7 +3,10 @@ use super::{
     TranscriptRowKind, TranscriptView,
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId};
+use hull_core::{
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, ToolCallId,
+    ToolOutcome, ToolResult,
+};
 use hull_runtime::{Runtime, Store};
 use std::time::Duration;
 
@@ -135,4 +138,48 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
     });
     clock.advance_clock(Duration::from_millis(1000));
     window.update(|_, cx| assert_eq!(view.read(cx).copied_target, None));
+
+    let tool_key = TranscriptMessageKey::Block { run, sequence: 2 };
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.rows = vec![TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                    sequence: 2,
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::Tool,
+                        vec![ContentBlock::ToolResult(ToolResult::new(
+                            ToolCallId::new(),
+                            ToolOutcome::Success {
+                                content: vec![ContentBlock::Text {
+                                    text: "Before\nOPENAI_API_KEY=fixture-value-123\nAfter".into(),
+                                }],
+                            },
+                        ))],
+                    ),
+                    committed_at: None,
+                }),
+            }];
+            view.list.reset(view.rows.len());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let tool_copy_id: &'static str =
+        Box::leak(format!("transcript-message-copy-{}", tool_key.suffix()).into_boxed_str());
+    let bounds = window
+        .debug_bounds(tool_copy_id)
+        .expect("tool message copy is visible");
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        let copy = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied text");
+        assert!(copy.contains("Before") && copy.contains("After"));
+        assert!(!copy.contains("fixture-value-123"));
+    });
 }

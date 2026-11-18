@@ -43,7 +43,7 @@ impl Store {
             {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
-            if !valid_team_name(&input.name) {
+            if input.name.trim().is_empty() || input.name.chars().any(char::is_control) {
                 return Err(StoreError::InvalidSeatName);
             }
             let project_id = input.project.to_string();

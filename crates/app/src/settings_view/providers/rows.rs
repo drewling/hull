@@ -353,7 +353,7 @@ fn render_profile_status_line(
     }
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             false,
             cx,
         ));

@@ -56,7 +56,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .unwrap();
     runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Continue after an answer".into(),
@@ -83,16 +82,14 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     work_input.media_type = Some("application/json".into());
     persist_artifact(&artifacts, &work_input, &input_bytes);
     runtime
-        .set_work_execution_input(project, task, Actor::User, 0, work_input)
+        .set_work_execution_input(project, task, 0, work_input)
         .await
         .unwrap();
 
-    let command_id = CommandId::new();
     let run = RunId::new();
     let message_id = MessageId::new();
     let generate = || {
         runtime.generate(
-            command_id,
             owner,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -142,7 +139,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .answer_decision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision: decision.id,
-                expected_revision: decision.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,
@@ -181,7 +177,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),
@@ -278,7 +273,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             hull_runtime::SeatMessageExecution {
                 run,
@@ -350,7 +344,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wake.clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route_id),
             effort: None,
             max_output_tokens: Some(64),

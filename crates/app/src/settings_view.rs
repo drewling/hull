@@ -14,6 +14,8 @@ use crate::{
 };
 use std::collections::HashMap;
 
+pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
+
 mod navigation;
 mod pages;
 mod providers;

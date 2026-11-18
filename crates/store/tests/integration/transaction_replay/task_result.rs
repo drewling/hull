@@ -72,6 +72,7 @@ impl Fixture {
             .unwrap()
             .unwrap()
             .1
+            .map(|result| result.map(|(_, text)| text))
     }
 }
 
@@ -190,7 +191,7 @@ fn task_result_requires_the_live_run_owner() {
             fixture.caller_run,
             fixture.target,
             fixture.project,
-            fixture.target_task
+            fixture.target_task,
         ),
         Err(StoreError::WrongOwner)
     ));
@@ -208,7 +209,7 @@ fn task_result_requires_the_live_run_owner() {
             fixture.caller_run,
             fixture.caller,
             fixture.project,
-            fixture.target_task
+            fixture.target_task,
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -254,7 +255,7 @@ fn assert_moved_seat_is_rejected(state: &str) {
             fixture.caller_run,
             fixture.caller,
             fixture.project,
-            fixture.target_task
+            fixture.target_task,
         ),
         Err(StoreError::SeatNotFound)
     ));
@@ -280,7 +281,7 @@ fn task_result_rejects_cross_project_access() {
             fixture.caller_run,
             fixture.caller,
             other_project,
-            fixture.target_task
+            fixture.target_task,
         ),
         Err(StoreError::ProjectNotFound)
     ));
@@ -292,7 +293,7 @@ fn task_result_rejects_cross_project_access() {
                 fixture.caller_run,
                 fixture.caller,
                 fixture.project,
-                foreign_task
+                foreign_task,
             )
             .unwrap()
             .is_none()

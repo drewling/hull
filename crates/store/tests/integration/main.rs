@@ -2,6 +2,7 @@
 
 mod pending_admission;
 mod pending_pin;
+mod task_scope;
 mod user_profile_api;
 
 use hull_core::{CommandId, ProjectId, Scope, SeatId};
@@ -405,6 +406,7 @@ mod briefing_authorization;
 mod coordinator;
 mod decisions;
 mod project_active_work;
+mod project_lead;
 mod project_roster;
 mod project_tree;
 mod restart_recovery;

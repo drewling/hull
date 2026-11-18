@@ -11,10 +11,11 @@ use gpui_component::{Icon, Sizable, h_flex};
 use gpui_kit::assets::IconName;
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
 
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeProjectData, TodoPlanLoadState},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
+    theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
 };
 
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
@@ -231,7 +232,7 @@ impl SeatTodoView {
                             .text_color(summary_color)
                             .children(matches!(self.state, TodoPlanLoadState::Loading).then(|| {
                                 crate::hull_spinner::hull_spinner(
-                                    crate::theme::HULL_SPINNER_INLINE_SIZE,
+                                    crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
                                     true,
                                     cx,
                                 )

@@ -13,10 +13,12 @@ use tokio_util::sync::CancellationToken;
 const PROJECT_SEAT_LOOKUP_LIMIT: usize = 500;
 
 mod reads;
+mod task_result;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_missions,
-    list_project_seats, list_seats_of_project, read_project_seat_plan, read_project_task_result,
+    list_project_seats, list_seats_of_project, read_project_seat_plan,
 };
+pub(super) use task_result::read_project_task_result;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -367,10 +369,6 @@ async fn create_first_instruction_work(
     instructions: String,
 ) -> Result<TaskId, ToolOutcome> {
     let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
-    let task_command = CommandId::from_uuid(uuid::Uuid::new_v5(
-        &call_uuid,
-        b"seat-first-message-command",
-    ));
     let message = Message::new(
         MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
         Role::User,
@@ -382,7 +380,6 @@ async fn create_first_instruction_work(
     let work = runtime
         .create_work_for_run_owner(
             CreateWorkInput {
-                command_id: task_command,
                 task,
                 scope,
                 title: "Initial seat instructions".into(),
@@ -424,6 +421,8 @@ struct RenamePodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenameSeatArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     seat: SeatId,
     name: String,
 }
@@ -573,13 +572,11 @@ pub(super) async fn rename_seat(
     else {
         return invalid_arguments();
     };
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     let seat = arguments.seat;
     match runtime
         .store_change(Some(project), None, move |store| {
             store.rename_seat_for_run_owner(
                 RenameSeatInput {
-                    command_id,
                     project,
                     seat,
                     name: arguments.name,
@@ -670,7 +667,7 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
         },
         RuntimeError::Store(crate::StoreError::InvalidSeatName) => ToolOutcome::Error {
             code: "invalid_seat_name".into(),
-            message: "seat names must be nonempty, contain no control characters, and be at most 128 characters".into(),
+            message: "seat names must be nonempty and contain no control characters".into(),
         },
         RuntimeError::Store(crate::StoreError::SeatNotFound) => ToolOutcome::Error {
             code: "seat_not_found".into(),

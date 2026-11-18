@@ -360,7 +360,7 @@ impl AppShell {
             &ProjectHomeViewInput {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
-                completed_work_focus: &self.project_completed_work_focus,
+                completed_results: self.completed_results.as_ref(),
                 data_reset_notice: self.data_reset_notice.as_deref(),
                 project_id: self
                     .runtime_data
@@ -437,6 +437,20 @@ impl AppShell {
         if self.destination == AppDestination::HullConversation {
             if let Some(error) = self.runtime_startup_error.clone() {
                 return self.render_runtime_startup_error(error, cx);
+            }
+            if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
+                return div()
+                    .id("hull-runtime-starting")
+                    .role(gpui::Role::Status)
+                    .aria_label("Starting Hull")
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(loading_state("Starting Hull…", cx))
+                    .test_support()
+                    .into_any_element();
             }
             if let Some(view) = &self.hull_conversation {
                 let no_projects = self.sidebar.read(cx).has_no_projects();

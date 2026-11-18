@@ -2,8 +2,8 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId,
-    ProjectRelativePath, Scope, SeatId, Timestamp,
+    ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath,
+    Scope, SeatId, Timestamp,
 };
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
@@ -121,7 +121,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .unwrap();
         runtime
             .create_work(CreateWorkInput {
-                command_id: CommandId::new(),
                 task,
                 scope: Scope::of_project(project),
                 title: "Answer question".into(),
@@ -155,13 +154,12 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
         media_type: Some("application/json".into()),
     };
     executor
-        .block_on(runtime.set_work_execution_input(project, task, Actor::User, 0, artifact))
+        .block_on(runtime.set_work_execution_input(project, task, 0, artifact))
         .unwrap();
     if completed {
         let finished_run = RunId::new();
         executor
             .block_on(runtime.generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: finished_run,
@@ -184,7 +182,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run,
@@ -323,7 +320,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                generate_command_id: CommandId::new(),
                 route: Some(route.clone()),
                 effort: None,
                 max_output_tokens: None,
@@ -433,7 +429,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .block_on(runtime.dispatch_wake(WakeDispatchInput {
                 project: Some(project),
                 wake: wakes[0].clone(),
-                generate_command_id: CommandId::new(),
                 route: Some(route),
                 effort: None,
                 max_output_tokens: Some(32),
@@ -589,7 +584,6 @@ async fn interrupted_inbox(
         .block_on(runtime.dispatch_wake(WakeDispatchInput {
             project: Some(project),
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(route),
             effort: None,
             max_output_tokens: None,

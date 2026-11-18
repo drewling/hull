@@ -3,6 +3,7 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
+mod credential_redaction;
 mod message_content;
 mod research;
 mod tool_calls;
@@ -219,7 +220,7 @@ impl TranscriptView {
             .gap_2()
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
-                crate::theme::HULL_SPINNER_HERO_SIZE,
+                crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
             ))
@@ -268,7 +269,7 @@ impl TranscriptView {
             .gap_2()
             .text_color(theme.text_muted)
             .child(crate::hull_spinner::hull_spinner(
-                crate::theme::HULL_SPINNER_HERO_SIZE,
+                crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
                 false,
                 cx,
             ))
@@ -623,7 +624,7 @@ fn render_inline_activity(
         .text_size(px(crate::theme::META_SIZE))
         .text_color(cx.hull_theme().text_muted)
         .child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             true,
             cx,
         ))
@@ -1007,7 +1008,11 @@ pub(super) fn message_text(message: &Message) -> String {
     {
         return display_copy;
     }
-    text
+    if message.role() == Role::Tool {
+        credential_redaction::redact_tool_text(&text)
+    } else {
+        text
+    }
 }
 
 fn tool_call_label(call: &hull_core::ToolCall) -> String {
