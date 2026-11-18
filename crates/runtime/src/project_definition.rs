@@ -3,8 +3,7 @@ use hull_core::{
 };
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -249,13 +248,9 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<(SourceRevision, String)>, RuntimeError> {
-        let source_references = self
-            .store_call(move |store| store.portable_project_definition_sources(project))
-            .await?;
-        let Some(source) = source_references
-            .into_iter()
-            .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-            .map(|reference| reference.source)
+        let Some(source) = self
+            .store_call(move |store| store.portable_seat_source(project, seat))
+            .await?
         else {
             return Ok(None);
         };

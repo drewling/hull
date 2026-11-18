@@ -69,8 +69,7 @@ pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableSourceReference, ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;

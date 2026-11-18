@@ -192,7 +192,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat pins are consumed as instruction authority; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
+- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
 - How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
 - Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
 - Depends on: none.
