@@ -7,8 +7,9 @@ pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
 pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
 pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
-const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
-const MODEL_DISCOVERY_TIMED_OUT: &str = "Checking connected provider models timed out. Try again.";
+pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
+pub(crate) const MODEL_DISCOVERY_TIMED_OUT: &str =
+    "Checking connected provider models timed out. Try again.";
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};

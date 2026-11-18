@@ -21,6 +21,7 @@ mod chips;
 mod focus;
 mod model_chip;
 mod model_menu;
+mod model_warning;
 mod outline;
 mod status;
 mod surface;

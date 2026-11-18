@@ -573,6 +573,12 @@ impl Render for ModelMenu {
                         if status == crate::model_picker::LOADING_MODEL_STATUS {
                             return menu.child(loading_status(cx));
                         }
+                        if status == crate::model_picker::MODEL_DISCOVERY_FAILED
+                            || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT
+                        {
+                            return menu
+                                .child(super::model_warning::discovery_warning(&status, cx));
+                        }
                         menu.child(
                             div()
                                 .id("model-session-status")
