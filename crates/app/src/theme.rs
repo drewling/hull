@@ -323,6 +323,11 @@ pub const LIST_ROW_HEIGHT: f32 = 32.0;
 pub const FOLLOW_LATEST_WIDTH: f32 = 126.0;
 pub const FOLLOW_LATEST_ICON_SIZE: f32 = 14.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
+/// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
+pub(crate) fn menu_shadow() -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(0.0), px(2.0), rgba(0x0000_0014).into()).blur_radius(px(6.0))
+}
+
 pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }

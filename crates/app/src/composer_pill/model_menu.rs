@@ -1,5 +1,18 @@
 //! Anchored model list with informational text outside its keyboard selection.
 const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
+// Cleaned FigCraft picker: 3px inside the 1px border, 28px rows on a 30px pitch, names inset 28px
+// (32px from the menu edge), 10px right inset, 18px tags.
+const MODEL_MENU_PADDING: f32 = 3.0;
+const MODEL_ROW_HEIGHT: f32 = 28.0;
+const MODEL_ROW_GAP: f32 = 2.0;
+const MODEL_ROW_INSET_LEFT: f32 = 28.0;
+const MODEL_ROW_INSET_RIGHT: f32 = 10.0;
+const MODEL_HEADING_HEIGHT: f32 = 32.0;
+const MODEL_TAG_HEIGHT: f32 = 18.0;
+const MODEL_TAG_PADDING: f32 = 6.0;
+const MODEL_ICON_SIZE: f32 = 16.0;
+const MODEL_SKELETON_WIDTHS: [f32; 3] = [150.0, 104.0, 128.0];
+const MODEL_SKELETON_HEIGHT: f32 = 10.0;
 #[cfg(test)]
 mod tests;
 
@@ -18,7 +31,7 @@ use gpui_component::{
 use gpui_kit::TestSupportExt;
 
 use super::{ModelChoiceListener, ModelPickerChoice};
-use crate::theme::{META_SIZE, spacing};
+use crate::theme::{LABEL_SIZE, META_SIZE, spacing};
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
@@ -44,7 +57,7 @@ impl ModelMenu {
             .position(|choice| choice.selected && enabled(choice))
             .or_else(|| choices.iter().position(enabled))
             .unwrap_or(choices.len());
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_visible(cx);
@@ -222,62 +235,67 @@ impl ModelMenu {
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 
-    fn row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
+    fn row(
+        &self,
+        index: usize,
+        choice: &ModelPickerChoice,
+        keyboard: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
-            return self.retry_row(index, choice, cx);
+            return self.retry_row(index, choice, cx).into_any_element();
         }
-        let visible_reason = choice
-            .disabled_reason
-            .clone()
-            .filter(|reason| reason != crate::model_picker::SELECTION_LOAD_FAILED);
-        let label = if choice.selected && !enabled(choice) {
-            format!("{} · Saved", choice.label)
-        } else {
-            choice.label.clone()
-        };
-        ListItem::new(("model-choice", index))
+        let theme = cx.hull_theme();
+        let highlighted = self.selected == index;
+        let label = choice.label.clone();
+        // The frame shows only the name and its tags; the rest of what is known is in the tooltip.
+        let tooltip = choice_accessible_label(choice);
+        div()
+            .h(px(MODEL_ROW_HEIGHT))
             .w_full()
-            .disabled(!enabled(choice))
-            .selected(self.selected == index)
-            .secondary_selected(self.selected == index)
-            .text_size(px(META_SIZE))
-            .confirmed(choice.selected && enabled(choice))
-            .check_icon(IconName::Check)
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .pl(px(MODEL_ROW_INSET_LEFT))
+            .pr(px(MODEL_ROW_INSET_RIGHT))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .text_size(px(crate::theme::BODY_SIZE))
+            .text_color(theme.text)
+            .when(highlighted, |row| row.bg(theme.hover))
+            .hover(|row| row.bg(theme.hover))
+            .when(highlighted && keyboard, |row| {
+                row.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
+                        .spread_radius(px(spacing::XXXS))
+                        .inset(),
+                ])
+            })
             .child(
                 div()
                     .id(("model-choice-label", index))
+                    .flex_1()
                     .min_w_0()
-                    // A disabled list row turns all its text muted; the saved row is the current state, not an
-                    // unavailable option, so its label keeps normal ink (detail and reason stay quiet).
-                    .when(choice.selected && !enabled(choice), |label| {
-                        label.text_color(cx.hull_theme().text)
-                    })
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(label.clone())
-                    .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)),
+                    .child(label)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
-            .when(!choice.detail.is_empty(), |row| {
-                row.child(
-                    div()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_color(cx.hull_theme().text_muted)
-                        .child(choice.detail.clone()),
-                )
-            })
-            .when_some(visible_reason, |row, reason| {
-                row.child(
-                    div()
-                        .id(("model-choice-reason", index))
-                        .debug_selector(|| "model-choice-disabled-reason".to_owned())
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_color(cx.hull_theme().text_faint)
-                        .child(reason),
-                )
-            })
+            .children(choice.tags.iter().map(|tag| {
+                div()
+                    .h(px(MODEL_TAG_HEIGHT))
+                    .flex_none()
+                    .px(px(MODEL_TAG_PADDING))
+                    .flex()
+                    .items_center()
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(spacing::XXS))
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(tag.label())
+            }))
+            .into_any_element()
     }
 
     fn retry_row(&self, index: usize, choice: &ModelPickerChoice, cx: &Context<Self>) -> ListItem {
@@ -315,12 +333,53 @@ impl ModelMenu {
     }
 }
 
+/// "Checking providers…" with the shared spinner and three placeholder lines while the lists load.
+fn loading_status(cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    div()
+        .id("model-session-status")
+        .role(gpui::Role::Status)
+        .aria_label("Checking providers…")
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .px(px(spacing::XS))
+        .py(px(spacing::XS))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(MODEL_TAG_PADDING))
+                .text_size(px(LABEL_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(crate::hull_spinner::hull_spinner(
+                    MODEL_ICON_SIZE,
+                    false,
+                    cx,
+                ))
+                .child("Checking providers…"),
+        )
+        .children(MODEL_SKELETON_WIDTHS.map(|width| {
+            div()
+                .h(px(MODEL_SKELETON_HEIGHT))
+                .w(px(width))
+                .rounded(px(spacing::XXS))
+                .bg(theme.hover)
+        }))
+        .test_support()
+}
+
 fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
-    let label = if choice.selected && !enabled(choice) {
+    let mut label = if choice.selected && !enabled(choice) {
         format!("{} · Saved", choice.label)
     } else {
         choice.label.clone()
     };
+    for tag in &choice.tags {
+        label.push_str(", ");
+        label.push_str(tag.spoken());
+    }
     let route = match &choice.target {
         Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
             Some(route.route_id.as_str())
@@ -373,6 +432,7 @@ impl Render for ModelMenu {
             "Search models. No model highlighted".to_owned()
         };
         let viewport = window.viewport_size();
+        let keyboard = window.last_input_was_keyboard();
         let mut pending_heading = None;
         let rows: Vec<_> = self
             .choices
@@ -396,15 +456,15 @@ impl Render for ModelMenu {
             .aria_label("Choose model")
             .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
             .max_h(viewport.height * 0.6)
-            .p(px(spacing::XXS))
+            .p(px(MODEL_MENU_PADDING))
             .flex()
             .flex_col()
-            .gap(px(spacing::XXS))
             .min_w_0()
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .bg(cx.hull_theme().surface)
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .bg(cx.hull_theme().raised)
             .border_1()
             .border_color(cx.hull_theme().border)
+            .shadow(vec![crate::theme::menu_shadow()])
             .on_action(
                 cx.listener(|_, _: &gpui_kit::base::actions::Cancel, _, cx| {
                     cx.emit(DismissEvent);
@@ -435,7 +495,29 @@ impl Render for ModelMenu {
                 window.prevent_default();
                 cx.stop_propagation();
             }))
-            .child(Input::new(&self.search).aria_label(search_label).w_full())
+            .child(
+                div()
+                    .h(px(MODEL_ROW_HEIGHT))
+                    .flex_shrink_0()
+                    .px(px(spacing::XS))
+                    .border_b_1()
+                    .border_color(cx.hull_theme().border)
+                    .child(
+                        Input::new(&self.search)
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size(px(MODEL_ICON_SIZE))
+                                    .text_color(cx.hull_theme().text_muted),
+                            )
+                            .small()
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .aria_label(search_label)
+                            .w_full(),
+                    ),
+            )
             .child(
                 div()
                     .id("model-menu-results")
@@ -451,20 +533,15 @@ impl Render for ModelMenu {
                         } else {
                             status.clone()
                         };
-                        let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
+                        if status == crate::model_picker::LOADING_MODEL_STATUS {
+                            return menu.child(loading_status(cx));
+                        }
                         menu.child(
                             div()
                                 .id("model-session-status")
                                 .flex()
                                 .items_center()
                                 .gap(px(spacing::XS))
-                                .when(loading, |row| {
-                                    row.child(crate::hull_spinner::hull_spinner(
-                                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                                        false,
-                                        cx,
-                                    ))
-                                })
                                 .aria_label(displayed.clone())
                                 .min_w_0()
                                 .whitespace_normal()
@@ -522,41 +599,49 @@ impl Render for ModelMenu {
                                 .when_some(heading, |row, heading| {
                                     row.child(
                                         div()
-                                            .px(px(spacing::SM))
-                                            .py(px(spacing::XS))
-                                            .text_size(px(META_SIZE))
-                                            .text_color(cx.hull_theme().text_muted)
+                                            .h(px(MODEL_HEADING_HEIGHT))
+                                            .flex()
+                                            .items_end()
+                                            .pb(px(spacing::XXS))
+                                            .pl(px(MODEL_ROW_INSET_LEFT))
+                                            .text_size(px(LABEL_SIZE))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(cx.hull_theme().text_faint)
                                             .child(heading),
                                     )
                                 })
+                                .pb(px(MODEL_ROW_GAP))
                                 .child(
                                     self.item(index, choice, cx)
-                                        .child(self.row(index, choice, cx)),
+                                        .child(self.row(index, choice, keyboard, cx)),
                                 )
                         })
                     }))
                     .child(
-                        ListItem::new("model-settings")
+                        div()
+                            .id("model-settings")
                             .role(gpui::Role::MenuItem)
-                            .text_size(px(META_SIZE))
-                            .accessibility_label("Manage providers")
-                            .selected(self.selected == settings_index)
-                            .secondary_selected(self.selected == settings_index)
-                            .border_t_1()
-                            .border_color(cx.hull_theme().border)
+                            .aria_label("Manage providers")
+                            .h(px(MODEL_ROW_HEIGHT))
+                            .mt(px(MODEL_ROW_GAP))
+                            .flex()
+                            .items_center()
+                            .gap(px(MODEL_TAG_PADDING))
+                            .pl(px(spacing::XS))
+                            .pr(px(MODEL_ROW_INSET_RIGHT))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .when(self.selected == settings_index, |row| {
+                                row.bg(cx.hull_theme().hover)
+                            })
+                            .hover(|row| row.bg(cx.hull_theme().hover))
+                            .cursor_pointer()
+                            .child(Icon::new(IconName::Settings).size(px(MODEL_ICON_SIZE)))
                             .child("Manage providers…")
-                            .suffix(|_, _| Icon::new(IconName::Settings).small())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.activate(settings_index, window, cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .px(px(spacing::SM))
-                            .py(px(spacing::XS))
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
-                            .child("Applies to the next turn"),
+                            }))
+                            .test_support(),
                     ),
             )
     }

@@ -343,6 +343,7 @@ impl ModelPicker {
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
+                ..Default::default()
             });
         }
         choices
