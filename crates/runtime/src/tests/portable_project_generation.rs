@@ -151,6 +151,70 @@ async fn invalid_portable_graphs_report_invalid_without_creating_a_project() {
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn unrelated_source_metadata_does_not_block_a_seats_valid_instructions() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime_with(
+        data.path(),
+        Arc::new(ScriptedProvider::new(vec![durable_answer()])),
+    );
+    let project = ProjectId::new();
+    let lead = SeatId::new();
+    let mission = hull_core::MissionId::new();
+    std::fs::create_dir_all(root.path().join(".hull")).unwrap();
+    std::fs::write(root.path().join("lead.md"), "Lead instructions").unwrap();
+    std::fs::write(root.path().join("mission.md"), "Mission spec").unwrap();
+    let manifest = serde_json::json!({
+        "version": 1, "project": {"id": project, "name": "Portable"},
+        "project_lead_seat_id": lead,
+        "seats": [{"id": lead, "name": "Lead", "role": "lead", "instructions": "lead.md"}],
+        "missions": [{"id": mission, "name": "Mission", "spec": "mission.md"}]
+    });
+    std::fs::write(
+        root.path().join(".hull/project.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    runtime
+        .import_project_folder(root.path().to_path_buf())
+        .await
+        .unwrap()
+        .unwrap();
+    let connection = rusqlite::Connection::open(data.path().join("store.sqlite")).unwrap();
+    connection.execute(
+        "UPDATE portable_definition_sources SET content_hash='damaged' WHERE project_id=?1 AND entity_kind='mission' AND entity_id=?2",
+        rusqlite::params![project.to_string(), mission.to_string()],
+    ).unwrap();
+    let task = TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Work".into(), lead)
+        .await
+        .unwrap();
+    let result = generate_command(
+        &runtime,
+        CommandId::new(),
+        RunId::new(),
+        task,
+        Scope::of_project(project),
+        lead,
+        MessageId::new(),
+        "Start work",
+        Some(32),
+    )
+    .await;
+    assert!(
+        result.is_ok(),
+        "valid seat source should remain usable: {result:?}"
+    );
+    let preserved: String = connection.query_row(
+        "SELECT content_hash FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='mission' AND entity_id=?2",
+        rusqlite::params![project.to_string(), mission.to_string()], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(preserved, "damaged");
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
     runtime
         .create_seat(
