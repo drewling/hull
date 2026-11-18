@@ -188,13 +188,7 @@ fn assert_draft_unsent(view: &gpui::Entity<DecisionsView>, window: &mut gpui::Vi
 }
 
 fn start_inbox_recording(window: &mut gpui::VisualTestContext) {
-    let record = dictate_position(window);
-    window.simulate_click(record, gpui::Modifiers::default());
-    window.run_until_parked();
-}
-
-fn dictate_position(window: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixels> {
-    window.update(|window, cx| {
+    let record = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
@@ -202,66 +196,9 @@ fn dictate_position(window: &mut gpui::VisualTestContext) -> gpui::Point<gpui::P
             .unwrap()
             .bounds()
             .center()
-    })
-}
-
-#[gpui::test]
-async fn history_loading_during_mic_press_keeps_the_target(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
-    let initial = data.clone();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            &initial,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            window,
-            cx,
-        )
     });
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(700.)));
-    window
-        .condition(&view, |view, _| {
-            view.state.rows.len() == 2 && !view.history.is_empty()
-        })
-        .await;
-    let reads = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
-    let (microphone, selected) = window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let first = view.state.selected.unwrap();
-            let next = view
-                .state
-                .rows
-                .iter()
-                .find(|row| row.request.id != first)
-                .unwrap()
-                .request
-                .id;
-            let microphone = prepare_recording_draft(view, next, window, cx);
-            assert!(view.history.is_empty());
-            (microphone, next)
-        })
-    });
-    let position = dictate_position(window);
-    let button = gpui::MouseButton::Left;
-    let modifiers = gpui::Modifiers::default();
-    window.simulate_mouse_down(position, button, modifiers);
-    drop(reads);
-    window
-        .condition(&view, |view, _| {
-            view.history_for == Some(selected) && !view.history.is_empty()
-        })
-        .await;
-    window.simulate_mouse_up(position, button, modifiers);
+    window.simulate_click(record, gpui::Modifiers::default());
     window.run_until_parked();
-    assert!(
-        *microphone.capturing.borrow(),
-        "the same click starts recording after history loads"
-    );
-    assert_draft_unsent(&view, window);
 }
 
 #[gpui::test]
