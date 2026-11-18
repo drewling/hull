@@ -42,6 +42,27 @@ fn sensitive_name(name: &str) -> bool {
     .any(|marker| lower.ends_with(marker))
 }
 
+fn aws_credential_suffix<'a>(name: &str, value: &'a str) -> Option<&'a str> {
+    let (credential, suffix) = value.split_once("; ")?;
+    let valid = if name.eq_ignore_ascii_case("AWS_ACCESS_KEY_ID") {
+        credential.len() == 20
+            && ["AKIA", "ASIA", "AIDA", "AROA", "ANPA", "ANVA"]
+                .iter()
+                .any(|prefix| credential.starts_with(prefix))
+            && credential
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+    } else if name.eq_ignore_ascii_case("AWS_SECRET_ACCESS_KEY") {
+        credential.len() == 40
+            && credential
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'+' | b'='))
+    } else {
+        false
+    };
+    valid.then_some(suffix)
+}
+
 fn redact_json(value: &mut Value) -> bool {
     match value {
         Value::Object(fields) => fields.iter_mut().fold(false, |changed, (key, value)| {
@@ -134,11 +155,18 @@ fn redact_plain(text: &str) -> String {
                 ":"
             });
             output.push_str(REDACTED);
-            if value.trim().is_empty()
-                || value.trim().eq_ignore_ascii_case("bearer")
-                || value.trim_start().starts_with(['{', '['])
-                || value.trim_start().starts_with(['"', '\''])
-                    && !value.trim_end().ends_with(['"', '\''])
+            let name = prefix.split_whitespace().last().unwrap_or_default();
+            let suffix = aws_credential_suffix(name, value);
+            if let Some(suffix) = suffix {
+                output.push_str("; ");
+                output.push_str(suffix);
+            }
+            if suffix.is_none()
+                && (value.trim().is_empty()
+                    || value.trim().eq_ignore_ascii_case("bearer")
+                    || value.trim_start().starts_with(['{', '['])
+                    || value.trim_start().starts_with(['"', '\''])
+                        && !value.trim_end().ends_with(['"', '\'']))
             {
                 return output;
             }

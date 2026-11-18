@@ -349,6 +349,19 @@ fn tool_result_copy_masks_credential_assignments_and_urls() {
 }
 
 #[test]
+fn aws_credential_assignments_preserve_safe_trailing_text_in_details_and_copy() {
+    assert_tool_result_masks(
+        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed",
+        "AKIA0000000000000000",
+        "; request completed",
+    );
+
+    let secret = "A".repeat(40);
+    let input = format!("Tool error: AWS_SECRET_ACCESS_KEY={secret}; request completed");
+    assert_tool_result_masks(&input, &secret, "; request completed");
+}
+
+#[test]
 fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
     for (input, hidden, visible) in [
         (
