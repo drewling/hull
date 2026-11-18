@@ -8,12 +8,175 @@ use hull_runtime::{
     WakeDispatchOutcome,
 };
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The stop answer, absence of an automatic wake and explicit next turn form one user journey."
+)]
+async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-once",
+            "project.create_pod",
+            serde_json::json!({"name":"One pod"}),
+        ),
+        text_turn("Paused at the turn limit"),
+        text_turn("Continued with the user's guidance"),
+    ]));
+    let garden = garden_with_providers(
+        root.path(),
+        Arc::new(ScriptedProvider::new(vec![])),
+        provider.clone(),
+    )
+    .await;
+    let task = TaskId::new();
+    garden
+        .runtime
+        .create_task(
+            CommandId::new(),
+            garden.project,
+            task,
+            "Review work".into(),
+            garden.lead,
+        )
+        .await
+        .unwrap();
+    garden
+        .runtime
+        .set_seat_turn_limit(garden.lead, hull_core::SeatTurnLimit::Limited(1))
+        .await
+        .unwrap();
+    let source_run = RunId::new();
+    let message = |text: &str| {
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text { text: text.into() }],
+        )
+    };
+    let execution = |run| SeatMessageExecution {
+        run,
+        work: Some((Scope::of_project(garden.project), task)),
+        route: RouteId::from("lead-route"),
+        max_output_tokens: None,
+    };
+    let result = garden
+        .runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: garden.lead,
+            message: message("Create one pod, then pause"),
+            execution: execution(source_run),
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await;
+    assert!(matches!(
+        result,
+        Err(hull_runtime::RuntimeError::ToolRoundLimit)
+    ));
+    assert_eq!(provider.request_count(), 2);
+    let read = DecisionReadContext::for_local_user(vec![garden.project]).unwrap();
+    let inbox = garden
+        .runtime
+        .decision_inbox_page(&read, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    let [question] = inbox.decisions.as_slice() else {
+        panic!("one stop question expected")
+    };
+    assert!(
+        matches!(question.source, Some(hull_core::DecisionSource::Run { run, .. }) if run == source_run)
+    );
+    let option = &question.request.response_options[0];
+    garden
+        .runtime
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: question.request.id,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(option.label.clone()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: None,
+        })
+        .await
+        .unwrap();
+    assert!(
+        garden
+            .runtime
+            .pending_wakes_due(garden.project, Timestamp::now(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        garden
+            .runtime
+            .wake_history(garden.project, 10)
+            .await
+            .unwrap()
+            .is_empty(),
+        "acknowledging a stop must not create a future or terminal wake"
+    );
+    assert_eq!(
+        provider.request_count(),
+        2,
+        "acknowledging a stop must not dispatch a run"
+    );
+    let next_run = RunId::new();
+    assert_ne!(source_run, next_run);
+    garden
+        .runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: garden.lead,
+            message: message("Continue with the remaining work"),
+            execution: execution(next_run),
+        })
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let next = garden
+        .runtime
+        .run_record(Some(garden.project), next_run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.state, hull_core::RunState::Completed);
+    assert_eq!(provider.request_count(), 3);
+    let roster = garden
+        .runtime
+        .project_roster(garden.project, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        roster
+            .pods
+            .iter()
+            .filter(|pod| pod.name == "One pod")
+            .count(),
+        1
+    );
+    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn completed_unpinned_task(garden: &Garden) -> TaskId {
     let task = TaskId::new();
     garden
         .runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(garden.project),
             title: "Already completed".into(),
@@ -105,7 +268,6 @@ async fn answer_project_chat(garden: &Garden, question: &hull_core::DecisionSnap
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.request.id,
-            expected_revision: question.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -139,7 +301,6 @@ async fn pending_dispatch(garden: &Garden, wake: WakeId) -> WakeDispatchInput {
     WakeDispatchInput {
         project: Some(garden.project),
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("lead-route")),
         effort: None,
         max_output_tokens: None,
@@ -268,7 +429,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
         let record = reopened
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 question.request.id,
             )
             .unwrap();

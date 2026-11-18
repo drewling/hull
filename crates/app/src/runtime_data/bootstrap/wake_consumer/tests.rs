@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
-    Actor, AnswerOrigin, ContentBlock, DecisionAnswer, DecisionResponsePayload, DecisionValue,
-    Message, MessageId, Role, RunId, SeatId,
+    Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
+    DecisionValue, Message, MessageId, Role, RunId, SeatId,
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
@@ -45,7 +45,6 @@ async fn answered_host_wake(runtime: &Runtime) -> hull_runtime::WakeIntent {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: decision.request.id,
-                expected_revision: decision.request.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,
@@ -136,7 +135,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .unwrap();
     runtime
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(project),
             title: "Work".into(),
@@ -166,7 +164,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .set_work_execution_input(
             project,
             task,
-            Actor::User,
             0,
             ArtifactRef {
                 path,
@@ -245,7 +242,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
 }
 
 #[tokio::test]
-async fn pending_host_wake_is_reread_and_deferred_after_pre_admission_failure() {
+async fn host_wake_failure_deferral_rejects_stale_and_repeated_attempts() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![scripted_question()]));
     let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider);
@@ -260,6 +257,7 @@ async fn pending_host_wake_is_reread_and_deferred_after_pre_admission_failure() 
         .unwrap();
     assert_eq!(still_due.wakes[0].revision, wake.revision);
     assert_eq!(still_due.wakes[0].attempts, 0);
+    defer_host_dispatch_error(&runtime, &wake, &error).await;
     defer_host_dispatch_error(&runtime, &wake, &error).await;
     assert!(
         runtime

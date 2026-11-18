@@ -1,5 +1,5 @@
 use super::{ProjectId, SeatId, Store, StoreError, Timestamp, timestamp_text};
-use hull_core::{ProjectLeadDesignation, ProjectLeadState};
+use hull_core::{ProjectLeadDesignation, ProjectLeadState, RunId};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +38,33 @@ impl Store {
         new_seat: SeatId,
         initial_model: Option<&hull_core::SeatModelRoute>,
     ) -> Result<ProjectLeadProvision, StoreError> {
-        provision_lead(self, project, new_seat, false, initial_model)
+        provision_lead(
+            self,
+            project,
+            new_seat,
+            ProvisionAuthority::Ensure,
+            initial_model,
+        )
+    }
+
+    /// Ensures a lead for an active project on behalf of a currently admitted run owner.
+    ///
+    /// # Errors
+    /// Returns an error if the run, sender, target project or designation is invalid.
+    pub fn ensure_project_lead_for_run_owner(
+        &self,
+        project: ProjectId,
+        new_seat: SeatId,
+        initial_model: Option<&hull_core::SeatModelRoute>,
+        caller: (RunId, SeatId),
+    ) -> Result<ProjectLeadProvision, StoreError> {
+        provision_lead(
+            self,
+            project,
+            new_seat,
+            ProvisionAuthority::Run(caller),
+            initial_model,
+        )
     }
 
     /// Restores a revoked project with a newly created dedicated lead seat.
@@ -54,7 +80,13 @@ impl Store {
         new_seat: SeatId,
         initial_model: Option<&hull_core::SeatModelRoute>,
     ) -> Result<ProjectLeadProvision, StoreError> {
-        provision_lead(self, project, new_seat, true, initial_model)
+        provision_lead(
+            self,
+            project,
+            new_seat,
+            ProvisionAuthority::Restore,
+            initial_model,
+        )
     }
 
     /// Transfers a project lead designation through a trusted host lifecycle path.
@@ -126,16 +158,26 @@ impl Store {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ProvisionAuthority {
+    Ensure,
+    Restore,
+    Run((RunId, SeatId)),
+}
+
 fn provision_lead(
     store: &Store,
     project: ProjectId,
     new_seat: SeatId,
-    restore: bool,
+    authority: ProvisionAuthority,
     initial_model: Option<&hull_core::SeatModelRoute>,
 ) -> Result<ProjectLeadProvision, StoreError> {
-    let created_at = Timestamp::now();
     store.with_connection(|connection| {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let ProvisionAuthority::Run((run, owner)) = authority {
+            crate::runs::validate_live_message_sender(&transaction, run, owner)?;
+            crate::work_validation::validate_active_project(&transaction, project)?;
+        }
         let current = read_designation(&transaction, project)?;
         match current.state {
             ProjectLeadState::Designated => {
@@ -144,10 +186,10 @@ fn provision_lead(
                     created: false,
                 });
             }
-            ProjectLeadState::Revoked if !restore => {
+            ProjectLeadState::Revoked if !matches!(authority, ProvisionAuthority::Restore) => {
                 return Err(StoreError::ProjectLeadUnavailable);
             }
-            ProjectLeadState::Uninitialized if restore => {
+            ProjectLeadState::Uninitialized if matches!(authority, ProvisionAuthority::Restore) => {
                 return Err(StoreError::ProjectLeadNotRevoked);
             }
             ProjectLeadState::Uninitialized | ProjectLeadState::Revoked => {}
@@ -173,7 +215,7 @@ fn provision_lead(
                 project.to_string(),
                 LEAD_NAME,
                 OPERATOR_ROLE,
-                timestamp_text(created_at),
+                timestamp_text(Timestamp::now()),
                 model,
             ],
         )?;

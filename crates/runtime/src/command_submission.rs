@@ -1,6 +1,6 @@
 use super::{
-    Actor, AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError,
-    StoreError, TaskId, workflows,
+    AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError, TaskId,
+    workflows,
 };
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
@@ -75,19 +75,15 @@ impl Runtime {
     /// Pins a validated execution input to a work item.
     ///
     /// # Errors
-    /// Returns an error if the actor, input, or work revision is invalid.
+    /// Returns an error if the input, project, or work revision is invalid.
     pub async fn set_work_execution_input(
         &self,
         project: ProjectId,
         task: TaskId,
-        actor: Actor,
         expected_revision: u64,
         input: ArtifactRef,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        if actor != Actor::User {
-            return Err(RuntimeError::Store(StoreError::WorkNotAuthorized));
-        }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();
         self.blocking_call(move || {
@@ -95,7 +91,7 @@ impl Runtime {
         })
         .await?;
         self.store_change(Some(project), None, move |store| {
-            store.set_work_execution_input(project, task, actor, expected_revision, &input)
+            store.set_work_execution_input(project, task, expected_revision, &input)
         })
         .await?;
         Ok(())

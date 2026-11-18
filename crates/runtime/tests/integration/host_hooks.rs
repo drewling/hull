@@ -5,6 +5,7 @@ use hull_runtime::{
 };
 mod away_dynamic;
 mod away_transform;
+mod rename_scope;
 
 use std::{
     io::{Read, Write},

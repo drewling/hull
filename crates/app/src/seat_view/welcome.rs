@@ -1,9 +1,8 @@
 //! Empty Hull chat and its draft-only example prompts.
 
 use super::SeatView;
-use crate::theme::{
-    ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, META_SIZE, PAGE_TITLE_SIZE, spacing,
-};
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
+use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, spacing};
 use gpui::{Context, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Icon, Sizable};
@@ -187,8 +186,12 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
+        let first_run = self.first_run_guide(cx);
+        let showing_first_run = first_run.is_some();
         let transcript = self.transcript.read(cx);
-        let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
+        // The first-run guide has its own welcome, so the plain welcome is for chats with projects.
+        let welcome =
+            transcript.is_empty_hull_chat() && !transcript.is_find_open() && !showing_first_run;
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         div()
             .key_context("SeatChat")
@@ -240,7 +243,10 @@ impl Render for SeatView {
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
                     .when_some(self.todo_view.clone(), gpui::ParentElement::child)
-                    .child(self.transcript.clone())
+                    .children(first_run)
+                    .when(!showing_first_run, |view| {
+                        view.child(self.transcript.clone())
+                    })
                     .child(
                         div()
                             .w_full()

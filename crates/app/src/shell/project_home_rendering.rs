@@ -1,4 +1,3 @@
-use super::ProjectLoadError::{Runtime, TaskFailed};
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{page_title, section_heading};
@@ -8,7 +7,8 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
-    pub(super) completed_work_focus: &'a gpui::FocusHandle,
+    pub(super) completed_results:
+        Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
     pub(super) data_reset_notice: Option<&'a str>,
 }
 
@@ -24,7 +24,7 @@ pub(super) fn project_home_view(
         model,
         fallback_project_name,
         project_id,
-        completed_work_focus,
+        completed_results,
         data_reset_notice,
     } = *input;
     let project_name = model
@@ -70,7 +70,7 @@ pub(super) fn project_home_view(
             .child(project_home_sections(
                 model,
                 shell,
-                completed_work_focus,
+                completed_results,
                 window,
                 cx,
             ));
@@ -303,121 +303,6 @@ fn mission_usage_header(
     }
 }
 
-fn project_home_metadata(
-    model: Option<&ProjectHomeModel>,
-    root_recovery_visible: bool,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let mut properties = h_flex()
-        .gap(px(spacing::MD))
-        .flex_wrap()
-        .text_size(px(META_SIZE))
-        .text_color(theme.text_muted);
-    let mut live_status_note: Option<String> = None;
-    if let Some(model) = model {
-        match &model.metadata {
-            ProjectHomeSection::Ready(_) => match model.project_root() {
-                Some(root) => {
-                    let path = root.display().to_string();
-                    let folder_name = root
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(&path)
-                        .to_owned();
-                    let tooltip_path = path.clone();
-                    properties = properties.child(
-                        h_flex()
-                            .id("project-home-path")
-                            .gap(px(spacing::XXS))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(tooltip_path.clone()).build(window, cx)
-                            })
-                            .child(Icon::new(IconName::Folder).size(px(ICON_SIZE)))
-                            .child(
-                                div()
-                                    .text_color(if model.root_recovery_issue.is_some() {
-                                        theme.status_waiting
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .child(folder_name),
-                            ),
-                    );
-                }
-                None => properties = properties.child("Folder not set"),
-            },
-            ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
-            ProjectHomeSection::Failed(error) => {
-                properties = properties.child(match error {
-                    ProjectLoadError::Busy => "Project data is busy",
-                    ProjectLoadError::ExecutorStopped => "Project data service stopped",
-                    Runtime(_) | TaskFailed(_) => "Couldn't load project data",
-                });
-            }
-        }
-        match &model.seats {
-            ProjectHomeSection::Ready(seats) => {
-                let seat_count = seats.len();
-                let seat_suffix = if seat_count == 1 { "" } else { "s" };
-                let mut seat_summary = h_flex()
-                    .gap(px(spacing::XXS))
-                    .child(format!("{seat_count} seat{seat_suffix}"));
-                if let Some((working, waiting, idle, unknown)) =
-                    project_seat_state_counts(model, seats)
-                {
-                    if working + waiting + idle + unknown > 0 {
-                        seat_summary = seat_summary
-                            .child("·")
-                            .child(seat_state_summary(working, waiting, idle, unknown, cx));
-                    }
-                } else {
-                    live_status_note = Some("Live status is unconfirmed.".to_owned());
-                }
-                properties = properties.child(seat_summary);
-            }
-            ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
-            ProjectHomeSection::Failed(_) => {
-                properties = properties.child("Seat count unavailable");
-            }
-        }
-        let no_active_work = matches!(
-            &model.active_work,
-            ProjectHomeSection::Ready(snapshot) if snapshot.items.is_empty() && !snapshot.has_more
-        );
-        properties = properties.child(
-            h_flex()
-                .gap(px(spacing::XXXS))
-                .child(Icon::new(IconName::ChartPie).size(px(ICON_SIZE)))
-                .child(project_cost_label_for(model.cost, no_active_work)),
-        );
-    }
-    let notice = if root_recovery_visible {
-        None
-    } else {
-        model.and_then(|model| {
-            model
-                .recovery_issue
-                .map(|issue| issue.wake_admission_message().to_owned())
-                .or(live_status_note)
-        })
-    };
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(spacing::XXS))
-        .child(properties)
-        .when_some(notice, |header, notice| {
-            header.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(notice),
-            )
-        })
-}
-
 fn project_home_header(
     project_name: &str,
     project_id: Option<ProjectId>,
@@ -430,7 +315,8 @@ fn project_home_header(
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
     });
-    let metadata = project_home_metadata(model, root_recovery.is_some(), cx);
+    let metadata =
+        super::project_home_metadata::project_home_metadata(model, root_recovery.is_some(), cx);
     let weak = shell.clone();
     div()
         .flex()
@@ -493,7 +379,7 @@ fn project_home_header(
         .when_some(root_recovery, gpui::ParentElement::child)
 }
 
-fn project_seat_state_counts(
+pub(super) fn project_seat_state_counts(
     model: &ProjectHomeModel,
     seats: &[crate::project_home::ProjectHomeSeat],
 ) -> Option<(usize, usize, usize, usize)> {
@@ -513,7 +399,7 @@ fn project_seat_state_counts(
     Some((working, waiting, idle, unknown))
 }
 
-fn seat_state_summary(
+pub(super) fn seat_state_summary(
     working: usize,
     waiting: usize,
     idle: usize,
@@ -541,7 +427,7 @@ fn seat_state_summary(
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    completed_work_focus: &gpui::FocusHandle,
+    completed_results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -555,15 +441,7 @@ fn project_home_sections(
     }
     sections = sections
         .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
-        .child(
-            super::project_completed_work_rendering::project_home_completed_work(
-                model,
-                shell,
-                completed_work_focus,
-                window,
-                cx,
-            ),
-        );
+        .children(completed_results.cloned());
     if let Some(count) = model
         .exact_visible_needs_you_count()
         .filter(|count| *count > 0)
@@ -683,7 +561,10 @@ pub(super) fn project_home_error_section(
     )
 }
 
-fn project_cost_label_for(cost: Option<ProjectCostSummary>, no_active_work: bool) -> String {
+pub(super) fn project_cost_label_for(
+    cost: Option<ProjectCostSummary>,
+    no_active_work: bool,
+) -> String {
     let Some(cost) = cost else {
         return "Cost unknown".to_owned();
     };

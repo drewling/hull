@@ -83,6 +83,68 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
             .focus_handle(cx)
             .focus(window, cx);
     });
+    let mut moved = Vec::new();
+    for key in ["ctrl-escape", "alt-escape", "cmd-escape", "shift-escape"] {
+        window.update(|window, cx| {
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx)
+        });
+        window.simulate_keystrokes(key);
+        if !window.update(|window, cx| {
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        }) {
+            moved.push(key);
+        }
+    }
+    window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx)
+    });
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("escape").unwrap(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    if !window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+    }) {
+        moved.push("held escape");
+    }
+    assert!(moved.is_empty(), "unexpected focus movement: {moved:?}");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("escape").unwrap(),
+    });
+    window.simulate_input("x");
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).editor.read(cx).value()),
+        "x"
+    );
+    window.simulate_keystrokes("tab");
+    window.update(|_, cx| {
+        assert!(view.read(cx).editor.read(cx).value().starts_with('x'));
+        assert!(view.read(cx).state.can_answer());
+    });
+    window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx)
+    });
     window.simulate_keystrokes("escape");
     assert!(window.update(|window, cx| { view.read(cx).choice_focus_handle.is_focused(window) }));
     window.update(|window, cx| {
@@ -92,6 +154,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
             .focus_handle(cx)
             .focus(window, cx);
     });
+    window.simulate_keystrokes("cmd-a");
     window.simulate_input("Keep this exact draft");
     executor.shutdown_background();
     window.simulate_keystrokes("secondary-enter");

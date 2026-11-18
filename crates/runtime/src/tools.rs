@@ -41,6 +41,7 @@ pub fn host_tool_registrations(
         project_root,
         data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
+        [None, None],
     )
 }
 
@@ -49,13 +50,15 @@ pub(crate) fn host_tool_registrations_with_user_root(
     project_root: &Path,
     data_dir: &Path,
     user_root: Option<PathBuf>,
+    shared_web: [Option<ToolRegistration>; 2],
 ) -> Vec<ToolRegistration> {
+    let [search, fetch] = shared_web;
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
         ToolRegistration::project_set_working_directory(project, project_root),
-        crate::web_search::registration(data_dir),
+        search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
@@ -66,7 +69,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         project_root,
         user_root,
     ));
-    tools.push(crate::web_fetch::registration());
+    tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
     tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_rename_seat(project));
@@ -235,6 +238,7 @@ pub struct ToolRegistration {
 #[derive(Clone)]
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
+    BuiltinWeb(Arc<dyn RuntimeTool>),
     ProjectShell,
     ProjectFileRead {
         project: ProjectId,
@@ -359,7 +363,7 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(tool) => tool.project_scope(),
+            ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
             ToolBackend::ProjectShell => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
@@ -404,6 +408,14 @@ impl ToolRegistration {
         }
     }
 
+    pub(crate) fn builtin_web(tool: Arc<dyn RuntimeTool>) -> Self {
+        let schema = tool.schema().clone();
+        Self {
+            backend: ToolBackend::BuiltinWeb(tool),
+            schema,
+        }
+    }
+
     pub(crate) fn mcp(
         project: ProjectId,
         session: Arc<McpSession>,
@@ -428,7 +440,11 @@ impl ToolRegistration {
     ///
     /// Runtime resolves the root from the current project when the tool is invoked. A `start`
     /// returns its task ID immediately and may report `queued` while active process capacity is
-    /// occupied. Use that ID with `read` or `cancel`; queued tasks start when capacity is available.
+    /// occupied. A `run` waits and returns its first page. Use `read` with `after_offset` set to
+    /// the previous page's `next_offset` while `has_more` is true; queued tasks start when capacity
+    /// is available.
+    /// Output remains readable by byte cursor only during the owning run and uses temporary disk
+    /// space. Storage failures are reported as incomplete; commands are never retried automatically.
     /// The shell command is provided by the model and is not subject to the fixed-executable
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
@@ -442,7 +458,7 @@ impl ToolRegistration {
                     "action": {
                         "type": "string",
                         "enum": ["run", "start", "read", "cancel"],
-                        "description": "start returns a task_id immediately and may report queued while active process capacity is occupied. Use that task_id with read or cancel."
+                        "description": "run waits for completion and returns an output page; start returns a task_id immediately and may report queued. If has_more is true, use read with the task_id and after_offset set to next_offset. Use read or cancel within the same run. Output uses temporary disk space and remains available only until that run ends; storage errors mean output is incomplete and the command is not retried."
                     },
                     "command": {"type": "string"},
                     "timeout_seconds": {
@@ -451,10 +467,10 @@ impl ToolRegistration {
                     },
                     "task_id": {
                         "type": "string",
-                        "description": "Use the task_id returned by start with read or cancel, including while its status is queued."
+                        "description": "Use the task_id returned by run or start with read or cancel, including while its status is queued."
                     },
-                    "after_offset": {"type": "integer"},
-                    "max_bytes": {"type": "integer"}
+                    "after_offset": {"type": "integer", "description": "Byte cursor from the previous read; omit for the beginning."},
+                    "max_bytes": {"type": "integer", "description": "Maximum output bytes per page, up to 65536 (a UTF-8 character may exceed a tiny page)."}
                 },
                 "required": [],
                 "additionalProperties": false

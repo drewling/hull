@@ -54,7 +54,12 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
     let marker = root.path().join("timeout-child-started");
     let grandchild_pid_path = root.path().join("timeout-grandchild.pid");
     let executable = std::env::current_exe().unwrap();
-    let child_args = child_checkpoint_args(&marker, &grandchild_pid_path);
+    let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let child_args = child_checkpoint_args(
+        &marker,
+        &grandchild_pid_path,
+        readiness.local_addr().unwrap(),
+    );
     let registration = process_registration(
         project,
         &project_root,
@@ -81,7 +86,7 @@ async fn public_runtime_timeout_kills_same_group_grandchild_and_reports_an_error
     let cleanup = DetachedChildCleanup(grandchild_pid_path.clone());
     let started = Instant::now();
     let generation = tokio::spawn(generate_command(&h, RunId::new()));
-    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
+    wait_for_checkpoint(&readiness).await;
     let result = tokio::time::timeout(Duration::from_secs(30), generation)
         .await
         .expect("timeout should terminate the whole process group promptly")

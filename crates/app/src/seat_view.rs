@@ -1,6 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod command_suggestions;
+mod first_run;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -53,7 +54,7 @@ fn composer_config(show_model_chip: bool) -> ComposerConfig {
         input_size: crate::theme::COMPOSER_INPUT_SIZE,
         send_label: "Send message",
         empty_send_label: "Send message unavailable: Write a message",
-        max_width: crate::theme::CHAT_COLUMN_MAX_WIDTH,
+        max_width: crate::components::CHAT_COLUMN_MAX_WIDTH,
         show_routine: false,
         show_schedule: false,
         retry_button: false,
@@ -102,6 +103,7 @@ impl EventEmitter<SeatViewEvent> for SeatView {}
 pub(crate) struct SeatView {
     show_open_folder: bool,
     loaded_project_count: Option<usize>,
+    first_run_dismissed: bool,
     open_folder_error: Option<String>,
     data: RuntimeHostData,
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
@@ -350,7 +352,8 @@ impl SeatView {
                 cx.notify();
             }
             InputEvent::PressEnter {
-                secondary: false, ..
+                secondary: false,
+                shift: false,
             } => {
                 view.send_message(cx);
             }
@@ -380,6 +383,7 @@ impl SeatView {
         let mut view = Self {
             show_open_folder: false,
             loaded_project_count: None,
+            first_run_dismissed: false,
             open_folder_error: None,
             data,
             project_seat,

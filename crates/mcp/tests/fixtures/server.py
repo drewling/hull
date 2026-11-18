@@ -115,8 +115,9 @@ def run_stdio():
         address = os.environ.get("MCP_EXIT_NOTIFY")
         if address:
             host, port = address.rsplit(":", 1)
-            with socket.create_connection((host, int(port)), timeout=5):
-                pass
+            with socket.create_connection((host, int(port)), timeout=5) as connection:
+                if os.environ.get("MCP_EXIT_GATE"):
+                    connection.recv(1)
 
 
 class Handler(BaseHTTPRequestHandler):

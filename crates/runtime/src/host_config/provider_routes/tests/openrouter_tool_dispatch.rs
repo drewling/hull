@@ -245,7 +245,6 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
         .unwrap();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run: RunId::new(),

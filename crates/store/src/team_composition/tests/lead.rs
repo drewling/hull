@@ -185,7 +185,6 @@ fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
 fn live_run_cannot_change_roster_in_an_archived_target() {
     let f = archived_target();
     let seat = hull_core::RenameSeatInput {
-        command_id: CommandId::new(),
         project: f.target,
         seat: f.worker,
         name: "Changed".into(),
@@ -203,6 +202,11 @@ fn live_run_cannot_change_roster_in_an_archived_target() {
         pod: Some(f.pod),
         actor: Actor::Seat(f.owner),
     };
+    assert!(matches!(
+        f.store
+            .rename_seat_for_run_owner(seat.clone(), f.run, SeatId::new()),
+        Err(StoreError::WrongOwner)
+    ));
     assert!(matches!(
         f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
         Err(StoreError::ProjectArchived)
@@ -229,7 +233,6 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
     let wake = hull_core::WakeId::new();
     let input = hull_core::CreateProjectLeadWorkInput {
         work: hull_core::CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::of_project(f.target),
             title: "First instructions".into(),

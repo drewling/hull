@@ -54,7 +54,6 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
     let item = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "W3b blocked obligation".into(),
@@ -163,6 +162,38 @@ async fn create_and_route_to_user_with_review_links(
 }
 
 #[tokio::test]
+async fn user_can_answer_current_question_after_it_routes_to_them() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) =
+        make_runtime(&directory, &directory.path().join("answer-current.sqlite3"));
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut wrong_holder = manual_answer(&request);
+    wrong_holder.answer.actor = Actor::Seat(requester);
+    wrong_holder.owner = Some(requester);
+    assert_eq!(
+        runtime
+            .answer_decision(wrong_holder)
+            .await
+            .unwrap_err()
+            .answer_rejection(),
+        Some(hull_runtime::AnswerRejection::NotAuthorized)
+    );
+    runtime
+        .answer_decision(manual_answer(&request))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
     use hull_runtime::AnswerRejection;
 
@@ -178,13 +209,7 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     )
     .await;
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
-    let mut input = manual_answer(&request, DecisionRevision::FIRST);
-    let stale = runtime.answer_decision(input.clone()).await.unwrap_err();
-    assert_eq!(
-        stale.answer_rejection(),
-        Some(AnswerRejection::QuestionChanged)
-    );
-    input.answer.expected_revision = DecisionRevision::FIRST.next().unwrap();
+    let mut input = manual_answer(&request);
     input.answer.selected_option = DecisionOptionId::new();
     let invalid = runtime.answer_decision(input.clone()).await.unwrap_err();
     assert_eq!(
@@ -201,6 +226,16 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     input.answer.selected_option = request.response_options[0].id;
     runtime.answer_decision(input.clone()).await.unwrap();
     runtime.answer_decision(input.clone()).await.unwrap();
+    let mut competing = input.clone();
+    competing.answer.command = CommandId::new();
+    assert_eq!(
+        runtime
+            .answer_decision(competing)
+            .await
+            .unwrap_err()
+            .answer_rejection(),
+        Some(AnswerRejection::QuestionChanged)
+    );
     input.answer.note = Some("different payload".into());
     let conflict = runtime.answer_decision(input).await.unwrap_err();
     assert_eq!(
@@ -208,6 +243,84 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
         None,
         "ambiguous command conflicts retain the command"
     );
+}
+
+#[tokio::test]
+async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(
+        &directory,
+        &directory.path().join("competing-answers.sqlite3"),
+    );
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let first = manual_answer(&request);
+    let second = manual_answer(&request);
+    let (first_result, second_result) = tokio::join!(
+        runtime.answer_decision(first.clone()),
+        runtime.answer_decision(second.clone()),
+    );
+    let (winner, rejection) = match (first_result, second_result) {
+        (Ok(()), Err(error)) => (first, error),
+        (Err(error), Ok(())) => (second, error),
+        _ => panic!("exactly one competing answer must commit"),
+    };
+    assert_eq!(
+        rejection.answer_rejection(),
+        Some(hull_runtime::AnswerRejection::QuestionChanged)
+    );
+    let profile = store.user_profile().unwrap();
+    assert_eq!(profile.evidence.len(), 1);
+    runtime.answer_decision(winner).await.unwrap();
+    assert_eq!(store.user_profile().unwrap(), profile);
+}
+
+#[tokio::test]
+async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("previous-answer.sqlite3");
+    let (runtime, store) = make_runtime(&directory, &database);
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let input = manual_answer(&request);
+    runtime.answer_decision(input.clone()).await.unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute(
+        "UPDATE decisions SET answer_command_json=json_set(answer_command_json, '$.answer.expected_revision', 2) WHERE decision_id=?1",
+        [request.id.to_string()],
+    ).unwrap();
+    let before: String = connection
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE decision_id=?1",
+            [request.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    runtime.answer_decision(input).await.unwrap();
+    let after: String = connection
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE decision_id=?1",
+            [request.id.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(after, before);
 }
 
 #[test]
@@ -267,10 +380,7 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     )
     .await;
     runtime
-        .answer_decision(manual_answer(
-            &waiting,
-            DecisionRevision::FIRST.next().unwrap(),
-        ))
+        .answer_decision(manual_answer(&waiting))
         .await
         .unwrap();
     assert_inbox_filter(
@@ -282,14 +392,10 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     .await;
 }
 
-fn manual_answer(
-    request: &DecisionRequest,
-    revision: DecisionRevision,
-) -> hull_runtime::AnswerDecisionInput {
+fn manual_answer(request: &DecisionRequest) -> hull_runtime::AnswerDecisionInput {
     hull_runtime::AnswerDecisionInput {
         answer: hull_core::DecisionAnswer {
             decision: request.id,
-            expected_revision: revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -524,12 +630,111 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     ));
 }
 
-#[test]
-fn local_user_decision_context_requires_projects_and_accepts_large_scopes() {
+fn seed_authorized_projects(directory: &TempDir, database: &std::path::Path) -> Vec<ProjectId> {
+    let mut projects = Vec::new();
+    let mut connection = rusqlite::Connection::open(database).unwrap();
+    let transaction = connection.transaction().unwrap();
+    {
+        let mut insert = transaction
+            .prepare("INSERT INTO projects(id,name,created_at,root) VALUES(?1,?2,?3,?4)")
+            .unwrap();
+        for index in 0..10_000 {
+            let id = ProjectId::new();
+            let root = directory.path().join(format!("project-{index}"));
+            std::fs::create_dir(&root).unwrap();
+            insert
+                .execute(rusqlite::params![
+                    id.to_string(),
+                    "Scratch project",
+                    Timestamp::now().to_string(),
+                    root.to_str().unwrap()
+                ])
+                .unwrap();
+            projects.push(id);
+        }
+    }
+    transaction.commit().unwrap();
+    projects
+}
+
+#[tokio::test]
+async fn inbox_reads_all_authorized_projects_beyond_former_scope_limit() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("large-scope.sqlite3");
+    let (runtime, store) = make_runtime(&directory, &database);
+    let project = ProjectId::new();
+    let requester = SeatId::new();
+    create_project_and_seat_at_root(
+        &runtime,
+        project,
+        requester,
+        directory.path().join("project"),
+    )
+    .await;
+    let (decision, _) =
+        create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    let mut projects = seed_authorized_projects(&directory, &database);
+    projects.push(project);
+    let context = DecisionReadContext::for_local_user(projects.clone()).unwrap();
+    assert_inbox_filter(
+        &runtime,
+        &context,
+        hull_core::DecisionInboxFilter::WaitingOnYou,
+        decision.id,
+    )
+    .await;
+    assert!(
+        runtime
+            .get_decision(&context, project, decision.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        runtime
+            .decision_history_page(&context, project, decision.id, None, 10)
+            .await
+            .is_ok()
+    );
+    assert_large_scope_denials(&runtime, project, decision.id, projects).await;
+}
+
+async fn assert_large_scope_denials(
+    runtime: &Runtime,
+    project: ProjectId,
+    decision: DecisionId,
+    mut projects: Vec<ProjectId>,
+) {
+    let excluded = DecisionReadContext::for_local_user(
+        projects
+            .iter()
+            .copied()
+            .filter(|id| *id != project)
+            .collect(),
+    )
+    .unwrap();
+    assert!(
+        runtime
+            .get_decision(&excluded, project, decision)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    projects.push(ProjectId::new());
+    let invalid = DecisionReadContext::for_local_user(projects).unwrap();
+    assert!(matches!(
+        runtime
+            .decision_inbox_page(
+                &invalid,
+                hull_core::DecisionInboxFilter::WaitingOnYou,
+                None,
+                10
+            )
+            .await,
+        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+    ));
     assert!(matches!(
         DecisionReadContext::for_local_user(Vec::new()),
         Err(RuntimeError::InvalidDecisionReadContext)
     ));
-    let many_projects = (0..10_001).map(|_| ProjectId::new()).collect();
-    assert!(DecisionReadContext::for_local_user(many_projects).is_ok());
 }

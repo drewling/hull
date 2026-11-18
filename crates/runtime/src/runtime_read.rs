@@ -210,7 +210,7 @@ impl Runtime {
         let project = project.into();
         self.store_call(move |store| {
             match store.get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &projects, include_host, project),
+                hull_store::DecisionReadScope::new(&projects, include_host, project),
                 decision,
             ) {
                 Ok(record) => Ok(Some(record)),
@@ -330,7 +330,6 @@ impl Runtime {
         let project = project.into();
         self.store_call(move |store| {
             store.decision_history_page(
-                Actor::User,
                 &projects,
                 include_host,
                 project,

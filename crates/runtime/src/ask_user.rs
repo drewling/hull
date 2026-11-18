@@ -425,10 +425,9 @@ fn build_decision_request(
 fn store_error(error: &StoreError) -> ToolOutcome {
     use StoreError::{
         CommandPayloadConflict, DecisionAlreadyExists, DecisionNotAuthorized, InvalidDecision,
-        InvalidDecisionState, InvalidTransition, StaleFence, WrongOwner,
+        InvalidDecisionState, InvalidTransition, WrongOwner,
     };
-    let (code, message) = if error.is_kind(&StaleFence)
-        || error.is_kind(&WrongOwner)
+    let (code, message) = if error.is_kind(&WrongOwner)
         || error.is_kind(&InvalidTransition)
         || error.is_kind(&DecisionNotAuthorized)
     {
@@ -479,8 +478,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
         return;
     };
     let mut truncated = projects_truncated || page.next_after_id.is_some();
-    let mut total = 0_usize;
-    let mut questions = Vec::new();
+    let (mut total, mut questions) = (0_usize, Vec::new());
     for snapshot in page.decisions {
         let request = snapshot.request;
         let item = json!({ "project_id": request.scope.project(), "decision_id": request.id, "question": request.question, "options": request.response_options });
@@ -505,6 +503,7 @@ pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
             from_seat: runtime.hull_seat_id(),
             to: "hull",
             target: None,
+            name_project: None,
             content: (text, display),
             run: None,
         })
@@ -529,12 +528,7 @@ pub(super) async fn route_away_question(
     let Ok(record) = runtime
         .store_call(move |store| {
             let projects: Vec<_> = project.into_iter().collect();
-            let scope = hull_store::DecisionReadScope::new(
-                Actor::User,
-                &projects,
-                project.is_none(),
-                project,
-            );
+            let scope = hull_store::DecisionReadScope::new(&projects, project.is_none(), project);
             store.get_decision(scope, decision)
         })
         .await
@@ -567,6 +561,7 @@ pub(super) async fn route_away_question(
             from_seat: context.owner,
             to: "hull",
             target: None,
+            name_project: None,
             content: (text, Some(display)),
             run: Some(context.run),
         })

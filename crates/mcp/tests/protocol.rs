@@ -156,11 +156,65 @@ async fn stdio_connects_and_invokes_one_tool() {
     assert_eq!(log_lines(&call_log), 1);
 
     session.close().await.unwrap();
+    session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), exit_notification.accept())
         .await
         .expect("server did not signal fixture shutdown")
         .expect("could not accept fixture shutdown signal");
     assert!(exit_marker.exists(), "missing shutdown marker");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn close_reports_timeout_when_server_cleanup_is_still_blocked() {
+    use tokio::io::AsyncWriteExt;
+
+    if !python_available() {
+        return;
+    }
+    let root = temp_root();
+    let exit_notification = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = StdioServer {
+        program: PathBuf::from("python3"),
+        arguments: vec![fixture().into_os_string(), "stdio".into()],
+        working_directory: root.clone(),
+        environment: vec![
+            (
+                "MCP_EXIT_MARKER".into(),
+                root.join("exited").into_os_string(),
+            ),
+            (
+                "MCP_EXIT_NOTIFY".into(),
+                exit_notification.local_addr().unwrap().to_string().into(),
+            ),
+            ("MCP_EXIT_GATE".into(), "1".into()),
+        ],
+    };
+    let session = McpSession::connect_stdio(
+        session_key(ProjectId::new()),
+        server,
+        std::env::vars_os().collect(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let close = session.close();
+    tokio::pin!(close);
+    let mut gate = tokio::select! {
+        result = &mut close => panic!("close returned before cleanup started: {result:?}"),
+        accepted = tokio::time::timeout(Duration::from_secs(60), exit_notification.accept()) => {
+            accepted.unwrap().unwrap().0
+        }
+    };
+    let result = close.await;
+    let retry = session.close().await;
+    gate.write_all(b"1").await.unwrap();
+    assert!(
+        matches!(result, Err(hull_mcp::McpError::Connection(message)) if message == "MCP close timed out")
+    );
+    assert!(
+        matches!(retry, Err(hull_mcp::McpError::Connection(message)) if message == "MCP close did not complete")
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

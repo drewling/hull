@@ -4,6 +4,7 @@ mod activity;
 mod copy_tests;
 mod find;
 mod history;
+mod navigator;
 mod presentation;
 mod questions;
 #[cfg(test)]
@@ -25,7 +26,6 @@ use hull_core::{
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
-    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 use std::{
     borrow::Cow,
@@ -34,11 +34,12 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+pub(crate) use self::navigator::navigator_bindings;
 use self::presentation::transcript_truncation_notice;
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
     seat_view::SeatViewTarget,
-    theme::CHAT_COLUMN_MAX_WIDTH,
 };
 
 const LIST_OVERDRAW: f32 = 180.0;
@@ -69,6 +70,12 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
+    navigator_focus: FocusHandle,
+    navigator_scroll: gpui::UniformListScrollHandle,
+    navigator_selection: Option<TranscriptMessageKey>,
+    navigator_selected_index: Option<usize>,
+    navigator_hover: Option<TranscriptMessageKey>,
+    navigator_viewport: Option<TranscriptMessageKey>,
     load_task: Option<Task<()>>,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -480,6 +487,12 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            navigator_focus: cx.focus_handle().tab_stop(true),
+            navigator_scroll: gpui::UniformListScrollHandle::default(),
+            navigator_selection: None,
+            navigator_selected_index: None,
+            navigator_hover: None,
+            navigator_viewport: None,
             load_task: None,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -509,6 +522,11 @@ impl TranscriptView {
                 weak.update(cx, |view, cx| {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
+                    }
+                    let viewport = view.navigator_viewport_key();
+                    if viewport != view.navigator_viewport {
+                        view.navigator_viewport = viewport;
+                        cx.notify();
                     }
                 })
                 .ok();
@@ -554,6 +572,10 @@ impl TranscriptView {
         self.live_failure = None;
         self.loaded_runs.clear();
         self.rows.clear();
+        self.navigator_selection = None;
+        self.navigator_selected_index = None;
+        self.navigator_hover = None;
+        self.navigator_viewport = None;
         self.next_older_run_index = 0;
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;

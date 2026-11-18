@@ -374,7 +374,6 @@ async fn held_descriptor_read_reloads_new_run(
                 .unwrap();
             runtime
                 .generate(
-                    CommandId::new(),
                     seat,
                     SeatMessageExecution {
                         run: prior_run,
@@ -486,7 +485,6 @@ async fn held_descriptor_read_reloads_new_run(
     let run = RunId::new();
     executor
         .block_on(runtime.generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run,

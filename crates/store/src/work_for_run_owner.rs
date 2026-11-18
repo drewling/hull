@@ -106,7 +106,6 @@ mod tests {
         let run = start_lead_run(&store, project, worker, lead_task);
 
         let task = TaskId::new();
-        let command_id = CommandId::new();
         let artifact = ArtifactRef {
             path: ProjectRelativePath::new(format!(
                 "{project}/work-execution-inputs/{task}/input.json"
@@ -117,7 +116,6 @@ mod tests {
         };
         let input = CreateProjectLeadWorkInput {
             work: CreateWorkInput {
-                command_id,
                 task,
                 scope: Scope::new(project, None, None).unwrap(),
                 title: "Review the change".into(),
@@ -150,7 +148,6 @@ mod tests {
         let mut wrong_owner = input.clone();
         wrong_owner.owner = lead;
         wrong_owner.work.task = TaskId::new();
-        wrong_owner.work.command_id = CommandId::new();
         assert!(matches!(
             store.create_work_for_run_owner(&wrong_owner),
             Err(StoreError::WrongOwner)

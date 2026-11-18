@@ -3,11 +3,10 @@ use hull_core::{
 };
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -181,7 +180,9 @@ fn read_project_manifest(
         safe_read_relative(root_handle, &manifest_path, crate::MAX_PROJECT_FILE_BYTES)?;
     let manifest: ProjectDefinitionManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| ProjectDefinitionError::Invalid)?;
-    validate_manifest(&manifest)?;
+    if manifest.version != 1 {
+        return Err(ProjectDefinitionError::Invalid);
+    }
     Ok(manifest)
 }
 
@@ -227,7 +228,14 @@ impl Runtime {
                     .or_insert(Some(bound));
                 Ok(outcome)
             })
-            .await?;
+            .await
+            .map_err(|error| match error {
+                RuntimeError::Store(
+                    hull_store::StoreError::InvalidProjectDefinition
+                    | hull_store::StoreError::InvalidProjectName,
+                ) => ProjectFolderImportError::Definition(ProjectDefinitionError::Invalid),
+                error => ProjectFolderImportError::Runtime(error),
+            })?;
         Ok(Some(ProjectFolderImport {
             project,
             name,
@@ -240,13 +248,9 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<(SourceRevision, String)>, RuntimeError> {
-        let source_references = self
-            .store_call(move |store| store.portable_project_definition_sources(project))
-            .await?;
-        let Some(source) = source_references
-            .into_iter()
-            .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-            .map(|reference| reference.source)
+        let Some(source) = self
+            .store_call(move |store| store.portable_seat_source(project, seat))
+            .await?
         else {
             return Ok(None);
         };
@@ -359,78 +363,6 @@ pub(crate) fn read_pinned_source(
         return Err(ProjectDefinitionError::SourceChanged);
     }
     String::from_utf8(bytes).map_err(|_| ProjectDefinitionError::InvalidReference)
-}
-
-fn validate_manifest(manifest: &ProjectDefinitionManifest) -> Result<(), ProjectDefinitionError> {
-    if manifest.version != 1 || !valid_label(&manifest.project.name) || manifest.seats.is_empty() {
-        return Err(ProjectDefinitionError::Invalid);
-    }
-
-    let mut seats = HashSet::new();
-    for seat in &manifest.seats {
-        validate_label(&seat.name)?;
-        if !valid_label(&seat.role) || !seats.insert(seat.id) {
-            return Err(ProjectDefinitionError::Invalid);
-        }
-        checked_reference(&seat.instructions)?;
-    }
-    if !seats.contains(&manifest.project_lead_seat_id) {
-        return Err(ProjectDefinitionError::Invalid);
-    }
-
-    let mut pods = HashSet::new();
-    let mut pod_names = HashSet::new();
-    let mut assigned = HashSet::new();
-    for pod in &manifest.pods {
-        validate_label(&pod.name)?;
-        if !pods.insert(pod.id) || !pod_names.insert(pod.name.as_str()) {
-            return Err(ProjectDefinitionError::Invalid);
-        }
-        let mut local_members = HashSet::new();
-        for member in &pod.members {
-            if !seats.contains(member)
-                || !local_members.insert(*member)
-                || !assigned.insert(*member)
-            {
-                return Err(ProjectDefinitionError::Invalid);
-            }
-        }
-    }
-
-    let mut missions = HashSet::new();
-    let mut slices = HashSet::new();
-    for mission in &manifest.missions {
-        validate_label(&mission.name)?;
-        if !missions.insert(mission.id) {
-            return Err(ProjectDefinitionError::Invalid);
-        }
-        if let Some(spec) = &mission.spec {
-            checked_reference(spec)?;
-        }
-        for slice in &mission.slices {
-            validate_label(&slice.name)?;
-            if !slices.insert(slice.id) {
-                return Err(ProjectDefinitionError::Invalid);
-            }
-            if let Some(spec) = &slice.spec {
-                checked_reference(spec)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn validate_label(label: &str) -> Result<(), ProjectDefinitionError> {
-    if valid_label(label) {
-        Ok(())
-    } else {
-        Err(ProjectDefinitionError::Invalid)
-    }
-}
-
-fn valid_label(label: &str) -> bool {
-    let trimmed = label.trim();
-    !trimmed.is_empty() && trimmed.chars().count() <= 128 && !trimmed.chars().any(char::is_control)
 }
 
 fn checked_reference(value: &str) -> Result<ProjectRelativePath, ProjectDefinitionError> {
@@ -626,23 +558,6 @@ mod tests {
         assert!(matches!(
             discover_project_definition(temp.path()),
             Err(ProjectDefinitionError::NoDefinition)
-        ));
-    }
-
-    #[test]
-    fn project_definition_rejects_missing_or_unknown_lead_before_import() {
-        let temp = tempfile::tempdir().unwrap();
-        let lead = SeatId::new();
-        write_definition(temp.path(), lead, "Instructions");
-        let path = temp.path().join(MANIFEST_PATH);
-        let mut manifest = std::fs::read_to_string(&path).unwrap();
-        let lead_field = format!("\"project_lead_seat_id\":\"{lead}\"");
-        let unknown_lead = format!("\"project_lead_seat_id\":\"{}\"", SeatId::new());
-        manifest = manifest.replace(&lead_field, &unknown_lead);
-        std::fs::write(path, manifest).unwrap();
-        assert!(matches!(
-            discover_project_definition(temp.path()),
-            Err(ProjectDefinitionError::Invalid)
         ));
     }
 

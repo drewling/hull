@@ -1,7 +1,9 @@
 use super::project_home_rendering::{
     project_home_loading_section, project_home_raised_group, project_home_section,
 };
-use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
+use super::{
+    BODY_SIZE, META_SIZE, ProjectHomeSection, completed_results::CompletedResults, spacing,
+};
 use crate::components::section_heading;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
@@ -12,17 +14,27 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 
-pub(super) fn project_home_completed_work(
-    model: &ProjectHomeModel,
-    shell: &gpui::WeakEntity<AppShell>,
-    focus: &gpui::FocusHandle,
+impl gpui::Render for CompletedResults {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        project_home_completed_work(self, window, cx)
+    }
+}
+
+fn project_home_completed_work(
+    model: &CompletedResults,
     window: &gpui::Window,
-    cx: &gpui::App,
+    cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
-    let items = match &model.completed_work {
+    let focus = &model.focus;
+    let shell = cx.weak_entity();
+    let items = match &model.items {
         ProjectHomeSection::Loading => {
             let status = model
-                .acceptance_notice
+                .notice
                 .clone()
                 .unwrap_or_else(|| "Loading results…".to_owned());
             return div()
@@ -33,8 +45,8 @@ pub(super) fn project_home_completed_work(
         ProjectHomeSection::Failed(_) => {
             let theme = cx.hull_theme();
             let weak = shell.clone();
-            let offset = model.completed_work_offset;
-            let status = model.acceptance_notice.as_ref().map_or_else(
+            let offset = model.offset;
+            let status = model.notice.as_ref().map_or_else(
                 || "Couldn't load completed results".to_owned(),
                 |notice| format!("{notice}. Couldn't load completed results"),
             );
@@ -60,12 +72,10 @@ pub(super) fn project_home_completed_work(
                                 .on_click(move |_, window, cx| {
                                     // The view may have been closed before the click.
                                     weak.update(cx, |shell, cx| {
-                                        shell.project_completed_work_focus.focus(window, cx);
-                                        if let Some(home) = shell.project_home.as_mut() {
-                                            home.acceptance_notice = None;
-                                            home.acceptance_error = None;
-                                        }
-                                        shell.load_completed_work_page(offset, cx);
+                                        shell.focus.focus(window, cx);
+                                        shell.notice = None;
+                                        shell.error = None;
+                                        shell.load_page(offset, cx);
                                     })
                                     .ok();
                                 }),
@@ -78,7 +88,7 @@ pub(super) fn project_home_completed_work(
         }
         ProjectHomeSection::Ready(items) => items,
     };
-    if items.is_empty() && model.completed_work_offset == 0 && !focus.is_focused(window) {
+    if items.is_empty() && model.offset == 0 && !focus.is_focused(window) {
         return div().into_any_element();
     }
     let theme = cx.hull_theme();
@@ -89,7 +99,7 @@ pub(super) fn project_home_completed_work(
         .enumerate()
     {
         let accepted = item.accepted_at.is_some();
-        let pending = model.accepting_work == Some(item.task);
+        let pending = model.accepting == Some(item.task);
         let task = item.task;
         let weak = shell.clone();
         let result = item
@@ -161,8 +171,8 @@ pub(super) fn project_home_completed_work(
                         })
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |shell, cx| {
-                                shell.project_completed_work_focus.focus(window, cx);
-                                shell.accept_completed_work(task, cx)
+                                shell.focus.focus(window, cx);
+                                shell.accept(task, cx)
                             })
                             .ok();
                         })
@@ -177,7 +187,7 @@ pub(super) fn project_home_completed_work(
         .gap(px(spacing::XS))
         .child(section_heading("Completed results", None, cx))
         .child(project_home_raised_group(rows, cx));
-    let offset = model.completed_work_offset;
+    let offset = model.offset;
     let previous_shell = shell.clone();
     let next_shell = shell.clone();
     section = section.child(
@@ -189,17 +199,15 @@ pub(super) fn project_home_completed_work(
                     .label("Previous results")
                     .small()
                     .ghost()
-                    .disabled(offset == 0 || model.accepting_work.is_some())
-                    .tab_stop(offset != 0 && model.accepting_work.is_none())
+                    .disabled(offset == 0 || model.accepting.is_some())
+                    .tab_stop(offset != 0 && model.accepting.is_none())
                     .on_click(move |_, window, cx| {
                         previous_shell
                             .update(cx, |shell, cx| {
-                                shell.project_completed_work_focus.focus(window, cx);
-                                if let Some(home) = shell.project_home.as_mut() {
-                                    home.acceptance_notice = None;
-                                    home.acceptance_error = None;
-                                }
-                                shell.load_completed_work_page(
+                                shell.focus.focus(window, cx);
+                                shell.notice = None;
+                                shell.error = None;
+                                shell.load_page(
                                     offset.saturating_sub(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
                                     ),
@@ -217,21 +225,19 @@ pub(super) fn project_home_completed_work(
                     .ghost()
                     .disabled(
                         items.len() <= hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
-                            || model.accepting_work.is_some(),
+                            || model.accepting.is_some(),
                     )
                     .tab_stop(
                         items.len() > hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
-                            && model.accepting_work.is_none(),
+                            && model.accepting.is_none(),
                     )
                     .on_click(move |_, window, cx| {
                         next_shell
                             .update(cx, |shell, cx| {
-                                shell.project_completed_work_focus.focus(window, cx);
-                                if let Some(home) = shell.project_home.as_mut() {
-                                    home.acceptance_notice = None;
-                                    home.acceptance_error = None;
-                                }
-                                shell.load_completed_work_page(
+                                shell.focus.focus(window, cx);
+                                shell.notice = None;
+                                shell.error = None;
+                                shell.load_page(
                                     offset.saturating_add(
                                         hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
                                     ),
@@ -243,11 +249,11 @@ pub(super) fn project_home_completed_work(
             ),
     );
     let status = model
-        .acceptance_error
+        .error
         .clone()
-        .or_else(|| model.acceptance_notice.clone())
+        .or_else(|| model.notice.clone())
         .unwrap_or_else(|| {
-            if model.accepting_work.is_some() {
+            if model.accepting.is_some() {
                 "Accepting result…".to_owned()
             } else if items.is_empty() {
                 "No more results".to_owned()

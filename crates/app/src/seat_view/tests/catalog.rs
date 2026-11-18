@@ -73,7 +73,6 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
         let host_selection = runtime.seat_model_selection(None, host).await.unwrap();
         runtime
             .request_seat_model_change(
-                CommandId::new(),
                 None,
                 host,
                 host_selection.selection.revision,
@@ -88,7 +87,6 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
             .unwrap();
         runtime
             .request_seat_model_change(
-                CommandId::new(),
                 project,
                 target.seat,
                 selection.selection.revision,
@@ -178,7 +176,6 @@ async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::Te
         .unwrap();
     executor
         .block_on(runtime.request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             selected.selection.revision,
@@ -1053,7 +1050,6 @@ fn pending_model_failure_fixture(
         .unwrap();
     executor
         .block_on(runtime.request_seat_model_change(
-            CommandId::new(),
             project,
             target.seat,
             0,
@@ -1144,7 +1140,7 @@ async fn save_alternate_model_during_active_turn(
         })
         .await;
     let project = fixture.target.project.expect("project seat target");
-    assert_eq!(
+    assert!(
         fixture
             .executor
             .block_on(
@@ -1154,8 +1150,8 @@ async fn save_alternate_model_during_active_turn(
             )
             .unwrap()
             .selection
-            .outcome,
-        Some(hull_core::SeatModelSelectionOutcome::Pending)
+            .pending
+            .is_some()
     );
     active_turn
 }
@@ -1181,7 +1177,7 @@ async fn fail_pending_model_and_refresh_notice(
     ));
     assert!(failed_turn.is_err());
     let project = fixture.target.project.expect("project seat target");
-    assert_eq!(
+    assert!(
         fixture
             .executor
             .block_on(
@@ -1191,8 +1187,7 @@ async fn fail_pending_model_and_refresh_notice(
             )
             .unwrap()
             .selection
-            .outcome,
-        Some(hull_core::SeatModelSelectionOutcome::Failed)
+            .pending_failed
     );
     window.update(|_, cx| {
         picker.update(cx, |picker, cx| picker.refresh_after_change(cx));

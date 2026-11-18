@@ -11,16 +11,16 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{page_title, settings_section, settings_section_heading};
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{
-        BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_ROW_HEIGHT,
-        spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, spacing},
 };
 use std::collections::HashMap;
+
+pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 mod navigation;
 mod providers;

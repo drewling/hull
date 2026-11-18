@@ -203,7 +203,6 @@ fn create_slice_decisions(
     let scope = Scope::new(project, Some(mission), Some(slice)).unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope,
             title: "Implement projection".to_owned(),
@@ -248,7 +247,6 @@ fn answer_decision(store: &Store, decision: DecisionId, option: DecisionOptionId
         .answer_decision(hull_store::AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,

@@ -300,9 +300,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
         create_project_with_seat(&store, directory.path(), "Team project", "Lead", "lead");
     let (other_project, other_seat) =
         create_project_with_seat(&store, directory.path(), "Other project", "Other", "worker");
-    let command_id = CommandId::new();
     let rename = RenameSeatInput {
-        command_id,
         project,
         seat: lead,
         name: "Team Lead".to_owned(),
@@ -310,15 +308,9 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     };
 
     store.rename_seat(rename.clone()).unwrap();
-    store
-        .rename_seat(RenameSeatInput {
-            command_id: CommandId::new(),
-            ..rename.clone()
-        })
-        .unwrap();
+    store.rename_seat(rename.clone()).unwrap();
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
-            command_id: CommandId::new(),
             name: " \n".to_owned(),
             ..rename.clone()
         }),
@@ -326,7 +318,6 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
-            command_id: CommandId::new(),
             seat: other_seat,
             ..rename.clone()
         }),
@@ -334,7 +325,6 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
-            command_id: CommandId::new(),
             actor: Actor::Seat(other_seat),
             ..rename.clone()
         }),

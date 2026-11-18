@@ -12,10 +12,13 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
-async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
+async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    super::profile_cadence::seed_profile(&store, root.path(), "Prefers measured releases");
+    // Store deduplicates projects by root, so keep the profile fixture distinct.
+    let profile_root = root.path().join("profile");
+    std::fs::create_dir(&profile_root).unwrap();
+    super::profile_cadence::seed_profile(&store, &profile_root, "Prefers measured releases");
     // Pausing learning does not disable use of an already clean profile in Away mode.
     let revision = store.user_profile().unwrap().revision;
     store.set_profile_learning(revision, false).unwrap();
@@ -118,7 +121,6 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
             .unwrap();
         runtime
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),
@@ -197,11 +199,11 @@ async fn away_profile_reaches_only_leads_as_untrusted_non_system_context() {
         assert_eq!(requests.len(), 5);
         for (index, request) in requests.iter().enumerate() {
             let matching: Vec<_> = request.messages.iter().filter(|message| message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Prefers measured releases")))).collect();
-            if index < 2 {
-                assert_eq!(matching.len(), 1, "only Away leads receive the profile");
+            if index < 3 {
+                assert_eq!(matching.len(), 1, "all seat kinds receive the profile in Away mode");
                 assert_ne!(matching[0].role(), Role::System);
                 assert!(matching[0].content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED"))));
-            } else { assert!(matching.is_empty(), "ordinary seats, Present Hull and stale profiles must not receive the profile"); }
+            } else { assert!(matching.is_empty(), "Present mode and stale profiles must not receive the profile"); }
         }
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

@@ -280,7 +280,6 @@ async fn dispatch_due_foreground_wakes(
             .dispatch_wake(hull_runtime::WakeDispatchInput {
                 project: Some(project),
                 wake,
-                generate_command_id: CommandId::new(),
                 route: host_routes.default_route.clone(),
                 effort: None,
                 max_output_tokens: None,

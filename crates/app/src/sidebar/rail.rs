@@ -11,9 +11,8 @@ use gpui_component::{Icon, IconName};
 use super::rows::status_dot;
 use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH, spacing,
-};
+use crate::sidebar::{SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -49,7 +48,7 @@ pub(super) fn rail_item(
 pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
-        .h(px(SEAT_ROW_HEIGHT))
+        .h(px(SEAT_ROW_HEIGHT + spacing::XXS))
         .w(px(SIDEBAR_RAIL_WIDTH))
         .flex()
         .flex_shrink_0()
@@ -137,6 +136,9 @@ pub(super) fn seat_list(
     let list = div()
         .id("seat-rail-list")
         .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
         .w_full()
         .overflow_y_scroll()
         .track_scroll(scroll)

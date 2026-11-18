@@ -35,7 +35,6 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull
     super::ensure_test_seat(store, project, owner).unwrap();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Replay task".into(),

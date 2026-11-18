@@ -2,6 +2,10 @@
 
 Hull is alpha software. This guide is organised by what you want to do.
 
+## Development downloads
+
+Successful main-branch Rust CI can publish an Apple Silicon prerelease for macOS 26 or later on the repository's Releases page, accessible to repository members. The immutable `dev-<full commit SHA>` tag identifies the source; compare it with current main because builds may finish out of order. Failed or cancelled CI does not publish; check Actions for failures. Existing releases are not replaced. Downloads are ad-hoc signed, not Developer ID signed or notarized; macOS Gatekeeper may block them. Only use macOS Privacy & Security controls to open a build you trust. Download the zip and checksum, verify SHA-256, and extract the app. Quit Hull before replacing it and back up data first: alpha schema changes can require a fresh data file, and you may need to sign in again. Release notes use the merged PR's `What changed` section when it contains New, Improved or Fixed bullets; otherwise they disclose that a plain-language summary is unavailable and link the exact commit change. There is no in-app updater.
+
 ## Start
 
 1. Open a project folder (**Open folder**, ⌘O) and sign in to a provider in Settings.
@@ -38,13 +42,15 @@ Open **Routines**, choose **New routine**, then set a name, frequency, time, tim
 
 Open **Settings > What Hull has learned** to see the global profile and its evidence, pause learning, or forget evidence.
 
+## Review file changes
+Use the local Git client or editor workspace diff for workspace-wide review, not per-tool Hull attribution. It may combine your and other agents' changes; non-Git folders may have no diff, and untracked or omitted files may be absent. Hull retains no snapshots, stages nothing, and uploads no file contents for this review.
 ## Use prompt commands and skills
 
 Commands and skills from your project and user folders show up in ⌘K and as `/name` in the composer.
 
 - Commands are Markdown files in `.agents/commands/` or `.claude/commands/` (project first, then user). The filename is the slash name. Optional frontmatter holds a `description`. Use `$ARGUMENTS` or `$1`, `$2` in the body.
-- Skills live in `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter.
-- Project definitions win over user ones. Built-ins (`/clear`, `/compact`, `/help`, `/init`, `/model`) win over commands, which win over skills.
+- Skills live in `skills/<name>/SKILL.md` under `.agents/` or `.claude/`, with `name` and `description` frontmatter. Hull also ships `hull-team`, `hull-work` and `hull-questions`; their `hull:skill/` source identifies content built into the app and CLI. To update them, edit `crates/runtime/src/skills/hull-*.txt` and rebuild.
+- Project skill definitions win over user ones, and user definitions win over Hull's built-in skills; collisions are shown. Built-in commands (`/clear`, `/compact`, `/help`, `/init`, `/model`) win over commands, which win over skills.
 
 ## Add hooks
 

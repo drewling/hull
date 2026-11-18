@@ -286,26 +286,12 @@ impl Theme {
 //
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
-pub const SIDEBAR_WIDTH: f32 = 248.0;
-pub const SIDEBAR_MIN_WIDTH: f32 = 220.0;
-pub const SIDEBAR_MAX_WIDTH: f32 = 360.0;
-pub const MAIN_MIN_WIDTH: f32 = 480.0;
-pub const SIDEBAR_RAIL_WIDTH: f32 = 48.0;
-pub const SEAT_ROW_HEIGHT: f32 = 36.0;
-pub const SIDEBAR_ROW_PAD_X: f32 = 12.0;
-pub const SIDEBAR_STATUS_SLOT: f32 = 16.0;
-pub const SIDEBAR_STATUS_GAP: f32 = 6.0;
-pub const SIDEBAR_NAV_ROW_HEIGHT: f32 = 28.0;
-pub const PROJECT_LIST_ROW_HEIGHT: f32 = 28.0;
-pub const SIDEBAR_NAV_ICON_SIZE: f32 = 14.0;
-pub const SIDEBAR_HEADER_INSET_X: f32 = 12.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
-pub const COMPOSER_ACTION_SIZE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
@@ -321,8 +307,6 @@ pub const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
 /// while the composer has focus from typing or a click.
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
-pub const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
-pub const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
@@ -338,15 +322,6 @@ pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
-/// hull-spinner slots preserve the same footprint across active waiting states.
-pub const HULL_SPINNER_INLINE_SIZE: f32 = 16.0;
-pub const HULL_SPINNER_HERO_SIZE: f32 = 48.0;
-/// The seat chat column (seat-view spec: centred, max 720).
-pub const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
-/// The composer pill.
-pub const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
-/// Confirm and small form dialogs.
-pub const DIALOG_WIDTH: f32 = 420.0;
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct AppearanceOverrides {

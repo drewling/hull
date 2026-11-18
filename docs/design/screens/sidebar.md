@@ -24,10 +24,10 @@ A single 38px title row holds traffic lights, sidebar toggle and the project swi
 |---|---|
 | Counts | Inbox: global open-question count; the open project row: one rolled-up count. Zero or unknown shows nothing. |
 | Briefing | When a previous Away interval is available, Briefing is a separate footer row; on load failure it says Retry. The collapsed rail shows the briefing icon. |
-| Seat row | One 30px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. |
+| Seat row | One 30px line: seat role, then the current task in muted text when there is one. A dot only when Runtime confirms working. Every row's hover and selected fill is rounded (6px) and inset 8px from the sidebar edges, with 8px above the first row; seat rows use 26px left padding so indentation never accumulates; the same in light and dark. |
 | Loading / error | Project rows real, seats "Loading seats...". Error: "Seats unavailable"; the project list shows "Could not load projects" with Retry. |
 | Expanded / collapsed / narrow | Collapsed is always the 48px rail (Hull, Inbox, seat symbols, Away, Briefing when available, Settings); expanded is the full sidebar, inline from 960px and an overlay over the rail below it. The toggle collapses or expands at any width; its tooltip and accessibility label read "Collapse sidebar (⌘\\)" while expanded and "Expand sidebar (⌘\\)" while collapsed (never "Hide"). Resizing applies to the expanded inline sidebar only. Every rail item is the same 32px rounded box for hover, selected and focus; Away on is a filled box with the dot inside it. |
-| Project actions "..." | Tooltip "Project actions". Items: Routines, Rename, divider, Archive (Restore if archived). Disabled with a loader while a project command runs. |
+| Project actions "..." | Tooltip "Project actions". Items: Routines, Rename, divider, Archive (Restore if archived). Disabled with a loader while a project command runs. The button sits 2px in from the trailing edge and its menu follows that edge. |
 
 ## Keys
 

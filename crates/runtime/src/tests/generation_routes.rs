@@ -16,7 +16,6 @@ async fn provider_failure_is_persisted_without_a_transcript() {
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,
@@ -67,7 +66,6 @@ async fn incomplete_provider_event_preserves_reported_usage_without_transcript()
     create_project_and_task(&runtime, project, seat, task).await;
     let result = runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,
@@ -129,7 +127,6 @@ async fn unconfigured_route_is_rejected_before_provider_dispatch_or_run_creation
     let run = RunId::new();
     let result = runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,
@@ -176,7 +173,6 @@ async fn generation_records_the_resolved_route_and_model() {
     let run = RunId::new();
     runtime
         .generate(
-            CommandId::new(),
             seat,
             crate::SeatMessageExecution {
                 run,
@@ -222,7 +218,6 @@ async fn usage_rows_store_the_uncached_input_the_provider_reported_whatever_the_
     drop(
         runtime
             .generate(
-                CommandId::new(),
                 seat,
                 crate::SeatMessageExecution {
                     run: RunId::new(),

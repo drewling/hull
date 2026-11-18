@@ -79,7 +79,6 @@ fn start_turn(
     tokio::spawn(async move {
         runtime
             .generate(
-                CommandId::new(),
                 seat,
                 SeatMessageExecution {
                     run: RunId::new(),
@@ -125,7 +124,6 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
     runtime
         .generate(
-            CommandId::new(),
             seat,
             SeatMessageExecution {
                 run: RunId::new(),

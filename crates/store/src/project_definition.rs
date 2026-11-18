@@ -3,7 +3,7 @@ use super::{
     Timestamp, normalize_project_name, parse_id,
 };
 use hull_core::PodId;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -58,19 +58,6 @@ pub enum ProjectDefinitionImportOutcome {
     Unchanged,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PortableSourceReference {
-    pub entity: PortableDefinitionEntity,
-    pub source: super::SourceRevision,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum PortableDefinitionEntity {
-    Seat(SeatId),
-    Mission(MissionId),
-    Slice(SliceId),
-}
-
 impl Store {
     /// Materializes a complete portable project definition in one local Store transaction.
     ///
@@ -95,69 +82,68 @@ impl Store {
         let outcome = self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if project_row_exists(&transaction, input.project)? {
-                if project_matches(&transaction, &input, &normalized_name, root_text)? {
+            match project_matches(&transaction, &input, &normalized_name, root_text)? {
+                Some(true) => {
                     transaction.commit()?;
                     return Ok(ProjectDefinitionImportOutcome::Unchanged);
                 }
-                return Err(StoreError::ProjectDefinitionConflict);
+                Some(false) => return Err(StoreError::ProjectDefinitionConflict),
+                None => {}
             }
             let root_in_use: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE root=?1)",
                 [root_text],
                 |row| row.get(0),
             )?;
-            if root_in_use || any_graph_id_exists(&transaction, &input)? {
+            if root_in_use {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            insert_definition(
+            if let Err(error) = insert_definition(
                 &transaction,
                 &input,
                 &normalized_name,
                 root_text,
                 created_at,
-            )?;
+            ) {
+                // Other constraints and triggers are not evidence of an imported ID collision.
+                return Err(match error {
+                    StoreError::Sqlite(rusqlite::Error::SqliteFailure(ref cause, _))
+                        if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                    {
+                        StoreError::ProjectDefinitionConflict
+                    }
+                    error => error,
+                });
+            }
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created)
         })?;
         Ok(outcome)
     }
 
-    /// Reads the persisted portable source revision and entity references for Runtime use.
+    /// Reads only the portable instruction source pinned to this project seat.
     ///
     /// # Errors
-    ///
-    /// Returns an error if the Store query fails or persisted source metadata is malformed.
-    pub fn portable_project_definition_sources(
+    /// Returns an error if the query fails or this seat's source metadata is malformed.
+    pub fn portable_seat_source(
         &self,
         project: ProjectId,
-    ) -> Result<Vec<PortableSourceReference>, StoreError> {
+        seat: SeatId,
+    ) -> Result<Option<super::SourceRevision>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT entity_kind,entity_id,path,content_hash FROM portable_definition_sources WHERE project_id=?1 ORDER BY entity_kind,entity_id",
-            )?;
-            let references = statement
-                .query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
-                })?
-                .map(|row| {
-                    let (entity_kind, entity_id, path, content_hash) = row?;
-                    let entity = match entity_kind.as_str() {
-                        "seat" => PortableDefinitionEntity::Seat(parse_id(&entity_id)?),
-                        "mission" => PortableDefinitionEntity::Mission(parse_id(&entity_id)?),
-                        "slice" => PortableDefinitionEntity::Slice(parse_id(&entity_id)?),
-                        _ => return Err(StoreError::MalformedRecord),
-                    };
-                    Ok(PortableSourceReference {
-                        entity,
-                        source: super::SourceRevision::new(
-                            ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                            ContentHash::new(content_hash).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        ),
-                    })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-    Ok(references)
+            let row: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT path,content_hash FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            row.map(|(path, hash)| {
+                Ok(super::SourceRevision::new(
+                    ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    ContentHash::new(hash).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                ))
+            }).transpose()
         })
     }
 }
@@ -213,59 +199,12 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
 }
 
-fn project_row_exists(connection: &Connection, project: ProjectId) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-        [project.to_string()],
-        |row| row.get(0),
-    )?)
-}
-
-fn any_graph_id_exists(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-) -> Result<bool, StoreError> {
-    for (table, id) in std::iter::once(("seats", input.project_lead_seat_id.to_string()))
-        .chain(
-            input
-                .seats
-                .iter()
-                .map(|value| ("seats", value.id.to_string())),
-        )
-        .chain(
-            input
-                .pods
-                .iter()
-                .map(|value| ("pods", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .map(|value| ("missions", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .flat_map(|value| value.slices.iter())
-                .map(|value| ("slices", value.id.to_string())),
-        )
-    {
-        let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)");
-        if transaction.query_row(&sql, [id], |row| row.get::<_, bool>(0))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 fn project_matches(
     transaction: &Transaction<'_>,
     input: &ImportProjectDefinition,
     normalized_name: &str,
     root: &str,
-) -> Result<bool, StoreError> {
+) -> Result<Option<bool>, StoreError> {
     let project: Option<(String, String, String, Option<String>)> = transaction
         .query_row(
             "SELECT name,root,lead_state,lead_seat_id FROM projects WHERE id=?1",
@@ -274,23 +213,23 @@ fn project_matches(
         )
         .optional()?;
     let Some((name, local_root, lead_state, lead_id)) = project else {
-        return Ok(false);
+        return Ok(None);
     };
     if name != normalized_name
         || local_root != root
         || lead_state != "designated"
         || lead_id.as_deref() != Some(input.project_lead_seat_id.to_string().as_str())
     {
-        return Ok(false);
+        return Ok(Some(false));
     }
     if !seats_match(transaction, input)?
         || !pods_match(transaction, input)?
         || !missions_match(transaction, input)?
         || !sources_match(transaction, input)?
     {
-        return Ok(false);
+        return Ok(Some(false));
     }
-    Ok(true)
+    Ok(Some(true))
 }
 
 fn seats_match(
@@ -311,6 +250,8 @@ fn seats_match(
     if actual.len() != input.seats.len() {
         return Ok(false);
     }
+    let expected_seats: HashMap<SeatId, _> =
+        input.seats.iter().map(|seat| (seat.id, seat)).collect();
     let expected_pods: HashMap<SeatId, PodId> = input
         .pods
         .iter()
@@ -318,7 +259,7 @@ fn seats_match(
         .collect();
     for (id, name, role, pod) in actual {
         let id = parse_id::<SeatId>(&id)?;
-        let Some(expected) = input.seats.iter().find(|seat| seat.id == id) else {
+        let Some(expected) = expected_seats.get(&id) else {
             return Ok(false);
         };
         let expected_pod = expected_pods.get(&id).map(ToString::to_string);
@@ -342,10 +283,11 @@ fn pods_match(
     if actual.len() != input.pods.len() {
         return Ok(false);
     }
+    let expected: HashMap<PodId, _> = input.pods.iter().map(|pod| (pod.id, pod)).collect();
     Ok(actual.into_iter().all(|(id, name)| {
         parse_id::<PodId>(&id)
             .ok()
-            .and_then(|id| input.pods.iter().find(|pod| pod.id == id))
+            .and_then(|id| expected.get(&id))
             .is_some_and(|pod| pod.name == name)
     }))
 }
@@ -363,9 +305,14 @@ fn missions_match(
     if actual_missions.len() != input.missions.len() {
         return Ok(false);
     }
+    let expected_missions: HashMap<MissionId, _> = input
+        .missions
+        .iter()
+        .map(|mission| (mission.id, mission))
+        .collect();
     for (id, name) in actual_missions {
         let id = parse_id::<MissionId>(&id)?;
-        let Some(expected) = input.missions.iter().find(|mission| mission.id == id) else {
+        let Some(expected) = expected_missions.get(&id) else {
             return Ok(false);
         };
         if name != expected.name {
@@ -380,12 +327,16 @@ fn missions_match(
         if actual_slices.len() != expected.slices.len() {
             return Ok(false);
         }
+        let expected_slices: HashMap<SliceId, _> = expected
+            .slices
+            .iter()
+            .map(|slice| (slice.id, slice))
+            .collect();
         for (slice_id, slice_name) in actual_slices {
             let slice_id = parse_id::<SliceId>(&slice_id)?;
-            if !expected
-                .slices
-                .iter()
-                .any(|slice| slice.id == slice_id && slice.name == slice_name)
+            if !expected_slices
+                .get(&slice_id)
+                .is_some_and(|slice| slice.name == slice_name)
             {
                 return Ok(false);
             }

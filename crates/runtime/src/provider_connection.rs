@@ -551,7 +551,6 @@ mod tests {
             catalog_runtime
                 .request_catalog_model_change(
                     &catalog_dir,
-                    hull_core::CommandId::new(),
                     crate::CatalogModelRequest {
                         project: Some(project),
                         seat,

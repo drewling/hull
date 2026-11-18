@@ -132,8 +132,24 @@ async fn wait_for_clipboard(
     expected: &str,
 ) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut immediate = None;
     loop {
-        let actual = window.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        let actual = window.update(|_, cx| {
+            let actual = cx.read_from_clipboard().and_then(|item| item.text());
+            if immediate.is_none() && actual.as_deref() != Some(expected) {
+                let shell = shell.read(cx);
+                let transcript = crate::seat_view::tests::transcript(
+                    shell.hull_conversation.as_ref().unwrap().read(cx),
+                );
+                let diagnostic = crate::transcript::tests::diagnostic(transcript.read(cx), None);
+                let any_copy_feedback = diagnostic
+                    .split_once("copy_feedback=")
+                    .and_then(|(_, value)| value.split_once(';'))
+                    .and_then(|(value, _)| value.parse::<bool>().ok());
+                immediate = Some((actual.is_some(), any_copy_feedback));
+            }
+            actual
+        });
         if actual.as_deref() == Some(expected) {
             return;
         }
@@ -160,7 +176,7 @@ async fn wait_for_clipboard(
                 )
             });
             panic!(
-                "copy did not reach clipboard: category={category}; clipboard_matches_expected={}; visible_copy_button_count={copy_button_count}; hull_destination={hull_destination}; diagnostic={diagnostic}",
+                "copy did not reach clipboard: category={category}; immediate_clipboard_text_present_and_any_copy_feedback={immediate:?}; clipboard_matches_expected={}; visible_copy_button_count={copy_button_count}; hull_destination={hull_destination}; diagnostic={diagnostic}",
                 actual.as_deref() == Some(expected)
             );
         }
@@ -426,7 +442,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         ))
         .catch_unwind()
         .await;
-    let snapshots = match snapshots {
+    let _snapshots = match snapshots {
         Ok(snapshots) => snapshots,
         Err(_) => {
             let (
@@ -465,11 +481,10 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             );
         }
     };
-    let lead_copy = snapshots
-        .iter()
-        .find(|item| is_target(item, &lead_id))
-        .unwrap()
-        .bounds();
+    let lead_selector: &'static str = Box::leak(lead_id.clone().into_boxed_str());
+    let lead_copy = window
+        .debug_bounds(lead_selector)
+        .expect("lead message copy button is rendered");
     window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
     wait_for_clipboard(window, &shell, "lead report", lead_text).await;
     let snapshots = window.update(|window, cx| {

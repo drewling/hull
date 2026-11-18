@@ -1,6 +1,6 @@
 //! Model selection for seat chat.
 use gpui::{AppContext, Context, Entity};
-use hull_core::{SeatId, SeatModelSelectionOutcome, SeatModelTarget};
+use hull_core::{SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
@@ -252,8 +252,7 @@ impl ModelPicker {
         let Some(view) = self.selection.as_ref() else {
             return false;
         };
-        let pending = view.selection.pending.is_some()
-            && view.selection.outcome != Some(SeatModelSelectionOutcome::Failed);
+        let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
         let status = if pending {
             view.pending_route.as_ref().unwrap_or(&view.current_route)
         } else {
@@ -439,7 +438,7 @@ fn selection_notice(
     seat_name: &str,
     current_model_label: &str,
 ) -> Option<String> {
-    if selection.selection.outcome == Some(SeatModelSelectionOutcome::Failed) {
+    if selection.selection.pending_failed {
         let model = match &selection.current_route {
             SeatModelRouteStatus::Configured { model, .. } => model.as_str(),
             SeatModelRouteStatus::Unavailable { .. } => current_model_label,
@@ -449,21 +448,9 @@ fn selection_notice(
         ));
     }
 
-    let Some(target) = selection.selection.pending.as_ref() else {
-        return match selection.selection.outcome {
-            Some(SeatModelSelectionOutcome::Cleared) => {
-                Some("Pending model change cleared.".to_owned())
-            }
-            _ => None,
-        };
-    };
-    let replaced = if selection.selection.outcome == Some(SeatModelSelectionOutcome::Superseded) {
-        " · Replaces the previous pending choice"
-    } else {
-        ""
-    };
+    let target = selection.selection.pending.as_ref()?;
     Some(format!(
-        "Next: {}{replaced}",
+        "Next: {}",
         selection.pending_route.as_ref().map_or_else(
             || "Model unavailable".to_owned(),
             |route| route_label(target, route),
@@ -582,7 +569,7 @@ mod tests {
                 revision: 2,
                 current: SeatModelTarget::HostDefault,
                 pending: Some(pending),
-                outcome: Some(hull_core::SeatModelSelectionOutcome::Failed),
+                pending_failed: true,
             },
             route_settings: None,
             current_route: hull_runtime::SeatModelRouteStatus::Configured {
