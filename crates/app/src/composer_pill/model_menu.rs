@@ -1,7 +1,7 @@
 //! Anchored model list with informational text outside its keyboard selection.
 const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 // Cleaned FigCraft picker: 3px inside the 1px border, 28px rows on a 30px pitch, names inset 28px
-// (32px from the menu edge), 10px right inset, 18px tags; headings sit at 10px with no provider mark.
+// (32px from the menu edge), 10px right inset, 18px tags; headings sit at 10px, with a 16px provider mark and a 6px gap when the provider has one.
 const MODEL_MENU_PADDING: f32 = 3.0;
 const MODEL_ROW_HEIGHT: f32 = 28.0;
 const MODEL_ROW_GAP: f32 = 2.0;
@@ -434,6 +434,16 @@ fn is_model(choice: &ModelPickerChoice) -> bool {
     )
 }
 
+/// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
+fn provider_mark(provider: &str, dark: bool) -> Option<(&'static str, u32)> {
+    match provider {
+        "OpenAI" if dark => Some(("provider/openai-dark.svg", 0xECECEF)),
+        "OpenAI" => Some(("provider/openai-light.svg", 0x18181B)),
+        "Anthropic" => Some(("provider/anthropic.svg", 0xD97757)),
+        _ => None,
+    }
+}
+
 fn enabled(choice: &ModelPickerChoice) -> bool {
     choice.disabled_reason.is_none() && choice.target.is_some()
 }
@@ -629,8 +639,21 @@ impl Render for ModelMenu {
                                             .h(px(MODEL_HEADING_HEIGHT))
                                             .flex()
                                             .items_end()
+                                            .gap(px(MODEL_TAG_PADDING))
                                             .pb(px(spacing::XXS))
                                             .pl(px(MODEL_HEADING_INSET))
+                                            .when_some(
+                                                provider_mark(&heading, cx.hull_theme().dark),
+                                                |row, (path, color)| {
+                                                    row.child(
+                                                        gpui::svg()
+                                                            .path(path)
+                                                            .size(px(MODEL_ICON_SIZE))
+                                                            .text_color(gpui::rgb(color))
+                                                            .flex_shrink_0(),
+                                                    )
+                                                },
+                                            )
                                             .text_size(px(LABEL_SIZE))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(cx.hull_theme().text_faint)

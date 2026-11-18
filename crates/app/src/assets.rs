@@ -29,6 +29,15 @@ impl AssetSource for AppAssets {
             "status/stale.svg" => include_bytes!("../assets/status/stale.svg").as_slice(),
             "status/waiting.svg" => include_bytes!("../assets/status/waiting.svg").as_slice(),
             "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
+            "provider/anthropic.svg" => {
+                include_bytes!("../assets/provider/anthropic.svg").as_slice()
+            }
+            "provider/openai-dark.svg" => {
+                include_bytes!("../assets/provider/openai-dark.svg").as_slice()
+            }
+            "provider/openai-light.svg" => {
+                include_bytes!("../assets/provider/openai-light.svg").as_slice()
+            }
             path if path.starts_with("seat/") => {
                 return Ok(crate::seat_symbol::SEAT_SYMBOLS
                     .iter()
