@@ -433,10 +433,12 @@ pub(in crate::transcript) fn tool_file_card_details(
         return None;
     }
     let path = hull_core::ProjectRelativePath::new(raw_path.to_owned()).ok()?;
-    let path = bounded_text(
-        &redact_embedded_urls(path.as_str()),
-        MAX_TOOL_CARD_PATH_CHARS,
-    );
+    let path = redact_embedded_urls(path.as_str())
+        .split('/')
+        .map(super::credential_redaction::redact_tool_text)
+        .collect::<Vec<_>>()
+        .join("/");
+    let path = bounded_text(&path, MAX_TOOL_CARD_PATH_CHARS);
     if path.is_empty() {
         return None;
     }

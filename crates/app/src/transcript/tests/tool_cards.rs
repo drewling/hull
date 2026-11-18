@@ -1,5 +1,110 @@
 use super::*;
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One persisted transcript exercises all three outcomes and verifies unchanged history."
+)]
+async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: hull_core::SeatId::HULL_LEAD,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    let path = "notes sk-fixture-path-token.txt";
+    for outcome in [
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "safe content".into(),
+            }],
+        },
+        ToolOutcome::Error {
+            code: "fixture".into(),
+            message: "safe error".into(),
+        },
+        ToolOutcome::Denied {
+            reason: "safe denial".into(),
+        },
+    ] {
+        let id = ToolCallId::new();
+        let call =
+            ToolCall::new(id, "project.read_file", serde_json::json!({"path":path})).unwrap();
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &message)
+            .unwrap();
+        let result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &result)
+            .unwrap();
+    }
+    store
+        .finish_run(
+            run,
+            hull_core::RunState::Completed,
+            hull_core::SeatId::HULL_LEAD,
+            None,
+        )
+        .unwrap();
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| view.rows.len() >= 6)
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let cards: Vec<_> = snapshots
+            .iter()
+            .filter_map(|item| item.label())
+            .filter(|label| label.contains("details for") && label.contains("notes"))
+            .collect();
+        assert_eq!(cards.len(), 3);
+        for label in cards {
+            assert!(!label.contains("sk-fixture-path-token"));
+            assert!(label.contains("[credential redacted]"));
+        }
+    });
+    let history = store.transcripts_for_run(run).unwrap();
+    assert!(history.iter().any(|entry| entry.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path)))));
+}
+
+#[test]
+fn file_tool_card_masks_credential_path_components_and_keeps_safe_parts() {
+    let call = ToolCall::new(
+        ToolCallId::new(),
+        "project.read_file",
+        serde_json::json!({"path": "notes/sk-fixture-path-token/report.txt"}),
+    )
+    .unwrap();
+    let details = tool_file_card_details(&call, None).unwrap();
+    assert_eq!(details.title, "Read notes/[credential redacted]/report.txt");
+}
+
 #[test]
 fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     let read_id = ToolCallId::new();
