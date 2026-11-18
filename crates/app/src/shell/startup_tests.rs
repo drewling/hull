@@ -675,10 +675,6 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One mounted journey: existing folder added, project selected, notice shown."
-)]
 async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -717,13 +713,8 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
             shell.create_project_from_root(folder.clone(), cx)
         });
     });
-    // Project selection finishes on tokio threads the test clock cannot advance, so `condition` (3 s of
-    // fake time that jumps while the executor is idle) can expire in milliseconds; poll against the
-    // real clock like `wait_for_rendered_view`.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let done = window.update(|_, cx| {
-            let shell = shell.read(cx);
+    window
+        .condition(&shell, |shell, _| {
             shell.project_command_task.is_none()
                 && shell.destination == super::AppDestination::HullConversation
                 && shell
@@ -734,20 +725,8 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
                     .portable_import_notice
                     .as_ref()
                     .is_some_and(|notice| notice.message == "This folder is already open.")
-        });
-        if done {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the existing project was not selected with its notice"
-        );
-        window.run_until_parked();
-        window
-            .executor()
-            .timer(std::time::Duration::from_millis(16))
-            .await;
-    }
+        })
+        .await;
 }
 
 fn assert_first_project_in_hull(
