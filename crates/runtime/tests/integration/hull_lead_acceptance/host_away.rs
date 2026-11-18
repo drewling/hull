@@ -108,17 +108,7 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         .with_gate(started.clone(), release.clone()),
     );
     let runtime = configured(root.path(), provider.clone());
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Away,
-            interval: Some(AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
+    set_away(&runtime).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
@@ -304,6 +294,20 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     assert_eq!(item.detail.as_deref(), Some("North"));
     assert_eq!(item.reason.as_deref(), Some("Matches the user's choice"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn set_away(runtime: &Runtime) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
 }
 
 pub(crate) async fn wait_for_automatic_answer(
@@ -555,26 +559,8 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         ]));
         let runtime = configured(root.path(), provider);
         let mut changes = runtime.subscribe_changes();
-        let policy = runtime.away_policy().await.unwrap();
-        runtime
-            .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
-                actor: Actor::User,
-                expected_revision: policy.revision,
-                mode: PresenceMode::Away,
-                interval: Some(AwayIntervalId::new()),
-            })
-            .await
-            .unwrap();
+        set_away(&runtime).await;
         let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-        let revision = runtime
-            .get_decision(&context, None, decision)
-            .await
-            .unwrap()
-            .unwrap()
-            .snapshot
-            .request
-            .revision;
         runtime
             .retry_away_triage(
                 &context,
@@ -582,7 +568,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
                 decision,
                 hull_core::AwayTriageRetry {
                     command: CommandId::new(),
-                    expected_revision: revision,
+                    expected_revision: hull_core::DecisionRevision::FIRST,
                     expected: hull_core::AwayTriageExpectation::Unattributed,
                 },
             )
