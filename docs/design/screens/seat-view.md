@@ -14,7 +14,7 @@ Plan  2 of 4  current step           (collapsed, hidden if no plan)
                                    [Follow latest, only if scrolled up]
 [ composer card: "Message Builder"      model chip   Send ]
 ```
-Secondary: the `...` menu holds only supported actions (Copy seat id); hover or focus shows a Copy icon on each message and tool row (tooltip "Copy"; tool rows copy the full response). Attach and drop stay hidden until supported.
+Secondary: the `...` menu holds only supported actions (Copy seat id); hover or focus shows a Copy icon on each message and tool row (tooltip "Copy"; tool rows copy the full response). A left-edge turn navigator represents loaded user turns only; it identifies the current viewport turn and previews a turn and its first reply when available. Selecting a turn scrolls to it and pauses tail following. The rail is bounded rather than shrinking marks for long histories; earlier turns appear as their history loads. Attach and drop stay hidden until supported.
 
 ## States
 | State | What shows |
@@ -38,5 +38,5 @@ Secondary: the `...` menu holds only supported actions (Copy seat id); hover or 
 | Blocked by hook | One card "Blocked: {what it tried}" (or "Blocked: a tool action"), "Denied" in waiting colour, reason "A project rule stopped this." Never hook names, scripts, exit codes or JSON. Hidden: lifecycle lines, system prompt, empty "Tool" rows. Invalid output shows once as "Hook: Invalid JSON output"; malformed hook config shows once as a system notice with file path and line. |
 | Long content | Title and meta truncate at the end; tool output scrolls inside its row past 12 lines. At 900 wide the column fills with 16 padding. |
 ## Keys
-Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: menu, plan strip, chat, recovery actions, composer. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
+Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: menu, plan strip, chat, recovery actions, composer. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
 Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
