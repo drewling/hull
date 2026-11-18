@@ -70,6 +70,180 @@ impl Fixture {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One sequence verifies saved order, scope, staleness, and pagination together."
+)]
+fn reorder_work_preserves_tasks_rejects_stale_moves_and_pages_in_saved_order() {
+    let fixture = Fixture::new();
+    let target_owner = SeatId::new();
+    fixture
+        .store
+        .create_seat(
+            CommandId::new(),
+            fixture.target,
+            target_owner,
+            "Other",
+            "worker",
+        )
+        .unwrap();
+    let second = TaskId::new();
+    let third = TaskId::new();
+    for (task, title) in [(second, "second"), (third, "third")] {
+        fixture
+            .store
+            .create_task(CommandId::new(), fixture.target, task, title, target_owner)
+            .unwrap();
+    }
+    let list = || {
+        fixture
+            .store
+            .active_project_work_page(fixture.target, None, 10, fixture.caller())
+            .unwrap()
+    };
+    let before = list();
+    assert_eq!(
+        before
+            .items
+            .iter()
+            .map(|item| item.task)
+            .collect::<Vec<_>>(),
+        [fixture.task, second, third]
+    );
+    fixture
+        .store
+        .reorder_work(ReorderWorkInput {
+            project: fixture.target,
+            task: third,
+            before: Some(fixture.task),
+            expected_revision: 1,
+            caller: fixture.caller(),
+        })
+        .unwrap();
+    let moved = list();
+    assert_eq!(
+        moved.items.iter().map(|item| item.task).collect::<Vec<_>>(),
+        [third, fixture.task, second]
+    );
+    assert!(matches!(
+        fixture.store.reorder_work(ReorderWorkInput {
+            project: fixture.target,
+            task: fixture.task,
+            before: None,
+            expected_revision: 1,
+            caller: fixture.caller(),
+        }),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert!(matches!(
+        fixture.store.reorder_work(ReorderWorkInput {
+            project: fixture.target,
+            task: third,
+            before: Some(TaskId::new()),
+            expected_revision: moved.items[0].work_order_revision,
+            caller: fixture.caller(),
+        }),
+        Err(StoreError::TaskNotFound)
+    ));
+    assert!(matches!(
+        fixture.store.reorder_work(ReorderWorkInput {
+            project: fixture.target,
+            task: third,
+            before: None,
+            expected_revision: moved.items[0].work_order_revision,
+            caller: (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner),
+        }),
+        Err(StoreError::WrongOwner)
+    ));
+    assert_eq!(list(), moved);
+    let first = fixture
+        .store
+        .project_work_page(fixture.target, None, 1)
+        .unwrap();
+    assert_eq!(first.items[0].task, third);
+    let second_page = fixture
+        .store
+        .project_work_page(fixture.target, first.next_after, 1)
+        .unwrap();
+    assert_eq!(second_page.items[0].task, fixture.task);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Both live seat runs must race one shared order revision."
+)]
+fn concurrent_seats_cannot_silently_overwrite_the_same_reorder() {
+    let fixture = Fixture::new();
+    let worker = SeatId::new();
+    let second = TaskId::new();
+    let third = TaskId::new();
+    fixture
+        .store
+        .create_seat(CommandId::new(), fixture.target, worker, "Other", "worker")
+        .unwrap();
+    for task in [second, third] {
+        fixture
+            .store
+            .create_task(CommandId::new(), fixture.target, task, "work", worker)
+            .unwrap();
+    }
+    let other_run = RunId::new();
+    fixture
+        .store
+        .begin_run(&NewRun {
+            id: other_run,
+            target: RunTarget::Project {
+                project: fixture.target,
+                task: second,
+            },
+            seat: worker,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles = [
+        (fixture.caller(), None),
+        ((other_run, AttemptId::FIRST, worker), Some(third)),
+    ]
+    .map(|(caller, before)| {
+        let store = fixture.store.clone();
+        let barrier = barrier.clone();
+        let project = fixture.target;
+        let task = fixture.task;
+        std::thread::spawn(move || {
+            barrier.wait();
+            store.reorder_work(ReorderWorkInput {
+                project,
+                task,
+                before,
+                expected_revision: 1,
+                caller,
+            })
+        })
+    });
+    let [left, right] = handles.map(|handle| handle.join().unwrap());
+    assert_eq!(usize::from(left.is_ok()) + usize::from(right.is_ok()), 1);
+    assert!(
+        matches!(left, Err(StoreError::RevisionConflict))
+            || matches!(right, Err(StoreError::RevisionConflict))
+    );
+    let page = fixture
+        .store
+        .project_work_page(fixture.target, None, 10)
+        .unwrap();
+    assert_eq!(page.total_count, 3);
+    assert_eq!(
+        page.items
+            .iter()
+            .filter(|item| item.task == fixture.task)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn targeted_project_requires_current_source_owner_and_active_project() {
     let fixture = Fixture::new();
     let validate = |project, caller| {

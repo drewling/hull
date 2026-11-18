@@ -8,9 +8,9 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 /// One bounded tool page; work metadata remains in the same Store snapshot.
 pub struct ProjectToolActiveWorkPage {
     pub work: ProjectActiveWorkPage,
-    /// Sort key and title-truncation flag, in the same order as `work.items`.
-    pub item_metadata: Vec<(bool, bool)>,
-    pub next_after: Option<(bool, TaskId)>,
+    /// Title-truncation flags, in the same order as `work.items`.
+    pub item_metadata: Vec<bool>,
+    pub next_after: Option<TaskId>,
 }
 
 impl Store {
@@ -24,7 +24,7 @@ impl Store {
         &self,
         caller: (hull_core::RunId, SeatId),
         project: ProjectId,
-        after: Option<(bool, TaskId)>,
+        after: Option<TaskId>,
         limit: usize,
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         self.project_tool_active_work_page_inner(project, after, limit, caller)
@@ -33,7 +33,7 @@ impl Store {
     fn project_tool_active_work_page_inner(
         &self,
         project: ProjectId,
-        after: Option<(bool, TaskId)>,
+        after: Option<TaskId>,
         limit: usize,
         caller: (hull_core::RunId, SeatId),
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
@@ -43,18 +43,14 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             crate::runs::validate_live_run_owner(&transaction, caller.0, caller.1)?;
-            let active: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !active {
-                return Err(StoreError::ProjectNotFound);
-            }
+            super::seat_view::ensure_project_active(&transaction, project).map_err(|error| {
+                if matches!(error, StoreError::ProjectArchived) { StoreError::ProjectNotFound } else { error }
+            })?;
+            super::project_reads::validate_work_cursor(&transaction, project, after)?;
             let rows = {
                 let mut statement = transaction.prepare(
                     "WITH candidates AS (
-                        SELECT t.id, substr(t.title,1,256) AS title,
+                        SELECT t.id,t.work_order,t.work_order_revision, substr(t.title,1,256) AS title,
                             length(CAST(t.title AS BLOB))>length(CAST(substr(t.title,1,256) AS BLOB)) AS title_truncated,
                             EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
                             (length(CAST(t.id AS BLOB)) > 64
@@ -62,7 +58,7 @@ impl Store {
                              OR COALESCE(length(CAST(t.mission_id AS BLOB)),0) > 64
                              OR COALESCE(length(CAST(t.slice_id AS BLOB)),0) > 64
                              OR (t.cancellation_revision IS NOT NULL AND (
-                                 COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) > ?5
+                                 COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) > ?4
                                  OR COALESCE(length(CAST(t.cancellation_actor_json AS BLOB)),0) > 1024
                                  OR COALESCE(length(CAST(t.cancellation_declared_at AS BLOB)),0) > 128
                                  OR COALESCE(length(CAST(t.cancellation_source_task_id AS BLOB)),0) > 64
@@ -70,29 +66,31 @@ impl Store {
                              ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
                           AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
-                    ) SELECT CASE WHEN length(CAST(id AS BLOB)) <= 64 THEN id END,title,title_truncated,running,oversized FROM candidates
-                    WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
-                    ORDER BY running DESC,id ASC LIMIT ?4"
+                    ) SELECT CASE WHEN length(CAST(id AS BLOB)) <= 64 THEN id END,title,title_truncated,running,oversized,work_order,work_order_revision FROM candidates
+                    WHERE ?2 IS NULL OR (work_order,id)>((SELECT work_order FROM tasks WHERE project_id=?1 AND id=?2),?2)
+                    ORDER BY work_order,id LIMIT ?3"
                 )?;
-                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?, i64::try_from(super::MAX_WORK_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
-                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?))
+                statement.query_map(params![project.to_string(), after.map(|value| value.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?, i64::try_from(super::MAX_WORK_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                    Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?, row.get::<_, i64>(5)?, row.get::<_, i64>(6)?))
                 })?.collect::<Result<Vec<_>, _>>()?
             };
             let has_more = rows.len() > limit;
             let mut items = Vec::new();
             let mut item_metadata = Vec::new();
-            for (id, title, title_truncated, running, oversized) in rows.into_iter().take(limit) {
+            for (id, title, title_truncated, _running, oversized, work_order, work_order_revision) in rows.into_iter().take(limit) {
                 if oversized { return Err(StoreError::LimitExceeded); }
                 let task = parse_id::<TaskId>(&id.ok_or(StoreError::LimitExceeded)?)?;
                 items.push(ProjectActiveWorkCandidate {
                     task, title,
+                    work_order: u64::try_from(work_order).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    work_order_revision: u64::try_from(work_order_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     scope: load_scope(&transaction, project, task)?,
                     cancellation: load_cancellation(&transaction, task)?,
                     pending_obligations: Ok(load_pending_obligations(&transaction, task)?),
                 });
-                item_metadata.push((running, title_truncated));
+                item_metadata.push(title_truncated);
             }
-            let next_after = if has_more { items.last().zip(item_metadata.last()).map(|(item, (running, _))| (*running, item.task)) } else { None };
+            let next_after = if has_more { items.last().map(|item| item.task) } else { None };
             transaction.commit()?;
             Ok(ProjectToolActiveWorkPage { work: ProjectActiveWorkPage { project, items, has_more }, item_metadata, next_after })
         })
@@ -117,25 +115,23 @@ impl Store {
             validate_project_exists(&transaction, project)?;
             let task_rows = {
                 let mut statement = transaction.prepare(
-                    "SELECT t.id,t.title
+                    "SELECT t.id,t.title,t.work_order,t.work_order_revision
                      FROM tasks t
                      WHERE t.project_id=?1
                        AND (
                          (t.owner IS NOT NULL AND t.state='pending')
                          OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running')
                        )
-                     ORDER BY
-                       EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') DESC,
-                       t.id ASC",
+                     ORDER BY t.work_order,t.id",
                 )?;
                 statement
                     .query_map([project.to_string()], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?))
                     })?
                     .collect::<Result<Vec<_>, _>>()?
             };
             let mut items = Vec::with_capacity(task_rows.len());
-            for (task_text, title) in task_rows {
+            for (task_text, title, work_order, work_order_revision) in task_rows {
                 let task = parse_id::<TaskId>(&task_text)?;
                 let scope = load_scope(&transaction, project, task)?;
                 let cancellation = load_cancellation(&transaction, task)?;
@@ -143,6 +139,8 @@ impl Store {
                 items.push(ProjectActiveWorkCandidate {
                     task,
                     title,
+                    work_order: u64::try_from(work_order).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    work_order_revision: u64::try_from(work_order_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                     scope,
                     cancellation,
                     pending_obligations: Ok(pending_obligations),

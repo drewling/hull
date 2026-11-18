@@ -73,6 +73,7 @@ pub use project_definition::{
 };
 pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;
+pub use project_reads::ReorderWorkInput;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use runs::NewRun;
 pub(crate) use runs::{
@@ -100,7 +101,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 92;
+pub const CURRENT_SCHEMA_VERSION: i64 = 93;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);

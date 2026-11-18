@@ -22,6 +22,7 @@ mod profile_resume;
 mod profile_shutdown;
 mod project_creation;
 mod project_roster_acceptance;
+mod reorder_work;
 mod route_fallback;
 mod routine_dst_acceptance;
 mod routine_work_acceptance;

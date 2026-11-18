@@ -25,8 +25,8 @@ fn persist_routine_work(
     let payload = work.payload.clone();
 
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json,work_order)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10,(SELECT COALESCE(MAX(work_order),-1)+1 FROM tasks WHERE project_id=?2))",
         params![task.to_string(), project.to_string(), title,
             definition.target.to_string(), scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,

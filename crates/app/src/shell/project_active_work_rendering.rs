@@ -628,6 +628,8 @@ mod tests {
     ) -> hull_runtime::ProjectActiveWorkItem {
         hull_runtime::ProjectActiveWorkItem {
             task: TaskId::new(),
+            work_order: 0,
+            work_order_revision: 1,
             title: "Continue project work".to_owned(),
             scope: None,
             cancellation: None,

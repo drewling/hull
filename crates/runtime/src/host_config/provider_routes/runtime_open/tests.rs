@@ -423,6 +423,39 @@ async fn duplicate_provider_ids_and_native_model_colons_allow_start_without_rewr
 }
 
 #[tokio::test]
+async fn startup_reports_the_preserved_pre_order_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("hull.sqlite");
+    drop(Store::open(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute("CREATE TABLE preserved_marker(value TEXT)", [])
+        .unwrap();
+    connection
+        .execute("INSERT INTO preserved_marker VALUES('old work')", [])
+        .unwrap();
+    connection
+        .pragma_update(None, "user_version", hull_store::CURRENT_SCHEMA_VERSION - 1)
+        .unwrap();
+    drop(connection);
+    let opened =
+        open_project_free_host_runtime(directory.path(), environment(directory.path()).await)
+            .await
+            .unwrap();
+    let backup = format!(
+        "hull.sqlite.v{}.bak",
+        hull_store::CURRENT_SCHEMA_VERSION - 1
+    );
+    assert_eq!(opened.data_reset.as_deref(), Some(backup.as_str()));
+    let saved = rusqlite::Connection::open(directory.path().join(backup)).unwrap();
+    let old_work: String = saved
+        .query_row("SELECT value FROM preserved_marker", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(old_work, "old work");
+    opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn startup_failure_reports_the_moved_database() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("hull.sqlite");

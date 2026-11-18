@@ -433,6 +433,7 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
     let target_task = TaskId::new();
     let source = ProjectId::new();
     let task = TaskId::new();
+    let (worker, initial_task) = (SeatId::new(), TaskId::new());
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "local",
@@ -442,12 +443,12 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         tool_turn(
             "local-next",
             "project.list_active_work",
-            serde_json::json!({"limit":1,"cursor":{"project":source,"running":true,"after":task}}),
+            serde_json::json!({"limit":1,"cursor":{"project":source,"after":initial_task}}),
         ),
         tool_turn(
             "wrong-local-cursor",
             "project.list_active_work",
-            serde_json::json!({"cursor":{"project":target,"running":true,"after":task}}),
+            serde_json::json!({"cursor":{"project":target,"after":task}}),
         ),
         tool_turn(
             "bad-local-limit",
@@ -461,7 +462,6 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         ),
         text_turn("Inspected"),
     ]));
-    let (worker, initial_task) = (SeatId::new(), TaskId::new());
     let (runtime, source, route) = drain_fixture_at(
         &root,
         provider.clone(),
@@ -486,7 +486,7 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         .await
         .unwrap();
     generate_work_inspection(&runtime, source, task, lead, route).await;
-    assert_local_and_target_pages(&provider, source, target_task, lead);
+    assert_local_and_target_pages(&provider, source, target_task, initial_task, lead);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -578,6 +578,7 @@ fn assert_local_and_target_pages(
     provider: &ScriptedProvider,
     source: ProjectId,
     target_task: TaskId,
+    initial_task: TaskId,
     lead: SeatId,
 ) {
     provider.requests(|requests| {
@@ -604,20 +605,20 @@ fn assert_local_and_target_pages(
         );
         assert_eq!(local["has_more"], true);
         assert_eq!(local["next_cursor"]["project"], source.to_string());
-        assert_eq!(local["next_cursor"]["running"], true);
+        assert_eq!(local["next_cursor"]["after"], initial_task.to_string());
         assert!(local["items"][0].get("title_truncated").is_some());
-        assert_eq!(
-            local["items"][0]["observed_active_seat_ids"]["Ok"][0],
-            lead.to_string()
-        );
-        assert_eq!(
-            local["items"][0]["recorded_running_seat_ids"]["Ok"][0],
-            lead.to_string()
-        );
         let continuation = pages.get(1).unwrap();
         assert_eq!(continuation["has_more"], false);
         assert_eq!(continuation["next_cursor"], serde_json::Value::Null);
         assert_ne!(continuation["items"][0]["task"], local["items"][0]["task"]);
+        assert_eq!(
+            continuation["items"][0]["observed_active_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
+        assert_eq!(
+            continuation["items"][0]["recorded_running_seat_ids"]["Ok"][0],
+            lead.to_string()
+        );
         let other = pages.get(2).unwrap();
         assert_eq!(other["items"][0]["task"], target_task.to_string());
         assert!(

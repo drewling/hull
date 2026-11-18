@@ -22,8 +22,8 @@ pub(super) fn persist_create_work(
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,work_order)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,(SELECT COALESCE(MAX(work_order),-1)+1 FROM tasks WHERE project_id=?2))",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
@@ -202,7 +202,7 @@ impl Store {
             }
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,accepted_at,owner) VALUES(?1,?2,?3,?4,?5)",
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,work_order) VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(work_order),-1)+1 FROM tasks WHERE project_id=?2))",
                 params![
                     task.to_string(),
                     project.to_string(),
@@ -242,8 +242,8 @@ impl Store {
             validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
-                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json)
-                 VALUES(?1,?2,?3,?4,?5,1,?6)",
+                "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json,work_order)
+                 VALUES(?1,?2,?3,?4,?5,1,?6,(SELECT COALESCE(MAX(work_order),-1)+1 FROM tasks WHERE project_id=?2))",
                 params![task.to_string(), project.to_string(), title, None::<String>,
                     owner.to_string(), serde_json::to_string(&input)?],
             )?;

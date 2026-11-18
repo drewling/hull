@@ -193,6 +193,8 @@ fn active_work_with_seats(
         project,
         items: vec![hull_runtime::ProjectActiveWorkItem {
             task,
+            work_order: 0,
+            work_order_revision: 1,
             title: title.to_owned(),
             scope: None,
             cancellation: None,

@@ -65,6 +65,8 @@ pub enum TaskState {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkListItem {
     pub task: TaskId,
+    pub work_order: u64,
+    pub work_order_revision: u64,
     pub title: String,
     pub title_truncated: bool,
     pub owner: Option<SeatId>,
@@ -84,6 +86,8 @@ pub struct ProjectActiveWorkListPage {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectWorkItem {
     pub task: TaskId,
+    pub work_order: u64,
+    pub work_order_revision: u64,
     pub title: String,
     pub owner: Option<SeatId>,
     pub state: TaskState,
@@ -159,6 +163,8 @@ pub struct PendingWorkObligations {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkCandidate {
     pub task: TaskId,
+    pub work_order: u64,
+    pub work_order_revision: u64,
     pub title: String,
     /// Absent when the task has no persisted `WorkSnapshot` intent. Do not infer project-only scope.
     pub scope: Option<Scope>,

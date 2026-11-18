@@ -12,8 +12,8 @@ type ObservedRuns = HashMap<RunId, (SeatId, Option<TaskId>)>;
 
 pub(crate) struct LocalActiveWorkPage {
     pub snapshot: ProjectActiveWorkSnapshot,
-    pub item_metadata: Vec<(bool, bool)>,
-    pub next_after: Option<(bool, TaskId)>,
+    pub item_metadata: Vec<bool>,
+    pub next_after: Option<TaskId>,
 }
 
 /// Observation time for the separately read Store seat projection; Runtime registration is read afterward.
@@ -25,6 +25,8 @@ pub struct ActiveWorkSeatFreshness {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectActiveWorkItem {
     pub task: TaskId,
+    pub work_order: u64,
+    pub work_order_revision: u64,
     pub title: String,
     pub scope: Option<hull_core::Scope>,
     /// Persisted cancellation declaration, separate from execution and pending-obligation facts.
@@ -92,7 +94,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         caller: (RunId, SeatId),
-        after: Option<(bool, TaskId)>,
+        after: Option<TaskId>,
         limit: usize,
     ) -> Result<LocalActiveWorkPage, RuntimeError> {
         let page = self
@@ -284,6 +286,8 @@ fn project_active_work_snapshot_from_seat_source(
             let recorded_running = recorded_seats_for_task(&seat_snapshot, candidate.task);
             ProjectActiveWorkItem {
                 task: candidate.task,
+                work_order: candidate.work_order,
+                work_order_revision: candidate.work_order_revision,
                 title: candidate.title,
                 scope: candidate.scope,
                 cancellation: candidate.cancellation,
@@ -442,6 +446,8 @@ mod tests {
                 project,
                 items: vec![ProjectActiveWorkCandidate {
                     task,
+                    work_order: 0,
+                    work_order_revision: 1,
                     title: "Ship feature".to_owned(),
                     scope: None,
                     cancellation: None,

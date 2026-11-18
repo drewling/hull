@@ -2588,7 +2588,7 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let task = |value| hull_core::TaskId::from_uuid(uuid::Uuid::from_u128(value));
-    let (first, last, earlier, middle) = (task(2), task(4), task(1), task(3));
+    let (first, last, inserted_first, inserted_second) = (task(2), task(4), task(1), task(3));
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -2627,8 +2627,8 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
         assert!(format!("{:?}", requests[1].messages).contains(&first.to_string()))
     });
     for (id, name) in [
-        (earlier, "Inserted before cursor"),
-        (middle, "Inserted after cursor"),
+        (inserted_first, "Inserted first"),
+        (inserted_second, "Inserted second"),
     ] {
         runtime
             .create_task(CommandId::new(), project, id, name.into(), lead)
@@ -2666,12 +2666,9 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
             .iter()
             .map(|item| item["task"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, [middle.to_string(), last.to_string()]);
+        assert_eq!(ids, [last.to_string(), inserted_first.to_string()]);
         assert!(!ids.contains(&first.to_string().as_str()));
-        assert!(
-            !ids.contains(&earlier.to_string().as_str()),
-            "new entries before the cursor require restarting from the first page"
-        );
+        assert_eq!(value["next_cursor"]["after"], inserted_first.to_string());
         assert!(value["notice"].as_str().unwrap().contains("live reads"));
     });
     release.notify_one();

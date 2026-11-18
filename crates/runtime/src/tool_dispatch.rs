@@ -102,6 +102,17 @@ impl Runtime {
                 );
             }
         }
+        if call.name() == "project.reorder_work" {
+            let (call, outcome) = crate::tools::host::dispatch(
+                self,
+                execution_context,
+                call,
+                cancellation,
+                native_search,
+            )
+            .await?;
+            return not_dispatched(&call, outcome);
+        }
         let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
             None if targetable_tool => {

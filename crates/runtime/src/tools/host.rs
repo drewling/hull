@@ -78,6 +78,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::project::active_work_schema(),
+        super::project::reorder_work_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
     ]
@@ -321,6 +322,9 @@ async fn execute(
                 cancellation,
             )
             .await
+        }
+        "project.reorder_work" => {
+            crate::team_composition::reorder_work(runtime, context, call, cancellation).await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "web_search" | "web_fetch" => {

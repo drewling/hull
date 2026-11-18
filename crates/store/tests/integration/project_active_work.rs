@@ -171,7 +171,7 @@ fn assert_bounded_pages(store: &Store, caller: (hull_core::RunId, SeatId), proje
     let shortened = pages
         .iter()
         .flat_map(|page| page.work.items.iter().zip(&page.item_metadata))
-        .filter(|(_, (_, truncated))| *truncated)
+        .filter(|(_, truncated)| **truncated)
         .collect::<Vec<_>>();
     assert_eq!(shortened.len(), 1);
     assert_eq!(shortened.first().unwrap().0.title.chars().count(), 256);
@@ -200,7 +200,7 @@ fn assert_embedded_nul_marked(
     let page = store
         .project_tool_active_work_page_for_run_owner(caller, project, None, 100)
         .unwrap();
-    let (item, (_, truncated)) = page
+    let (item, truncated) = page
         .work
         .items
         .iter()
