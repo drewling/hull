@@ -15,7 +15,7 @@ impl Store {
     /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: &str,
@@ -23,7 +23,6 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.create_seat_inner(
             CreateSeatInput {
-                command_id,
                 project,
                 seat,
                 name: name.to_owned(),

@@ -1,4 +1,4 @@
-use crate::{Actor, CommandId, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestamp};
+use crate::{Actor, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -96,7 +96,6 @@ pub struct CreateSliceInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateSeatInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub name: String,

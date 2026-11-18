@@ -1332,15 +1332,31 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }))
         }));
     });
-    assert!(
-        runtime
-            .project_roster(project, 100)
-            .await
-            .unwrap()
-            .seats
-            .iter()
-            .any(|seat| seat.name == "Helper")
-    );
+    let roster = runtime.project_roster(project, 100).await.unwrap();
+    let helper = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Helper")
+        .unwrap();
+    let runs = runtime
+        .seat_transcript_runs(Some(project), worker)
+        .await
+        .unwrap();
+    let run = runs.last().unwrap().run;
+    let transcript = runtime
+        .transcript_content_page(Some(project), run, None, 100, 1024 * 1024)
+        .await
+        .unwrap();
+    let call = transcript
+        .blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolCall(call) if call.name() == "project.create_seat" => Some(call.id()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(helper.id, SeatId::from_uuid(call.as_uuid()));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
