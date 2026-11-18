@@ -202,6 +202,69 @@ fn start_inbox_recording(window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+async fn inline_history_error_during_press_preserves_record_target(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        let mut preferences = crate::voice_preferences::VoicePreferences::load(Some(root.path()));
+        preferences.hold_to_talk = false;
+        cx.set_global(preferences);
+    });
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    let initial = data.clone();
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        DecisionsView::new(
+            &initial,
+            hull_runtime::DecisionInboxFilter::WaitingOnYou,
+            window,
+            cx,
+        )
+    });
+    window.run_until_parked();
+    let reads = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let microphone = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            let (snapshot, _) = crate::decisions::test_support::fixture();
+            let decision = snapshot.request.id;
+            view.state.rows = vec![snapshot];
+            view.state.status = crate::decisions::InboxStatus::Ready;
+            view.inline = true;
+            let microphone = prepare_recording_draft(view, decision, window, cx);
+            view.set_inline_visibility(true, cx);
+            microphone
+        })
+    });
+    let target = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Dictate"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_down(target, gpui::MouseButton::Left, gpui::Modifiers::default());
+    drop(reads);
+    window
+        .condition(&view, |view, _| view.notices.error.is_some())
+        .await;
+    window.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::default());
+    window.run_until_parked();
+    assert!(
+        *microphone.capturing.borrow(),
+        "the same press starts recording after history error"
+    );
+    assert_draft_unsent(&view, window);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 fn full_inbox_releases_dictation_on_modifier_change(cx: &mut gpui::TestAppContext) {
     modifier_release_stops_inbox_dictation(cx, false);
 }

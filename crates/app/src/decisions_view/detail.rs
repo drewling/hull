@@ -45,6 +45,9 @@ impl DecisionsView {
         } else if self.direct_decision_loading.is_some() {
             content = content.child(loading_state("Loading question…", cx));
         }
+        if self.state.can_answer() {
+            content = content.child(self.render_answer_footer(window, cx));
+        }
         content = self.render_detail_status(content, cx);
         div()
             .w_full()
@@ -71,9 +74,6 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .when(self.state.can_answer(), |view| {
-                view.child(self.render_answer_footer(window, cx))
-            })
             .children(self.render_triage_retry(cx))
     }
 
@@ -706,6 +706,8 @@ impl DecisionsView {
         if let Some(error) = self.notices.error.as_ref() {
             content = content.child(
                 div()
+                    .id("inbox-detail-error")
+                    .role(gpui::Role::Status)
                     .w_full()
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
