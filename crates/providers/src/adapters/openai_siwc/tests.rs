@@ -13,6 +13,31 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+#[derive(Clone)]
+struct TraceBuffer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for TraceBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("trace buffer mutex is poisoned"))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 fn memory_store() -> KeychainOpenAiSiwcStore {
     let backend: Arc<CredentialStore> =
         mock::Store::new().expect("create in-memory Keychain store");
@@ -742,6 +767,44 @@ async fn complete_sign_in_does_not_store_a_session_without_direct_use_scope() {
             .expect("check unpersisted profile")
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
+        .expect("build host-id entry");
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .expect("mock credential")
+        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
+            std::io::Error::other("synthetic source sentinel"),
+        )));
+    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
+    let trace_bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(Arc::clone(&trace_bytes)))
+        .finish();
+    let _subscriber_guard = tracing::subscriber::set_default(subscriber);
+
+    let Err(error) = sessions.begin_sign_in(None).await else {
+        panic!("mock Keychain failure must stop sign-in");
+    };
+
+    assert!(!error.is_keychain_denied());
+    let diagnostics = String::from_utf8(trace_bytes.lock().expect("trace buffer mutex").clone())
+        .expect("diagnostics are valid UTF-8");
+    let quote = '"';
+    assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
+    assert!(diagnostics.contains(&format!("substep={quote}keychain_read{quote}")));
+    assert!(diagnostics.contains(&format!("error_class={quote}other{quote}")));
+    assert!(!diagnostics.contains("synthetic source sentinel"));
 }
 
 #[tokio::test]

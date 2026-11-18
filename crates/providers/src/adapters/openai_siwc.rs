@@ -1,3 +1,5 @@
+mod begin_diagnostics;
+
 use super::oauth_file_lock::{
     OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
 };
@@ -9,6 +11,7 @@ use super::{
     unix_now,
 };
 use crate::CredentialRef;
+use begin_diagnostics::{BeginFailureStep, record_begin_failure};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -172,22 +175,41 @@ impl OpenAiSiwcSessionManager {
             let guard = profile_lock(reference).lock_owned().await;
             let saved = self
                 .load_profile(reference)
-                .await?
-                .ok_or(OAuthError::Other)?;
+                .await
+                .map_err(|error| record_begin_failure(BeginFailureStep::ProfileRead, error))?
+                .ok_or_else(|| {
+                    record_begin_failure(BeginFailureStep::ProfileMissing, OAuthError::Other)
+                })?;
             (Some(saved), *guard)
         } else {
             (None, 0)
         };
         let host_id = self.host_id().await?;
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(OAuthError::with_source)?;
-        let address = listener.local_addr().map_err(OAuthError::with_source)?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| {
+            record_begin_failure(
+                BeginFailureStep::LoopbackBind,
+                OAuthError::with_source(error),
+            )
+        })?;
+        let address = listener.local_addr().map_err(|error| {
+            record_begin_failure(
+                BeginFailureStep::LoopbackAddress,
+                OAuthError::with_source(error),
+            )
+        })?;
         if !address.ip().is_loopback() {
-            return Err(OAuthError::Other);
+            return Err(record_begin_failure(
+                BeginFailureStep::LoopbackValidation,
+                OAuthError::Other,
+            ));
         }
         let redirect_uri = format!("http://127.0.0.1:{}{CALLBACK_PATH}", address.port());
-        let (state, nonce, verifier) = (random_value(32)?, random_value(32)?, random_value(32)?);
+        let state = random_value(32)
+            .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
+        let nonce = random_value(32)
+            .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
+        let verifier = random_value(32)
+            .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
         let challenge = pkce_challenge(&verifier);
 
         let client_id = saved
@@ -474,11 +496,18 @@ impl OpenAiSiwcSessionManager {
 
     async fn host_id(&self) -> Result<String, OAuthError> {
         let _guard = self.inner.host_id_lock.lock().await;
-        if let Some(host_id) = self.load_host_id().await? {
+        if let Some(host_id) = self
+            .load_host_id()
+            .await
+            .map_err(|error| record_begin_failure(BeginFailureStep::KeychainRead, error))?
+        {
             return Ok(host_id);
         }
-        let host_id = random_host_id()?;
-        self.save_host_id(host_id.clone()).await?;
+        let host_id = random_host_id()
+            .map_err(|error| record_begin_failure(BeginFailureStep::Entropy, error))?;
+        self.save_host_id(host_id.clone())
+            .await
+            .map_err(|error| record_begin_failure(BeginFailureStep::KeychainWrite, error))?;
         Ok(host_id)
     }
 
