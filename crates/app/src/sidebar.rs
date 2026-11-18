@@ -280,17 +280,25 @@ impl Sidebar {
             .when(props.overlay, |sidebar| {
                 sidebar.border_r_1().border_color(theme.border)
             })
-            .child(chat)
-            .child(rows::inbox_row(
-                props.active == Active::Inbox,
-                props.inbox,
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(chat)
+                    .child(rows::inbox_row(
+                        props.active == Active::Inbox,
+                        props.inbox,
+                        cx,
+                    )),
+            )
             .child(self.project_list(props, width - SIDEBAR_ROW_INSET * 2.0, focus.roster, cx));
         let footer = div()
             .w_full()
             .flex()
             .flex_col()
+            .gap(px(spacing::XXS))
+            .pb(px(spacing::ICON_GAP))
             .child(rows::away_footer(props.away, &weak, cx))
             .child(rows::settings_row(
                 props.active == Active::Settings,

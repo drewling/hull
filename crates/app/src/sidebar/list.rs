@@ -329,7 +329,7 @@ fn project_header(
         .group("projects-header")
         .w_full()
         .h(px(spacing::LG))
-        .mt(px(spacing::XS))
+        .mt(px(spacing::XXS))
         .px(px(SIDEBAR_GROUP_PAD_X))
         .items_center()
         .justify_between()
