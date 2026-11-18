@@ -1098,6 +1098,71 @@ fn inbox_pages_continue_after_the_last_decision_id() {
 }
 
 #[test]
+fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let timestamp = Timestamp::now();
+    let mut urgent = Vec::new();
+    let mut normal = None;
+    for urgency in [
+        DecisionUrgency::Urgent,
+        DecisionUrgency::Urgent,
+        DecisionUrgency::Normal,
+    ] {
+        let mut question = request(project, requester, task, item);
+        question.created_at = timestamp;
+        question.urgency = urgency;
+        if urgency == DecisionUrgency::Urgent {
+            urgent.push(question.id);
+        } else {
+            normal = Some(question.id);
+        }
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+    }
+    urgent.sort_unstable();
+    let page = |after, limit| {
+        store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                false,
+                DecisionInboxFilter::InProgressElsewhere,
+                after,
+                limit,
+            )
+            .unwrap()
+    };
+    let first = page(None, 1);
+    assert_eq!(first.decisions[0].request.id, urgent[0]);
+    let cursor = first.next_after_id.unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: cursor,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    let remaining = page(Some(cursor), 10);
+    assert_eq!(
+        remaining
+            .decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![urgent[1], normal.unwrap()]
+    );
+    assert!(remaining.next_after_id.is_none());
+}
+
+#[test]
 fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
     let (directory, store, project, requester, task, item, owner) = setup();
     let mut projects = vec![project];
