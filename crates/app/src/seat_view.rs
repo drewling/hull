@@ -1,6 +1,7 @@
 //! Composed seat detail surface, independent of shell navigation.
 
 mod command_suggestions;
+mod first_run;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -100,6 +101,7 @@ impl EventEmitter<SeatViewEvent> for SeatView {}
 
 pub(crate) struct SeatView {
     show_open_folder: bool,
+    first_run_dismissed: bool,
     open_folder_error: Option<String>,
     data: RuntimeHostData,
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
@@ -373,6 +375,7 @@ impl SeatView {
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
         let mut view = Self {
             show_open_folder: false,
+            first_run_dismissed: false,
             open_folder_error: None,
             data,
             project_seat,
