@@ -1315,9 +1315,10 @@ async fn the_missing_model_microphone_is_reachable_and_activated_from_the_keyboa
             window.simulate_keystrokes("tab");
         }
         window.simulate_keystrokes("enter");
-        window.update(|window, cx| window.draw(cx).clear(cx));
+        // Opening Settings and drawing the page takes a few frames; a slow machine needs real time, not
+        // just more frames, so poll with short sleeps for up to two seconds.
         let mut shown = false;
-        for _ in 0..20 {
+        for _ in 0..100 {
             window.update(|window, cx| {
                 window.simulate_next_frame(cx);
                 window.draw(cx).clear(cx);
@@ -1328,6 +1329,10 @@ async fn the_missing_model_microphone_is_reachable_and_activated_from_the_keyboa
             if shown {
                 break;
             }
+            window
+                .executor()
+                .timer(std::time::Duration::from_millis(20))
+                .await;
         }
         if shown {
             reached_voice = true;

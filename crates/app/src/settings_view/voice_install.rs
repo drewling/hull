@@ -495,9 +495,18 @@ mod tests {
         let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
         // The click needs no network: the installer refuses a location it must not replace.
         window.update(|_, cx| view.update(cx, |view, cx| view.start(cx)));
-        window
-            .condition(&view, |install, _| install.state == InstallState::Blocked)
-            .await;
+        // The installer runs on its own runtime, so poll in real time for the refusal.
+        for _ in 0..250 {
+            window.run_until_parked();
+            if window.update(|_, cx| view.read(cx).state == InstallState::Blocked) {
+                break;
+            }
+            window
+                .executor()
+                .timer(std::time::Duration::from_millis(20))
+                .await;
+        }
+        window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
         assert_eq!(std::fs::read(&directory).unwrap(), b"not a folder");
         let shown = labels(window);
         window.update(|_, cx| {
