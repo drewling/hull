@@ -150,3 +150,308 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         );
     });
 }
+
+fn seed_turn_run(store: &Store, seat: SeatId) {
+    use hull_core::{AttemptId, RunTarget};
+    use hull_runtime::NewRun;
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    let long_answer = "A substantial first answer.\n\n".repeat(100);
+    for (role, text) in [
+        (Role::User, "First question"),
+        (Role::Assistant, long_answer.as_str()),
+        (Role::User, "Second question"),
+        (Role::Assistant, "Second answer"),
+    ] {
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    role,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+            )
+            .unwrap();
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+}
+
+#[gpui::test]
+async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+    });
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    seed_turn_run(&store, seat);
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() == 4 || view.error.is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        assert!(view.read(cx).error.is_none());
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("of 2") && label.starts_with("Loaded turns"))
+        }));
+    });
+    focus_turn_navigator_by_traversal(window, &view);
+    window.simulate_keystrokes("home enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label().is_some_and(|label| {
+                        label
+                            .starts_with("Turn: First question. Reply: A substantial first answer.")
+                    })
+                }),
+            "focused turn previews its first loaded reply"
+        );
+        let view = view.read(cx);
+        assert!(
+            !view.list.is_following_tail(),
+            "explicit turn navigation must pause tail following; selected={:?}, top={}, focused={}",
+            view.navigator_selection,
+            view.list.logical_scroll_top().item_ix,
+            view.navigator_focus.is_focused(window)
+        );
+        assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+    });
+    click_second_loaded_turn(window, &view);
+}
+
+fn focus_turn_navigator_by_traversal(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    let mut reached = false;
+    for _ in 0..10 {
+        window.update(|window, cx| window.focus_next(cx));
+        if window.update(|window, cx| view.read(cx).navigator_focus.is_focused(window)) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "the navigator must be reachable by focus traversal"
+    );
+}
+
+fn click_second_loaded_turn(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    let (bounds, previous) = window.update(|window, cx| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let bounds = snapshots
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Loaded turns:"))
+            })
+            .unwrap()
+            .bounds();
+        (bounds, view.read(cx).navigator_selection)
+    });
+    let second = gpui::point(bounds.center().x, bounds.top() + gpui::px(7.5));
+    window.simulate_mouse_move(second, None, gpui::Modifiers::default());
+    window.simulate_click(second, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_ne!(
+            view.read(cx).navigator_selection,
+            previous,
+            "clicking a different loaded turn selects it"
+        );
+        assert_eq!(
+            view.read(cx).navigator_hover,
+            view.read(cx).navigator_selection
+        );
+    });
+    window.simulate_keystrokes("home");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.starts_with("Turn: First question."))),
+            "keyboard selection overrides a stale mouse hover preview"
+        );
+    });
+}
+
+fn seed_many_turns(store: &Store, seat: SeatId) {
+    use hull_core::{AttemptId, RunTarget};
+    use hull_runtime::NewRun;
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    for index in 0..55 {
+        let text = format!(
+            "Turn {index}: {}",
+            "A paragraph of real transcript text. ".repeat(15)
+        );
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text }],
+                ),
+            )
+            .unwrap();
+    }
+}
+
+fn assert_last_loaded_turn_visible(view: &TranscriptView, window: &gpui::Window) {
+    let snapshots = gpui_kit::base::test_support::snapshots(window);
+    assert!(
+        snapshots.iter().any(|item| item
+            .label()
+            .is_some_and(|label| label.contains("selected 50 of 50"))),
+        "End selects the last loaded turn"
+    );
+    assert!(
+        view.navigator_scroll.0.borrow().base_handle.offset().y < gpui::Pixels::ZERO,
+        "keyboard selection reveals a turn beyond the rail viewport"
+    );
+}
+
+#[gpui::test]
+async fn navigator_count_excludes_unloaded_transcript_pages(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+    });
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    seed_turn_run(&store, seat);
+    seed_many_turns(&store, seat);
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(
+            data.host_data(),
+            SeatViewTarget {
+                project: None,
+                seat,
+            },
+            "Hull".into(),
+            None,
+            window,
+            cx,
+        )
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() == 50 || view.error.is_some()
+        })
+        .await;
+    window.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(200.0)));
+    window.update(|window, cx| {
+        assert!(view.read(cx).error.is_none());
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|item| {
+                item.label().is_some_and(|label| {
+                    label.starts_with("Loaded turns:") && label.contains("of 50")
+                })
+            }),
+            "only the 50 loaded turns belong in the navigator"
+        );
+        view.update(cx, |view, cx| view.navigator_focus.focus(window, cx));
+    });
+    window.simulate_keystrokes("home end");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_last_loaded_turn_visible(view.read(cx), window);
+    });
+    assert_selected_turn_survives_older_history(window, &view).await;
+}
+
+async fn assert_selected_turn_survives_older_history(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    let (selected, previous_offset) = window.update(|window, cx| {
+        let (selected, offset) = {
+            let view = view.read(cx);
+            let offset = view.navigator_scroll.0.borrow().base_handle.offset().y;
+            view.list.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: gpui::Pixels::ZERO,
+            });
+            (view.navigator_selection, offset)
+        };
+        window.draw(cx).clear(cx);
+        (selected, offset)
+    });
+    let position = window.update(|window, _| window.bounds().center());
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::ScrollWheelEvent {
+                position,
+                delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    window
+        .condition(view, |view, _| view.rows.len() > 50 || view.error.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.error.is_none());
+        assert_eq!(
+            view.navigator_selection, selected,
+            "prepending history must retain the selected turn key"
+        );
+        assert!(
+            view.navigator_scroll.0.borrow().base_handle.offset().y < previous_offset,
+            "the focused selected mark remains revealed after older turns are prepended"
+        );
+    });
+}
