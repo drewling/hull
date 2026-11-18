@@ -838,7 +838,7 @@ fn filtered_model_highlight_and_empty_results_remain_visible(cx: &mut TestAppCon
         let items = gpui_kit::base::test_support::snapshots(window);
         let no_match = items
             .iter()
-            .find(|item| item.label() == Some("No models match."))
+            .find(|item| item.label() == Some("No models match “definitely-no-model”"))
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let results = menu.read(cx).scroll.bounds();
@@ -1030,6 +1030,41 @@ fn model_search_filters_and_selects_the_matching_route(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn clear_search_after_no_match_brings_the_models_back(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    open_model_menu(&view, window);
+    window.simulate_input("no-such-model");
+    let clear = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Clear search"))
+            .expect("a no-match search offers Clear search")
+            .bounds()
+    });
+    window.simulate_click(clear.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.starts_with("No models match"))),
+            "clearing the search removes the no-match message"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::MenuItemRadio)),
+            "the models are listed again"
+        );
+        assert!(view.read(cx).props.model_menu_open);
+        assert_eq!(view.read(cx).sends, 0);
+    });
+}
+
+#[gpui::test]
 fn no_model_search_match_does_not_open_settings(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
@@ -1041,7 +1076,7 @@ fn no_model_search_match_does_not_open_settings(cx: &mut TestAppContext) {
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.role() == Some(gpui::Role::Status)
-                    && item.label() == Some("No models match."))
+                    && item.label() == Some("No models match “no-such-model”"))
         );
     });
     window.simulate_keystrokes("enter");
