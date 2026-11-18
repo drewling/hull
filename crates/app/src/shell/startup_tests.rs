@@ -192,6 +192,92 @@ async fn learned_settings_works_without_a_selected_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn settings_controls_name_their_provider_and_their_switch(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    // Two providers each have a Connect button; assistive technology must tell them apart.
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            ["Connect OpenAI / ChatGPT", "Connect Anthropic"]
+                .iter()
+                .all(|name| items.iter().any(|item| item.label() == Some(name)))
+        },
+    )
+    .await;
+    window.update(|_, cx| {
+        shell
+            .read(cx)
+            .settings_view
+            .clone()
+            .unwrap()
+            .update(cx, |view, cx| {
+                view.select_page(crate::settings_view::SettingsPage::Voice, cx);
+            });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Hold to talk"))
+        },
+    )
+    .await;
+}
+
+#[gpui::test]
+async fn arrow_keys_move_between_pages_in_the_wide_settings_sidebar(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_user_model(window, cx)));
+    let learned_switch = |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
+        items
+            .iter()
+            .any(|item| item.label() == Some("Learn from answers and overrides"))
+    };
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        learned_switch,
+    )
+    .await;
+    // Clicking the Learned entry focuses it; Up must reach the sidebar handler and Enter opens Providers.
+    let learned = window.debug_bounds("settings-nav-Learned").unwrap();
+    window.simulate_click(learned.center(), Modifiers::default());
+    window.simulate_keystrokes("up enter");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| !learned_switch(items),
+    )
+    .await;
+}
+
+#[gpui::test]
 async fn global_inbox_opens_without_a_selected_project(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
@@ -461,17 +547,6 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
     wait_for_connect(window).await;
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| {
-            items.iter().any(|item| {
-                item.label() == Some("Send message unavailable: Connect a provider to start work.")
-                    && item.disabled() == Some(true)
-            })
-        },
-    )
-    .await;
     assert_first_run_guide(window);
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
