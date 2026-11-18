@@ -20,6 +20,7 @@ Empty state: "Start a conversation with Hull." centred, composer directly under 
 | Loading / load error | Sending disabled; on error "Retry loading", editor disabled. |
 | Sending | Stop replaces Send in the same slot; user bubble and muted "Waiting for a reply…". |
 | Streaming | Provisional text in primary colour, no cursor block. Follows the tail until the user scrolls up or activates a loaded turn in the left-edge navigator, then a centered "Follow latest" pill sits 12px above the composer. The navigator counts loaded user turns only and uses the seat-view keyboard and preview behavior. Typing stays live, Send disabled. |
+| Work plan | When Hull has saved steps, show its shared work plan above the transcript using the seat plan controls; updates refresh the saved plan without collapsing it. Hide an empty plan. |
 | Reply | Durable answer replaces provisional text; Copy beneath (shows "Copied" for 1.5 s); inactive completion marks sidebar unread. |
 | Error | Draft kept, error plus plain Retry. |
 | Copy | User turn: muted Copy icon right. Assistant: after completion only. Code block: header with language and Copy icon, tooltip "Copy". |
