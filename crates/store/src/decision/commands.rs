@@ -101,6 +101,7 @@ impl Store {
                     attempt: input.attempt,
                 }),
                 away_triage: None,
+                ambiguous_triage_messages: Vec::new(),
             };
             save_snapshot(&transaction, &snapshot)?;
             super::append_decision_activity(

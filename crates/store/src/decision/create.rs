@@ -180,6 +180,7 @@ fn persist_decision_create(
         blocker_pin: pin,
         source,
         away_triage: None,
+        ambiguous_triage_messages: Vec::new(),
     };
     save_snapshot(&transaction, &snapshot)?;
     super::append_decision_activity(

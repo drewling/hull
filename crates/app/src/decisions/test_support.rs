@@ -42,6 +42,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
         blocker_pin: None,
         source: None,
         away_triage: None,
+        ambiguous_triage_messages: Vec::new(),
     };
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {

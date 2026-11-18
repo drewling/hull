@@ -15,11 +15,14 @@ pub(crate) fn pending_matches_triage_claim(
     pending: &PendingMessage,
 ) -> Result<bool, StoreError> {
     let saved: Option<String> = transaction.query_row(
-        "SELECT snapshot_json FROM decisions WHERE json_extract(snapshot_json, '$.away_triage.state')='claimed' AND json_extract(snapshot_json, '$.away_triage.message')=?1 LIMIT 1",
+        "SELECT snapshot_json FROM decisions WHERE (json_extract(snapshot_json, '$.away_triage.state')='claimed' AND json_extract(snapshot_json, '$.away_triage.message')=?1) OR EXISTS(SELECT 1 FROM json_each(snapshot_json, '$.ambiguous_triage_messages') WHERE value=?1) ORDER BY EXISTS(SELECT 1 FROM json_each(snapshot_json, '$.ambiguous_triage_messages') WHERE value=?1) DESC LIMIT 1",
         [pending.id.to_string()], |row| row.get(0),
     ).optional()?;
     let Some(saved) = saved else { return Ok(true) };
     let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&saved)?;
+    if snapshot.ambiguous_triage_messages.contains(&pending.id) {
+        return Ok(false);
+    }
     let Some(hull_core::AwayTriage::Claimed {
         message_fingerprint,
         ..

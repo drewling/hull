@@ -146,7 +146,7 @@ fn claim(
     }
 }
 
-fn admit_hull(store: &Store, pending: &PendingMessage) -> hull_core::RunId {
+fn admit_hull(store: &Store, pending: &PendingMessage) -> Result<hull_core::RunId, StoreError> {
     let (sender, label) = store.message_sender_label(None, pending.from_seat).unwrap();
     let initial = hull_core::Message::new(
         pending.id,
@@ -157,23 +157,37 @@ fn admit_hull(store: &Store, pending: &PendingMessage) -> hull_core::RunId {
     )
     .with_sender_label(label);
     let run = hull_core::RunId::new();
-    store
-        .admit_generate(
-            &hull_store::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Host,
-                seat: store.hull_seat_id(),
-                route_id: "route".into(),
-                model: "model".into(),
-            },
-            hull_store::GenerateAdmissionOptions {
-                initial_user_turn: Some(&initial),
-                pending_message: Some(pending),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    run
+    store.admit_generate(
+        &hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: store.hull_seat_id(),
+            route_id: "route".into(),
+            model: "model".into(),
+        },
+        hull_store::GenerateAdmissionOptions {
+            initial_user_turn: Some(&initial),
+            pending_message: Some(pending),
+            ..Default::default()
+        },
+    )?;
+    Ok(run)
+}
+
+#[test]
+fn older_decision_snapshots_without_ambiguous_ids_remain_readable() {
+    let (directory, store, project, decision) = ready_question();
+    drop(store);
+    let database = directory.path().join("decision.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute("UPDATE decisions SET snapshot_json=json_remove(snapshot_json,'$.ambiguous_triage_messages') WHERE decision_id=?1", [decision.to_string()]).unwrap();
+    drop(connection);
+    let reopened = Store::open(database).unwrap();
+    assert!(
+        snapshot(&reopened, project, decision)
+            .ambiguous_triage_messages
+            .is_empty()
+    );
 }
 
 #[test]
@@ -284,7 +298,7 @@ fn admitted_attempt_is_not_requeued_or_inferred_from_changed_transcript() {
     );
     let pending = input.message.clone();
     assert_eq!(store.claim_away_triage(input).unwrap(), Some(pending.id));
-    let run = admit_hull(&store, &pending);
+    let run = admit_hull(&store, &pending).unwrap();
     assert!(store.next_pending_away_triage().unwrap().is_none());
     assert_eq!(
         store.transcripts_for_run(run).unwrap()[0].message.id(),
@@ -331,7 +345,7 @@ fn one_other_question_can_wait_behind_an_admitted_triage_turn() {
     let first_claim = claim(&store, project, first, mode(first));
     let first_pending = first_claim.message.clone();
     store.claim_away_triage(first_claim).unwrap().unwrap();
-    let run = admit_hull(&store, &first_pending);
+    let run = admit_hull(&store, &first_pending).unwrap();
     let next = store.next_away_triage().unwrap().unwrap().request.id;
     assert!(next == second || next == third);
     let next_claim = claim(&store, project, next, mode(next));
@@ -350,7 +364,7 @@ fn one_other_question_can_wait_behind_an_admitted_triage_turn() {
             None,
         )
         .unwrap();
-    let next_run = admit_hull(&store, &next_pending);
+    let next_run = admit_hull(&store, &next_pending).unwrap();
     assert_ne!(next_run, run);
     assert_eq!(
         store.next_away_triage().unwrap().unwrap().request.id,
@@ -419,7 +433,7 @@ fn restart_preserves_interrupted_attempt_without_automatic_replay() {
     let input = claim(&store, project, decision, mode);
     let pending = input.message.clone();
     store.claim_away_triage(input).unwrap().unwrap();
-    let run = admit_hull(&store, &pending);
+    let run = admit_hull(&store, &pending).unwrap();
     drop(store);
     let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
     assert_eq!(
@@ -610,6 +624,268 @@ fn retry_preserves_a_pending_row_that_no_longer_matches_its_claim() {
             .any(|message| message.id == old_id && message.text == "changed row")
     );
     assert!(pending.iter().any(|message| message.id == next_id));
+}
+
+fn superseded_ambiguous_pending() -> (
+    TempDir,
+    Store,
+    ProjectId,
+    DecisionId,
+    PendingMessage,
+    MessageId,
+) {
+    let (directory, store, project, decision) = ready_question();
+    away(&store);
+    let revision = snapshot(&store, project, decision).request.revision;
+    let input = claim(
+        &store,
+        project,
+        decision,
+        AwayTriageClaimMode::Automatic {
+            expected_revision: revision,
+        },
+    );
+    let original = input.message.clone();
+    store.claim_away_triage(input).unwrap().unwrap();
+    let run = admit_hull(&store, &original).unwrap();
+    store
+        .finish_run(
+            run,
+            hull_core::RunState::Completed,
+            store.hull_seat_id(),
+            None,
+        )
+        .unwrap();
+    let ambiguous = PendingMessage {
+        text: "reused id, different message".into(),
+        ..original
+    };
+    store
+        .insert_pending_message(&ambiguous, None, None)
+        .unwrap();
+    let retry = AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: revision,
+        expected: AwayTriageExpectation::Claimed {
+            message: ambiguous.id,
+        },
+    };
+    let next = claim(
+        &store,
+        project,
+        decision,
+        AwayTriageClaimMode::Retry {
+            actor: Actor::User,
+            retry,
+        },
+    );
+    let next_id = next.message.id;
+    store.claim_away_triage(next).unwrap().unwrap();
+    (directory, store, project, decision, ambiguous, next_id)
+}
+
+#[test]
+fn retry_does_not_make_superseded_ambiguous_pending_admissible() {
+    let (directory, store, project, decision, ambiguous, next_id) = superseded_ambiguous_pending();
+    drop(store);
+    let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
+    assert!(matches!(
+        admit_hull(&reopened, &ambiguous),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        reopened
+            .pending_messages(None)
+            .unwrap()
+            .iter()
+            .any(|item| item == &ambiguous)
+    );
+    assert_eq!(
+        snapshot(&reopened, project, decision).ambiguous_triage_messages,
+        vec![ambiguous.id]
+    );
+    assert_eq!(
+        reopened.next_pending_away_triage().unwrap().unwrap().id,
+        next_id
+    );
+    let unrelated = message(&reopened);
+    reopened
+        .insert_pending_message(&unrelated, None, None)
+        .unwrap();
+    let unrelated_run = admit_hull(&reopened, &unrelated).unwrap();
+    reopened
+        .finish_run(
+            unrelated_run,
+            hull_core::RunState::Completed,
+            reopened.hull_seat_id(),
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn repeated_retry_retains_ambiguous_id_but_not_cleanly_removed_pending() {
+    let (_directory, store, project, decision, ambiguous, next_id) = superseded_ambiguous_pending();
+    let revision = snapshot(&store, project, decision).request.revision;
+    let again = AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: revision,
+        expected: AwayTriageExpectation::Claimed { message: next_id },
+    };
+    let newest = claim(
+        &store,
+        project,
+        decision,
+        AwayTriageClaimMode::Retry {
+            actor: Actor::User,
+            retry: again,
+        },
+    );
+    let newest_id = newest.message.id;
+    store.claim_away_triage(newest).unwrap().unwrap();
+    assert!(matches!(
+        admit_hull(&store, &ambiguous),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert_eq!(
+        snapshot(&store, project, decision).ambiguous_triage_messages,
+        vec![ambiguous.id]
+    );
+    assert_eq!(
+        store.next_pending_away_triage().unwrap().unwrap().id,
+        newest_id
+    );
+    assert!(
+        !store
+            .pending_messages(None)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == next_id)
+    );
+}
+
+fn admit_project_pending(
+    store: &Store,
+    pending: &PendingMessage,
+) -> Result<hull_core::RunId, StoreError> {
+    let (project, task) = pending.work.unwrap();
+    let (sender, label) = store
+        .message_sender_label(Some(project), pending.from_seat)
+        .unwrap();
+    let initial = hull_core::Message::new(
+        pending.id,
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: format!("Message from {sender}:\n\n{}", pending.text),
+        }],
+    )
+    .with_sender_label(label);
+    let run = hull_core::RunId::new();
+    store.admit_generate(
+        &hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: pending.seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        },
+        hull_store::GenerateAdmissionOptions {
+            initial_user_turn: Some(&initial),
+            pending_message: Some(pending),
+            ..Default::default()
+        },
+    )?;
+    Ok(run)
+}
+
+fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingMessage {
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::of_project(project),
+            title: "Work".into(),
+            outcome: "Outcome".into(),
+            done_condition: "Done".into(),
+            owner: seat,
+            source_revision: None,
+        })
+        .unwrap();
+    PendingMessage {
+        id,
+        seat,
+        work: Some((project, task)),
+        from_seat: seat,
+        text: "changed scope".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    }
+}
+
+#[test]
+fn retry_preserves_changed_scope_pending_and_blocks_project_admission() {
+    let (_directory, store, project, decision, original, next_id) = superseded_ambiguous_pending();
+    let next = store
+        .pending_messages(None)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == next_id)
+        .unwrap();
+    let run = admit_hull(&store, &next).unwrap();
+    store
+        .finish_run(
+            run,
+            hull_core::RunState::Completed,
+            store.hull_seat_id(),
+            None,
+        )
+        .unwrap();
+    let changed = project_pending(&store, project, next_id);
+    store.insert_pending_message(&changed, None, None).unwrap();
+    let revision = snapshot(&store, project, decision).request.revision;
+    let retry = AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: revision,
+        expected: AwayTriageExpectation::Claimed { message: next_id },
+    };
+    store
+        .claim_away_triage(claim(
+            &store,
+            project,
+            decision,
+            AwayTriageClaimMode::Retry {
+                actor: Actor::User,
+                retry,
+            },
+        ))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snapshot(&store, project, decision).ambiguous_triage_messages,
+        vec![original.id, next_id]
+    );
+    assert!(matches!(
+        admit_project_pending(&store, &changed),
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .pending_messages(Some(project))
+            .unwrap()
+            .contains(&changed)
+    );
+    let unrelated = PendingMessage {
+        id: MessageId::new(),
+        ..changed
+    };
+    store
+        .insert_pending_message(&unrelated, None, None)
+        .unwrap();
+    assert!(admit_project_pending(&store, &unrelated).is_ok());
 }
 
 #[test]

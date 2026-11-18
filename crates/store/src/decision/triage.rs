@@ -74,12 +74,22 @@ impl AwayTriageClaim {
                 ..
             }) = snapshot.away_triage
         {
-            crate::pending_messages::remove_claimed_triage(
+            let removed = crate::pending_messages::remove_claimed_triage(
                 transaction,
                 hull,
                 message,
                 message_fingerprint,
             )?;
+            if !removed
+                && !snapshot.ambiguous_triage_messages.contains(&message)
+                && transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE id=?1)",
+                    [message.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                snapshot.ambiguous_triage_messages.push(message);
+            }
         }
         crate::pending_messages::insert_pending_in_transaction(transaction, &self.message)?;
         snapshot.away_triage = Some(AwayTriage::Claimed {

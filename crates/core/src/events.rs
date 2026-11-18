@@ -21,6 +21,9 @@ pub struct DecisionSnapshot {
     /// Missing on older decisions whose earlier Away handling cannot be attributed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub away_triage: Option<AwayTriage>,
+    /// Superseded IDs whose pending rows could not be safely removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_triage_messages: Vec<MessageId>,
 }
 
 /// Durable ownership of the latest Away triage attempt for a decision.

@@ -3869,6 +3869,167 @@ async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
     assert_eq!(host.request_count(), 3);
 }
 
+fn claim_and_consume_triage(
+    store: &Store,
+    project: ProjectId,
+    decision: hull_core::DecisionId,
+) -> (hull_store::PendingMessage, hull_core::DecisionRevision) {
+    let projects = [project];
+    let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
+    let revision = store
+        .get_decision(scope, decision)
+        .unwrap()
+        .snapshot
+        .request
+        .revision;
+    let hull = store.hull_seat_id();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text: "original triage".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+    };
+    store
+        .claim_away_triage(hull_store::AwayTriageClaim {
+            project: Some(project),
+            decision,
+            message: pending.clone(),
+            mode: hull_store::AwayTriageClaimMode::Automatic {
+                expected_revision: revision,
+            },
+        })
+        .unwrap()
+        .unwrap();
+    let (sender, label) = store.message_sender_label(None, hull).unwrap();
+    let initial = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: format!("Message from {sender}:\n\n{}", pending.text),
+        }],
+    )
+    .with_sender_label(label);
+    let run = RunId::new();
+    store
+        .admit_generate(
+            &hull_store::NewRun {
+                id: run,
+                target: hull_core::RunTarget::Host,
+                seat: hull,
+                route_id: "route".into(),
+                model: "model".into(),
+            },
+            hull_store::GenerateAdmissionOptions {
+                initial_user_turn: Some(&initial),
+                pending_message: Some(&pending),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, hull, None)
+        .unwrap();
+    (pending, revision)
+}
+
+fn create_ambiguous_pending(
+    store: &Store,
+    project: ProjectId,
+    decision: hull_core::DecisionId,
+) -> (hull_store::PendingMessage, hull_core::DecisionRevision) {
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: store.away_policy().unwrap().revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .unwrap();
+    let (pending, revision) = claim_and_consume_triage(store, project, decision);
+    let ambiguous = hull_store::PendingMessage {
+        text: "ambiguous old message must not run".into(),
+        ..pending
+    };
+    store
+        .insert_pending_message(&ambiguous, None, None)
+        .unwrap();
+    let unrelated = hull_store::PendingMessage {
+        id: MessageId::new(),
+        text: "ordinary pending still runs".into(),
+        ..ambiguous.clone()
+    };
+    store
+        .insert_pending_message(&unrelated, None, None)
+        .unwrap();
+    (ambiguous, revision)
+}
+
+#[tokio::test]
+async fn startup_after_retry_preserves_ambiguous_row_and_delivers_unrelated_work() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, project, decision, _) = ready_project_question(root.path()).await;
+    let (ambiguous, revision) = create_ambiguous_pending(&store, project, decision);
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("retry"),
+            text_turn("ordinary"),
+            text_turn("unexpected"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = configured_delayed_host(root.path(), store.clone(), host.clone(), "recovery");
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let retry = hull_core::AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: revision,
+        expected: hull_core::AwayTriageExpectation::Claimed {
+            message: ambiguous.id,
+        },
+    };
+    runtime
+        .retry_away_triage(&context, Some(project), decision, retry)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[1].messages);
+        assert!(text.contains("ordinary pending still runs"));
+        assert!(!text.contains("ambiguous old message must not run"));
+    });
+    release.notify_one();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(host.request_count(), 2);
+    assert!(
+        store
+            .pending_messages(None)
+            .unwrap()
+            .iter()
+            .any(|row| row == &ambiguous)
+    );
+}
+
 #[tokio::test]
 async fn automatic_claim_queued_while_away_admits_once_after_return_without_answering() {
     let root = tempfile::tempdir().unwrap();
