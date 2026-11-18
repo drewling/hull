@@ -462,7 +462,10 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
 
 impl Runtime {
     /// The Hull lead has no saved model selection, so it runs on the host's default route.
-    fn hull_lead_execution(&self, run: RunId) -> Result<SeatMessageExecution, RuntimeError> {
+    pub(crate) fn hull_lead_execution(
+        &self,
+        run: RunId,
+    ) -> Result<SeatMessageExecution, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let settings = registry
             .host_settings

@@ -180,7 +180,12 @@ impl Runtime {
             .route_registry
             .write()
             .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        let has_default = settings.default_route.is_some();
         registry.host_settings = Some(settings);
+        drop(registry);
+        if has_default && tokio::runtime::Handle::try_current().is_ok() {
+            self.resume_away_triage();
+        }
         Ok(())
     }
 
@@ -359,6 +364,9 @@ impl Runtime {
         *current = registry;
         drop(current);
         self.inner.routine_scheduler_changed.notify_one();
+        if settings.default_route.is_some() && tokio::runtime::Handle::try_current().is_ok() {
+            self.resume_away_triage();
+        }
         Ok(settings)
     }
 }

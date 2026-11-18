@@ -451,6 +451,12 @@ fn store_error(error: &StoreError) -> ToolOutcome {
 }
 
 pub(super) async fn route_waiting_away_questions(runtime: &crate::Runtime) {
+    if runtime
+        .hull_lead_execution(hull_core::RunId::new())
+        .is_err()
+    {
+        return;
+    }
     let snapshot = match runtime.store_call(|store| store.next_away_triage()).await {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => return,
@@ -535,6 +541,20 @@ fn triage_message(
 }
 
 impl crate::Runtime {
+    pub(super) fn resume_away_triage(&self) {
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            match runtime
+                .store_call(|store| store.next_pending_away_triage())
+                .await
+            {
+                Ok(Some(message)) => runtime.spawn_delivery(message),
+                Ok(None) => route_waiting_away_questions(&runtime).await,
+                Err(error) => tracing::warn!(%error, "Away triage could not be resumed"),
+            }
+        });
+    }
+
     /// Reads the latest known delivery of a question without inferring older activity.
     ///
     /// # Errors
