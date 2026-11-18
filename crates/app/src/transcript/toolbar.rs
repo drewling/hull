@@ -3,9 +3,11 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{
-    Sizable,
+    Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
+    tooltip::Tooltip,
 };
+use gpui_kit::base::Button as BaseButton;
 
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
@@ -14,7 +16,6 @@ impl TranscriptView {
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let has_content = self.page_label().is_some()
-            || !(self.list.is_following_tail() || self.rows.is_empty())
             || self.current_cursor().is_some()
             || self.current_page_state().is_loading()
             || self.error.is_some();
@@ -44,17 +45,58 @@ impl TranscriptView {
         self.append_toolbar_controls(toolbar, cx)
     }
 
+    pub(super) fn follow_latest_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.list.is_following_tail() || self.rows.is_empty() {
+            return None;
+        }
+        let theme = cx.hull_theme();
+        Some(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    BaseButton::new("transcript-follow-latest")
+                        .accessibility_label("Follow latest")
+                        .tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
+                        .w(px(crate::theme::FOLLOW_LATEST_WIDTH))
+                        .h(px(crate::theme::LIST_ROW_HEIGHT))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.raised)
+                        .text_color(theme.text)
+                        .hover(|style| style.bg(theme.hover))
+                        .active(|style| style.bg(theme.selected))
+                        .focus_visible(|style| style.border_2().border_color(theme.focus))
+                        .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(crate::theme::spacing::XS))
+                                .child(
+                                    Icon::new(IconName::ArrowDown)
+                                        .with_size(px(crate::theme::FOLLOW_LATEST_ICON_SIZE))
+                                        .text_color(theme.accent),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(crate::theme::META_SIZE))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child("Follow latest"),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn append_toolbar_controls(&self, mut toolbar: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        if !self.list.is_following_tail() && !self.rows.is_empty() {
-            toolbar = toolbar.child(
-                Button::new("transcript-follow-latest")
-                    .label("Follow latest")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx))),
-            );
-        }
         if self.current_cursor().is_some()
             && !self.current_page_state().is_loading()
             && self.error.is_none()

@@ -320,6 +320,8 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
+pub const FOLLOW_LATEST_WIDTH: f32 = 126.0;
+pub const FOLLOW_LATEST_ICON_SIZE: f32 = 14.0;
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.

@@ -6,6 +6,8 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 
+use gpui_kit::TestSupportExt;
+
 use crate::{
     composer_pill::{
         Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
@@ -138,29 +140,20 @@ impl SeatView {
         let Some(seat) = self.seat() else {
             return div()
                 .w_full()
-                .flex()
-                .justify_center()
-                .border_b_1()
-                .border_color(cx.hull_theme().border)
-                .child(
-                    div()
-                        .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                        .max_w_full()
-                        .min_w_0()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .text_size(px(TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Hull")
-                        .when(self.away, |header| {
-                            header.child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(cx.hull_theme().accent)
-                                    .child("Away is on"),
-                            )
-                        }),
-                )
+                .when(self.away, |view| {
+                    view.child(
+                        div()
+                            .id("hull-away-status")
+                            .role(gpui::Role::Status)
+                            .aria_label("Away is on")
+                            .px(px(spacing::MD))
+                            .py(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().accent)
+                            .child("Away is on")
+                            .test_support(),
+                    )
+                })
                 .into_any_element();
         };
         let title = match &seat.current_task {

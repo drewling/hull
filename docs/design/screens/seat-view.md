@@ -11,7 +11,7 @@ Plan  2 of 4  current step           (collapsed, hidden if no plan)
                           [user bubble, right, hugs text]
    assistant text, plain, left, unboxed   (24 gap between turns)
    > tool row: status icon, verb + target, one-line result
-                                   [Follow latest, only if scrolled up]
+                 [Follow latest, centered 12px above composer when paused]
 [ composer card: "Message Builder"      model chip   Send ]
 ```
 Secondary: the `...` menu holds only supported actions (Copy seat id); hover or focus shows a Copy icon on each message and tool row (tooltip "Copy"; tool rows copy the full response). A left-edge turn navigator represents loaded user turns only; it identifies the current viewport turn and previews a turn and its first reply when available. Activating a selected turn scrolls to it and pauses tail following; arrow selection alone does not. The rail is bounded rather than shrinking marks for long histories; earlier turns appear as their history loads. Dense 5px pitch requires precise pointer selection; the single keyboard stop and arrows offer an alternative. Attach and drop stay hidden until supported.
