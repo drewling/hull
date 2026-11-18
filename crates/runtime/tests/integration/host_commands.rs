@@ -290,7 +290,7 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
         vec![ProviderRegistration {
             id: ProviderId::from("provider"),
             name: "provider".into(),
-            adapter: provider,
+            adapter: provider.clone(),
         }],
         vec![ToolRegistration::skill(root.path())],
         None,
@@ -319,6 +319,11 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
         .wait_for_completion()
         .await
         .unwrap();
+    provider.requests(|requests| {
+        assert!(requests[0].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("hull-team") && text.contains("hull-work") && text.contains("hull-questions"))
+        }));
+    });
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)
         .await
