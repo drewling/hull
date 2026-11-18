@@ -141,6 +141,15 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Keyboard focus moves to the sidebar entry of the page being shown, so Up and Down work as soon
+    /// as Settings opens. Synchronous: a deferred focus would wait for a frame the window may not run.
+    pub(crate) fn focus_page_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = SettingsPage::ALL.iter().position(|page| *page == self.page);
+        if let Some(handle) = index.and_then(|index| self.nav_focus.get(index)) {
+            handle.focus(window, cx);
+        }
+    }
+
     pub(crate) fn show_learned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_page(SettingsPage::Learned, cx);
         cx.on_next_frame(window, |this, window, cx| {

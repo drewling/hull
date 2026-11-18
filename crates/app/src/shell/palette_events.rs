@@ -220,6 +220,7 @@ impl AppShell {
                 if let Some(settings) = self.settings_view.clone() {
                     settings.update(cx, |settings, cx| {
                         settings.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
+                        settings.focus_page_entry(window, cx);
                     });
                 }
             }
