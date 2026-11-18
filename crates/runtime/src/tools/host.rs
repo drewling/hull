@@ -187,7 +187,7 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
                 .tools
                 .get(&(None, name.to_owned()))
                 .filter(|tool| {
-                    (name == "project.ask_user"
+                    (matches!(name, "project.ask_user" | "todo")
                         && matches!(tool.backend, crate::ToolBackend::Host(_)))
                         || (matches!(name, "web_search" | "web_fetch")
                             && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
@@ -347,22 +347,24 @@ async fn execute(
                     )
                 })
         }
-        "project.ask_user" => {
+        "project.ask_user" | "todo" => {
             let Some(crate::ToolBackend::Host(tool)) = runtime
                 .inner
                 .tools
-                .get(&(None, "project.ask_user".to_owned()))
+                .get(&(None, call.name().to_owned()))
                 .map(|registration| &registration.backend)
             else {
-                return tool_error("unknown_tool", "project.ask_user is unavailable");
+                return tool_error("unknown_tool", "The requested tool is unavailable.");
             };
             tool.invoke(context, call.clone(), cancellation)
                 .await
                 .unwrap_or_else(|_| {
-                    tool_error(
-                        "unknown_outcome",
-                        "The question may have been recorded; check the Inbox before retrying.",
-                    )
+                    let message = if call.name() == "project.ask_user" {
+                        "The question may have been recorded; check the Inbox before retrying."
+                    } else {
+                        "The plan may have been saved; read it before retrying."
+                    };
+                    tool_error("unknown_outcome", message)
                 })
         }
         "skill" => {

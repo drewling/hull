@@ -93,7 +93,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectListMissions { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project }
-        | ToolBackend::ProjectReadSeatPlan { project }
         | ToolBackend::ProjectCreateRoutine { project }
         | ToolBackend::ProjectCreateOwnRoutine { project }
         | ToolBackend::ProjectListOwnRoutines { project }

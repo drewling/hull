@@ -83,7 +83,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_missions(project));
     tools.push(ToolRegistration::project_create_mission(project));
     tools.push(ToolRegistration::project_create_slice(project));
-    tools.push(ToolRegistration::project_read_seat_plan(project));
     tools.push(ToolRegistration::project_create_routine(project));
     tools.push(ToolRegistration::project_create_own_routine(project));
     tools.push(ToolRegistration::project_list_own_routines(project));
@@ -311,9 +310,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSlice {
         project: ProjectId,
     },
-    ProjectReadSeatPlan {
-        project: ProjectId,
-    },
     ProjectCreateRoutine {
         project: ProjectId,
     },
@@ -389,7 +385,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
-            | ToolBackend::ProjectReadSeatPlan { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectCreateOwnRoutine { project }
             | ToolBackend::ProjectListOwnRoutines { project }
@@ -787,27 +782,6 @@ mod tests {
         assert_eq!(
             registration.schema().schema["properties"]["cursor"]["additionalProperties"],
             false
-        );
-    }
-
-    #[test]
-    fn project_read_seat_plan_is_project_scoped() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_read_seat_plan(project);
-
-        assert_eq!(registration.schema().name, "project.read_seat_plan");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["seat_id"])
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-        assert_eq!(
-            registration.schema().schema["properties"]
-                .as_object()
-                .unwrap()
-                .len(),
-            1
         );
     }
 }
