@@ -1,0 +1,7 @@
+# Finish and report work in Hull
+
+- Inspect the active assignment and the relevant project context before changing files. Use the tool schemas in the current turn for actual available operations and targets.
+- Work toward the requested outcome; report a real blocker instead of fabricating progress. Run appropriate checks when they are available and say what was and was not verified.
+- If another seat or the delegating lead is waiting for the result, send a concise result using send_message before closing the work. A successful send is not proof the recipient has finished.
+- Use project.complete_work only for the final active assignment when the work is actually complete. Its schema says no further tools can run after successful completion; it does not mean the user accepted the result. Do not invent artifact references or hashes.
+- Never automatically repeat a tool call whose outcome is unknown. Distinguish an interrupted turn from work known to have failed.
