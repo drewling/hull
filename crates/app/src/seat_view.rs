@@ -294,12 +294,15 @@ impl SeatView {
             }
             _ => {}
         });
-        let todo_view = project_seat.as_ref().map(|(project, seat)| {
+        let todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
+            let attention = project_seat
+                .as_ref()
+                .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
             cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(
-                    project.clone(),
+                    data.clone(),
                     target,
-                    seat.attention,
+                    attention,
                     window,
                     cx,
                 )
@@ -505,12 +508,15 @@ impl SeatView {
             self.composer_error = error;
         }
         if target_changed {
-            self.todo_view = project_seat.as_ref().map(|(project, seat)| {
+            self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
+                let attention = project_seat
+                    .as_ref()
+                    .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
                 cx.new(|cx| {
                     crate::seat_todo_view::SeatTodoView::new(
-                        project.clone(),
+                        data.clone(),
                         target,
-                        seat.attention,
+                        attention,
                         window,
                         cx,
                     )
@@ -539,9 +545,7 @@ impl SeatView {
             self.current_run = Err(ViewError::Unknown);
             self.stream_run = None;
         } else if let (Some(todo), Some((project, seat))) = (&self.todo_view, &project_seat) {
-            todo.update(cx, |todo, cx| {
-                todo.set_target(project.clone(), seat, window, cx)
-            });
+            todo.update(cx, |todo, cx| todo.set_target(project, seat, window, cx));
         }
         self.data = data;
         self.project_seat = project_seat;
@@ -769,6 +773,10 @@ impl SeatView {
         if let Some(picker) = &self.model_picker {
             picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
         }
+        self.refresh_todo(window, cx);
+    }
+
+    pub(crate) fn refresh_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(todo) = &self.todo_view {
             todo.update(cx, |todo, cx| todo.refresh(window, cx));
         }
