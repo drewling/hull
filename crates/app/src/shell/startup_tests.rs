@@ -461,6 +461,17 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
     wait_for_connect(window).await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Send message unavailable: Connect a provider to start work.")
+                    && item.disabled() == Some(true)
+            })
+        },
+    )
+    .await;
     assert_first_run_guide(window);
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
