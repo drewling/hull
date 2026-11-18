@@ -4,6 +4,7 @@ mod activity;
 mod copy_tests;
 mod find;
 mod history;
+mod navigator;
 mod presentation;
 mod questions;
 #[cfg(test)]
@@ -33,6 +34,7 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+pub(crate) use self::navigator::navigator_bindings;
 use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
@@ -66,6 +68,7 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
+    navigator: navigator::NavigatorState,
     load_task: Option<Task<()>>,
     error: Option<&'static str>,
     copied_target: Option<TranscriptCopyTarget>,
@@ -452,6 +455,7 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            navigator: navigator::NavigatorState::new(cx),
             load_task: None,
             error: (!selection_matches)
                 .then_some("Selected seat data does not match this transcript."),
@@ -481,6 +485,11 @@ impl TranscriptView {
                 weak.update(cx, |view, cx| {
                     if view.list.logical_scroll_top().item_ix == 0 {
                         view.request_older_run(cx);
+                    }
+                    let viewport = view.navigator_viewport();
+                    if viewport != view.navigator.viewport {
+                        view.navigator.viewport = viewport;
+                        cx.notify();
                     }
                 })
                 .ok();
@@ -523,6 +532,10 @@ impl TranscriptView {
         self.live_failure = None;
         self.loaded_runs.clear();
         self.rows.clear();
+        self.navigator.selection = None;
+        self.navigator.selected_index = None;
+        self.navigator.hover = None;
+        self.navigator.viewport = None;
         self.next_older_run_index = 0;
         self.history_load_state = TranscriptHistoryLoadState::NotLoaded;
         self.older_run_load_state = OlderRunLoadState::Idle;

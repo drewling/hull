@@ -172,7 +172,31 @@ impl AppShell {
             .font_family(".AppleSystemUIFont")
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
-        if layout.sidebar_visible {
+        // Wide windows swap the app sidebar for the Settings pages; narrow or collapsed layouts keep
+        // the app sidebar or rail and Settings shows its pages as a row above the content.
+        let settings_sidebar = self.destination == AppDestination::Settings
+            && layout.sidebar_visible
+            && !layout.narrow
+            && !layout.sidebar_collapsed;
+        if let Some(settings) = self.settings_view.clone() {
+            settings.update(cx, |view, cx| {
+                view.set_inline_nav(
+                    self.destination == AppDestination::Settings && !settings_sidebar,
+                    cx,
+                );
+            });
+        }
+        if settings_sidebar && let Some(settings) = self.settings_view.clone() {
+            let width = self.sidebar_width;
+            body = body.child(
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .track_focus(&self.sidebar_region_focus)
+                    .tab_stop(false)
+                    .child(settings.update(cx, |view, cx| view.render_sidebar(width, cx))),
+            );
+        } else if layout.sidebar_visible {
             if layout.narrow || layout.sidebar_collapsed {
                 body = body.child(self.sidebar.clone());
             } else {

@@ -95,6 +95,109 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+async fn question_with_blocked_post_hook() -> (
+    tempfile::TempDir,
+    Runtime,
+    ProjectId,
+    RunId,
+    tokio::task::JoinHandle<Result<(), RuntimeError>>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let user_data = root.path().join("user-data");
+    fs::create_dir_all(&project_root).unwrap();
+    fs::create_dir_all(&user_data).unwrap();
+    let started = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = started.local_addr().unwrap().port();
+    let command =
+        format!("cat >/dev/null; printf x | /usr/bin/nc -w 1 127.0.0.1 {port}; exec /bin/sleep 30");
+    write_hook_config(
+        &user_data,
+        &serde_json::json!({"hooks":{
+            "PostToolUse":[{"matcher":"project.ask_user","hooks":[{"type":"command","command":command}]}]
+        }}),
+    );
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_calls_turn(&[(
+        "question",
+        "project.ask_user",
+        serde_json::json!({"question":"Proceed?","options":["Yes","No"]}),
+    )])]));
+    let runtime = test_runtime_with_hooks(root.path(), &project_root, &user_data, provider).await;
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    create_project_and_task(&runtime, project, seat, task).await;
+    let generation = {
+        let runtime = runtime.clone();
+        tokio::spawn(async move {
+            generate_command(
+                &runtime,
+                CommandId::new(),
+                run,
+                task,
+                Scope::of_project(project),
+                seat,
+                MessageId::new(),
+                "Ask the question",
+                Some(64),
+            )
+            .await
+        })
+    };
+    wait_for_hook_readiness(&started, "post-tool hook should start").await;
+    (root, runtime, project, run, generation)
+}
+
+#[tokio::test]
+async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
+    let (_root, runtime, project, run, generation) = question_with_blocked_post_hook().await;
+    let context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let page = runtime
+        .decision_inbox_page(
+            &context,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.decisions.len(), 1);
+    let decision = page.decisions[0].request.id;
+    assert_eq!(page.decisions[0].away_triage, None);
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .store_call(|store| store.pending_messages(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    runtime.cancel(run).await.unwrap();
+    assert!(generation.await.unwrap().is_err());
+    let record = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.snapshot.away_triage, None);
+    assert!(
+        runtime
+            .store_call(|store| store.pending_messages(None))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 async fn wait_for_hook_readiness(listener: &tokio::net::TcpListener, message: &str) {
     let (mut connection, _) = timeout(Duration::from_secs(30), listener.accept())
         .await

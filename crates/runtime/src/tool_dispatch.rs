@@ -102,6 +102,17 @@ impl Runtime {
                 );
             }
         }
+        if call.name() == "todo" {
+            let (call, outcome) = crate::tools::host::dispatch(
+                self,
+                execution_context,
+                call,
+                cancellation,
+                native_search,
+            )
+            .await?;
+            return not_dispatched(&call, outcome);
+        }
         let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
             None if targetable_tool => {
@@ -633,16 +644,6 @@ impl Runtime {
             .await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation).await
-        } else if let ToolBackend::ProjectReadSeatPlan { project } = &registration.backend {
-            team_composition::read_project_seat_plan(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
             crate::tools::routine::create_routine(self, tool_execution_context, &call, cancellation)
                 .await

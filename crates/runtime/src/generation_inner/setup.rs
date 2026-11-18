@@ -71,12 +71,10 @@ pub(super) async fn prepare_tool_schemas(
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let Some(project) = project else {
         let mut schemas = crate::tools::host::tool_schemas();
-        if let Some(tool) = runtime
-            .inner
-            .tools
-            .get(&(None, "project.ask_user".to_owned()))
-        {
-            schemas.push(tool.schema().clone());
+        for name in ["project.ask_user", "todo"] {
+            if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned())) {
+                schemas.push(tool.schema().clone());
+            }
         }
         if let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
             && matches!(

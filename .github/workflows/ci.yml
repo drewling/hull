@@ -1,22 +1,21 @@
 name: Rust CI
 
-# Preserve full checks on every branch push; add a trusted-base PR-open experiment.
-# Fork PRs fail before checkout because the full job uses a self-hosted Mac.
+# Upstream pushes keep the exact-head check while GitHub computes PR mergeability.
+# No pull_request trigger: fork code must never reach the self-hosted runner.
+# Docs-only branches skip compiled checks only after matching a fully green main tree.
 on:
   push:
-  pull_request_target:
-    branches: [main]
-    types: [opened]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # Keep each PR and ref separate; never cancel a running job. A newer pending run may replace
-  # only pending work in the same group.
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push replaces an older run on any branch, main included: the newest main
+  # commit contains every merge before it, so testing it covers them.
+  cancel-in-progress: true
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -24,40 +23,26 @@ env:
 jobs:
   rust:
     name: fmt, clippy, test
+    # Keep fork pushes off the upstream self-hosted runners.
+    if: github.repository == 'tayoonabule/hull'
     # Self-hosted macOS runner on the owner's Mac (label hull-local): GitHub-hosted
     # minutes for this private repo are capped. See DECISIONS.md.
     runs-on: [self-hosted, macOS, ARM64, hull-local]
     timeout-minutes: 60
     steps:
-      - name: Reject fork pull requests before checkout
-        if: github.event_name == 'pull_request_target'
-        env:
-          HEAD_REPOSITORY_ID: ${{ github.event.pull_request.head.repo.id }}
-          TRUSTED_REPOSITORY_ID: ${{ github.repository_id }}
-        run: |
-          set -euo pipefail
-          printf 'PR head repository ID: %s\n' "$HEAD_REPOSITORY_ID"
-          printf 'Trusted repository ID: %s\n' "$TRUSTED_REPOSITORY_ID"
-          if [ "$HEAD_REPOSITORY_ID" != "$TRUSTED_REPOSITORY_ID" ]; then
-            printf '%s\n' 'Fork pull requests cannot run on the self-hosted CI runner.' >&2
-            exit 1
-          fi
-
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
 
-      - name: Verify checked-out commit
+      # Classification errors leave the output unset, selecting the full check path.
+      - name: Classify docs-only push
+        id: docs-fast-path
+        continue-on-error: true
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          actual_sha=$(git rev-parse HEAD)
-          printf 'Expected commit: %s\n' "$EXPECTED_SHA"
-          printf 'Checked-out commit: %s\n' "$actual_sha"
-          test "$actual_sha" = "$EXPECTED_SHA"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_docs_fast_path.py
 
       # The setup-rust-toolchain action runs `brew install bash`, which fails on a
       # self-hosted Mac. Use the runner's own rustup. Two runners share the label,
@@ -75,11 +60,20 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
+        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # Counted metrics may only go down (scripts/check.baseline).
       - name: Quality ratchet
-        run: scripts/check
+        env:
+          DOCS_ONLY_FAST_PATH: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
+        run: |
+          if [ "$DOCS_ONLY_FAST_PATH" = "true" ]; then
+            scripts/check --fast
+          else
+            scripts/check
+          fi
 
       - name: Run tests
+        if: steps.docs-fast-path.outcome != 'success' || steps.docs-fast-path.outputs.skip_compiled != 'true'
         run: cargo nextest run --locked --workspace --profile ci

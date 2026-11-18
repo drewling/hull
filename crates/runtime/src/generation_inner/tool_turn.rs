@@ -187,10 +187,24 @@ pub(super) async fn run(
             .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
+        if cancellation.is_cancelled() {
+            *provider_error = Some(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            ));
+            break;
+        }
         if effective_call.name() == "project.ask_user"
             && matches!(outcome, ToolOutcome::Success { .. })
         {
-            crate::ask_user::route_away_question(runtime, context, &effective_call).await;
+            let decision = hull_core::DecisionId::from_uuid(effective_call.id().as_uuid());
+            let source = hull_core::DecisionSource::ToolCall {
+                run,
+                attempt,
+                assistant_message: assistant_message_id,
+                call: effective_call.id(),
+            };
+            crate::ask_user::route_away_question(runtime, context.project(), source, decision)
+                .await;
             *awaiting_user_answer = true;
             final_text.clear();
             final_text.push_str("Waiting for your answer before continuing this work.");

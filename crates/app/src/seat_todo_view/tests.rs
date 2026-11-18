@@ -3,6 +3,94 @@ use gpui::Modifiers;
 use hull_core::{CommandId, RunId, RunState};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
+fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: &str) {
+    let run = RunId::new();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    store
+        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
+            seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision: revision,
+            content: hull_core::TodoPlanContent {
+                items: vec![hull_core::TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: title.into(),
+                    status: hull_core::TodoStatus::InProgress,
+                    blocked_reason: None,
+                }],
+            },
+        })
+        .unwrap();
+    store
+        .finish_run(run, RunState::Completed, seat, None)
+        .unwrap();
+}
+
+#[gpui::test]
+async fn hull_plan_reads_saved_steps_and_expands_from_the_keyboard(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    save_hull_step(&store, seat, 0, "Hull saved step");
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+        if plan.items.first().is_some_and(|item| item.title == "Hull saved step"))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        // The full shell handles Tab; this isolated view has no shell.
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Collapse work plan"))
+        );
+    });
+    save_hull_step(&store, seat, 1, "Updated Hull step");
+    window.update(|window, cx| view.update(cx, |view, cx| view.refresh(window, cx)));
+    window
+        .condition(&view, |view, _| {
+            view.expanded
+                && matches!(&view.state, TodoPlanLoadState::Ready(plan)
+            if plan.items.first().is_some_and(|item| item.title == "Updated Hull step"))
+        })
+        .await;
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -36,10 +124,9 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
             .unwrap();
         store
             .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-                project,
                 seat,
                 run,
-                actor: hull_core::Actor::Seat(seat),
+                attempt: hull_core::AttemptId::FIRST,
                 owner: seat,
                 expected_revision: 0,
                 content: hull_core::TodoPlanContent {
@@ -77,19 +164,19 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
     };
     let initial = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        SeatTodoView::new(initial, target, SeatAttention::None, window, cx)
+        SeatTodoView::new(initial.host_data(), target, SeatAttention::None, window, cx)
     });
     window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items.first().is_some_and(|item| item.title == "First saved plan"))).await;
     let blocked_reads = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.set_target(data.clone(), &second_seat, window, cx)
+            view.set_target(&data, &second_seat, window, cx)
         })
     });
     window.run_until_parked();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.set_target(data.clone(), &first_seat, window, cx)
+            view.set_target(&data, &first_seat, window, cx)
         })
     });
     drop(blocked_reads);
@@ -152,10 +239,9 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
     store
         .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            project,
             seat: target.seat,
             run,
-            actor: hull_core::Actor::Seat(target.seat),
+            attempt: hull_core::AttemptId::FIRST,
             owner: target.seat,
             expected_revision: 0,
             content: hull_core::TodoPlanContent {
@@ -186,7 +272,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         "Todo plan",
     );
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatTodoView::new(data, target, SeatAttention::None, window, cx)
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -217,10 +303,9 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
     observer
         .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            project,
             seat: target.seat,
             run: next_run,
-            actor: hull_core::Actor::Seat(target.seat),
+            attempt: hull_core::AttemptId::FIRST,
             owner: target.seat,
             expected_revision: 1,
             content: hull_core::TodoPlanContent {
