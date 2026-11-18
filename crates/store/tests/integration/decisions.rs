@@ -1102,8 +1102,7 @@ fn inbox_pages_continue_after_the_last_decision_id() {
 fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     let timestamp = Timestamp::now();
-    let mut urgent = Vec::new();
-    let mut normal = None;
+    let (mut urgent, mut normal) = (Vec::new(), None);
     for urgency in [
         DecisionUrgency::Urgent,
         DecisionUrgency::Urgent,
