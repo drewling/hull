@@ -250,6 +250,123 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
     click_second_loaded_turn(window, &view);
 }
 
+#[gpui::test]
+async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+    });
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    seed_turn_run(&store, seat);
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() == 4 || view.error.is_some()
+        })
+        .await;
+    assert!(
+        follow_latest_bounds(window).is_none(),
+        "tail following hides the control"
+    );
+    focus_turn_navigator_by_traversal(window, &view);
+    window.simulate_keystrokes("home enter");
+    let button = follow_latest_bounds(window).expect("paused transcript exposes Follow latest");
+    assert_wheel_over_follow_latest_scrolls(window, &view, button.center());
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
+    assert!(
+        follow_latest_bounds(window).is_none(),
+        "following hides the only control"
+    );
+    let position = window.update(|window, _| window.bounds().center());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 8.0)),
+        ..Default::default()
+    });
+    assert!(
+        follow_latest_bounds(window).is_some(),
+        "ordinary wheel scrolling pauses following"
+    );
+    activate_follow_latest_by_keyboard(window);
+    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
+    assert!(follow_latest_bounds(window).is_none());
+}
+
+fn assert_wheel_over_follow_latest_scrolls(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    position: gpui::Point<gpui::Pixels>,
+) {
+    let before = window.update(|_, cx| view.read(cx).list.logical_scroll_top());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -2.0)),
+        ..Default::default()
+    });
+    window.update(|_, cx| {
+        let after = view.read(cx).list.logical_scroll_top();
+        assert_ne!(
+            (after.item_ix, after.offset_in_item),
+            (before.item_ix, before.offset_in_item),
+            "wheel over the pill still scrolls the transcript"
+        );
+    });
+}
+
+fn follow_latest_bounds(
+    window: &mut gpui::VisualTestContext,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let matching = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| item.label() == Some("Follow latest"))
+            .collect::<Vec<_>>();
+        assert!(
+            matching.len() <= 1,
+            "there must not be a duplicate toolbar control"
+        );
+        matching
+            .first()
+            .map(gpui_kit::base::test_support::ElementSnapshot::bounds)
+    })
+}
+
+fn activate_follow_latest_by_keyboard(window: &mut gpui::VisualTestContext) {
+    for _ in 0..12 {
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Follow latest") && item.focused() == Some(true))
+        });
+        if focused {
+            let key = gpui::Keystroke::parse("enter").unwrap();
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: key.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke: key });
+            return;
+        }
+        window.update(|window, cx| window.focus_next(cx));
+    }
+    panic!("Follow latest must be keyboard reachable");
+}
+
 fn focus_turn_navigator_by_traversal(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<TranscriptView>,
