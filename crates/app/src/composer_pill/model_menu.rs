@@ -1,12 +1,13 @@
 //! Anchored model list with informational text outside its keyboard selection.
 const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 // Cleaned FigCraft picker: 3px inside the 1px border, 28px rows on a 30px pitch, names inset 28px
-// (32px from the menu edge), 10px right inset, 18px tags.
+// (32px from the menu edge), 10px right inset, 18px tags; headings sit at 10px with no provider mark.
 const MODEL_MENU_PADDING: f32 = 3.0;
 const MODEL_ROW_HEIGHT: f32 = 28.0;
 const MODEL_ROW_GAP: f32 = 2.0;
 const MODEL_ROW_INSET_LEFT: f32 = 28.0;
 const MODEL_ROW_INSET_RIGHT: f32 = 10.0;
+const MODEL_HEADING_INSET: f32 = 10.0;
 const MODEL_HEADING_HEIGHT: f32 = 32.0;
 const MODEL_TAG_HEIGHT: f32 = 18.0;
 const MODEL_TAG_PADDING: f32 = 6.0;
@@ -235,6 +236,22 @@ impl ModelMenu {
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 
+    /// " · route-a" when another listed model has the same name, so duplicates can be told apart.
+    fn route_suffix(&self, index: usize) -> Option<String> {
+        let choice = self.choices.get(index)?;
+        if !is_model(choice) {
+            return None;
+        }
+        let duplicate = self
+            .choices
+            .iter()
+            .filter(|other| is_model(other) && other.label == choice.label)
+            .count()
+            > 1;
+        let route = choice_route_id(choice)?;
+        duplicate.then(|| format!(" · {route}"))
+    }
+
     fn row(
         &self,
         index: usize,
@@ -281,6 +298,11 @@ impl ModelMenu {
                     .child(label)
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
+            // Two routes can offer the same model name; the route identifier tells them apart and is
+            // never truncated away, so it sits beside the name instead of inside it.
+            .when_some(self.route_suffix(index), |row, suffix| {
+                row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
+            })
             .children(choice.tags.iter().map(|tag| {
                 div()
                     .h(px(MODEL_TAG_HEIGHT))
@@ -370,6 +392,17 @@ fn loading_status(cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
+/// The configured route a model row runs on, when it has one.
+fn choice_route_id(choice: &ModelPickerChoice) -> Option<&str> {
+    match &choice.target {
+        Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
+            Some(route.route_id.as_str())
+        }
+        Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => Some(source_route.as_str()),
+        _ => None,
+    }
+}
+
 fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
     let mut label = if choice.selected && !enabled(choice) {
         format!("{} · Saved", choice.label)
@@ -380,13 +413,7 @@ fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
         label.push_str(", ");
         label.push_str(tag.spoken());
     }
-    let route = match &choice.target {
-        Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
-            Some(route.route_id.as_str())
-        }
-        Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => Some(source_route.as_str()),
-        _ => None,
-    };
+    let route = choice_route_id(choice);
     let detail = route.map_or_else(
         || choice.detail.clone(),
         |route| format!("{}, route {route}", choice.detail),
@@ -603,7 +630,7 @@ impl Render for ModelMenu {
                                             .flex()
                                             .items_end()
                                             .pb(px(spacing::XXS))
-                                            .pl(px(MODEL_ROW_INSET_LEFT))
+                                            .pl(px(MODEL_HEADING_INSET))
                                             .text_size(px(LABEL_SIZE))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(cx.hull_theme().text_faint)
