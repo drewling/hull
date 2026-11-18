@@ -205,21 +205,26 @@ impl SkillRegistry {
             }
         }
 
-        candidates.extend(
-            BUILTIN_SKILLS
-                .iter()
-                .map(|(name, description, _)| Candidate {
-                    metadata: SkillMetadata {
-                        name: (*name).to_owned(),
-                        description: (*description).to_owned(),
-                        source: PathBuf::from(format!("hull:skill/{name}")),
-                        scope: SkillScope::BuiltIn,
-                        disable_model_invocation: false,
-                        shadowed_sources: Vec::new(),
-                    },
-                    priority,
-                }),
-        );
+        if !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+        {
+            candidates.extend(
+                BUILTIN_SKILLS
+                    .iter()
+                    .map(|(name, description, _)| Candidate {
+                        metadata: SkillMetadata {
+                            name: (*name).to_owned(),
+                            description: (*description).to_owned(),
+                            source: PathBuf::from(format!("hull:skill/{name}")),
+                            scope: SkillScope::BuiltIn,
+                            disable_model_invocation: false,
+                            shadowed_sources: Vec::new(),
+                        },
+                        priority,
+                    }),
+            );
+        }
         candidates.sort_by(|left, right| {
             left.priority
                 .cmp(&right.priority)
@@ -653,12 +658,7 @@ mod tests {
         fs::rename(&root, temp.path().join("original")).unwrap();
         std::os::unix::fs::symlink(&outside, &root).unwrap();
         let registry = SkillRegistry::discover(Some(&root), None);
-        assert!(
-            registry
-                .entries()
-                .iter()
-                .all(|entry| entry.scope == SkillScope::BuiltIn)
-        );
+        assert!(registry.entries().is_empty());
         assert!(matches!(
             registry.load("escape"),
             Err(SkillLoadError::NotFound)
@@ -792,6 +792,13 @@ mod tests {
         )
         .unwrap();
         write_skill(
+            &project,
+            ".agents/skills/hull-work/SKILL.md",
+            "hull-work",
+            "Project override of Hull work.",
+            "project body",
+        );
+        write_skill(
             &user,
             ".agents/skills/truncated-collision/SKILL.md",
             "truncated-collision",
@@ -807,6 +814,10 @@ mod tests {
                 .iter()
                 .all(|entry| entry.name != "truncated-collision")
         );
+        assert!(matches!(
+            registry.load("hull-work"),
+            Err(SkillLoadError::NotFound)
+        ));
         assert!(registry.diagnostics().iter().any(|diagnostic| {
             diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery
                 && diagnostic.source == project_skills
