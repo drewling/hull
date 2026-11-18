@@ -328,6 +328,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-23 Composer menus: model picker and / skill list**, medium, fix, M
 - Evidence: the picker has a searchable model list and catalog, discovery, loading, timeout and not-connected states (`model_picker`, `composer_pill/model_menu.rs`); the / list (`seat_view/command_suggestions.rs`) groups results by actual source with descriptions. Mounted tests cover filtering, keyboard selection and draft-only insertion. Native visual parity with the frames (picker 30064771989 and siblings, skills 30064772278 and siblings) remains unknown.
 - How: verify picker and skill list against the frames with every state taken from real data. "Manage skills" and tokenized insertion are built only if GOAL or the owner confirm them as capabilities; no machinery added only to match a visual.
+- Status rule: the picker keyboard legend (arrows move, Return select, Esc close, Left search) is transient picker guidance, not a composer status line. It shows only while the picker is open and keyboard-focused, sits under the chip in flow, is removed on close, and never replaces or hides a notice. The single composer status line rule (notice, error or Next) is unchanged.
 - Accept: native light and dark with keyboard; selecting a skill never sends; tags never invent state.
 
 **P3-24 Transcript activity line and approved states**, medium, fix, S-M
