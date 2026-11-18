@@ -589,6 +589,7 @@ impl Render for TranscriptView {
         }
         let theme = cx.hull_theme();
         let weak = cx.entity().downgrade();
+        let navigator = self.turn_navigator(window, cx);
         div()
             .id("transcript-view")
             .w_full()
@@ -599,7 +600,19 @@ impl Render for TranscriptView {
             .bg(theme.bg)
             .child(self.render_find(cx))
             .child(self.render_toolbar(cx))
-            .child(self.render_content(cx, &weak))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .flex()
+                    .when(navigator.is_some(), |content| {
+                        content.px(px(super::navigator::RAIL_GUTTER))
+                    })
+                    .child(self.render_content(cx, &weak))
+                    .children(navigator),
+            )
     }
 }
 
