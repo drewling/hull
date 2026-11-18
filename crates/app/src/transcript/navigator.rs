@@ -18,8 +18,10 @@ const MARK_HEIGHT: f32 = 1.0;
 const MARK_PITCH: f32 = 5.0;
 const MARK_WIDTH: f32 = 8.0;
 const PREVIEW_OFFSET: f32 = 28.0;
-const PREVIEW_WIDTH: f32 = 260.0;
-const PREVIEW_HEIGHT: f32 = 74.0;
+const PREVIEW_WIDTH: f32 = 262.0;
+const PREVIEW_HEIGHT: f32 = 54.0;
+const PREVIEW_PROMPT_LINE: f32 = 15.0;
+const PREVIEW_REPLY_LINE: f32 = 13.0;
 const HOVER_WIDTHS: [f32; 5] = [RAIL_WIDTH, 15.95, 11.0, 7.0, 5.5];
 const HOVER_OPACITIES: [f32; 5] = [1.0, 0.89, 0.625, 0.36, 0.25];
 
@@ -265,7 +267,11 @@ impl TranscriptView {
             .top(preview_top)
             .w(px(PREVIEW_WIDTH))
             .h(px(PREVIEW_HEIGHT))
-            .p(px(spacing::SM))
+            .px(px(spacing::SM))
+            .py(px(spacing::XS + spacing::XXXS))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XXS))
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
@@ -277,6 +283,7 @@ impl TranscriptView {
                     .w_full()
                     .truncate()
                     .font_weight(gpui::FontWeight::MEDIUM)
+                    .line_height(px(PREVIEW_PROMPT_LINE))
                     .child(turn.prompt.clone()),
             )
             .when_some(turn.reply.clone(), |card, reply| {
@@ -285,6 +292,7 @@ impl TranscriptView {
                         .w_full()
                         .truncate()
                         .text_size(px(LABEL_SIZE))
+                        .line_height(px(PREVIEW_REPLY_LINE))
                         .text_color(theme.text_muted)
                         .child(reply),
                 )
