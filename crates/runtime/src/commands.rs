@@ -156,10 +156,11 @@ fn merge_skill_entries(
             description: skill.description.clone(),
             source: Some(skill.source.clone()),
             kind: CommandKind::Skill,
-            scope: Some(match skill.scope {
-                SkillScope::Project => CommandScope::Project,
-                SkillScope::User => CommandScope::User,
-            }),
+            scope: match skill.scope {
+                SkillScope::BuiltIn => None,
+                SkillScope::Project => Some(CommandScope::Project),
+                SkillScope::User => Some(CommandScope::User),
+            },
             shadowed_sources: skill.shadowed_sources.clone(),
         };
         if let Some(winner) = chosen.get_mut(&name) {

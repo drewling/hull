@@ -80,6 +80,7 @@ pub(super) fn list(
     // Formatting into a String cannot fail.
     for entry in page.entries {
         let scope = match entry.scope {
+            SkillScope::BuiltIn => "Hull",
             SkillScope::Project => "project",
             SkillScope::User => "user",
         };
@@ -188,7 +189,10 @@ mod tests {
         let project = project.path();
         let user = user.path();
 
-        assert!(success_text(invoke(Some(project), Some(user), None)).contains("No skills found."));
+        let builtins = success_text(invoke(Some(project), Some(user), None));
+        assert!(builtins.contains("hull-team [Hull]"));
+        assert!(builtins.contains("hull-work [Hull]"));
+        assert!(builtins.contains("hull-questions [Hull]"));
 
         for index in 0..52 {
             write_skill(
@@ -211,7 +215,7 @@ mod tests {
         assert!(listing.contains("skill-00 [project]"));
         assert!(!listing.contains("skill-disabled"));
         assert!(!listing.contains("User definition is shadowed."));
-        assert!(listing.contains("[3 more skills omitted]"));
+        assert!(listing.contains("[6 more skills omitted]"));
     }
 
     fn success_text(outcome: ToolOutcome) -> String {
