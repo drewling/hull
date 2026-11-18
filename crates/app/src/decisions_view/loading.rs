@@ -272,7 +272,6 @@ impl DecisionsView {
                         this.state.status = InboxStatus::Disconnected;
                     }
                     this.refresh_history(cx);
-                    this.refresh_triage_delivery(cx);
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
                     load_succeeded
@@ -361,7 +360,6 @@ impl DecisionsView {
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
                         this.finish_triage_refresh(decision, refreshed);
-                        this.refresh_triage_delivery(cx);
                         if !unchanged && this.confirmation.as_ref().is_some_and(|input| input.answer.decision == decision) {
                             this.confirmation = None;
                             this.confirmation_focus = super::ConfirmationFocusState::Idle;
@@ -470,7 +468,6 @@ impl DecisionsView {
                         if this.state.finish_direct_detail(decision, Some(snapshot)) {
                             this.notices.error = None;
                             this.refresh_history_with_projects(projects, cx);
-                            this.refresh_triage_delivery(cx);
                         }
                     }
                     Ok((projects, _, None)) => {

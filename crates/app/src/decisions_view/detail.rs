@@ -209,7 +209,15 @@ impl DecisionsView {
                     .child(format!("{requester} · {project} · {blocking}")),
             );
         if self.state.can_answer() {
-            let status = self.triage_status(snapshot);
+            let status = match snapshot.away_triage {
+                None => "Hull’s review of this question isn’t confirmed.",
+                Some(hull_core::AwayTriage::Ready) => {
+                    "Ready for Hull to review when Away; delivery can’t be confirmed."
+                }
+                Some(hull_core::AwayTriage::Claimed { .. }) => {
+                    "A request for Hull was recorded; progress can’t be confirmed."
+                }
+            };
             content = content.child(
                 div()
                     .id("triage-status")

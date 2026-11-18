@@ -53,14 +53,11 @@ async fn press_retry_during_history(
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label()
-                    == Some(
-                        "Only the latest request is shown; any earlier links aren’t available."
-                    ))
-        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("Only the latest request is shown; any earlier links aren’t available.")));
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("A request for Hull was recorded; progress can’t be confirmed.")));
     });
 }
 

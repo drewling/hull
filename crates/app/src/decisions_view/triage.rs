@@ -12,16 +12,7 @@ use crate::{
 };
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
-use hull_core::{
-    Actor, AwayTriage, AwayTriageDelivery, AwayTriageExpectation, AwayTriageRetry, MessageId,
-    RunState,
-};
-
-pub(super) struct DeliveryRead {
-    decision: DecisionId,
-    message: MessageId,
-    result: Option<Result<Option<(MessageId, AwayTriageDelivery)>, ()>>,
-}
+use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
 
 pub(super) struct RetryState {
     retry: AwayTriageRetry,
@@ -36,98 +27,7 @@ enum RetryPhase {
     Refreshing,
 }
 
-fn recorded_delivery_status(delivery: AwayTriageDelivery) -> &'static str {
-    match delivery {
-        AwayTriageDelivery::Queued => "Last recorded as waiting for Hull; start is not confirmed.",
-        AwayTriageDelivery::Admitted {
-            state: RunState::Running,
-            ..
-        } => "Hull’s work was last recorded as running; no answer is confirmed.",
-        AwayTriageDelivery::Admitted {
-            state: RunState::Interrupted,
-            ..
-        } => "Hull’s work was last recorded as interrupted; no answer is confirmed.",
-        AwayTriageDelivery::Admitted {
-            state: RunState::Completed,
-            ..
-        } => "Hull’s work was last recorded as completed; no answer is confirmed.",
-        AwayTriageDelivery::Admitted {
-            state: RunState::Failed,
-            ..
-        } => "Hull’s work was last recorded as failed; no answer is confirmed.",
-        AwayTriageDelivery::Admitted {
-            state: RunState::Cancelled,
-            ..
-        } => "Hull’s work was last recorded as cancelled; no answer is confirmed.",
-        AwayTriageDelivery::Unknown => {
-            "A request for Hull was recorded; receipt can’t be confirmed."
-        }
-    }
-}
-
 impl DecisionsView {
-    pub(super) fn refresh_triage_delivery(&mut self, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.state.selected() else {
-            self.triage_read_task = None;
-            self.triage_delivery = None;
-            return;
-        };
-        let Some(AwayTriage::Claimed { message, .. }) = snapshot.away_triage else {
-            self.triage_read_task = None;
-            self.triage_delivery = None;
-            return;
-        };
-        let decision = snapshot.request.id;
-        let project = snapshot.request.scope.project();
-        let projects = self.state.authorized_projects.clone();
-        let data = self.data.clone();
-        self.triage_delivery = Some(DeliveryRead {
-            decision,
-            message,
-            result: None,
-        });
-        self.triage_read_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.load_triage_delivery(projects, project, decision).await.map_err(|_| ());
-            // A closed view no longer needs the result.
-            this.update(cx, |this, cx| {
-                let current = this.state.selected().is_some_and(|snapshot| {
-                    snapshot.request.id == decision && matches!(snapshot.away_triage, Some(AwayTriage::Claimed { message: current, .. }) if current == message)
-                });
-                if current {
-                    this.triage_delivery = Some(DeliveryRead { decision, message, result: Some(result) });
-                    this.triage_read_task = None;
-                    cx.notify();
-                }
-            }).ok();
-        }));
-    }
-
-    pub(super) fn triage_status(&self, snapshot: &hull_core::DecisionSnapshot) -> &'static str {
-        match snapshot.away_triage {
-            None => "Hull’s review of this question isn’t confirmed.",
-            Some(AwayTriage::Ready) => {
-                "Ready for Hull to review when Away; delivery can’t be confirmed."
-            }
-            Some(AwayTriage::Claimed { message, .. }) => {
-                let Some(read) = self
-                    .triage_delivery
-                    .as_ref()
-                    .filter(|read| read.decision == snapshot.request.id && read.message == message)
-                else {
-                    return "Checking the last recorded triage status…";
-                };
-                match read.result.as_ref() {
-                    None => "Checking the last recorded triage status…",
-                    Some(Ok(Some((observed, delivery)))) if *observed == message => {
-                        recorded_delivery_status(*delivery)
-                    }
-                    Some(Ok(_)) => "A request for Hull was recorded; receipt can’t be confirmed.",
-                    Some(Err(())) => "Could not load the last recorded triage status.",
-                }
-            }
-        }
-    }
-
     pub(super) fn render_triage_retry(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let snapshot = self.state.selected()?;
         if !self.state.can_answer()

@@ -111,8 +111,6 @@ pub(crate) struct DecisionsView {
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
-    triage_delivery: Option<triage::DeliveryRead>,
-    triage_read_task: Option<Task<()>>,
     triage_retries: HashMap<DecisionId, triage::RetryState>,
     triage_retry_task: Option<Task<()>>,
     focus_handle: FocusHandle,
@@ -365,8 +363,6 @@ impl DecisionsView {
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
-            triage_delivery: None,
-            triage_read_task: None,
             triage_retries: HashMap::new(),
             triage_retry_task: None,
             focus_handle,
@@ -597,7 +593,6 @@ impl DecisionsView {
             }
             self.confirmation = None;
             self.refresh_history(cx);
-            self.refresh_triage_delivery(cx);
             if let Some(snapshot) = self.state.selected()
                 && snapshot.request.state == hull_core::DecisionState::Answered
             {
@@ -644,7 +639,6 @@ impl DecisionsView {
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
             self.confirmation = None;
             self.refresh_history(cx);
-            self.refresh_triage_delivery(cx);
             if self.state.selected().is_some_and(|snapshot| {
                 snapshot.request.state == hull_core::DecisionState::Answered
             }) {
