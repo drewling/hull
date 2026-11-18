@@ -7,8 +7,36 @@ use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, SeatId,
     TaskId, Timestamp, WorkExecutionInputV1,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
+
+pub(crate) fn pending_matches_triage_claim(
+    transaction: &Transaction<'_>,
+    pending: &PendingMessage,
+) -> Result<bool, StoreError> {
+    let saved: Option<String> = transaction.query_row(
+        "SELECT snapshot_json FROM decisions WHERE json_extract(snapshot_json, '$.away_triage.state')='claimed' AND json_extract(snapshot_json, '$.away_triage.message')=?1 LIMIT 1",
+        [pending.id.to_string()], |row| row.get(0),
+    ).optional()?;
+    let Some(saved) = saved else { return Ok(true) };
+    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&saved)?;
+    let Some(hull_core::AwayTriage::Claimed {
+        message_fingerprint,
+        ..
+    }) = snapshot.away_triage
+    else {
+        return Ok(false);
+    };
+    let exact = read_hull_pending(transaction, pending.seat, pending.id)?
+        .is_some_and(|row| row == *pending)
+        && triage_message_fingerprint(pending)? == message_fingerprint;
+    let seen: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transcripts WHERE message_id=?1)",
+        [pending.id.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(exact && !seen)
+}
 
 /// A message to a seat that has not yet been handed to that seat's turn.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,23 +61,6 @@ pub(super) fn insert_pending_in_transaction(
         params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at)],
     )?;
     Ok(())
-}
-
-pub(super) fn transcript_message_fingerprint(message: &Message) -> Result<[u8; 32], StoreError> {
-    Ok(Sha256::digest(serde_json::to_vec(message)?).into())
-}
-
-pub(super) fn triage_initial_fingerprint(
-    transaction: &rusqlite::Transaction<'_>,
-    pending: &PendingMessage,
-) -> Result<[u8; 32], StoreError> {
-    let (text, sender) = framed_pending_text(transaction, pending)?;
-    let mut initial = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
-        .with_sender_label(sender);
-    if let Some(display) = &pending.display_text {
-        initial = initial.with_display_text(display.clone());
-    }
-    transcript_message_fingerprint(&initial)
 }
 
 pub(super) fn triage_message_fingerprint(message: &PendingMessage) -> Result<[u8; 32], StoreError> {

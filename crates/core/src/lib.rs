@@ -31,8 +31,8 @@ pub use decision_history::{
     DecisionInboxPage, DecisionOverride, DecisionRecord,
 };
 pub use events::{
-    Actor, AwayTriage, AwayTriageDelivery, AwayTriageExpectation, AwayTriageRetry,
-    DecisionBlockerPin, DecisionSnapshot, RunState,
+    Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionBlockerPin,
+    DecisionSnapshot, RunState,
 };
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventId,

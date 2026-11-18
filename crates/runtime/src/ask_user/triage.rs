@@ -107,26 +107,6 @@ impl crate::Runtime {
         });
     }
 
-    /// Reads the latest known delivery of a question without inferring older activity.
-    ///
-    /// # Errors
-    /// Returns an authorization or Store error if the question cannot be read.
-    pub async fn away_triage_delivery(
-        &self,
-        context: &crate::DecisionReadContext,
-        project: Option<hull_core::ProjectId>,
-        decision: DecisionId,
-    ) -> Result<Option<(hull_core::MessageId, hull_core::AwayTriageDelivery)>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        let projects = context.authorized_projects.clone();
-        let include_host = context.include_host;
-        self.store_call(move |store| {
-            let scope = hull_store::DecisionReadScope::new(&projects, include_host, project);
-            store.away_triage_delivery(scope, decision)
-        })
-        .await
-    }
-
     /// Explicitly asks Hull to review an unconfirmed or previously claimed question again.
     /// The caller must warn that earlier activity may still run or may already have acted.
     ///

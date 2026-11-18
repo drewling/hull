@@ -1,5 +1,5 @@
 use crate::{
-    CommandId, DecisionRequest, DecisionRevision, DecisionSource, MessageId, RunId, SeatId, TaskId,
+    CommandId, DecisionRequest, DecisionRevision, DecisionSource, MessageId, SeatId, TaskId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -33,18 +33,9 @@ pub enum AwayTriage {
     Claimed {
         message: MessageId,
         message_fingerprint: [u8; 32],
-        initial_message_fingerprint: [u8; 32],
         retry: Option<AwayTriageRetry>,
         retry_payload_hash: Option<[u8; 32]>,
     },
-}
-
-/// Observable state of the latest typed triage message.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AwayTriageDelivery {
-    Queued,
-    Admitted { run: RunId, state: RunState },
-    Unknown,
 }
 
 /// The most recent explicit retry, retained to recognize its exact resubmission.

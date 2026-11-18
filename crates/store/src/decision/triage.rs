@@ -67,8 +67,6 @@ impl AwayTriageClaim {
         }
         let message_fingerprint =
             crate::pending_messages::triage_message_fingerprint(&self.message)?;
-        let initial_message_fingerprint =
-            crate::pending_messages::triage_initial_fingerprint(transaction, &self.message)?;
         if retry.is_some()
             && let Some(AwayTriage::Claimed {
                 message,
@@ -87,7 +85,6 @@ impl AwayTriageClaim {
         snapshot.away_triage = Some(AwayTriage::Claimed {
             message: self.message.id,
             message_fingerprint,
-            initial_message_fingerprint,
             retry,
             retry_payload_hash: retry.map(|_| self.payload_hash()).transpose()?,
         });

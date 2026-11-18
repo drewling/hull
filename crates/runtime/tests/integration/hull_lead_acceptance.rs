@@ -3736,6 +3736,139 @@ async fn ready_project_question(
     (store, project, decision, option)
 }
 
+async fn queue_colliding_user_message(
+    store: &Store,
+    runtime: &Runtime,
+    project: ProjectId,
+    decision: hull_core::DecisionId,
+) -> (
+    hull_store::PendingMessage,
+    hull_runtime::SeatMessageDelivery,
+) {
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: store.away_policy().unwrap().revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .unwrap();
+    let projects = [project];
+    let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
+    let revision = store
+        .get_decision(scope, decision)
+        .unwrap()
+        .snapshot
+        .request
+        .revision;
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: runtime.hull_seat_id(),
+        work: None,
+        from_seat: runtime.hull_seat_id(),
+        text: "triage collision must not replay".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+    };
+    store
+        .claim_away_triage(hull_store::AwayTriageClaim {
+            project: Some(project),
+            decision,
+            message: pending.clone(),
+            mode: hull_store::AwayTriageClaimMode::Automatic {
+                expected_revision: revision,
+            },
+        })
+        .unwrap()
+        .unwrap();
+    let collision = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                pending.id,
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "separate public user turn".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from("collision"),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    (pending, collision)
+}
+
+#[tokio::test]
+async fn startup_preserves_colliding_triage_and_delivers_unrelated_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, project, decision, _) = ready_project_question(root.path()).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("First"),
+            text_turn("Second"),
+            text_turn("Third"),
+            text_turn("Fourth"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = configured_delayed_host(root.path(), store.clone(), host.clone(), "collision");
+    let first = spawn_busy_hull(runtime.clone(), RouteId::from("collision"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let (pending, collision) =
+        queue_colliding_user_message(&store, &runtime, project, decision).await;
+    release.notify_one();
+    first.await.unwrap().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    collision.wait_for_completion().await.unwrap();
+    let unrelated = hull_store::PendingMessage {
+        id: MessageId::new(),
+        text: "ordinary pending must deliver".into(),
+        ..pending.clone()
+    };
+    store
+        .insert_pending_message(&unrelated, None, None)
+        .unwrap();
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[2].messages);
+        assert!(
+            text.contains("ordinary pending must deliver"),
+            "generic recovery delivered the ambiguous triage row instead"
+        );
+        assert!(!text.contains("triage collision must not replay"));
+    });
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(
+        store
+            .pending_messages(None)
+            .unwrap()
+            .iter()
+            .any(|item| item.id == pending.id)
+    );
+    assert_eq!(host.request_count(), 3);
+}
+
 #[tokio::test]
 async fn automatic_claim_queued_while_away_admits_once_after_return_without_answering() {
     let root = tempfile::tempdir().unwrap();
@@ -3771,11 +3904,8 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
         panic!("expected automatic claim")
     };
     assert_eq!(
-        runtime
-            .away_triage_delivery(&context, Some(project), decision)
-            .await
-            .unwrap(),
-        Some((message, hull_core::AwayTriageDelivery::Queued))
+        store.next_pending_away_triage().unwrap().unwrap().id,
+        message
     );
     set_present_after_away(&runtime).await;
     release.notify_one();
@@ -3789,8 +3919,9 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
     assert_eq!(saved.snapshot.request.state, hull_core::DecisionState::Open);
     assert!(saved.answer.is_none());
     assert!(
-        matches!(store.away_triage_delivery(scope, decision).unwrap(), Some((id, hull_core::AwayTriageDelivery::Admitted { state: hull_core::RunState::Completed, .. })) if id == message)
+        matches!(saved.snapshot.away_triage, Some(hull_core::AwayTriage::Claimed { message: id, .. }) if id == message)
     );
+    assert!(store.next_pending_away_triage().unwrap().is_none());
     assert!(store.pending_messages(None).unwrap().is_empty());
 }
 
@@ -3870,11 +4001,8 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         message
     );
     assert_eq!(
-        runtime
-            .away_triage_delivery(&context, Some(project), decision)
-            .await
-            .unwrap(),
-        Some((message, hull_core::AwayTriageDelivery::Queued))
+        store.next_pending_away_triage().unwrap().unwrap().id,
+        message
     );
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
     set_present_after_away(&runtime).await;
@@ -4011,8 +4139,9 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
     let Some(hull_core::AwayTriage::Claimed { message, .. }) = record.snapshot.away_triage else {
         panic!("expected typed claim")
     };
+    assert!(store.next_pending_away_triage().unwrap().is_none());
     assert!(
-        matches!(runtime.away_triage_delivery(&context, Some(project), question.request.id).await.unwrap(), Some((id, hull_core::AwayTriageDelivery::Admitted { .. })) if id == message)
+        matches!(record.snapshot.away_triage, Some(hull_core::AwayTriage::Claimed { message: id, .. }) if id == message)
     );
     release.notify_one();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -4126,6 +4255,53 @@ async fn route_loss_after_claim_recovers_queued_and_then_other_ready_question() 
     release.notify_one();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(host.request_count(), 2);
+}
+
+#[tokio::test]
+async fn repeated_route_nudges_keep_one_question_pending_behind_hull() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![text_turn("First"), text_turn("Second")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let Garden { runtime, store, .. } =
+        garden_with_two_ready_questions(root.path(), host.clone()).await;
+    set_away_for_triage(&runtime).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let mut changes = runtime.subscribe_changes();
+    set_triage_route(&runtime, true);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if matches!(
+                changes.recv().await.unwrap(),
+                hull_runtime::RuntimeChange::Data {
+                    decision: Some(_),
+                    ..
+                }
+            ) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    for _ in 0..20 {
+        set_triage_route(&runtime, true);
+    }
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    assert_eq!(host.request_count(), 1);
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(host.request_count(), 2);
+    assert!(store.pending_messages(None).unwrap().is_empty());
 }
 
 #[tokio::test]

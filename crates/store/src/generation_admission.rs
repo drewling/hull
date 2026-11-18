@@ -168,6 +168,13 @@ fn consume_pending_message(
     {
         return Err(StoreError::InvalidTransition);
     }
+    // Current typed claims must still be exact and unadmitted, even in generic recovery.
+    // Check in this transaction so a competing transcript cannot race the recovery read.
+    if pending.work.is_none()
+        && !crate::pending_messages::pending_matches_triage_claim(transaction, pending)?
+    {
+        return Err(StoreError::InvalidTransition);
+    }
     let has_pin =
         if let Some((project, task)) = pending.work {
             transaction.query_row(
