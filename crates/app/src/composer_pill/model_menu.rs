@@ -246,6 +246,11 @@ impl ModelMenu {
                 div()
                     .id(("model-choice-label", index))
                     .min_w_0()
+                    // A disabled list row turns all its text muted; the saved row is the current state, not an
+                    // unavailable option, so its label keeps normal ink (detail and reason stay quiet).
+                    .when(choice.selected && !enabled(choice), |label| {
+                        label.text_color(cx.hull_theme().text)
+                    })
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
