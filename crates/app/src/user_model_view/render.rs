@@ -5,8 +5,7 @@ use hull_core::UserProfileSnapshot;
 
 use super::{Confirmation, ProfileChange, UserModelView};
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, CONTROL_RADIUS, META_SIZE,
-    SURFACE_RADIUS, spacing,
+    ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
 
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
@@ -170,7 +169,7 @@ impl UserModelView {
             );
         }
         if profile.text.is_empty() && profile.evidence.is_empty() {
-            content = content.child(self.render_empty_state(profile, cx));
+            content = content.child(self.render_empty_state(cx));
         } else {
             content = content
                 .child(self.render_summary(profile, window, cx))
@@ -197,11 +196,7 @@ impl UserModelView {
             .justify_between()
             .items_center()
             .gap(px(spacing::MD))
-            .px(px(spacing::LG))
             .py(px(spacing::SM))
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -255,12 +250,8 @@ impl UserModelView {
             })
     }
 
-    /// The approved empty state, with Update now kept visible but disabled beneath it.
-    fn render_empty_state(
-        &self,
-        profile: &UserProfileSnapshot,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The approved empty state. There is nothing to rebuild yet, so it offers no Update now.
+    fn render_empty_state(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w_full()
             .flex()
@@ -268,7 +259,6 @@ impl UserModelView {
             .items_center()
             .gap(px(spacing::SM))
             .child(render_empty_state_body(cx))
-            .child(self.update_now_button(profile, cx))
     }
 
     /// The profile text on a quiet surface, with Update now beside its heading.
@@ -553,9 +543,9 @@ fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
                 .rounded_full()
                 .bg(theme.surface)
                 .child(
-                    Icon::new(gpui_kit::assets::IconName::Brain)
+                    Icon::new(gpui_kit::assets::IconName::Sparkles)
                         .size(px(EMPTY_ICON_SIZE))
-                        .text_color(theme.text_muted),
+                        .text_color(theme.accent),
                 ),
         )
         .child(heading("Nothing learned yet"))
