@@ -12,14 +12,15 @@ use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, 
 
 const RAIL_INSET: f32 = 16.0;
 const RAIL_WIDTH: f32 = 18.0;
-pub(super) const RAIL_GUTTER: f32 = RAIL_INSET + RAIL_WIDTH + spacing::XS;
+const RAIL_HIT_WIDTH: f32 = 28.0;
+pub(super) const RAIL_GUTTER: f32 = RAIL_INSET + RAIL_HIT_WIDTH + spacing::XS;
 const MARK_HEIGHT: f32 = 1.0;
 const MARK_PITCH: f32 = 5.0;
 const MARK_WIDTH: f32 = 8.0;
 const PREVIEW_OFFSET: f32 = 28.0;
 const PREVIEW_WIDTH: f32 = 260.0;
 const PREVIEW_HEIGHT: f32 = 74.0;
-const HOVER_WIDTHS: [f32; 5] = [18.0, 15.95, 11.0, 7.0, 5.5];
+const HOVER_WIDTHS: [f32; 5] = [RAIL_WIDTH, 15.95, 11.0, 7.0, 5.5];
 const HOVER_OPACITIES: [f32; 5] = [1.0, 0.89, 0.625, 0.36, 0.25];
 
 gpui::actions!(
@@ -247,9 +248,11 @@ impl TranscriptView {
     fn turn_preview(&self, index: usize, turn: &Turn, cx: &gpui::App) -> impl IntoElement {
         let theme = cx.hull_theme();
         let scroll = self.navigator_scroll.0.borrow().base_handle.clone();
+        let available_height =
+            self.list.viewport_bounds().size.height - px(spacing::MD * 2.0 + PREVIEW_HEIGHT);
         let preview_top = (px(MARK_PITCH * index as f32) + scroll.offset().y)
             .max(gpui::Pixels::ZERO)
-            .min((scroll.bounds().size.height - px(PREVIEW_HEIGHT)).max(gpui::Pixels::ZERO));
+            .min(available_height.max(gpui::Pixels::ZERO));
         div()
             .id("turn-navigator-preview")
             .role(gpui::Role::Group)
@@ -289,8 +292,38 @@ impl TranscriptView {
             .test_support()
     }
 
-    pub(super) fn turn_navigator(
+    fn turn_rail(
         &self,
+        turns: &[Turn],
+        label: String,
+        preview_key: Option<TranscriptMessageKey>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
+        let marks = self.turn_marks(turns, preview_key, cx);
+        div()
+            .id("turn-navigator")
+            .key_context("TurnNavigator")
+            .role(gpui::Role::Group)
+            .aria_label(label)
+            .track_focus(&self.navigator_focus)
+            .tab_stop(true)
+            .w(px(RAIL_HIT_WIDTH))
+            .h(px(MARK_PITCH * turns.len() as f32))
+            .max_h_full()
+            .focus_visible(|style| style.border_1().border_color(theme.focus))
+            .child(marks)
+            .on_action(cx.listener(|this, _: &PreviousTurn, _, cx| this.navigate_turn("up", cx)))
+            .on_action(cx.listener(|this, _: &NextTurn, _, cx| this.navigate_turn("down", cx)))
+            .on_action(cx.listener(|this, _: &FirstTurn, _, cx| this.navigate_turn("home", cx)))
+            .on_action(cx.listener(|this, _: &LastTurn, _, cx| this.navigate_turn("end", cx)))
+            .on_action(cx.listener(|this, _: &RevealTurn, _, cx| this.navigate_turn("enter", cx)))
+            .test_support()
+            .into_any_element()
+    }
+
+    pub(super) fn turn_navigator(
+        &mut self,
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -305,36 +338,27 @@ impl TranscriptView {
             .and_then(|key| turns.iter().position(|turn| turn.key == key))
             .unwrap_or(current);
         let focus = self.navigator_focus.is_focused(window);
-        let preview_key = self.navigator_hover.or_else(|| {
-            focus
-                .then(|| turns.get(selected).map(|turn| turn.key))
-                .flatten()
-        });
-        let theme = cx.hull_theme();
-        let marks = self.turn_marks(&turns, preview_key, cx);
-        let rail = div()
-            .id("turn-navigator")
-            .key_context("TurnNavigator")
-            .role(gpui::Role::Group)
-            .aria_label(format!(
-                "Loaded turns: selected {} of {}, current viewport turn {}. Use arrow keys and Enter to navigate.",
-                selected + 1,
-                turns.len(),
-                current + 1
-            ))
-            .track_focus(&self.navigator_focus)
-            .tab_stop(true)
-            .w(px(RAIL_WIDTH))
-            .h(px(MARK_PITCH * turns.len() as f32))
-            .max_h_full()
-            .focus_visible(|style| style.border_1().border_color(theme.focus))
-            .child(marks)
-            .on_action(cx.listener(|this, _: &PreviousTurn, _, cx| this.navigate_turn("up", cx)))
-            .on_action(cx.listener(|this, _: &NextTurn, _, cx| this.navigate_turn("down", cx)))
-            .on_action(cx.listener(|this, _: &FirstTurn, _, cx| this.navigate_turn("home", cx)))
-            .on_action(cx.listener(|this, _: &LastTurn, _, cx| this.navigate_turn("end", cx)))
-            .on_action(cx.listener(|this, _: &RevealTurn, _, cx| this.navigate_turn("enter", cx)))
-            .test_support();
+        if focus && self.navigator_selected_index != Some(selected) {
+            // Older pages can prepend marks while the focused turn keeps its identity.
+            self.navigator_scroll
+                .scroll_to_item(selected, gpui::ScrollStrategy::Nearest);
+            self.navigator_selected_index = Some(selected);
+        }
+        let focused_key = focus
+            .then(|| turns.get(selected).map(|turn| turn.key))
+            .flatten();
+        let preview_key = if focus && window.last_input_was_keyboard() {
+            focused_key
+        } else {
+            self.navigator_hover.or(focused_key)
+        };
+        let label = format!(
+            "Loaded turns: selected {} of {}, current viewport turn {}. Use arrow keys and Enter to navigate.",
+            selected + 1,
+            turns.len(),
+            current + 1
+        );
+        let rail = self.turn_rail(&turns, label, preview_key, cx);
         let preview = preview_key
             .and_then(|key| turns.iter().enumerate().find(|(_, turn)| turn.key == key))
             .map(|(index, turn)| self.turn_preview(index, turn, cx));
@@ -344,7 +368,7 @@ impl TranscriptView {
                 .left(px(RAIL_INSET))
                 .top(px(spacing::MD))
                 .bottom(px(spacing::MD))
-                .w(px(RAIL_WIDTH))
+                .w(px(RAIL_HIT_WIDTH))
                 .child(rail)
                 .children(preview)
                 .into_any_element(),

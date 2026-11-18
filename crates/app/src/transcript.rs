@@ -71,6 +71,7 @@ pub(crate) struct TranscriptView {
     navigator_focus: FocusHandle,
     navigator_scroll: gpui::UniformListScrollHandle,
     navigator_selection: Option<TranscriptMessageKey>,
+    navigator_selected_index: Option<usize>,
     navigator_hover: Option<TranscriptMessageKey>,
     navigator_viewport: Option<TranscriptMessageKey>,
     load_task: Option<Task<()>>,
@@ -462,6 +463,7 @@ impl TranscriptView {
             navigator_focus: cx.focus_handle().tab_stop(true),
             navigator_scroll: gpui::UniformListScrollHandle::default(),
             navigator_selection: None,
+            navigator_selected_index: None,
             navigator_hover: None,
             navigator_viewport: None,
             load_task: None,
@@ -541,6 +543,7 @@ impl TranscriptView {
         self.loaded_runs.clear();
         self.rows.clear();
         self.navigator_selection = None;
+        self.navigator_selected_index = None;
         self.navigator_hover = None;
         self.navigator_viewport = None;
         self.next_older_run_index = 0;
