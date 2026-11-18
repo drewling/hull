@@ -18,6 +18,7 @@ mod process_tool_acceptance;
 mod profile_cadence;
 mod profile_competing;
 mod profile_context;
+mod profile_correction;
 mod profile_resume;
 mod profile_shutdown;
 mod project_creation;

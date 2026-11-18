@@ -8,6 +8,7 @@ use answer::{
     ConfirmationKeyAction, confirmation_key_action, default_accept_payload, footer_can_answer,
     option_payloads,
 };
+mod correction;
 mod detail;
 mod key_dispatch;
 mod keyboard;
@@ -145,6 +146,9 @@ pub(crate) struct DecisionsView {
     dictation: Entity<Dictation>,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
+    automatic_answer: Option<(DecisionId, DecisionAnswer)>,
+    correction: Option<correction::CorrectionState>,
+    correction_drafts: HashMap<DecisionId, String>,
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
@@ -397,6 +401,9 @@ impl DecisionsView {
             editor_decision: None,
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
+            automatic_answer: None,
+            correction: None,
+            correction_drafts: HashMap::new(),
             history_for: None,
             history_task: None,
             notices: Notices::default(),

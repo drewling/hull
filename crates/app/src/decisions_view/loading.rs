@@ -517,6 +517,14 @@ impl DecisionsView {
             return;
         };
         let id = selected.request.id;
+        self.automatic_answer = None;
+        if self
+            .correction
+            .as_ref()
+            .is_some_and(|correction| correction.decision != id)
+        {
+            self.correction = None;
+        }
         self.history_for = Some(id);
         let project = selected.request.scope.project();
         let data = self.data.clone();
@@ -535,11 +543,11 @@ impl DecisionsView {
                     .ok()
                     .flatten()
                     .and_then(|record| record.answer)
-                    .is_some_and(|answer| {
+                    .filter(|answer| {
                         matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
                     })
             } else {
-                false
+                None
             };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
@@ -549,10 +557,11 @@ impl DecisionsView {
                 match history {
                     Ok(page) => {
                         this.notices.error = None;
+                        this.automatic_answer = automatic.clone().map(|answer| (id, answer));
                         this.history = page
                             .items
                             .iter()
-                            .map(|activity| format_history_activity(activity, automatic))
+                            .map(|activity| format_history_activity(activity, automatic.is_some()))
                             .collect();
                     }
                     Err(error) => {
@@ -574,7 +583,7 @@ fn format_history_activity(activity: &hull_core::DecisionActivity, automatic: bo
         hull_core::DecisionActivityKind::Answered => format!(
             "{} · {}",
             if automatic {
-                "Answered by Hull while you were away"
+                "Answered automatically while you were away"
             } else {
                 "Answered"
             },
