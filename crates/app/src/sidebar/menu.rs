@@ -1,24 +1,24 @@
-use std::rc::Rc;
-
 use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, Keystroke, ParentElement, Styled, WeakEntity, Window, WindowAppearance, div,
-    prelude::*, px, svg,
+    IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_component::{
-    Disableable, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover, tooltip::Tooltip,
-};
+use gpui_component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover};
+
+mod switcher;
 use hull_core::ProjectId;
+pub(super) use switcher::SwitcherMenu;
+use switcher::{AddState, ProjectStatus, SwitcherData};
+pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
-use crate::sidebar::{SIDEBAR_HEADER_INSET_X, SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS};
+use crate::sidebar::SIDEBAR_RAIL_WIDTH;
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, spacing};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
-// The button's text side bearing contributes 1 px to the measured visual gap.
-const SIDEBAR_HEADER_GAP: f32 = 7.0;
+const SIDEBAR_HEADER_GAP: f32 = 8.0;
+const SIDEBAR_COMPACT_SWITCHER_WIDTH: f32 = 45.0;
 const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
 const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
 const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
@@ -29,15 +29,10 @@ impl Sidebar {
         props: &SidebarProps,
         width: f32,
         focused: bool,
+        return_focus: &gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let compact = width <= SIDEBAR_RAIL_WIDTH;
         let menu_open = self.switcher_open;
-        let menu_width = if compact {
-            (SIDEBAR_WIDTH - 16.0).min(360.0)
-        } else {
-            (width - 8.0).min(360.0)
-        };
         let projects = self
             .projects
             .iter()
@@ -46,7 +41,35 @@ impl Sidebar {
             .collect::<Vec<_>>();
         let button = switcher_button(props, width, self.switcher_open, focused, cx);
         let weak = cx.weak_entity();
-        let menu_builder = switcher_menu(projects, menu_width, props, &weak);
+        let data = SwitcherData {
+            projects,
+            selected: props.selected_project,
+            status: if self.loading_offset.is_some_and(|offset| offset > 0) {
+                ProjectStatus::LoadingMore
+            } else if self.loading || self.refreshing || self.data.is_none() {
+                ProjectStatus::Loading
+            } else if self.error {
+                ProjectStatus::Failed(if self.failed_offset.is_some_and(|offset| offset > 0) {
+                    "Couldn't load more projects"
+                } else if !self.projects.is_empty() {
+                    "Couldn't refresh projects"
+                } else {
+                    "Couldn't load projects"
+                })
+            } else {
+                ProjectStatus::Ready
+            },
+            has_more: self.next_offset.is_some(),
+            add: if props.command_busy {
+                AddState::Busy
+            } else {
+                AddState::Ready
+            },
+            appearance: props.appearance,
+            contrast: props.increase_contrast,
+        };
+        let menu_sidebar = weak.clone();
+        let return_focus = return_focus.clone();
         let content_menu = self.switcher_menu.clone();
         let open_menu = self.switcher_menu.clone();
         Popover::new("hull-project-switcher-popover")
@@ -57,23 +80,15 @@ impl Sidebar {
             .open(menu_open)
             .content(move |_, window, cx| {
                 if let Some(menu) = content_menu.borrow().clone() {
+                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), cx));
                     return menu;
                 }
-                let builder = menu_builder.clone();
-                let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-                    builder(menu, window, cx)
+                let menu = cx.new(|cx| {
+                    SwitcherMenu::new(data.clone(), menu_sidebar.clone(), return_focus.clone(), cx)
                 });
                 let focus_menu = menu.clone();
-                window.on_next_frame(move |window, cx| {
-                    let focus_handle = focus_menu.focus_handle(cx);
-                    focus_handle.focus(window, cx);
-                    // PopupMenu's first Down selects the non-interactive identity row.
-                    // Advance twice so the open menu visibly highlights the first project.
-                    if let Ok(down) = Keystroke::parse("down") {
-                        window.dispatch_keystroke(down.clone(), cx);
-                        window.dispatch_keystroke(down, cx);
-                    }
-                });
+                window
+                    .on_next_frame(move |window, cx| focus_menu.focus_handle(cx).focus(window, cx));
                 let popover = cx.entity().downgrade();
                 window
                     .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
@@ -193,102 +208,6 @@ pub(super) fn project_actions_menu(
         .min_w(px(160.))
 }
 
-type MenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
-
-fn switcher_menu(
-    projects: Vec<(ProjectId, String)>,
-    menu_width: f32,
-    props: &SidebarProps,
-    weak: &WeakEntity<Sidebar>,
-) -> MenuBuilder {
-    let selected_project = props.selected_project;
-    let busy = props.command_busy;
-    let (appearance, contrast) = (props.appearance, props.increase_contrast);
-    let build_weak = weak.clone();
-    Rc::new(
-        move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
-            let mut menu = menu
-                .min_w(px(menu_width))
-                .max_w(px(menu_width))
-                .item(PopupMenuItem::new("Local").disabled(true))
-                .separator()
-                .label("Projects");
-            for (id, name) in projects.iter().cloned() {
-                let weak = build_weak.clone();
-                let (display, tooltip) = (name.clone(), name.clone());
-                let label_width = (menu_width - 64.0).max(0.0);
-                menu = menu.item(
-                    PopupMenuItem::element(move |_, _| {
-                        let tooltip = tooltip.clone();
-                        h_flex().w_full().min_w_0().child(
-                            div()
-                                .id(format!("project-switcher-label-{id}"))
-                                .flex_1()
-                                .min_w_0()
-                                .max_w(px(label_width))
-                                .truncate()
-                                .child(display.clone())
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(tooltip.clone()).build(window, cx)
-                                }),
-                        )
-                    })
-                    .checked(selected_project == Some(id))
-                    .on_click(move |_, _, cx| {
-                        Sidebar::send(
-                            &weak,
-                            SidebarEvent::OpenProject {
-                                id,
-                                name: name.clone(),
-                            },
-                            cx,
-                        );
-                    }),
-                );
-            }
-            let add = build_weak.clone();
-            menu = menu
-                .separator()
-                .item(PopupMenuItem::new("Add project…").disabled(busy).on_click(
-                    move |_, _, cx| {
-                        Sidebar::send(&add, SidebarEvent::AddProject, cx);
-                    },
-                ))
-                .separator();
-            let appearance_weak = build_weak.clone();
-            menu = menu.submenu("Appearance", window, cx, move |menu, _, _| {
-                let choices = [
-                    ("System", None),
-                    ("Light", Some(WindowAppearance::Light)),
-                    ("Dark", Some(WindowAppearance::Dark)),
-                ];
-                let mut menu = menu;
-                for (label, choice) in choices {
-                    let weak = appearance_weak.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(appearance == choice)
-                            .on_click(move |_, _, cx| {
-                                Sidebar::send(&weak, SidebarEvent::SetAppearance(choice), cx);
-                            }),
-                    );
-                }
-                let weak = appearance_weak.clone();
-                menu.separator().item(
-                    PopupMenuItem::new("Increase contrast")
-                        .checked(contrast)
-                        .on_click(move |_, _, cx| {
-                            Sidebar::send(&weak, SidebarEvent::ToggleIncreaseContrast, cx);
-                        }),
-                )
-            });
-            menu.item(PopupMenuItem::new("About Hull").action(Box::new(crate::ShowAbout)))
-                .separator()
-                .item(PopupMenuItem::new("Quit Hull").action(Box::new(crate::Quit)))
-        },
-    )
-}
-
 fn switcher_button(
     props: &SidebarProps,
     width: f32,
@@ -299,20 +218,18 @@ fn switcher_button(
     let theme = cx.hull_theme();
     let compact = width <= SIDEBAR_RAIL_WIDTH;
     let trigger_width = if compact {
-        SIDEBAR_RAIL_WIDTH
+        SIDEBAR_COMPACT_SWITCHER_WIDTH
     } else {
-        width - SIDEBAR_HEADER_INSET_X * 2.0
+        width
     };
     let project_name = props.project_name.clone();
     Button::new("hull-project-switcher")
         .ghost()
         .w(px(trigger_width))
         .h(px(SIDEBAR_HEADER_HEIGHT))
-        .mx(px(SIDEBAR_HEADER_INSET_X))
-        .px(px(0.))
-        .when(compact, |this| {
-            this.w(px(SIDEBAR_RAIL_WIDTH)).mx(px(0.)).justify_center()
-        })
+        .pl(px(spacing::XXS))
+        .pr(px(spacing::XS))
+        .when(compact, |this| this.justify_center())
         .rounded(px(CONTROL_RADIUS))
         .justify_start()
         .when(focused, |this| this.border_1().border_color(theme.focus))

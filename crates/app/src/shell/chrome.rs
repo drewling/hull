@@ -86,9 +86,9 @@ pub(super) fn render_titlebar(
         } else {
             TITLEBAR_SWITCHER_WIDTH
         };
-        shell
-            .sidebar
-            .update(cx, |sidebar, cx| sidebar.titlebar_switcher(width, cx))
+        shell.sidebar.update(cx, |sidebar, cx| {
+            sidebar.titlebar_switcher(width, &shell.sidebar_switcher_focus, cx)
+        })
     });
     div()
         .h(px(TITLEBAR_HEIGHT))
@@ -110,6 +110,13 @@ pub(super) fn render_titlebar(
                 div()
                     .track_focus(&shell.sidebar_switcher_focus)
                     .tab_stop(false)
+                    .key_context("ProjectSwitcherTrigger")
+                    .on_action({
+                        let sidebar = shell.sidebar.clone();
+                        move |_: &crate::sidebar::OpenSwitcher, _, cx| {
+                            sidebar.update(cx, |sidebar, cx| sidebar.toggle_switcher(cx));
+                        }
+                    })
                     .child(switcher),
             )
         })
