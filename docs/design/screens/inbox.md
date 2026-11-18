@@ -24,7 +24,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | Refresh failed | Keep loaded rows; muted line under the header "Could not refresh Inbox. Showing your last loaded items." |
 | More questions | Ghost "Load more" below the list; a failed page uses the refresh error. The list scrolls alone. |
 | Disconnected, busy, out of date | Existing copy; the draft is kept and says so. |
-| Row | Status dot, question (one line, full text in tooltip), age on the right (faint), subtitle "requester · summary". Same height for all rows; Answered rows quieter. |
+| Row | Question (one line, full text in tooltip), age on the right (faint), subtitle "requester · summary", or "Hull is handling this" on handling rows. No status dot on idle or waiting rows; a status dot is reserved for running work (alpha audit rule). Same height for all rows; Answered rows quieter. |
 | Handling | Waiting ends with collapsed "Hull is handling N" when N is nonzero. Expand to read-only questions; selecting one shows its detail and choices without Answer. The Inbox badge counts only questions waiting on the user. |
 | Nothing chosen | No default answer: no row selected and Answer disabled until click, Enter or Space on a focused choice, digit, or typing. Cmd-Return without an answer shows "Choose an answer". Disabled label "Answer". |
 | Recommended | Agent-recommended row is marked "Recommended" with a one-line reason, still unselected. A pure acknowledgement ("Got it") may be the focused primary but needs a click or Enter. |
