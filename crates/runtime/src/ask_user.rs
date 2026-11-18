@@ -528,12 +528,7 @@ pub(super) async fn route_away_question(
     let Ok(record) = runtime
         .store_call(move |store| {
             let projects: Vec<_> = project.into_iter().collect();
-            let scope = hull_store::DecisionReadScope::new(
-                Actor::User,
-                &projects,
-                project.is_none(),
-                project,
-            );
+            let scope = hull_store::DecisionReadScope::new(&projects, project.is_none(), project);
             store.get_decision(scope, decision)
         })
         .await

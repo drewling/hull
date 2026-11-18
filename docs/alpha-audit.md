@@ -139,16 +139,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
-- Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
+- Evidence: one mutable `decisions` row retains `snapshot_json` and indexed state/holder projections; history uses activity rows. Route changes retain an expected revision, while answers validate the current state, holder and option and retain an exact retry receipt.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
 - Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
 - Depends on: P2-04.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
-- Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.
-- How: put these on seats: `model`, `max_turns`, `working_dir`, `lifecycle`, `last_active_at`, and `todo_json` validated by the existing `core/todo.rs` type (one active item). Read the model at turn admission. About 350 LOC.
-- Boundary: main's seat-model JSON and revision/outcome state remains; preserve pending-model behavior and turn-admission consistency.
+- Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
+- How: simplify remaining seat state without changing existing data or the visible current, next-turn and failed model behavior.
+- Boundary: preserve pending-model behavior and turn-admission consistency.
 - Depends on: P2-04.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
@@ -179,7 +179,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-16 CommandId and revision CAS only where a user edit can race**, medium, simplify, M
 - Merges: RT-09, STORE-18.
-- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
+- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
 
@@ -192,9 +192,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
-- How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
-- Boundary: source-hash comparison and transactional graph/root checks remain in main; preserve validation and data-integrity behavior if collapsing this mirror.
+- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
+- How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
+- Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
 - Depends on: none.
 
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
@@ -229,14 +229,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: public Runtime tests reconstruct mixed UTF-8 output above 64 KiB from the beginning for background and foreground paths, reject wrong scopes, and show cancellation, cleanup and disk/I/O failures without silent loss or replay. Do not close on background-only coverage.
 
 **P2-53 Remove or justify unsupported work-size limits**, medium, fix, S-M
-- Evidence: `store/src/decision.rs:13,114` caps authorized projects at 10,000; `store/src/todo.rs:90-94` and `core/src/todo.rs:6` cap serialized plans at 1 MiB. No product rationale for those exact limits was found; GOAL 20 prohibits hidden work ceilings.
+- Evidence: `core/src/todo.rs` and `store/src/todo.rs` cap serialized plans at 1,000,000 bytes; project-seat plan oversight returns a 64 KiB prefix with an omitted count but no continuation (`runtime/src/team_composition/reads.rs`). Work completion and cancellation reject result or reason text above 8 KiB and more than 32 evidence references, with an additional 64 KiB serialized payload cap (`runtime/src/tools/work_outcome.rs`, `store/src/work_outcome.rs`). The tool error mentions 32 references but not the byte limits, and offers no continuation for the rejected outcome. The former 10,000-project decision cap has been removed. No product rationale for these remaining exact limits was found; GOAL 20 prohibits hidden work ceilings.
 - How: trace actual callers and remove unsupported limits, or expose a real resource bound with a continuation path where applicable; retain authorization and bounded memory. Do not treat a stale method name as a role gate.
 - Accept: public tests exercise authorized work above the former limits without silent truncation, or demonstrate a disclosed real resource failure; wrong-project and wrong-owner access remains rejected.
-
-**P2-54 Verify potentially restrictive decision and work-input gates**, medium, investigate, S
-- Evidence: `store/src/decision.rs:106-115`, `briefing.rs:66-69` and `work_lifecycle.rs:189-203` restrict Host reads, briefing reads and task execution input to User. Runtime currently supplies User on some paths, so effective agent-facing denials and original rationale are unverified.
-- How: trace public Runtime and UI callers, remove unsupported effective role restrictions, and retain explicit user work acceptance and run/project integrity checks. Do not remove a gate solely because its name suggests a role.
-- Accept: evidence identifies each reachable path and authority; tests show intended agent work is not denied solely by unsupported role restrictions, while explicit acceptance and wrong-scope rejections remain enforced.
 
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
 - Merges: RT-05, ARCH-14, RT-M02.
@@ -298,16 +293,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows, Inbox, palette. Put the build SHA in the caption.
 - Depends on: P3-01 to P3-03 and P3-05.
 
-**P3-17 Rail items reachable by keyboard with a visible focus ring**, medium, fix, S
-- Evidence: rail item, Away-on dot, footer inset and switcher placement changes merged in #3188 (`fb4f9527`). I inspected `/tmp/hd-core/dd01c.png` and `df01c.png`; both show the toggle tooltip, not seat roving. The lead supplied a 02:51Z designer report for build commit `d043fb5b` (artifact `a39e20a8`) describing a 4-seat fixture with collapsed rail at light 1280: Builder focus, Down x5 to Lead and clamp, Up x5 back to Builder, immediate first movement, and focus-ring tracking. This interaction is reported, not independently observed here, and the screenshots do not corroborate it. Still unverified: dark mode, 760px Escape/Tab/Space on a bundle launched via `open`, and the running-seat dot (no running fixture was observed).
-- Boundary: dark/light capture evidence at both widths and a running-seat dot fixture remain unverified.
-- How: make the rail items focusable in the page Tab order (existing `HullRow` focus state) and keep Up/Down roving; one mounted key-path test.
-- Accept: from the page, Tab reaches each rail item with a visible ring in light and dark at 760 and 1280; Enter/Space activates; Esc returns focus to the content.
-- Depends on: none.
-
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Evidence: from the first user trial of main 1185ea7a (designer native review of the trial bundle, light). (a) Rail: the first item (Hull chat) sits 2-6px under the title-row hairline, so the rail looks jammed against the top; #3166 changed shape and size, not the top inset. (b) Expanded sidebar: seat rows are plain text indented about 56px with no icon while the collapsed rail shows letter avatars and the project row has a folder icon; the Hull/Inbox, projects and seats groups have no gap between them. (c) Chat: the page title is left-aligned at the pane edge while messages, composer and notices share a centred column (max 720px in code), and the composer pill can stack up to three status lines (notice, chip row, error or Next). (d) Model picker: the popup is sound after #3134; the rough part is its placement and the stacked notices. Seat symbols: the owner adopted the 64-symbol catalog (FigCraft 60129542206, thread 55834574909) and #3278 derives symbol and hue from the seat id, so collisions are possible; reconcile the assignment rule, collision handling and agent-managed identity before claiming parity (no manual team control beyond a seat's model). The 760px overlay shadow is requested but not built, and its numbers in FigCraft are not owner-approved.
-- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment and picker placement still need review.
+- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment, picker placement and a running-seat dot fixture still need review.
 - How, existing primitives only: (1) `rail_item` gets a top inset of one rail gap (8px) and the same gap under the last item. (2) Reuse the rail seat avatar (`rail_seat_row`) as the leading 20px slot of the expanded seat row in `sidebar/rows.rs`, status dot unchanged, and one 8px group-gap token in `theme.rs`. (3) Align chat and seat page headers to the message column; one composer status line: notice or error or Next, never more than one visible. (4) Keep the model chip and move the provider notice into that single status line; no new picker.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement. Also check natively, light and dark: the project switcher and project actions menus against FigCraft (check on the left, Quit Hull with its shortcut, Appearance submenu with Increase contrast, actions card 160 by 98 on a 28px pitch) and the shared titlebar in wide and compact.
 - Depends on: sidebar collapse (#3178).

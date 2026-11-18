@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use hull_core::{
-    Actor, ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem,
-    BriefingKind, DecisionId, ProjectId, RunId, TaskId,
+    ArtifactRef, AwayBriefing, AwayBriefingInput, AwayIntervalId, BriefingItem, BriefingKind,
+    DecisionId, ProjectId, RunId, TaskId,
 };
 use rusqlite::{TransactionBehavior, params};
 
@@ -64,9 +64,6 @@ impl Store {
     /// # Errors
     /// Returns an error when authorization, record integrity, or bounds fail.
     pub fn away_briefing(&self, input: AwayBriefingInput) -> Result<AwayBriefing, StoreError> {
-        if input.actor != Actor::User {
-            return Err(StoreError::BriefingNotAuthorized);
-        }
         if input.authorized_projects.is_empty() && !input.include_host {
             return Err(StoreError::LimitExceeded);
         }

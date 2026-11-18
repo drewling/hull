@@ -41,6 +41,7 @@ pub fn host_tool_registrations(
         project_root,
         data_dir,
         std::env::var_os("HOME").map(PathBuf::from),
+        [None, None],
     )
 }
 
@@ -49,13 +50,15 @@ pub(crate) fn host_tool_registrations_with_user_root(
     project_root: &Path,
     data_dir: &Path,
     user_root: Option<PathBuf>,
+    shared_web: [Option<ToolRegistration>; 2],
 ) -> Vec<ToolRegistration> {
+    let [search, fetch] = shared_web;
     let mut tools = vec![
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
         ToolRegistration::project_set_working_directory(project, project_root),
-        crate::web_search::registration(data_dir),
+        search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
         ToolRegistration::project_glob(project, project_root),
@@ -66,7 +69,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         project_root,
         user_root,
     ));
-    tools.push(crate::web_fetch::registration());
+    tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
     tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_rename_seat(project));
@@ -235,6 +238,7 @@ pub struct ToolRegistration {
 #[derive(Clone)]
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
+    BuiltinWeb(Arc<dyn RuntimeTool>),
     ProjectShell,
     ProjectFileRead {
         project: ProjectId,
@@ -359,7 +363,7 @@ pub struct ProcessLimits {
 impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
-            ToolBackend::Host(tool) => tool.project_scope(),
+            ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
             ToolBackend::ProjectShell => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
@@ -400,6 +404,14 @@ impl ToolRegistration {
         let schema = tool.schema().clone();
         Self {
             backend: ToolBackend::Host(tool),
+            schema,
+        }
+    }
+
+    pub(crate) fn builtin_web(tool: Arc<dyn RuntimeTool>) -> Self {
+        let schema = tool.schema().clone();
+        Self {
+            backend: ToolBackend::BuiltinWeb(tool),
             schema,
         }
     }

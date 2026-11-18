@@ -58,19 +58,6 @@ pub enum ProjectDefinitionImportOutcome {
     Unchanged,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct PortableSourceReference {
-    pub entity: PortableDefinitionEntity,
-    pub source: super::SourceRevision,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub enum PortableDefinitionEntity {
-    Seat(SeatId),
-    Mission(MissionId),
-    Slice(SliceId),
-}
-
 impl Store {
     /// Materializes a complete portable project definition in one local Store transaction.
     ///
@@ -108,57 +95,55 @@ impl Store {
                 [root_text],
                 |row| row.get(0),
             )?;
-            if root_in_use || any_graph_id_exists(&transaction, &input)? {
+            if root_in_use {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
-            insert_definition(
+            if let Err(error) = insert_definition(
                 &transaction,
                 &input,
                 &normalized_name,
                 root_text,
                 created_at,
-            )?;
+            ) {
+                // Other constraints and triggers are not evidence of an imported ID collision.
+                return Err(match error {
+                    StoreError::Sqlite(rusqlite::Error::SqliteFailure(ref cause, _))
+                        if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
+                    {
+                        StoreError::ProjectDefinitionConflict
+                    }
+                    error => error,
+                });
+            }
             transaction.commit()?;
             Ok(ProjectDefinitionImportOutcome::Created)
         })?;
         Ok(outcome)
     }
 
-    /// Reads the persisted portable source revision and entity references for Runtime use.
+    /// Reads only the portable instruction source pinned to this project seat.
     ///
     /// # Errors
-    ///
-    /// Returns an error if the Store query fails or persisted source metadata is malformed.
-    pub fn portable_project_definition_sources(
+    /// Returns an error if the query fails or this seat's source metadata is malformed.
+    pub fn portable_seat_source(
         &self,
         project: ProjectId,
-    ) -> Result<Vec<PortableSourceReference>, StoreError> {
+        seat: SeatId,
+    ) -> Result<Option<super::SourceRevision>, StoreError> {
         self.with_connection(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT entity_kind,entity_id,path,content_hash FROM portable_definition_sources WHERE project_id=?1 ORDER BY entity_kind,entity_id",
-            )?;
-            let references = statement
-                .query_map([project.to_string()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
-                })?
-                .map(|row| {
-                    let (entity_kind, entity_id, path, content_hash) = row?;
-                    let entity = match entity_kind.as_str() {
-                        "seat" => PortableDefinitionEntity::Seat(parse_id(&entity_id)?),
-                        "mission" => PortableDefinitionEntity::Mission(parse_id(&entity_id)?),
-                        "slice" => PortableDefinitionEntity::Slice(parse_id(&entity_id)?),
-                        _ => return Err(StoreError::MalformedRecord),
-                    };
-                    Ok(PortableSourceReference {
-                        entity,
-                        source: super::SourceRevision::new(
-                            ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                            ContentHash::new(content_hash).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                        ),
-                    })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-    Ok(references)
+            let row: Option<(String, String)> = connection
+                .query_row(
+                    "SELECT path,content_hash FROM portable_definition_sources WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
+                    params![project.to_string(), seat.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            row.map(|(path, hash)| {
+                Ok(super::SourceRevision::new(
+                    ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    ContentHash::new(hash).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                ))
+            }).transpose()
         })
     }
 }
@@ -212,45 +197,6 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
 
 fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
-}
-
-fn any_graph_id_exists(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-) -> Result<bool, StoreError> {
-    for (table, id) in std::iter::once(("seats", input.project_lead_seat_id.to_string()))
-        .chain(
-            input
-                .seats
-                .iter()
-                .map(|value| ("seats", value.id.to_string())),
-        )
-        .chain(
-            input
-                .pods
-                .iter()
-                .map(|value| ("pods", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .map(|value| ("missions", value.id.to_string())),
-        )
-        .chain(
-            input
-                .missions
-                .iter()
-                .flat_map(|value| value.slices.iter())
-                .map(|value| ("slices", value.id.to_string())),
-        )
-    {
-        let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id=?1)");
-        if transaction.query_row(&sql, [id], |row| row.get::<_, bool>(0))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn project_matches(

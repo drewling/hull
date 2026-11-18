@@ -70,8 +70,7 @@ impl Store {
         scope: DecisionReadScope<'_>,
         decision: DecisionId,
     ) -> Result<DecisionRecord, StoreError> {
-        let projects =
-            canonical_projects(scope.authorized_projects, scope.include_host, scope.actor)?;
+        let projects = canonical_projects(scope.authorized_projects, scope.include_host)?;
         if scope
             .project
             .map_or(!scope.include_host, |project| !projects.contains(&project))
@@ -103,7 +102,7 @@ impl Store {
         limit: usize,
     ) -> Result<DecisionInboxPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        let projects = canonical_projects(authorized_projects, include_host)?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
@@ -145,7 +144,6 @@ impl Store {
     /// Returns an error for invalid context, an unauthorized project, or excessive limits.
     pub fn decision_history_page(
         &self,
-        actor: Actor,
         authorized_projects: &[ProjectId],
         include_host: bool,
         project: Option<ProjectId>,
@@ -154,7 +152,7 @@ impl Store {
         limit: usize,
     ) -> Result<DecisionHistoryPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        let projects = canonical_projects(authorized_projects, include_host)?;
         if project.map_or(!include_host, |project| !projects.contains(&project)) {
             return Err(StoreError::DecisionNotFound);
         }

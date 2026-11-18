@@ -1,6 +1,6 @@
 use super::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, latest_decision,
-    save_snapshot, validate_pinned_blocker,
+    save_snapshot,
 };
 use crate::{Store, StoreError};
 use hull_core::{
@@ -311,9 +311,7 @@ impl Store {
                 return Err(StoreError::DecisionNotAuthorized);
             }
             let verified_project = project_automatic && source_run.is_some();
-            if snapshot.request.state != DecisionState::Open
-                || snapshot.request.revision != answer.expected_revision
-            {
+            if snapshot.request.state != DecisionState::Open {
                 return acknowledge_answer_retry(&transaction, &snapshot, &input);
             }
             match answer.origin {
@@ -353,8 +351,15 @@ impl Store {
             if needs_continuation_wake != input.continuation_wake.is_some() {
                 return Err(StoreError::InvalidDecision);
             }
-            if resolves_block {
-                validate_pinned_blocker(&transaction, &snapshot)?;
+            if let Some(pin) = snapshot.blocker_pin {
+                let changed = transaction.execute(
+                    "UPDATE tasks SET blocked_reason=NULL
+                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
+                    params![pin.task.to_string(), pin.owner.to_string()],
+                )?;
+                if changed != 1 {
+                    return Err(StoreError::DecisionBlockerChanged);
+                }
             }
             let next_revision = snapshot
                 .request
@@ -399,19 +404,7 @@ impl Store {
                     ),
                 )?;
             }
-            if resolves_block {
-                let pin = snapshot.blocker_pin.ok_or(StoreError::DecisionBlockerChanged)?;
-                let changed = transaction.execute(
-                    "UPDATE tasks SET blocked_reason=NULL
-                     WHERE id=?1 AND state='pending' AND blocked_reason IS NOT NULL AND owner=?2",
-                    params![
-                        pin.task.to_string(), pin.owner.to_string(),
-                    ],
-                )?;
-                if changed != 1 {
-                    return Err(StoreError::DecisionBlockerChanged);
-                }
-
+            if let Some(pin) = snapshot.blocker_pin {
                 crate::work_activity::append_work_activity(
                     &transaction,
                     pin.task,

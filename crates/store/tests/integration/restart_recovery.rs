@@ -6,7 +6,7 @@ use hull_store::Store;
 use serde_json::json;
 use tempfile::TempDir;
 
-fn setup(store: &Store) -> (ProjectId, RunId) {
+fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -34,7 +34,7 @@ fn setup(store: &Store) -> (ProjectId, RunId) {
             model: "model".to_owned(),
         })
         .unwrap();
-    (project, run)
+    (project, run, seat)
 }
 
 #[test]
@@ -42,7 +42,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run) = setup(&store);
+    let (project, run, _) = setup(&store);
     let attempt = AttemptId::FIRST;
     let finished_call = ToolCallId::new();
     let interrupted_call = ToolCallId::new();
@@ -83,4 +83,64 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         result.outcome(),
         ToolOutcome::Error { message, .. } if message.starts_with("Interrupted by app restart")
     ));
+}
+
+#[test]
+fn restart_does_not_replay_unconfirmed_rename_over_a_newer_edit() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let (project, run, seat) = setup(&store);
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(
+        call_id,
+        "project.rename_seat",
+        json!({"seat": seat, "name": "First"}),
+    )
+    .unwrap();
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            &Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(call)],
+            ),
+        )
+        .unwrap();
+    let rename = |name: &str, actor| hull_core::RenameSeatInput {
+        project,
+        seat,
+        name: name.into(),
+        actor,
+    };
+    store
+        .rename_seat_for_run_owner(rename("First", hull_core::Actor::Seat(seat)), run, seat)
+        .unwrap();
+    store
+        .rename_seat(rename("Later", hull_core::Actor::User))
+        .unwrap();
+    drop(store);
+    let store = Store::open(&database).unwrap();
+    let roster = store.project_roster(project, 10).unwrap();
+    assert_eq!(
+        roster
+            .seats
+            .iter()
+            .find(|record| record.id == seat)
+            .unwrap()
+            .name,
+        "Later"
+    );
+    let transcript = store.transcripts_for_run(run).unwrap();
+    let [ContentBlock::ToolResult(result)] = transcript.last().unwrap().message.content() else {
+        panic!("expected interrupted result");
+    };
+    assert_eq!(result.call_id(), call_id);
+    assert!(matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "interrupted"));
+    assert_eq!(
+        store.run_record(Some(project), run).unwrap().unwrap().state,
+        RunState::Interrupted
+    );
 }

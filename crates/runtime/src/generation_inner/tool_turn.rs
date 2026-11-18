@@ -1,13 +1,12 @@
 use super::{NativeSearchContext, Runtime, RuntimeError, ToolOutcome, ToolResult};
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, turn_loop};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
     pub(super) turn: ProviderTurn,
-    pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
@@ -40,7 +39,6 @@ pub(super) async fn run(
 ) -> Result<bool, RuntimeError> {
     let ToolTurnInput {
         turn,
-        run,
         attempt,
         context,
         provider_adapter,
@@ -61,6 +59,7 @@ pub(super) async fn run(
         turn_loop,
     } = state;
 
+    let run = context.run;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
         assistant_content.push(ContentBlock::Text { text: turn.text });

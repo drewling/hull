@@ -1,13 +1,13 @@
 use crate::{Runtime, project_edit};
-use hull_core::{ContentBlock, ProjectId, RunContext, ToolCall, ToolOutcome};
-use hull_store::{PortableDefinitionEntity, PortableSourceReference, ReplaceLeadSeatInstruction};
+use hull_core::{ContentBlock, ProjectId, RunContext, SourceRevision, ToolCall, ToolOutcome};
+use hull_store::ReplaceLeadSeatInstruction;
 use std::path::PathBuf;
 use tokio_util::sync::CancellationToken;
 
 struct ValidatedInstructionUpdate {
     instructions: String,
     before_bytes: Vec<u8>,
-    expected_source: PortableSourceReference,
+    expected_source: SourceRevision,
 }
 
 pub(super) async fn update(
@@ -34,7 +34,7 @@ pub(super) async fn update(
         Err(outcome) => return outcome,
     };
     let mutation_lock = runtime.inner.project_mutation_lock.clone();
-    let source_path = validated.expected_source.source.path.clone();
+    let source_path = validated.expected_source.path.clone();
     project_edit::invalidate_read(runtime, project, seat, run.run, source_path.as_str());
     let input = ReplaceLeadSeatInstruction {
         project_root: root,
@@ -125,15 +125,15 @@ async fn validate_update(
             "seat instructions exceed the project file limit",
         ));
     }
-    let sources = match runtime
-        .store_call(move |store| store.portable_project_definition_sources(project))
+    let expected_source = match runtime
+        .store_call(move |store| store.portable_seat_source(project, seat))
         .await
     {
-        Ok(sources) if !sources.is_empty() => sources,
-        Ok(_) => {
+        Ok(Some(source)) => source,
+        Ok(None) => {
             return Err(project_edit::error(
                 "instructions_unavailable",
-                "this project has no imported portable seat instructions",
+                "this seat has no imported portable instruction file",
             ));
         }
         Err(_) => {
@@ -143,50 +143,39 @@ async fn validate_update(
             ));
         }
     };
-    let Some(expected_source) = sources
-        .into_iter()
-        .find(|reference| reference.entity == PortableDefinitionEntity::Seat(seat))
-    else {
-        return Err(project_edit::error(
-            "instructions_unavailable",
-            "the lead seat has no existing portable instruction file",
-        ));
-    };
     let Some(read_hash) = project_edit::take_read_hash(
         runtime,
         project,
         seat,
         run.run,
         tool_round,
-        expected_source.source.path.as_str(),
+        expected_source.path.as_str(),
     ) else {
         return Err(project_edit::error(
             "read_required",
             "read the lead seat instruction file immediately before updating it",
         ));
     };
-    if read_hash != expected_source.source.content_hash {
+    if read_hash != expected_source.content_hash {
         return Err(project_edit::error(
             "source_revision_changed",
             "seat instructions changed since they were read; read the file again",
         ));
     }
 
-    let (current_source, before_instructions) = match runtime
-        .portable_seat_instructions(project, seat)
-        .await
-    {
-        Ok(Some((current_source, instructions))) if current_source == expected_source.source => {
-            (current_source, instructions)
-        }
-        _ => {
-            return Err(project_edit::error(
-                "source_revision_changed",
-                "seat instruction source changed before the update; read it again",
-            ));
-        }
-    };
-    debug_assert_eq!(current_source, expected_source.source);
+    let (current_source, before_instructions) =
+        match runtime.portable_seat_instructions(project, seat).await {
+            Ok(Some((current_source, instructions))) if current_source == expected_source => {
+                (current_source, instructions)
+            }
+            _ => {
+                return Err(project_edit::error(
+                    "source_revision_changed",
+                    "seat instruction source changed before the update; read it again",
+                ));
+            }
+        };
+    debug_assert_eq!(current_source, expected_source);
 
     Ok(ValidatedInstructionUpdate {
         instructions: instructions.to_owned(),

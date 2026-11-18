@@ -23,7 +23,7 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    Actor, AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId,
+    AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId,
     SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{
@@ -611,7 +611,7 @@ impl RuntimeProjectData {
                 "The authored request could not be attached to this work.",
                 async move {
                     runtime_for_pin
-                        .set_work_execution_input(project, task, Actor::User, 0, artifact)
+                        .set_work_execution_input(project, task, 0, artifact)
                         .await
                 },
             )

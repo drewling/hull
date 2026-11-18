@@ -91,6 +91,7 @@ pub(crate) fn render(
                 .h(px(SEAT_ROW_HEIGHT))
                 .w_full()
                 .px(px(ROW_PAD_X))
+                .rounded(px(crate::theme::CONTROL_RADIUS))
                 .gap_x(px(STATUS_GAP))
                 .text_size(px(BODY_SIZE))
                 .child(
@@ -113,6 +114,7 @@ pub(crate) fn render(
                     .w_full()
                     .h(px(SEAT_ROW_HEIGHT))
                     .px(px(ROW_PAD_X))
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
                     .accessibility_label(briefing_accessibility_label)
                     .tooltip(briefing_tooltip)
                     .child(
