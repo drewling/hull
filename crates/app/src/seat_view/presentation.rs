@@ -1,5 +1,5 @@
 use crate::theme::ActiveHullTheme as _;
-use gpui::{ClipboardItem, Context, Entity, Focusable, Render, Window, div, prelude::*, px};
+use gpui::{ClipboardItem, Context, Entity, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -136,7 +136,11 @@ impl SeatView {
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
 
-    fn render_header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_header(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let Some(seat) = self.seat() else {
             return div()
                 .w_full()
@@ -262,7 +266,7 @@ impl SeatView {
             })
     }
 
-    fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_run_unknown = super::unknown_run_blocks_send(&self.current_run);
         if let Some(picker) = &self.model_picker {
             let data =
@@ -295,6 +299,7 @@ impl SeatView {
             });
         let status = ComposerStatus {
             input_label: format!("Message {}", self.seat_name()),
+            initial_history_pending: self.transcript.read(cx).is_initial_hull_history_pending(),
             routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
             glow: self.transcript.read(cx).composer_glow(),
@@ -324,7 +329,9 @@ impl SeatView {
                 }
             }),
             error,
-            send_disabled_reason: if let Some(reason) = self.schedule_block_reason() {
+            send_disabled_reason: if self.transcript.read(cx).is_hull_history_unresolved() {
+                Some("Load Hull chat history before sending".to_owned())
+            } else if let Some(reason) = self.schedule_block_reason() {
                 Some(reason.to_owned())
             } else if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)
@@ -414,80 +421,6 @@ impl SeatView {
             ComposerEvent::RecoveryAction(index) => self.run_recovery_action(*index, window, cx),
             _ => {}
         }
-    }
-}
-
-impl Render for SeatView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_composer(window, cx);
-        let first_run = self.first_run_guide(cx);
-        let showing_first_run = first_run.is_some();
-        div()
-            .key_context("SeatChat")
-            .on_action(
-                cx.listener(|this, _: &crate::keymap::FindInChat, window, cx| {
-                    this.transcript
-                        .update(cx, |transcript, cx| transcript.open_find(window, cx));
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if cx
-                    .try_global::<crate::keymap::KeymapState>()
-                    .is_some_and(|state| {
-                        crate::keymap::matches_state(
-                            event,
-                            crate::keymap::ActionId::FindInChat,
-                            state,
-                        )
-                    })
-                {
-                    window.dispatch_action(Box::new(crate::keymap::FindInChat), cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                if event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && event.keystroke.modifiers == gpui::Modifiers::default()
-                    && this
-                        .transcript
-                        .update(cx, |transcript, cx| transcript.close_find(window, cx))
-                {
-                    cx.stop_propagation();
-                    return;
-                }
-                if event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && !event.is_held
-                    && event.keystroke.modifiers == gpui::Modifiers::default()
-                    && let Some(run) = this.active_run()
-                {
-                    let target = this.target;
-                    this.stop_run(target, run, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(cx.hull_theme().bg)
-            .child(self.render_header(window, cx))
-            .when_some(self.todo_view.clone(), gpui::ParentElement::child)
-            .children(first_run)
-            .when(!showing_first_run, |this| {
-                this.child(self.transcript.clone())
-            })
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .px(px(spacing::MD))
-                    .py(px(spacing::SM))
-                    .when_some(
-                        self.render_command_suggestions(cx),
-                        gpui::ParentElement::child,
-                    )
-                    .child(self.composer.clone()),
-            )
     }
 }
 

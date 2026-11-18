@@ -66,6 +66,8 @@ impl TranscriptView {
                                 this.insert_loaded_run(metadata, index, cx);
                             }
                             this.load_run_page(page_run, None, cx);
+                        } else {
+                            this.initial_history = InitialHistory::Loaded;
                         }
                         this.history_load_state = TranscriptHistoryLoadState::Loaded;
                         if let Some(run) = this.pending_run_refresh.take() {
@@ -80,6 +82,9 @@ impl TranscriptView {
                         }
                     }
                     Err(error) => {
+                        if this.initial_history == InitialHistory::Pending {
+                            this.initial_history = InitialHistory::Failed;
+                        }
                         this.error = Some(transcript_error_copy(&error));
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
@@ -393,6 +398,15 @@ impl TranscriptView {
     }
 
     fn fail_page_load(&mut self, run: RunId, loading_next_page: bool, error: &'static str) {
+        if !loading_next_page
+            && self.initial_history != InitialHistory::Loaded
+            && self
+                .run_descriptors
+                .first()
+                .is_some_and(|item| item.run == run)
+        {
+            self.initial_history = InitialHistory::Failed;
+        }
         if self.is_loading_older_run(run) {
             self.remove_run(run);
             self.older_run_load_state = OlderRunLoadState::Retry;

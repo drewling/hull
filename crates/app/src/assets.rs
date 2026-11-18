@@ -4,7 +4,18 @@ use gpui::{AssetSource, SharedString};
 
 gpui_kit::assets::icon_assets!(
     HullIcons,
-    [MessageCircle, Plug, Brain, Keyboard, Sparkles, Circle, Bird]
+    [
+        MessageCircle,
+        Plug,
+        Brain,
+        Keyboard,
+        Sparkles,
+        Circle,
+        Bird,
+        ListChecks,
+        Files,
+        Target
+    ]
 );
 
 pub struct AppAssets;
@@ -63,6 +74,15 @@ impl AssetSource for AppAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::assets::IconName;
+
+    #[test]
+    fn welcome_prompt_icons_are_available_to_the_application() {
+        for icon in [IconName::ListChecks, IconName::Files, IconName::Target] {
+            let path = icon.path();
+            assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
+        }
+    }
 
     #[test]
     fn pending_work_plan_circle_is_available_to_the_asset_source() {

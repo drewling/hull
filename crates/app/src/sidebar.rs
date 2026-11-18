@@ -165,6 +165,11 @@ impl Sidebar {
         &self.projects
     }
 
+    pub(crate) fn loaded_project_count(&self) -> Option<usize> {
+        (self.data.is_some() && !self.loading && !self.refreshing && !self.error)
+            .then_some(self.projects.len())
+    }
+
     pub(crate) fn has_no_projects(&self) -> bool {
         self.data.is_some() && !self.loading && !self.error && self.projects.is_empty()
     }

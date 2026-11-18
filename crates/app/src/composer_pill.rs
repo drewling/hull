@@ -143,6 +143,7 @@ pub(crate) enum ComposerGlow {
 #[derive(Clone, Default)]
 pub(crate) struct ComposerStatus {
     pub input_label: String,
+    pub initial_history_pending: bool,
     pub show_open_folder: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
@@ -376,13 +377,19 @@ impl Render for Composer {
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
         let toolbar = self.toolbar(window, &presentation, dictate_shortcut, cx);
-        let focus_order = self.focus_order(&presentation, cx);
+        let focus_order = if status.initial_history_pending {
+            vec![self.editor.read(cx).focus_handle(cx)]
+        } else {
+            self.focus_order(&presentation, cx)
+        };
         let status_messages = self.status_messages(window, cx);
         let turn_failure = self
             .status
             .error_action
             .and_then(|_| self.error_view(cx).map(IntoElement::into_any_element));
-        let recovery_notice = self.recovery_notice_element(cx);
+        let recovery_notice = (!status.initial_history_pending)
+            .then(|| self.recovery_notice_element(cx))
+            .flatten();
         let keyboard_ring = outline::keyboard_ring_visible(
             self.status.glow,
             editor_focused && window.last_input_was_keyboard(),
@@ -397,9 +404,13 @@ impl Render for Composer {
             .when(keyboard_ring, |pill| {
                 pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
-            .children(status_messages)
-            .child(toolbar);
-        let open_folder = self.open_folder_element(cx);
+            .when(!status.initial_history_pending, |pill| {
+                // Status above the toolbar keeps Send fixed when the line comes and goes (#3572).
+                pill.children(status_messages).child(toolbar)
+            });
+        let open_folder = (!status.initial_history_pending)
+            .then(|| self.open_folder_element(cx))
+            .flatten();
         let composer = self
             .container(recovery_notice, open_folder, pill)
             .children(turn_failure);

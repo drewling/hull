@@ -6,6 +6,8 @@ mod away_return;
 mod first_run_provider_attach;
 mod live_messages;
 mod palette_release;
+mod welcome_keyboard;
+mod welcome_refresh;
 
 fn read_request(socket: &mut std::net::TcpStream) -> serde_json::Value {
     socket
