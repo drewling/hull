@@ -81,6 +81,8 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
             .center(),
         gpui::Modifiers::default(),
     );
+    window.simulate_keystrokes("j k");
+    window.update(|_, cx| assert!(selected_is(view.read(cx), decision)));
     window.simulate_input("Prefer the reversible choice.");
     let button = crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -189,15 +191,15 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         saved.evidence[0].source,
         hull_core::ProfileEvidenceSource::Override(decision)
     );
-    assert!(
-        saved.evidence[0]
-            .text
-            .contains("Prefer the reversible choice.")
+    let evidence: serde_json::Value = serde_json::from_str(&saved.evidence[0].text).unwrap();
+    assert_eq!(
+        evidence["user_correction"],
+        "jkPrefer the reversible choice."
     );
     let retry = UserCorrection {
         decision,
         profile_revision: revision,
-        text: "Prefer the reversible choice.".into(),
+        text: "jkPrefer the reversible choice.".into(),
     };
     assert!(
         executor

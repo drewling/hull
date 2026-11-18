@@ -517,16 +517,16 @@ impl DecisionsView {
             return;
         };
         let id = selected.request.id;
+        let project = selected.request.scope.project();
         self.automatic_answer = None;
         if self
             .correction
             .as_ref()
             .is_some_and(|correction| correction.decision != id)
         {
-            self.correction = None;
+            self.clear_correction(cx);
         }
         self.history_for = Some(id);
-        let project = selected.request.scope.project();
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data

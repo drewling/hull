@@ -8,7 +8,7 @@ use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 
 pub(super) struct CorrectionState {
     pub(super) decision: DecisionId,
-    editor: Entity<TextareaState>,
+    pub(super) editor: Entity<TextareaState>,
     revision: Option<u64>,
     status: Option<&'static str>,
     task: Option<Task<()>>,
@@ -17,6 +17,13 @@ pub(super) struct CorrectionState {
 }
 
 impl DecisionsView {
+    pub(super) fn clear_correction(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.correction.take() {
+            self.correction_drafts
+                .insert(state.decision, state.editor.read(cx).value().to_string());
+        }
+    }
+
     pub(super) fn start_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(decision) = self
             .automatic_answer
@@ -210,6 +217,6 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, _, cx| this.submit_correction(cx))))
                 .child(Button::new("close-user-correction").label("Close").small().ghost()
                     .disabled(state.task.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| { this.correction = None; cx.notify(); }))))
+                    .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
     }
 }

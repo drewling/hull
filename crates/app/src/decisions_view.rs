@@ -233,6 +233,8 @@ impl DecisionsView {
         }
 
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
+        self.clear_correction(cx);
+        self.automatic_answer = None;
         self.handling_task = None;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
