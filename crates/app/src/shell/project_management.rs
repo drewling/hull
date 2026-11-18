@@ -176,6 +176,7 @@ impl AppShell {
         preserve_hull: bool,
         cx: &mut Context<Self>,
     ) {
+        self.pending_inbox_seat = None;
         self.pending_lead_chat = None;
         self.pending_lead_command = None;
         let keep_hull = preserve_hull && self.destination == AppDestination::HullConversation;
@@ -444,6 +445,25 @@ impl AppShell {
                     &mut self.started_seat_to_select,
                     previously_selected,
                 );
+                if let Some((project, seat)) = self.pending_inbox_seat.take()
+                    && self
+                        .runtime_data
+                        .as_ref()
+                        .is_some_and(|data| data.project() == project)
+                    && self.destination == AppDestination::ProjectHome
+                {
+                    if let Some(index) = self
+                        .snapshot
+                        .seats
+                        .iter()
+                        .position(|item| item.project == project && item.seat == seat)
+                    {
+                        self.selected_index = Some(index);
+                        self.set_destination(AppDestination::Seats, cx);
+                    } else {
+                        self.show_lead_notice("The requesting seat is unavailable.", cx);
+                    }
+                }
                 self.rail_index = self
                     .selected_index
                     .unwrap_or(0)
