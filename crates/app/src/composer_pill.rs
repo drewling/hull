@@ -399,11 +399,7 @@ impl Render for Composer {
                 editor_height,
                 outline::GlowLevel::of(self.status.glow, editor_focused),
                 voice_busy,
-                if status.initial_history_pending {
-                    Vec::new()
-                } else {
-                    status_messages
-                },
+                status_messages,
                 cx,
             )
             .when(keyboard_ring, |pill| {

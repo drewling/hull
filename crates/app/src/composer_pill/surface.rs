@@ -80,7 +80,9 @@ impl Composer {
                 theme.border,
                 theme.raised,
             ))
-            .children(status_messages)
+            .when(!self.status.initial_history_pending, |surface| {
+                surface.children(status_messages)
+            })
             .child(
                 Textarea::new(&self.editor)
                     .appearance(false)
