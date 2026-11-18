@@ -1,6 +1,6 @@
 //! Runtime-backed global profile reads and controls.
 
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, RuntimeHostData};
 use hull_core::{EventId, UserProfileSnapshot};
 use tokio_util::sync::CancellationToken;
 
@@ -22,10 +22,10 @@ pub(crate) enum ProfileChange {
 
 impl RuntimeHostData {
     pub async fn load_user_profile(&self) -> Result<UserProfileSnapshot, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
+        // The page loads this once and shows what it gets, so a full read queue is waited out
+        // rather than shown as an error nobody retries.
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return Err(ProjectLoadError::ExecutorStopped);
         };
         let runtime = self.runtime.clone();
         self.executor
