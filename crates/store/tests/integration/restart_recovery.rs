@@ -109,25 +109,17 @@ fn restart_does_not_replay_unconfirmed_rename_over_a_newer_edit() {
             ),
         )
         .unwrap();
+    let rename = |name: &str, actor| hull_core::RenameSeatInput {
+        project,
+        seat,
+        name: name.into(),
+        actor,
+    };
     store
-        .rename_seat_for_run_owner(
-            hull_core::RenameSeatInput {
-                project,
-                seat,
-                name: "First".into(),
-                actor: hull_core::Actor::Seat(seat),
-            },
-            run,
-            seat,
-        )
+        .rename_seat_for_run_owner(rename("First", hull_core::Actor::Seat(seat)), run, seat)
         .unwrap();
     store
-        .rename_seat(hull_core::RenameSeatInput {
-            project,
-            seat,
-            name: "Later".into(),
-            actor: hull_core::Actor::User,
-        })
+        .rename_seat(rename("Later", hull_core::Actor::User))
         .unwrap();
     drop(store);
     let store = Store::open(&database).unwrap();
