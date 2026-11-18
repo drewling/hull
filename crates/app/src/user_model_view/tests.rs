@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{IntoElement, Render, div};
 
 #[gpui::test]
 async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
@@ -500,4 +501,40 @@ async fn forgetting_last_evidence_focuses_learning_switch(test_cx: &mut gpui::Te
         );
     });
     assert!(store.user_profile().unwrap().evidence.is_empty());
+}
+
+struct SlotHolder;
+
+impl Render for SlotHolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[gpui::test]
+async fn the_first_profile_load_waits_for_a_free_read_slot_instead_of_showing_an_error(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_holder, holder_window) = test_cx.add_window_view(|_, _| SlotHolder);
+    let slots =
+        crate::runtime_data::test_support::occupy_host_read_slots(&data.host_data(), holder_window)
+            .await;
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.loading, "the load is waiting for a slot");
+        assert!(view.profile.is_none() && view.reload_error.is_none());
+    });
+    drop(slots);
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|_, cx| assert!(view.read(cx).reload_error.is_none()));
 }
