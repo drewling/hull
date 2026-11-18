@@ -114,24 +114,6 @@ pub(super) struct NavigatorState {
     pub(super) viewport: Option<TranscriptMessageKey>,
 }
 
-/// Width and opacity of one mark: it swells near the hovered mark and fades with distance.
-fn mark_hover_scale(index: usize, hovered_index: Option<usize>) -> (f32, f32) {
-    let distance = hovered_index.map(|hover| hover.abs_diff(index));
-    let width = distance
-        .and_then(|distance| HOVER_WIDTHS.get(distance))
-        .copied()
-        .unwrap_or(if hovered_index.is_some() {
-            spacing::XXS
-        } else {
-            MARK_WIDTH
-        });
-    let opacity = distance
-        .and_then(|distance| HOVER_OPACITIES.get(distance))
-        .copied()
-        .unwrap_or(0.25);
-    (width, opacity)
-}
-
 impl NavigatorState {
     pub(super) fn new(cx: &mut gpui::Context<TranscriptView>) -> Self {
         Self {
@@ -146,20 +128,17 @@ impl NavigatorState {
 }
 
 impl TranscriptView {
-    pub(super) fn refresh_navigator_viewport(&mut self, cx: &mut gpui::Context<Self>) {
-        let viewport = self.navigator_viewport_key();
-        if viewport != self.navigator.viewport {
-            self.navigator.viewport = viewport;
-            cx.notify();
-        }
+    /// Index of the turn the viewport top is inside, or the first turn above it.
+    fn turn_at_top(&self, turns: &[Turn]) -> Option<usize> {
+        let top = self.list.logical_scroll_top().item_ix;
+        turns.iter().rposition(|turn| turn.row <= top)
     }
 
-    pub(super) fn navigator_viewport_key(&self) -> Option<TranscriptMessageKey> {
-        let top = self.list.logical_scroll_top().item_ix;
-        turns(&self.rows)
-            .into_iter()
-            .rev()
-            .find(|turn| turn.row <= top)
+    /// The turn the viewport is inside; scrolling compares it to the rail's cached value.
+    pub(super) fn navigator_viewport(&self) -> Option<TranscriptMessageKey> {
+        let turns = turns(&self.rows);
+        self.turn_at_top(&turns)
+            .and_then(|index| turns.get(index))
             .map(|turn| turn.key)
     }
 
@@ -185,10 +164,7 @@ impl TranscriptView {
             .navigator
             .selection
             .and_then(|selected| turns.iter().position(|turn| turn.key == selected))
-            .unwrap_or_else(|| {
-                let top = self.list.logical_scroll_top().item_ix;
-                turns.iter().rposition(|turn| turn.row <= top).unwrap_or(0)
-            });
+            .unwrap_or_else(|| self.turn_at_top(&turns).unwrap_or(0));
         let next = match key {
             "up" | "left" => current.saturating_sub(1),
             "down" | "right" => (current + 1).min(turns.len() - 1),
@@ -243,7 +219,19 @@ impl TranscriptView {
     ) -> gpui::Stateful<gpui::Div> {
         let hover_owner = owner.clone();
         let click_owner = owner.clone();
-        let (width, opacity) = mark_hover_scale(index, hovered_index);
+        let distance = hovered_index.map(|hover| hover.abs_diff(index));
+        let width = distance
+            .and_then(|distance| HOVER_WIDTHS.get(distance))
+            .copied()
+            .unwrap_or(if hovered_index.is_some() {
+                spacing::XXS
+            } else {
+                MARK_WIDTH
+            });
+        let opacity = distance
+            .and_then(|distance| HOVER_OPACITIES.get(distance))
+            .copied()
+            .unwrap_or(0.25);
         div()
             .id(format!("turn-{}", key.suffix()))
             .w_full()
@@ -258,10 +246,8 @@ impl TranscriptView {
                     .update(cx, |this, cx| {
                         let next = if *hovered {
                             Some(key)
-                        } else if this.navigator.hover == Some(key) {
-                            None
                         } else {
-                            this.navigator.hover
+                            this.navigator.hover.filter(|hover| *hover != key)
                         };
                         if this.navigator.hover != next {
                             this.navigator.hover = next;
@@ -378,8 +364,7 @@ impl TranscriptView {
         if turns.is_empty() {
             return None;
         }
-        let top = self.list.logical_scroll_top().item_ix;
-        let current = turns.iter().rposition(|turn| turn.row <= top).unwrap_or(0);
+        let current = self.turn_at_top(&turns).unwrap_or(0);
         let selected = self
             .navigator
             .selection
