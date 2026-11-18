@@ -185,7 +185,6 @@ fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
 fn live_run_cannot_change_roster_in_an_archived_target() {
     let f = archived_target();
     let seat = hull_core::RenameSeatInput {
-        command_id: CommandId::new(),
         project: f.target,
         seat: f.worker,
         name: "Changed".into(),

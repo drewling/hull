@@ -89,6 +89,13 @@ pub(super) async fn prepare_tool_schemas(
         {
             schemas.push(tool.schema().clone());
         }
+        for name in ["web_search", "web_fetch"] {
+            if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned()))
+                && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_))
+            {
+                schemas.push(tool.schema().clone());
+            }
+        }
         return Ok(schemas);
     };
     let project_has_skill = runtime
@@ -121,6 +128,14 @@ pub(super) async fn prepare_tool_schemas(
             context
                 .tools
                 .values()
+                .filter(|registration| {
+                    let crate::ToolBackend::BuiltinWeb(project) = &registration.backend else {
+                        return true;
+                    };
+                    !runtime.inner.tools.get(&(None, registration.schema().name.clone())).is_some_and(|global| {
+                        matches!(&global.backend, crate::ToolBackend::BuiltinWeb(host) if std::sync::Arc::ptr_eq(host, project))
+                    })
+                })
                 .map(|registration| registration.schema().clone()),
         );
     }

@@ -4,7 +4,6 @@ use hull_core::{
     ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, SeatId,
     SourceRevision,
 };
-use hull_store::PortableDefinitionEntity;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -209,12 +208,8 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<Option<SourceRevision>, RuntimeError> {
-        let sources = self
-            .store_call(move |store| store.portable_project_definition_sources(project))
-            .await?;
-        Ok(sources.into_iter().find_map(|reference| {
-            (reference.entity == PortableDefinitionEntity::Seat(seat)).then_some(reference.source)
-        }))
+        self.store_call(move |store| store.portable_seat_source(project, seat))
+            .await
     }
 
     async fn seat_working_directory(

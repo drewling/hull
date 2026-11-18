@@ -533,11 +533,6 @@ impl InboxState {
         let Some(snapshot) = self.selected() else {
             return false;
         };
-        if snapshot.request.revision != input.answer.expected_revision {
-            self.answer_status =
-                Some("This question changed while you were answering. Your draft is kept.".into());
-            return false;
-        }
         if input.answer.actor != Actor::User
             || input.answer.origin != hull_core::AnswerOrigin::Manual
             || input

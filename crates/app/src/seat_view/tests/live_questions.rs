@@ -5,8 +5,8 @@ use futures_util::{
     future::{Either, select},
 };
 use hull_core::{
-    Actor, ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, DecisionState, Message,
-    MessageId, ProjectId, ProjectRelativePath, Role, SeatId, TaskId, Timestamp,
+    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, DecisionState, Message, MessageId,
+    ProjectId, ProjectRelativePath, Role, SeatId, TaskId, Timestamp,
 };
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, SeatMessageExecution,
@@ -125,7 +125,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                 .set_work_execution_input(
                     project,
                     task,
-                    Actor::User,
                     0,
                     ArtifactRef {
                         path,

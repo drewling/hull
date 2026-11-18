@@ -99,7 +99,7 @@ struct Fixture {
     project: ProjectId,
     owner: SeatId,
     run: RunId,
-    source: PortableSourceReference,
+    source: SourceRevision,
 }
 
 fn fixture() -> Fixture {
@@ -150,10 +150,8 @@ fn fixture() -> Fixture {
         })
         .expect("start run");
     let source = store
-        .portable_project_definition_sources(project)
+        .portable_seat_source(project, owner)
         .expect("read source pin")
-        .into_iter()
-        .find(|reference| reference.entity == PortableDefinitionEntity::Seat(owner))
         .expect("lead source pin");
     Fixture {
         _directory: directory,
@@ -183,9 +181,9 @@ fn assert_source_unchanged(fixture: &Fixture) {
     assert_eq!(
         fixture
             .store
-            .portable_project_definition_sources(fixture.project)
+            .portable_seat_source(fixture.project, fixture.owner)
             .expect("read source pin"),
-        vec![fixture.source.clone()]
+        Some(fixture.source.clone())
     );
 }
 

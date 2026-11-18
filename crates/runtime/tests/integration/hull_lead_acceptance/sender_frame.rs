@@ -279,7 +279,7 @@ async fn seed_legacy_pending(
         .unwrap();
     garden
         .runtime
-        .set_work_execution_input(garden.project, task, hull_core::Actor::User, 0, pin.clone())
+        .set_work_execution_input(garden.project, task, 0, pin.clone())
         .await
         .unwrap();
     // Simulate an already-committed old pending row without asking today's enqueue path to validate old framing.

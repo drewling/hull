@@ -385,7 +385,6 @@ fn host_answer(snapshot: &DecisionSnapshot, wake: WakeId) -> AnswerDecisionInput
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: snapshot.request.id,
-            expected_revision: snapshot.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -1532,7 +1531,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.id,
-            expected_revision: question.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -2158,7 +2156,6 @@ async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
     let wrong_owner = SeatId::new();
     let result = garden.store.rename_seat_for_run_owner(
         hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project: garden.project,
             seat: worker,
             name: "Wrong".into(),
@@ -3028,7 +3025,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .unwrap();
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Renamed".into(),
@@ -3708,7 +3704,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     .unwrap();
     let decision = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
@@ -3843,7 +3839,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         let still_waiting = store
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 decision,
             )
             .unwrap();

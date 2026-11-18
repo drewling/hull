@@ -48,17 +48,6 @@ impl std::fmt::Display for InvalidSeatModelRoute {
 
 impl std::error::Error for InvalidSeatModelRoute {}
 
-/// Durable outcome of the most recent seat model selection transition.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SeatModelSelectionOutcome {
-    Applied,
-    Pending,
-    Superseded,
-    Cleared,
-    Failed,
-}
-
 /// Persisted per-seat model selection. `current` is saved intent, not proof that the provider is
 /// presently configured or reachable. `pending` becomes current only at a safe turn boundary or
 /// atomically with a fresh admission. An absent legacy current value means `HostDefault`.
@@ -69,5 +58,6 @@ pub struct SeatModelSelection {
     pub revision: u64,
     pub current: SeatModelTarget,
     pub pending: Option<SeatModelTarget>,
-    pub outcome: Option<SeatModelSelectionOutcome>,
+    /// Whether the pending route was unavailable when it was last applied.
+    pub pending_failed: bool,
 }

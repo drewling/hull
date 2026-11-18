@@ -5,9 +5,8 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
 
-use crate::theme::{
-    ActiveHullTheme as _, CHAT_COLUMN_MAX_WIDTH, LIST_ROW_HEIGHT, META_SIZE, spacing,
-};
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
+use crate::theme::{ActiveHullTheme as _, LIST_ROW_HEIGHT, META_SIZE, spacing};
 
 use super::SeatView;
 

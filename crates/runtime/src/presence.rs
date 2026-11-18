@@ -70,7 +70,7 @@ impl Runtime {
         self.store_call(move |store| {
             store.away_briefing(hull_core::AwayBriefingInput {
                 interval,
-                actor: Actor::User,
+
                 authorized_projects: projects,
                 include_host,
             })

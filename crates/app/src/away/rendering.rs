@@ -1,12 +1,11 @@
 use super::*;
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
+use crate::decisions_view::INBOX_DECISION_ROW_HEIGHT;
 use crate::{
     components::{
         empty_state, empty_state_note, error_state_with_debug_selector, loading_state, page_title,
     },
-    theme::{
-        ActiveHullTheme as _, BODY_SIZE, CHAT_COLUMN_MAX_WIDTH, INBOX_DECISION_ROW_HEIGHT,
-        META_SIZE, spacing,
-    },
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{

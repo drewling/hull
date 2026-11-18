@@ -92,6 +92,22 @@ impl Composer {
                     .accessibility_id(format!("{}.input", self.config.id_prefix))
                     .aria_label(self.status.input_label.clone()),
             )
+            .children(
+                self.status
+                    .recovery_notice
+                    .as_ref()
+                    .filter(|notice| notice.inline)
+                    .map(|notice| {
+                        div()
+                            .id(format!("{}.recovery-status", self.config.id_prefix))
+                            .role(gpui::Role::Status)
+                            .aria_label(notice.message.clone())
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(notice.message.clone())
+                            .test_support()
+                    }),
+            )
     }
 
     pub(super) fn container(
