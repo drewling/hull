@@ -13,12 +13,12 @@ impl ToolRegistration {
             "project.complete_work",
             serde_json::json!({
                 "type": "object",
-                "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
+                "description": format!("Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked. The combined JSON result and evidence must not exceed {} bytes.", hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES),
                 "properties": {
-                    "result": {"type": "string", "maxLength": 8192, "description": "A concise, nonblank account of what this work produced or established."},
+                    "result": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank account of what this work produced or established, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
                     "evidence": {
                         "type": "array",
-                        "maxItems": 32,
+                        "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
                         "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
@@ -49,12 +49,12 @@ impl ToolRegistration {
             "project.cancel_work",
             serde_json::json!({
                 "type": "object",
-                "description": "Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment.",
+                "description": format!("Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment. The combined JSON reason and evidence must not exceed {} bytes.", hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES),
                 "properties": {
-                    "reason": {"type": "string", "maxLength": 8192, "description": "A concise, nonblank reason the whole task was canceled."},
+                    "reason": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank reason the whole task was canceled, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
                     "evidence": {
                         "type": "array",
-                        "maxItems": 32,
+                        "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
                         "description": "Optional internal Hull artifact references explicitly provided to you. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
@@ -320,19 +320,19 @@ async fn record_work_outcome(
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
     !arguments.result.trim().is_empty()
         && !arguments.result.contains('\0')
-        && arguments.result.len() <= 8 * 1024
+        && arguments.result.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
         && valid_evidence(&arguments.result, &arguments.evidence)
 }
 
 fn valid_cancellation_arguments(arguments: &CancelWorkArguments) -> bool {
     !arguments.reason.trim().is_empty()
         && !arguments.reason.contains('\0')
-        && arguments.reason.len() <= 8 * 1024
+        && arguments.reason.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
         && valid_evidence(&arguments.reason, &arguments.evidence)
 }
 
 fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
-    evidence.len() <= 32
+    evidence.len() <= hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS
         && !evidence
             .iter()
             .enumerate()
@@ -344,14 +344,24 @@ fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
 fn invalid_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_outcome".into(),
-        message: "completion needs a concise nonblank result and up to 32 distinct attached evidence references".into(),
+        message: format!(
+            "completion needs a nonblank result of at most {} UTF-8 bytes, up to {} distinct attached evidence references, and at most {} bytes for the combined JSON result and evidence; this call recorded no outcome",
+            hull_store::MAX_WORK_OUTCOME_BYTES,
+            hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
+            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
+        ),
     }
 }
 
 fn invalid_cancellation_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_cancellation".into(),
-        message: "cancellation needs a concise nonblank reason and up to 32 distinct attached evidence references".into(),
+        message: format!(
+            "cancellation needs a nonblank reason of at most {} UTF-8 bytes, up to {} distinct attached evidence references, and at most {} bytes for the combined JSON reason and evidence; this call recorded no outcome",
+            hull_store::MAX_WORK_OUTCOME_BYTES,
+            hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
+            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
+        ),
     }
 }
 
