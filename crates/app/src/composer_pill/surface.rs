@@ -52,6 +52,7 @@ impl Composer {
         editor_height: gpui::Pixels,
         glow: super::outline::GlowLevel,
         voice_busy: bool,
+        status_messages: Vec<gpui::AnyElement>,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -79,6 +80,7 @@ impl Composer {
                 theme.border,
                 theme.raised,
             ))
+            .children(status_messages)
             .child(
                 Textarea::new(&self.editor)
                     .appearance(false)
