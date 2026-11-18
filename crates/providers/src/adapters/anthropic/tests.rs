@@ -1,5 +1,6 @@
 use super::*;
 use crate::{CredentialRef, ProviderId, Route, RouteId};
+use hull_core::{Message, MessageId};
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -55,4 +56,31 @@ async fn model_discovery_lists_models_from_the_authenticated_anthropic_route() {
 
     assert_eq!(models, ["claude-offered"]);
     server.join().expect("fixture joins");
+}
+
+#[test]
+fn unknown_anthropic_model_uses_the_4096_output_fallback() {
+    let route = Route::new(
+        RouteId::from("anthropic-route"),
+        ProviderId::from("anthropic"),
+        "https://api.anthropic.com/v1",
+        "claude-future-model",
+        None,
+    );
+    let request = ProviderRequest::new(
+        route,
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "hello".into(),
+            }],
+        )],
+        Vec::new(),
+        None,
+    );
+
+    let body = super::request_body(&request).expect("build Anthropic request body");
+
+    assert_eq!(body["max_tokens"], 4096);
 }
