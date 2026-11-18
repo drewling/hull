@@ -171,6 +171,7 @@ pub(crate) fn append_prompt_commands(
                 "Project skill"
             }
             (CommandKind::Skill, Some(hull_runtime::commands::CommandScope::User)) => "User skill",
+            (CommandKind::Skill, None) => "Hull skill",
             _ => "Prompt command",
         };
         let shadowed_count = entry.shadowed_sources.len();

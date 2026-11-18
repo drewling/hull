@@ -208,6 +208,7 @@ fn command_source(entry: &CommandEntry) -> &'static str {
         (CommandKind::Custom, Some(CommandScope::User)) => "User command",
         (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
         (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
+        (CommandKind::Skill, None) => "Hull skill",
         _ => "Command",
     }
 }

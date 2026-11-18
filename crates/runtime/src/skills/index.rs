@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use super::{
     MAX_INDEX_BYTES, MAX_SKILL_LIST_ENTRIES, SkillDiagnosticKind, SkillListEntry, SkillListPage,
-    SkillRegistry,
+    SkillRegistry, SkillScope,
 };
 
 impl SkillRegistry {
@@ -14,6 +14,12 @@ impl SkillRegistry {
         for entry in self
             .entries
             .iter()
+            .filter(|entry| entry.scope == SkillScope::BuiltIn)
+            .chain(
+                self.entries
+                    .iter()
+                    .filter(|entry| entry.scope != SkillScope::BuiltIn),
+            )
             .filter(|entry| !entry.disable_model_invocation)
         {
             if entries.len() == MAX_SKILL_LIST_ENTRIES {
@@ -51,7 +57,16 @@ impl SkillRegistry {
             "Available skills. Use skill without a name to list metadata or pass a name to load one explicitly:\n",
         );
         let mut omitted = 0;
-        for entry in &self.entries {
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope == SkillScope::BuiltIn)
+            .chain(
+                self.entries
+                    .iter()
+                    .filter(|entry| entry.scope != SkillScope::BuiltIn),
+            )
+        {
             if entry.disable_model_invocation {
                 continue;
             }
