@@ -1015,6 +1015,60 @@ fn seat_stop_test_route() -> Route {
 }
 
 #[gpui::test]
+async fn hull_chat_enter_on_empty_draft_does_not_insert_newline_or_send(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, Ok(None)) && !view.composer_sending
+        })
+        .await;
+    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "");
+        assert!(!view.composer_sending);
+    });
+    assert!(admitted.try_recv().is_err());
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn hull_chat_enter_sends_the_draft_and_continues(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, _| {
+            matches!(view.current_run, Ok(None)) && !view.composer_sending
+        })
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Hello Hull");
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    fixture.assert_replies_persisted(target, &["Hull replied"]);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
     test_cx: &mut gpui::TestAppContext,
 ) {
