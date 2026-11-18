@@ -247,22 +247,31 @@ impl Render for SeatView {
                     .when(!showing_first_run, |view| {
                         view.child(self.transcript.clone())
                     })
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .px(px(spacing::MD))
-                            .py(px(spacing::SM))
-                            .when_some(
-                                (!initial_history_pending)
-                                    .then(|| self.render_command_suggestions(cx))
-                                    .flatten(),
-                                gpui::ParentElement::child,
-                            )
-                            .child(self.composer.clone()),
-                    )
+                    .child(self.render_composer_area(initial_history_pending, cx))
             })
+    }
+}
+
+impl SeatView {
+    /// The composer with its command suggestions above it, shared by every non-welcome layout.
+    fn render_composer_area(
+        &self,
+        initial_history_pending: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .when_some(
+                (!initial_history_pending)
+                    .then(|| self.render_command_suggestions(cx))
+                    .flatten(),
+                gpui::ParentElement::child,
+            )
+            .child(self.composer.clone())
     }
 }

@@ -5,6 +5,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
+use gpui_kit::TestSupportExt as _;
 
 use crate::{
     composer_pill::{
@@ -159,9 +160,13 @@ impl SeatView {
                         .when(self.away, |header| {
                             header.child(
                                 div()
+                                    .id("hull-header-away-status")
+                                    .role(gpui::Role::Status)
+                                    .aria_label("Away is on")
                                     .text_size(px(META_SIZE))
                                     .text_color(cx.hull_theme().accent)
-                                    .child("Away is on"),
+                                    .child("Away is on")
+                                    .test_support(),
                             )
                         }),
                 )
