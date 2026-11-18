@@ -1,5 +1,5 @@
 //! Anchored model list with informational text outside its keyboard selection.
-const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
+const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 #[cfg(test)]
 mod tests;
 
@@ -396,10 +396,10 @@ impl Render for ModelMenu {
             .aria_label("Choose model")
             .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
             .max_h(viewport.height * 0.6)
-            .p(px(spacing::XS))
+            .p(px(spacing::XXS))
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(spacing::XXS))
             .min_w_0()
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .bg(cx.hull_theme().surface)
