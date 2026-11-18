@@ -397,8 +397,8 @@ impl Render for Composer {
             .when(keyboard_ring, |pill| {
                 pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
-            .child(toolbar)
-            .children(status_messages);
+            .children(status_messages)
+            .child(toolbar);
         let open_folder = self.open_folder_element(cx);
         let composer = self
             .container(recovery_notice, open_folder, pill)
