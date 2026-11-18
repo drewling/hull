@@ -8,7 +8,10 @@ mod transcribe;
 use std::io;
 use thiserror::Error;
 
-pub use install::{install_voice_model, model_directory, model_installed};
+pub use install::{
+    InstallPhase, MODEL_DOWNLOAD_BYTES, ModelState, install_voice_model, model_directory,
+    model_installed, model_state,
+};
 #[cfg(feature = "transcribe")]
 pub use transcribe::{ParakeetTranscriber, transcribe};
 
@@ -29,7 +32,7 @@ pub enum VoiceError {
     #[error("the voice model archive is incomplete or has an unsupported layout")]
     InvalidArchive,
     #[error(
-        "the voice model location is not a plain folder or holds files Hull does not manage; remove it before reinstalling"
+        "Hull could not confirm it can safely replace the voice model folder; move it away before reinstalling"
     )]
     IncompleteInstallation,
     #[error(

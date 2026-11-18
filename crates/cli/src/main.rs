@@ -213,7 +213,7 @@ async fn open_command_runtime(
 async fn install_voice_model(data_dir: &Path, json_output: bool) -> Result<(), (String, bool)> {
     let cancellation = CancellationToken::new();
     let artifact_root = data_dir.join("artifacts");
-    let installation = hull_voice::install_voice_model(&artifact_root, cancellation.clone());
+    let installation = hull_voice::install_voice_model(&artifact_root, cancellation.clone(), None);
     tokio::pin!(installation);
     let result = tokio::select! {
         result = &mut installation => result,
