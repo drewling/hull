@@ -361,7 +361,7 @@ async fn built_in_skill_shortcut_pins_hull_source_and_content() {
 }
 
 #[test]
-fn built_in_skill_collision_is_visible_and_does_not_replace_hull_guidance() {
+fn project_skill_can_override_built_in_with_visible_collision() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().canonicalize().unwrap();
     let source = project.join(".agents/skills/hull-work/SKILL.md");
@@ -373,17 +373,20 @@ fn built_in_skill_collision_is_visible_and_does_not_replace_hull_guidance() {
     .unwrap();
     let registry = hull_runtime::skills::SkillRegistry::discover(Some(&project), None);
     let skill = registry.load("hull-work").unwrap();
-    assert_eq!(
-        skill.metadata.source.to_string_lossy(),
-        "hull:skill/hull-work"
+    assert_eq!(skill.metadata.source, source);
+    assert_eq!(skill.body.trim(), "Custom body");
+    assert!(
+        skill
+            .metadata
+            .shadowed_sources
+            .iter()
+            .any(|path| path == std::path::Path::new("hull:skill/hull-work"))
     );
-    assert!(skill.body.contains("before closing the work"));
-    assert!(skill.metadata.shadowed_sources.contains(&source));
     assert!(
         registry
             .diagnostics()
             .iter()
-            .any(|item| item.source == source)
+            .any(|item| item.source == std::path::Path::new("hull:skill/hull-work"))
     );
 }
 

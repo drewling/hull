@@ -148,23 +148,10 @@ impl SkillRegistry {
         user_root: Option<&Path>,
         directory_limit: usize,
     ) -> Self {
-        let mut candidates = BUILTIN_SKILLS
-            .iter()
-            .map(|(name, description, _)| Candidate {
-                metadata: SkillMetadata {
-                    name: (*name).to_owned(),
-                    description: (*description).to_owned(),
-                    source: PathBuf::from(format!("hull:skill/{name}")),
-                    scope: SkillScope::BuiltIn,
-                    disable_model_invocation: false,
-                    shadowed_sources: Vec::new(),
-                },
-                priority: 0,
-            })
-            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
         let mut diagnostics = Vec::new();
         let mut invalid_definition_names = Vec::new();
-        let mut priority = 1;
+        let mut priority = 0;
 
         'roots: for (scope, root) in [
             (SkillScope::Project, project_root),
@@ -218,6 +205,21 @@ impl SkillRegistry {
             }
         }
 
+        candidates.extend(
+            BUILTIN_SKILLS
+                .iter()
+                .map(|(name, description, _)| Candidate {
+                    metadata: SkillMetadata {
+                        name: (*name).to_owned(),
+                        description: (*description).to_owned(),
+                        source: PathBuf::from(format!("hull:skill/{name}")),
+                        scope: SkillScope::BuiltIn,
+                        disable_model_invocation: false,
+                        shadowed_sources: Vec::new(),
+                    },
+                    priority,
+                }),
+        );
         candidates.sort_by(|left, right| {
             left.priority
                 .cmp(&right.priority)
