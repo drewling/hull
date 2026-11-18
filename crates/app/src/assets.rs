@@ -2,7 +2,20 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
-gpui_kit::assets::icon_assets!(HullIcons, [MessageCircle, ListChecks, Files, Target]);
+gpui_kit::assets::icon_assets!(
+    HullIcons,
+    [
+        MessageCircle,
+        Plug,
+        Brain,
+        Keyboard,
+        Sparkles,
+        Circle,
+        ListChecks,
+        Files,
+        Target
+    ]
+);
 
 pub struct AppAssets;
 
@@ -68,5 +81,12 @@ mod tests {
             let path = icon.path();
             assert!(AppAssets.load(&path).unwrap().is_some(), "missing {path}");
         }
+    }
+
+    #[test]
+    fn pending_work_plan_circle_is_available_to_the_asset_source() {
+        let path = gpui_kit::assets::IconName::Circle.path();
+        let icon = AppAssets.load(&path).unwrap().expect("pending status icon");
+        assert!(!icon.is_empty());
     }
 }

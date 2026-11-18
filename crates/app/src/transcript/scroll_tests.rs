@@ -241,13 +241,130 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
         assert!(
             !view.list.is_following_tail(),
             "explicit turn navigation must pause tail following; selected={:?}, top={}, focused={}",
-            view.navigator_selection,
+            view.navigator.selection,
             view.list.logical_scroll_top().item_ix,
-            view.navigator_focus.is_focused(window)
+            view.navigator.focus.is_focused(window)
         );
         assert_eq!(view.list.logical_scroll_top().item_ix, 0);
     });
     click_second_loaded_turn(window, &view);
+}
+
+#[gpui::test]
+async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+    });
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    seed_turn_run(&store, seat);
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.len() == 4 || view.error.is_some()
+        })
+        .await;
+    assert!(
+        follow_latest_bounds(window).is_none(),
+        "tail following hides the control"
+    );
+    focus_turn_navigator_by_traversal(window, &view);
+    window.simulate_keystrokes("home enter");
+    let button = follow_latest_bounds(window).expect("paused transcript exposes Follow latest");
+    assert_wheel_over_follow_latest_scrolls(window, &view, button.center());
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
+    assert!(
+        follow_latest_bounds(window).is_none(),
+        "following hides the only control"
+    );
+    let position = window.update(|window, _| window.bounds().center());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 8.0)),
+        ..Default::default()
+    });
+    assert!(
+        follow_latest_bounds(window).is_some(),
+        "ordinary wheel scrolling pauses following"
+    );
+    activate_follow_latest_by_keyboard(window);
+    window.update(|_, cx| assert!(view.read(cx).list.is_following_tail()));
+    assert!(follow_latest_bounds(window).is_none());
+}
+
+fn assert_wheel_over_follow_latest_scrolls(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+    position: gpui::Point<gpui::Pixels>,
+) {
+    let before = window.update(|_, cx| view.read(cx).list.logical_scroll_top());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -2.0)),
+        ..Default::default()
+    });
+    window.update(|_, cx| {
+        let after = view.read(cx).list.logical_scroll_top();
+        assert_ne!(
+            (after.item_ix, after.offset_in_item),
+            (before.item_ix, before.offset_in_item),
+            "wheel over the pill still scrolls the transcript"
+        );
+    });
+}
+
+fn follow_latest_bounds(
+    window: &mut gpui::VisualTestContext,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let matching = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| item.label() == Some("Follow latest"))
+            .collect::<Vec<_>>();
+        assert!(
+            matching.len() <= 1,
+            "there must not be a duplicate toolbar control"
+        );
+        matching
+            .first()
+            .map(gpui_kit::base::test_support::ElementSnapshot::bounds)
+    })
+}
+
+fn activate_follow_latest_by_keyboard(window: &mut gpui::VisualTestContext) {
+    for _ in 0..12 {
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Follow latest") && item.focused() == Some(true))
+        });
+        if focused {
+            let key = gpui::Keystroke::parse("enter").unwrap();
+            window.simulate_event(gpui::KeyDownEvent {
+                keystroke: key.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.simulate_event(gpui::KeyUpEvent { keystroke: key });
+            return;
+        }
+        window.update(|window, cx| window.focus_next(cx));
+    }
+    panic!("Follow latest must be keyboard reachable");
 }
 
 fn focus_turn_navigator_by_traversal(
@@ -257,7 +374,7 @@ fn focus_turn_navigator_by_traversal(
     let mut reached = false;
     for _ in 0..10 {
         window.update(|window, cx| window.focus_next(cx));
-        if window.update(|window, cx| view.read(cx).navigator_focus.is_focused(window)) {
+        if window.update(|window, cx| view.read(cx).navigator.focus.is_focused(window)) {
             reached = true;
             break;
         }
@@ -282,20 +399,20 @@ fn click_second_loaded_turn(
             })
             .unwrap()
             .bounds();
-        (bounds, view.read(cx).navigator_selection)
+        (bounds, view.read(cx).navigator.selection)
     });
     let second = gpui::point(bounds.center().x, bounds.top() + gpui::px(7.5));
     window.simulate_mouse_move(second, None, gpui::Modifiers::default());
     window.simulate_click(second, gpui::Modifiers::default());
     window.update(|_, cx| {
         assert_ne!(
-            view.read(cx).navigator_selection,
+            view.read(cx).navigator.selection,
             previous,
             "clicking a different loaded turn selects it"
         );
         assert_eq!(
-            view.read(cx).navigator_hover,
-            view.read(cx).navigator_selection
+            view.read(cx).navigator.hover,
+            view.read(cx).navigator.selection
         );
     });
     window.simulate_keystrokes("home");
@@ -352,7 +469,7 @@ fn assert_last_loaded_turn_visible(view: &TranscriptView, window: &gpui::Window)
         "End selects the last loaded turn"
     );
     assert!(
-        view.navigator_scroll.0.borrow().base_handle.offset().y < gpui::Pixels::ZERO,
+        view.navigator.scroll.0.borrow().base_handle.offset().y < gpui::Pixels::ZERO,
         "keyboard selection reveals a turn beyond the rail viewport"
     );
 }
@@ -400,7 +517,7 @@ async fn navigator_count_excludes_unloaded_transcript_pages(test_cx: &mut gpui::
             }),
             "only the 50 loaded turns belong in the navigator"
         );
-        view.update(cx, |view, cx| view.navigator_focus.focus(window, cx));
+        view.update(cx, |view, cx| view.navigator.focus.focus(window, cx));
     });
     window.simulate_keystrokes("home end");
     window.update(|window, cx| {
@@ -417,12 +534,12 @@ async fn assert_selected_turn_survives_older_history(
     let (selected, previous_offset) = window.update(|window, cx| {
         let (selected, offset) = {
             let view = view.read(cx);
-            let offset = view.navigator_scroll.0.borrow().base_handle.offset().y;
+            let offset = view.navigator.scroll.0.borrow().base_handle.offset().y;
             view.list.scroll_to(gpui::ListOffset {
                 item_ix: 0,
                 offset_in_item: gpui::Pixels::ZERO,
             });
-            (view.navigator_selection, offset)
+            (view.navigator.selection, offset)
         };
         window.draw(cx).clear(cx);
         (selected, offset)
@@ -446,11 +563,11 @@ async fn assert_selected_turn_survives_older_history(
         let view = view.read(cx);
         assert!(view.error.is_none());
         assert_eq!(
-            view.navigator_selection, selected,
+            view.navigator.selection, selected,
             "prepending history must retain the selected turn key"
         );
         assert!(
-            view.navigator_scroll.0.borrow().base_handle.offset().y < previous_offset,
+            view.navigator.scroll.0.borrow().base_handle.offset().y < previous_offset,
             "the focused selected mark remains revealed after older turns are prepended"
         );
     });

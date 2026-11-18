@@ -291,6 +291,8 @@ pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
+/// The "Settings" heading above the Settings page list.
+pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
@@ -318,6 +320,12 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
+pub const FOLLOW_LATEST_WIDTH: f32 = 126.0;
+pub const FOLLOW_LATEST_ICON_SIZE: f32 = 14.0;
+/// Approved Follow latest shadow, shared by its light and dark variants.
+pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
+}
 pub const ICON_SIZE: f32 = 16.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.

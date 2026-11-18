@@ -1,0 +1,13 @@
+# Opens the model picker with the keyboard and moves the highlight. Keys are simulated key events
+# delivered to the window (offscreen): one token per key, `cmd+k` for a chord, `text:two_words` types
+# text (underscore = space), `sleep:1500` waits in ms, `shot name` writes name.png. This tests app
+# key handling; it does not test real focus or the OS key window, which need a native run.
+sleep:1000
+tab
+enter
+sleep:1000
+shot picker-open
+down
+shot picker-down
+esc
+shot picker-closed
