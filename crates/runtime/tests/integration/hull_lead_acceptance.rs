@@ -3663,6 +3663,8 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         })
         .await
         .unwrap();
+    // This source-less question has no reliable automatic triage association.
+    assert!(store.pending_messages(None).unwrap().is_empty());
     let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
     let revision = runtime
         .get_decision(&context, project, decision)
