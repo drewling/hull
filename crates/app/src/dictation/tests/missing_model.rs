@@ -1,0 +1,88 @@
+use super::*;
+use crate::composer_pill::{Composer, ComposerConfig};
+use crate::keymap::OpenVoiceSettings;
+use gpui::{Focusable, KeyDownEvent, Keystroke, prelude::*};
+
+struct Harness {
+    composer: Entity<Composer>,
+    editor: Entity<TextareaState>,
+    opened_voice_settings: bool,
+}
+
+impl Render for Harness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(cx.listener(|this, _: &OpenVoiceSettings, _, _| {
+                this.opened_voice_settings = true;
+            }))
+            .child(self.composer.clone())
+    }
+}
+
+fn press(window: &mut gpui::VisualTestContext, key: &str) {
+    window.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_microphone_without_a_model_is_one_tab_from_the_message_and_enter_opens_voice_settings(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let editor = cx.new(|cx| TextareaState::new(window, cx));
+        let (dictation, _microphone) = recording_fixture(editor.clone(), window, cx);
+        dictation.update(cx, |dictation, _| dictation.model_missing = true);
+        let composer = cx.new(|cx| {
+            Composer::new(
+                ComposerConfig {
+                    id_prefix: "missing-model",
+                    input_size: crate::theme::COMPOSER_INPUT_SIZE,
+                    send_label: "Send",
+                    empty_send_label: "Write work",
+                    max_width: 720.,
+                    show_routine: false,
+                    show_schedule: false,
+                    retry_button: false,
+                    show_model_chip: false,
+                    provider_sign_in: false,
+                    reserve_model_status_line: false,
+                },
+                editor.clone(),
+                Some(dictation),
+                cx,
+            )
+        });
+        Harness {
+            composer,
+            editor,
+            opened_voice_settings: false,
+        }
+    });
+    window.update(|window, cx| {
+        harness
+            .read(cx)
+            .editor
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    press(window, "tab");
+    window.update(|window, cx| {
+        let editor = harness.read(cx).editor.read(cx).focus_handle(cx);
+        assert!(!editor.is_focused(window), "Tab leaves the message");
+    });
+    press(window, "enter");
+    window.update(|_, cx| {
+        assert!(
+            harness.read(cx).opened_voice_settings,
+            "Tab from the message reaches the microphone and Enter opens Settings > Voice"
+        );
+    });
+}

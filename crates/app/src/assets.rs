@@ -4,7 +4,7 @@ use gpui::{AssetSource, SharedString};
 
 gpui_kit::assets::icon_assets!(
     HullIcons,
-    [MessageCircle, Plug, Brain, Keyboard, Sparkles, Circle]
+    [MessageCircle, Plug, Brain, Keyboard, Sparkles, Circle, Bird]
 );
 
 pub struct AppAssets;
