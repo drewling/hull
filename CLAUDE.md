@@ -6,7 +6,7 @@
 - Verify a PR actually merged before describing its changes as included in main.
 - Check Cargo.toml target names before narrowing nextest filters; verify expected tests are discovered before trusting a run or reusing targets across divergent worktrees.
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; preserve target membership checks when consolidating reads; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.
-- When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install.
+- When running tests with scratch HOME, set RUSTUP_HOME to the existing toolchain directory to avoid an unintended toolchain install, and pass the existing Apple Development identity explicitly to test runners because the scratch keychain cannot discover it.
 - Reproduce the reported defect before editing its implementation, even when the source suggests an obvious cause; after TaskTracker wait, recheck idleness because a new task can start before the waiter resumes; shutdown must still drain already-accepted queued sends rather than rejecting their internal handoff.
 - Check the actual Runtime tool denial outcome before asserting a cross-project rejection code, and validate provider endpoint constraints before constructing OAuth negative fixtures.
 - Verify a queue item's exact ID from fresh rig output before updating it.

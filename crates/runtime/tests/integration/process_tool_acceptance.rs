@@ -357,9 +357,6 @@ async fn child_process_checkpoint_waits_for_parent_cancel() {
     fs::write(marker, std::process::id().to_string()).unwrap();
     let address = readiness.to_str().unwrap();
     let _connection = tokio::net::TcpStream::connect(address).await.unwrap();
-    tokio::select! {
-        () = std::future::pending::<()>() => {},
-        () = tokio::time::sleep(Duration::from_secs(30)) => {},
-    }
+    std::future::pending::<()>().await;
     let _test_result = grandchild.wait();
 }
