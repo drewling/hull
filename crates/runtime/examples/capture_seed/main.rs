@@ -606,10 +606,9 @@ fn seed_transcript(
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-        project,
         seat,
         run,
-        actor: Actor::Seat(seat),
+        attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: 0,
         content: TodoPlanContent { items },

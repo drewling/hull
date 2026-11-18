@@ -25,10 +25,10 @@ pub struct TodoItem {
     pub blocked_reason: Option<String>,
 }
 
-/// Validated persisted todo projection for one stable project and seat identity.
+/// Validated persisted todo projection for one stable seat and its optional project.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TodoPlan {
-    pub project: ProjectId,
+    pub project: Option<ProjectId>,
     pub seat: SeatId,
     pub revision: u64,
     pub items: Vec<TodoItem>,

@@ -156,6 +156,55 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mutation() {
+    let oversized_text = "é".repeat(4097);
+    let evidence = serde_json::json!([{
+        "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
+    }]);
+    for (tool, args) in [
+        (
+            "project.complete_work",
+            serde_json::json!({"result": oversized_text}),
+        ),
+        (
+            "project.cancel_work",
+            serde_json::json!({"reason": oversized_text}),
+        ),
+        (
+            "project.complete_work",
+            serde_json::json!({"result":"done", "evidence": evidence}),
+        ),
+        (
+            "project.cancel_work",
+            serde_json::json!({"reason":"done", "evidence": evidence}),
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+        let provider = Arc::new(ScriptedProvider::new(vec![
+            tool_turn("oversized", tool, args),
+            text_turn("No outcome recorded"),
+        ]));
+        let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+        start_turn(runtime.clone(), project, seat, task)
+            .await
+            .unwrap()
+            .unwrap();
+        provider.requests(|requests| {
+            let schema = &requests[0].tools.iter().find(|schema| schema.name == tool).unwrap().schema;
+            assert!(schema.to_string().contains("8192 UTF-8 bytes"));
+            assert!(schema.to_string().contains("65536 bytes"));
+            assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { message, .. }
+                    if message.contains("8192 UTF-8 bytes") && message.contains("65536 bytes") && message.contains("this call recorded no outcome")))));
+        });
+        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+        assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
 async fn fixture(
     root: &tempfile::TempDir,
     project: ProjectId,
