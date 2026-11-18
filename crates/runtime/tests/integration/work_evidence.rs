@@ -100,6 +100,121 @@ fn start_turn(
 }
 
 #[tokio::test]
+async fn generated_evidence_over_one_mebibyte_can_complete_work() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "a".repeat(1_048_577),
+        }],
+    );
+    let evidence = runtime
+        .write_work_evidence_artifact(project, RunId::new(), &message)
+        .await
+        .unwrap();
+    assert!(matches!(
+        runtime
+            .set_work_execution_input(project, task, 0, evidence.clone())
+            .await,
+        Err(hull_runtime::RuntimeError::ArtifactWrite)
+    ));
+    runtime
+        .complete_work_with_evidence(project, task, seat, vec![evidence.clone()])
+        .await
+        .unwrap();
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
+    assert_eq!(snapshot.evidence[0].artifact, evidence);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn ordinary_large_final_reply_completes_its_source_work() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let text = "a".repeat(1_048_577);
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(&text)]));
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    start_turn(runtime.clone(), project, seat, task)
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_eq!(snapshot.state, hull_core::TaskState::Completed);
+    assert_eq!(snapshot.evidence.len(), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn changed_missing_symlinked_or_other_project_evidence_is_rejected() {
+    use std::io::{Seek, SeekFrom, Write};
+    for failure in ["changed", "missing", "symlink", "wrong-project"] {
+        let root = tempfile::tempdir().unwrap();
+        let project = ProjectId::new();
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let runtime = fixture(
+            &root,
+            project,
+            seat,
+            task,
+            Arc::new(ScriptedProvider::new(vec![])),
+        )
+        .await;
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "a".repeat(1_048_577),
+            }],
+        );
+        let artifact_project = if failure == "wrong-project" {
+            ProjectId::new()
+        } else {
+            project
+        };
+        let evidence = runtime
+            .write_work_evidence_artifact(artifact_project, RunId::new(), &message)
+            .await
+            .unwrap();
+        let path = root.path().join("artifacts").join(evidence.path.as_str());
+        match failure {
+            "changed" => {
+                let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+                file.seek(SeekFrom::End(-1)).unwrap();
+                file.write_all(b"!").unwrap();
+            }
+            "missing" => std::fs::remove_file(&path).unwrap(),
+            "wrong-project" => {}
+            "symlink" => {
+                let other = root.path().join("outside-artifacts");
+                std::fs::rename(&path, &other).unwrap();
+                std::os::unix::fs::symlink(other, &path).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert!(matches!(
+            runtime
+                .complete_work_with_evidence(project, task, seat, vec![evidence])
+                .await,
+            Err(hull_runtime::RuntimeError::ArtifactWrite)
+        ));
+        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+        assert_eq!(snapshot.state, hull_core::TaskState::Pending);
+        assert!(snapshot.evidence.is_empty());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn project_file_is_not_silently_accepted_as_completion_evidence() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("hello.txt"), b"Hi there!\n").unwrap();

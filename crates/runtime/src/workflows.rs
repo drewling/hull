@@ -4,6 +4,7 @@ use hull_core::{
     ArtifactRef, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
 use hull_store::{MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::Read,
@@ -234,7 +235,42 @@ pub(super) fn verify_artifact_file(
     root: &Path,
     artifact: &ArtifactRef,
 ) -> Result<(), RuntimeError> {
-    read_artifact_file(root, artifact).map(|_| ())
+    let file = open_artifact_file(root, artifact)?;
+    let expected_length = file
+        .metadata()
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .len();
+    // A concurrently growing file must not keep a blocking Store operation alive indefinitely.
+    let mut reader = file.take(expected_length.saturating_add(1));
+    let mut actual_length = 0_u64;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let length = match reader.read(&mut buffer) {
+            Ok(length) => length,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(RuntimeError::ArtifactWrite),
+        };
+        if length == 0 {
+            break;
+        }
+        actual_length = actual_length
+            .checked_add(u64::try_from(length).map_err(|_| RuntimeError::ArtifactWrite)?)
+            .ok_or(RuntimeError::ArtifactWrite)?;
+        hash.update(buffer.get(..length).ok_or(RuntimeError::ArtifactWrite)?);
+    }
+    if actual_length != expected_length {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    let mut actual = String::with_capacity(64);
+    for byte in hash.finalize() {
+        use std::fmt::Write as _;
+        write!(&mut actual, "{byte:02x}").map_err(|_| RuntimeError::ArtifactWrite)?;
+    }
+    if actual != artifact.content_hash.as_str() {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    Ok(())
 }
 
 pub(super) fn read_work_execution_input(
@@ -297,7 +333,7 @@ fn read_execution_input_json(
     }
 }
 
-fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, RuntimeError> {
+fn open_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<File, RuntimeError> {
     let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
     let mut candidate = root.clone();
     for component in artifact.path.as_str().split('/') {
@@ -311,17 +347,25 @@ fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, Ru
     if !resolved.starts_with(&root) {
         return Err(RuntimeError::ArtifactWrite);
     }
-    let metadata = fs::metadata(&resolved).map_err(|_| RuntimeError::ArtifactWrite)?;
-    if !metadata.is_file() || metadata.len() > super::MAX_PROJECT_FILE_BYTES as u64 {
+    if !fs::metadata(&resolved)
+        .map_err(|_| RuntimeError::ArtifactWrite)?
+        .is_file()
+    {
+        return Err(RuntimeError::ArtifactWrite);
+    }
+    File::open(resolved).map_err(|_| RuntimeError::ArtifactWrite)
+}
+
+fn read_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<Vec<u8>, RuntimeError> {
+    let file = open_artifact_file(root, artifact)?;
+    let metadata = file.metadata().map_err(|_| RuntimeError::ArtifactWrite)?;
+    if metadata.len() > super::MAX_PROJECT_FILE_BYTES as u64 {
         return Err(RuntimeError::ArtifactWrite);
     }
     let capacity = usize::try_from(metadata.len()).map_err(|_| RuntimeError::ArtifactWrite)?;
     let mut bytes = Vec::with_capacity(capacity);
-    File::open(resolved)
-        .and_then(|file| {
-            file.take((super::MAX_PROJECT_FILE_BYTES + 1) as u64)
-                .read_to_end(&mut bytes)
-        })
+    file.take((super::MAX_PROJECT_FILE_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|_| RuntimeError::ArtifactWrite)?;
     if bytes.len() > super::MAX_PROJECT_FILE_BYTES
         || ContentHash::sha256(&bytes) != artifact.content_hash
