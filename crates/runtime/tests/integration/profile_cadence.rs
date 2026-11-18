@@ -348,7 +348,6 @@ pub(super) fn create_question(
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,

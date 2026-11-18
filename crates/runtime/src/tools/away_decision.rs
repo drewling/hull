@@ -147,7 +147,6 @@ fn build_answer(
     Ok(hull_store::AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: input.decision_id,
-            expected_revision: snapshot.request.revision,
             command: CommandId::from_uuid(call.id().as_uuid()),
             actor: Actor::System,
             origin: AnswerOrigin::Automatic {
