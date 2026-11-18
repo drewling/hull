@@ -2,7 +2,7 @@
 
 ## Lessons
 - Keep capture-seed executables outside the empty fixture data directory, and use separate scratch HOME and data directories; never print process environments while checking build lanes; inspect only filtered process IDs and executable names; verify diagnostic fixture types implement `Debug` before formatting them and use `if let` instead of checking `is_some()` then unwrapping.
-- Continue assigned implementation between coordination messages rather than repeating unchanged status.
+- Continue assigned implementation between coordination messages rather than repeating unchanged status; run the app suite with nextest's per-test processes, not one long-lived test binary that can exhaust file descriptors; inspect all related assertion contexts before batching edits to a file.
 - Verify a PR actually merged before describing its changes as included in main.
 - Check Cargo.toml target names before narrowing nextest filters; verify expected tests are discovered before trusting a run or reusing targets across divergent worktrees.
 - Treat the project-free lead role as identity metadata, not an authorization gate for other project-free seats; preserve target membership checks when consolidating reads; verify Rust bindings, index columns, and path validators; prefer identical inert schema definitions over a cleanup-only reset when preserving old data; honor the owner's plain std::fs decision, confirm capture hash mappings, and assert focus-ring keyboard behavior through its resulting action.

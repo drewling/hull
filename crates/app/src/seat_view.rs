@@ -316,8 +316,9 @@ impl SeatView {
             })
         });
         let editor = cx.new(|cx| {
-            let mut editor =
-                TextareaState::new(window, cx).placeholder(format!("Message {seat_name}…"));
+            let mut editor = TextareaState::new(window, cx)
+                .placeholder(format!("Message {seat_name}…"))
+                .submit_on_enter(true);
             if !initial_draft.text.is_empty() {
                 editor.set_value(initial_draft.text.clone(), window, cx);
             }
