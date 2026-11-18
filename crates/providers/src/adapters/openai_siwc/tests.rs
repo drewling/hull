@@ -693,14 +693,24 @@ async fn id_token_validation_checks_claims_key_id_algorithm_and_signature() {
 }
 
 #[tokio::test]
-async fn explicit_consent_denial_is_reported_as_user_cancellation() {
+async fn cancelling_reauthentication_preserves_the_existing_session() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let reference = CredentialRef::from("oaiapp_hull-test");
+    store
+        .save_profile(
+            &reference,
+            &stored_profile(&required_scopes(), unix_now() + 3600),
+        )
+        .expect("save existing session");
     let sessions = manager(
-        store,
+        store.clone(),
         Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
     );
-    let attempt = sessions.begin_sign_in(None).await.expect("begin sign-in");
+    let attempt = sessions
+        .begin_sign_in(Some(reference.clone()))
+        .await
+        .expect("begin sign-in");
     let callback_address = attempt.listener.local_addr().expect("callback address");
     let expected_state = attempt.state.clone();
     let complete = {
@@ -714,6 +724,12 @@ async fn explicit_consent_denial_is_reported_as_user_cancellation() {
         complete.await.expect("complete-sign-in task"),
         Err(OAuthError::UserCancelled)
     ));
+    let saved = store
+        .load_profile(&reference)
+        .expect("load session")
+        .expect("session remains");
+    assert_eq!(saved.access_token, "old-access-test");
+    assert_eq!(saved.refresh_token, "old-refresh-test");
 }
 
 #[tokio::test]
