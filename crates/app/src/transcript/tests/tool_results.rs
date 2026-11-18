@@ -378,6 +378,19 @@ fn aws_suffixes_redact_token_assignments_in_details_and_copy() {
 }
 
 #[test]
+fn aws_suffix_prefix_redacts_tokens_before_later_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed sk-proj-fixture-token AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    assert_tool_result_masks(input, "sk-proj-fixture-token", "; request completed");
+}
+
+#[test]
+fn aws_suffix_prefix_redacts_urls_before_later_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed https://alice:fixture-pass@host.test/path?token=query-value-987 AWS_SECRET_ACCESS_KEY=fixture-secret-987";
+    assert_tool_result_masks(input, "fixture-pass", "; request completed");
+    assert_tool_result_masks(input, "query-value-987", "; request completed");
+}
+
+#[test]
 fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
     for (input, hidden, visible) in [
         (

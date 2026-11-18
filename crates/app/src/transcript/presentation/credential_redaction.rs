@@ -153,7 +153,10 @@ fn append_redacted_assignment(
     value: &str,
     delimiter: char,
 ) -> bool {
-    output.push_str(prefix);
+    // Earlier unassigned tokens and URLs still need the existing redactors.
+    if append_unassigned_plain_text(output, prefix) {
+        return true;
+    }
     output.push(delimiter);
     output.push_str(REDACTED);
     value.trim().is_empty()
