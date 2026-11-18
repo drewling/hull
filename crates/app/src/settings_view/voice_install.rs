@@ -33,6 +33,8 @@ pub(super) enum InstallState {
     Cancelling,
     Failed(FailureCause),
     Incomplete,
+    /// The model location is a link, a plain file or holds files Hull did not write: left untouched.
+    Blocked,
     Installed,
 }
 
@@ -43,6 +45,8 @@ pub(super) enum FailureCause {
     ChecksumMismatch,
     UnexpectedArchive,
     InstallerStopped,
+    /// The old model folder could not be put back and was kept aside: nothing was deleted.
+    FolderKept,
     Other,
 }
 
@@ -54,6 +58,7 @@ impl FailureCause {
             VoiceError::ChecksumMismatch => Self::ChecksumMismatch,
             VoiceError::InvalidArchive => Self::UnexpectedArchive,
             VoiceError::Worker(_) => Self::InstallerStopped,
+            VoiceError::FolderKept(_) => Self::FolderKept,
             _ => Self::Other,
         }
     }
@@ -79,6 +84,9 @@ impl FailureCause {
                 "The downloaded file wasn’t the expected model archive. Try again."
             }
             Self::InstallerStopped => "The installer stopped unexpectedly. Try again.",
+            Self::FolderKept => {
+                "Hull couldn’t put the old model folder back. Nothing was deleted: it was kept in Hull’s voice folder."
+            }
             Self::Other => "Couldn’t install the model. Try again.",
         }
     }
@@ -97,16 +105,21 @@ pub(super) struct VoiceInstall {
     pub(super) restore_focus: bool,
 }
 
+/// Where the card stands from what is on disk. An incomplete model is replaced only when the person
+/// presses Download again, never on render.
+fn state_on_disk(artifact_root: &std::path::Path) -> InstallState {
+    if hull_voice::model_installed(artifact_root) {
+        InstallState::Installed
+    } else if std::fs::symlink_metadata(hull_voice::model_directory(artifact_root)).is_ok() {
+        InstallState::Incomplete
+    } else {
+        InstallState::NotInstalled
+    }
+}
+
 impl VoiceInstall {
     pub(super) fn new(artifact_root: PathBuf, executor: Handle, cx: &mut Context<Self>) -> Self {
-        let state = if hull_voice::model_installed(&artifact_root) {
-            InstallState::Installed
-        } else if hull_voice::model_directory(&artifact_root).exists() {
-            // Never replaced or removed by Hull: the user decides what to do with it.
-            InstallState::Incomplete
-        } else {
-            InstallState::NotInstalled
-        };
+        let state = state_on_disk(&artifact_root);
         Self {
             artifact_root,
             executor,
@@ -121,7 +134,7 @@ impl VoiceInstall {
     fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.state,
-            InstallState::NotInstalled | InstallState::Failed(_)
+            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(_)
         ) {
             return;
         }
@@ -196,9 +209,10 @@ impl VoiceInstall {
         self.cancellation = None;
         self.state = match outcome {
             Ok(Ok(_)) => InstallState::Installed,
-            // A stop is not an error: the card goes back to where it began.
-            Ok(Err(VoiceError::Cancelled)) => InstallState::NotInstalled,
-            Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Incomplete,
+            // A stop is not an error: the card goes back to where it began, which is what is on disk
+            // (a stopped replacement leaves the incomplete model exactly as it was).
+            Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
+            Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
             // Only the classification is logged: error values can carry local paths, request URLs or
             // a panic payload, none of which belong in a log.
             Ok(Err(error)) => {
@@ -244,8 +258,13 @@ impl VoiceInstall {
                 (cause.status(), cause.detail().into(), Some("Try again"))
             }
             InstallState::Incomplete => (
-                "Existing model is incomplete",
-                "Hull can’t replace it automatically.".into(),
+                "Model incomplete",
+                "The saved voice model is incomplete. Downloading again replaces it.".into(),
+                Some("Download again"),
+            ),
+            InstallState::Blocked => (
+                "Model folder left untouched",
+                "It isn’t a plain folder or holds files Hull didn’t write. Move it away, then reopen this page.".into(),
                 None,
             ),
             InstallState::Installed => (
@@ -421,7 +440,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn an_incomplete_existing_model_is_shown_and_left_alone(
+    async fn an_incomplete_model_offers_download_again_and_is_left_alone_until_then(
         test_cx: &mut gpui::TestAppContext,
     ) {
         let root = tempfile::tempdir().unwrap();
@@ -431,14 +450,67 @@ mod tests {
         window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Incomplete));
         let shown = labels(window);
         assert!(
-            !shown
-                .iter()
-                .any(|label| label.contains("Download") || label == "Try again"),
+            shown.iter().any(|label| label == "Download again"),
             "{shown:?}"
         );
+        assert!(
+            !shown.iter().any(|label| label == "Download voice model"),
+            "{shown:?}"
+        );
+        // Opening or drawing the page never touches the files.
         assert_eq!(
             std::fs::read(directory.join("tokens.txt")).unwrap(),
             b"partial"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_stopped_replacement_leaves_the_incomplete_model_and_its_card_as_they_were(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = model_files(root.path());
+        std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+            });
+            assert_eq!(view.read(cx).state, InstallState::Incomplete);
+        });
+        assert_eq!(
+            std::fs::read(directory.join("tokens.txt")).unwrap(),
+            b"partial"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_plain_file_where_the_model_belongs_is_left_alone_and_says_so(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let directory = hull_voice::model_directory(root.path());
+        std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
+        std::fs::write(&directory, b"not a folder").unwrap();
+        let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+        // The click needs no network: the installer refuses a location it must not replace.
+        window.update(|_, cx| view.update(cx, |view, cx| view.start(cx)));
+        window
+            .condition(&view, |install, _| install.state == InstallState::Blocked)
+            .await;
+        assert_eq!(std::fs::read(&directory).unwrap(), b"not a folder");
+        let shown = labels(window);
+        window.update(|_, cx| {
+            let (status, _, action) = view.read(cx).copy();
+            assert_eq!(status, "Model folder left untouched");
+            assert_eq!(
+                action, None,
+                "no action for a location Hull must not replace"
+            );
+        });
+        assert!(
+            !shown.iter().any(|label| label.contains("Download")),
+            "no action is offered for a location Hull must not replace"
         );
     }
 
