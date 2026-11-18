@@ -1176,10 +1176,15 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label == "Hull couldn't start its agents.")
-        }));
+        for expected in [
+            "Hull couldn't start its agents.",
+            "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.",
+        ] {
+            assert!(
+                snapshots.iter().any(|item| item.label() == Some(expected)),
+                "the collapsed page shows: {expected}"
+            );
+        }
         assert!(!snapshots.iter().any(|item| {
             item.label().is_some_and(|label| {
                 label.contains("login shell environment") || label.contains("private-shell-output")
