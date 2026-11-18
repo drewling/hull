@@ -4,11 +4,6 @@ use super::{RunId, RunState, Runtime, RuntimeError, ShutdownMode, close_mcp_sess
 use std::sync::PoisonError;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
-/// Holds shutdown open until the admitted public operation finishes.
-pub(super) struct RuntimeOperationGuard {
-    _token: TaskTrackerToken,
-}
-
 impl Runtime {
     /// Stops new work, cancels or drains active generations, waits for admitted blocking work,
     /// then closes Runtime-owned MCP sessions and releases Store.
@@ -118,7 +113,7 @@ impl Runtime {
         }
     }
 
-    pub(super) fn begin_public_operation(&self) -> Result<RuntimeOperationGuard, RuntimeError> {
+    pub(super) fn begin_public_operation(&self) -> Result<TaskTrackerToken, RuntimeError> {
         let shutting_down = self
             .inner
             .shutting_down
@@ -127,9 +122,7 @@ impl Runtime {
         if *shutting_down {
             return Err(RuntimeError::ShuttingDown);
         }
-        Ok(RuntimeOperationGuard {
-            _token: self.inner.operations.token(),
-        })
+        Ok(self.inner.operations.token())
     }
 
     async fn wait_for_store_calls(&self) {

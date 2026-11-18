@@ -1,13 +1,20 @@
 use super::*;
 
 #[gpui::test]
+async fn approval_confirmation_requires_plain_enter(test_cx: &mut gpui::TestAppContext) {
+    approval_confirmation(test_cx, "enter").await;
+}
+
+#[gpui::test]
+async fn approval_confirmation_requires_plain_space(test_cx: &mut gpui::TestAppContext) {
+    approval_confirmation(test_cx, "space").await;
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the rendered approval flow from focused-row Enter through cancellation and confirmation."
 )]
-async fn focused_row_enter_shows_approval_confirmation_before_submission(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn approval_confirmation(test_cx: &mut gpui::TestAppContext, activation: &str) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
     use hull_runtime::{Runtime, Store};
@@ -137,6 +144,17 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
     assert!(
         window.update(|window, cx| { view.read(cx).confirmation_cancel_focus.is_focused(window) })
     );
+    window.simulate_keystrokes("ctrl-enter");
+    assert!(
+        window.update(|window, cx| {
+            let view = view.read(cx);
+            view.confirmation.is_some()
+                && view.confirmation_cancel_focus.is_focused(window)
+                && !view.state.answer_in_flight
+                && view.state.pending_answer.is_none()
+        }),
+        "modified activation must not cancel the confirmation"
+    );
     let (confirmation_to_test, unrelated_decision) = window.update(|_, cx| {
         let view = view.read(cx);
         (
@@ -193,7 +211,42 @@ async fn focused_row_enter_shows_approval_confirmation_before_submission(
     assert!(
         window.update(|window, cx| { view.read(cx).confirmation_confirm_focus.is_focused(window) })
     );
-    window.simulate_keystrokes("enter");
+    window.simulate_keystrokes("shift-tab");
+    assert!(window.update(|window, cx| view.read(cx).confirmation_cancel_focus.is_focused(window)));
+    window.simulate_keystrokes("tab");
+    assert!(
+        window.update(|window, cx| view.read(cx).confirmation_confirm_focus.is_focused(window))
+    );
+    for keys in [
+        "ctrl-enter",
+        "alt-enter",
+        "cmd-enter",
+        "shift-enter",
+        "ctrl-space",
+        "alt-space",
+        "cmd-space",
+        "shift-space",
+    ] {
+        window.simulate_keystrokes(keys);
+        let modified = window.update(|window, cx| {
+            let view = view.read(cx);
+            (
+                view.confirmation.is_some(),
+                view.state.answer_in_flight,
+                view.state
+                    .pending_answer
+                    .as_ref()
+                    .map(|input| input.answer.payload.clone()),
+                view.confirmation_confirm_focus.is_focused(window),
+            )
+        });
+        assert_eq!(
+            modified,
+            (true, false, None, true),
+            "{keys} must not approve the action"
+        );
+    }
+    window.simulate_keystrokes(activation);
     let submitted = window.update(|_, cx| {
         let view = view.read(cx);
         (

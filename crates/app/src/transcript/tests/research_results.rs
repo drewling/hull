@@ -26,7 +26,13 @@ fn inbox_question_details_hide_raw_payload_while_copy_keeps_it() {
     assert_eq!(result.details, "Ready for review in Inbox.");
     assert!(!result.details.contains(decision_id));
     assert!(!result.details.contains("decision_id"));
-    assert!(message_text(&message).contains(&payload));
+    let copy = message_text(&message);
+    let copied_json: serde_json::Value = serde_json::from_str(&copy).expect("valid copied JSON");
+    assert_eq!(copied_json["decision_id"], decision_id);
+    assert_eq!(copied_json["outcome"], "recorded");
+    let copied_details = copied_json["details"].as_str().expect("copied details");
+    assert!(copied_details.contains("x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 2).as_str()));
+    assert!(!copy.contains("token=secret"));
     let ContentBlock::ToolResult(tool_result) = &message.content()[0] else {
         panic!("recorded Inbox message contains one tool result");
     };

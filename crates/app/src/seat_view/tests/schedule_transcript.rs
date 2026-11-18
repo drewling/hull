@@ -1,6 +1,7 @@
 use super::*;
+use futures_util::FutureExt as _;
 use gpui::Modifiers;
-use std::{sync::Arc, time::Duration};
+use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 fn schedule_view_fixture<'a>(
     test_cx: &'a mut gpui::TestAppContext,
@@ -66,15 +67,42 @@ fn assert_provider_received_full_routine_prompt(provider: &ScriptedProvider) {
     });
 }
 
+/// Names the wait that timed out and the state around Send, because the three waits look alike in CI.
+fn report_phase_timeout(
+    outcome: std::thread::Result<()>,
+    phase: &str,
+    view: &Entity<SeatView>,
+    window: &mut gpui::VisualTestContext,
+    provider: &ScriptedProvider,
+) {
+    let Err(panic) = outcome else { return };
+    let state = window.update(|window, cx| {
+        let send = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Send message"))
+            .map(|item| (item.bounds(), item.disabled()));
+        let view = view.read(cx);
+        format!(
+            "requests={}, composer_sending={}, editor_nonempty={}, send={send:?}",
+            provider.request_count(),
+            view.composer_sending,
+            !view.editor.read(cx).value().is_empty(),
+        )
+    });
+    eprintln!("schedule prompt timed out waiting for: {phase}; {state}");
+    std::panic::resume_unwind(panic);
+}
+
 async fn send_schedule_request(
     view: &Entity<SeatView>,
     window: &mut gpui::VisualTestContext,
     provider: &ScriptedProvider,
 ) {
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    window
-        .condition(&picker, |picker, _| !picker.is_loading())
+    let loaded = AssertUnwindSafe(window.condition(&picker, |picker, _| !picker.is_loading()))
+        .catch_unwind()
         .await;
+    report_phase_timeout(loaded, "model picker loaded", view, window, provider);
     let schedule = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -89,12 +117,20 @@ async fn send_schedule_request(
     window.update(|window, cx| window.draw(cx).clear(cx));
     let send = window.debug_bounds("seat-chat.send").expect("Send control");
     window.simulate_click(send.center(), Modifiers::default());
-    window
-        .condition(view, |_, _| provider.request_count() == 1)
+    let requested = AssertUnwindSafe(window.condition(view, |_, _| provider.request_count() == 1))
+        .catch_unwind()
         .await;
-    window
-        .condition(view, |view, _| !view.composer_sending)
+    report_phase_timeout(
+        requested,
+        "provider received the request",
+        view,
+        window,
+        provider,
+    );
+    let settled = AssertUnwindSafe(window.condition(view, |view, _| !view.composer_sending))
+        .catch_unwind()
         .await;
+    report_phase_timeout(settled, "composer stopped sending", view, window, provider);
     wait_for_completed_turn(view, window).await;
 }
 

@@ -9,6 +9,31 @@ use super::{
 use hull_providers::CredentialRef;
 use std::fs;
 
+#[derive(Clone)]
+struct TraceBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for TraceBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("trace buffer mutex is poisoned"))?
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TraceBuffer {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 #[tokio::test]
 async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusable() {
     let directory = tempfile::tempdir().unwrap();
@@ -483,10 +508,98 @@ async fn browser_worker_uses_injected_local_launcher_and_sanitizes_failure() {
     .await
     .unwrap();
 
+    let trace_bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(trace_bytes.clone()))
+        .finish();
+    let default_subscriber = tracing::subscriber::set_default(subscriber);
     let error = open_browser_with("ignored".to_owned(), |_| {
         Err(std::io::Error::other("local launcher detail"))
     })
     .await
     .unwrap_err();
+    drop(default_subscriber);
+
     assert_eq!(error.to_string(), "could not open the system browser");
+    let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+    assert!(diagnostics.contains("stage=\"browser\""));
+    assert!(diagnostics.contains("error_class=\"browser_open_failed\""));
+    assert!(!diagnostics.contains("local launcher detail"));
+    assert!(!diagnostics.contains("ignored"));
+    assert!(!diagnostics.contains("example.invalid"));
+}
+
+#[test]
+fn provider_auth_failures_log_only_finite_stages_and_safe_classes() {
+    let trace_bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(trace_bytes.clone()))
+        .finish();
+    let keychain_error = super::OAuthError::KeychainDeniedCause(std::sync::Arc::new(
+        std::io::Error::other("private platform detail"),
+    ));
+    let other_error = super::OAuthError::OtherCause(std::sync::Arc::new(std::io::Error::other(
+        "private provider detail",
+    )));
+
+    let errors = tracing::subscriber::with_default(subscriber, || {
+        let manager = super::provider_auth_failure("manager", &keychain_error);
+        let begin = super::provider_auth_failure("begin", &other_error);
+        let complete = super::provider_auth_failure("complete", &super::OAuthError::Other);
+        super::log_auth_failure("metadata", "read_failed");
+        super::log_auth_failure("metadata", "write_failed");
+        (manager, begin, complete)
+    });
+
+    assert_eq!(
+        errors.0.to_string(),
+        "provider authentication failed; check Keychain access and try again"
+    );
+    assert_eq!(errors.1.to_string(), errors.0.to_string());
+    assert_eq!(errors.2.to_string(), errors.0.to_string());
+    let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+    assert!(diagnostics.contains("stage=\"manager\""));
+    assert!(diagnostics.contains("stage=\"begin\""));
+    assert!(diagnostics.contains("stage=\"complete\""));
+    assert!(diagnostics.contains("stage=\"metadata\""));
+    assert!(diagnostics.contains("error_class=\"keychain_access_denied\""));
+    assert!(diagnostics.contains("error_class=\"other\""));
+    assert!(diagnostics.contains("error_class=\"read_failed\""));
+    assert!(diagnostics.contains("error_class=\"write_failed\""));
+    assert!(!diagnostics.contains("private platform detail"));
+    assert!(!diagnostics.contains("private provider detail"));
+}
+
+#[tokio::test]
+async fn login_metadata_read_failure_logs_only_fixed_stage_and_class() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("provider-auth.json"), b"not json").unwrap();
+    let trace_bytes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(trace_bytes.clone()))
+        .finish();
+    let default_subscriber = tracing::subscriber::set_default(subscriber);
+    let error = super::login(directory.path(), AuthProvider::OpenAi, "route-a", false)
+        .await
+        .unwrap_err();
+    drop(default_subscriber);
+
+    assert_eq!(
+        error.to_string(),
+        "provider authentication metadata is invalid"
+    );
+    let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
+    assert!(diagnostics.contains("stage=\"metadata\""));
+    assert!(diagnostics.contains("error_class=\"read_failed\""));
+    assert!(!diagnostics.contains("not json"));
+    assert!(!diagnostics.contains("route-a"));
 }

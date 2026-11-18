@@ -8,10 +8,12 @@ use super::{Sidebar, SidebarEvent, SidebarProps, rail};
 use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::hull_row::HullRow;
+use crate::sidebar::{
+    PROJECT_LIST_ROW_HEIGHT, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X,
+    SIDEBAR_STATUS_GAP, SIDEBAR_STATUS_SLOT,
+};
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, META_SIZE, PROJECT_LIST_ROW_HEIGHT,
-    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
-    SIDEBAR_STATUS_SLOT, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) fn hull_chat_row(
@@ -105,6 +107,7 @@ fn hull_chat_button(
             .w_full()
             .h(px(PROJECT_LIST_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
+            .rounded(px(CONTROL_RADIUS))
             .child(
                 div()
                     .w(px(SIDEBAR_STATUS_SLOT))
@@ -150,6 +153,7 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
         .items_center()
         .px(px(SIDEBAR_ROW_PAD_X))
         .py_0()
+        .rounded(px(CONTROL_RADIUS))
         .text_size(px(BODY_SIZE))
         .accessibility_label(if unknown {
             "Inbox, count unknown"
@@ -222,6 +226,7 @@ pub(super) fn settings_row(
         .w_full()
         .items_center()
         .px(px(SIDEBAR_ROW_PAD_X))
+        .rounded(px(CONTROL_RADIUS))
         .text_size(px(BODY_SIZE))
         .child(
             h_flex()

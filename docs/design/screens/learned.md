@@ -15,7 +15,7 @@ confirmation before forgetting all evidence and clearing the profile.
 | State | What shows |
 |---|---|
 | Loading | "Loading profile…" |
-| Empty | "No profile yet." and "No evidence yet." Reset profile and Update now are disabled. |
+| Empty | With no profile and no evidence: the brain icon, "Nothing learned yet" and "As you answer questions and override choices, Hull will start to build a profile here."; Update now and Reset profile are disabled. With only one of the two present, the empty half reads "No profile yet." (in the profile card) or "No evidence yet." (in the evidence list). |
 | Learning paused | One muted line: "Learning is paused. Update now is unavailable until learning resumes." Update now is disabled. |
 | Rebuild needed | When learning is on, explain that the profile needs rebuilding before it can be used for decisions. |
 | Updating | "Updating profile…" while the change runs; prevent another mutation. |

@@ -3,18 +3,14 @@ use crate::{
     generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
     generation_setup::PreparedGenerationRoutes,
 };
-use hull_core::{
-    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId, Scope, SeatId,
-};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use hull_store::GenerateAdmission;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct GenerationActivation {
-    pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) scope: Option<Scope>,
-    pub(super) owner: SeatId,
     pub(super) messages: Vec<Message>,
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
@@ -47,9 +43,7 @@ pub(super) fn activate_prepared(
         prior_transcript_sequence,
     } = prepared;
     let GenerateInnerInput {
-        run,
         work,
-        owner,
         messages,
         max_output_tokens,
         effort,
@@ -65,6 +59,8 @@ pub(super) fn activate_prepared(
         ..
     } = prepared_routes;
     let GenerateAdmission { context } = admission;
+    let run = context.run;
+    let owner = context.owner;
     let default_system_message = default_system_message(if scope.is_some() {
         DEFAULT_SEAT_SYSTEM_PROMPT
     } else {
@@ -87,10 +83,8 @@ pub(super) fn activate_prepared(
     drop(runtime.inner.admitted.send(admitted));
 
     Box::new(GenerationActivation {
-        run,
         attempt,
         scope,
-        owner,
         messages,
         max_output_tokens,
         effort,

@@ -14,13 +14,9 @@ impl Runtime {
         cancellation: CancellationToken,
     ) -> Result<(Vec<Message>, hooks::BeforeDispatchDecision), RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
-        let mut transcript = Vec::new();
-        for diagnostic in config.diagnostics {
-            let message = hook_diagnostic_message(diagnostic.source, diagnostic.message);
-            self.persist_transcript(context.run, attempt, message.clone())
-                .await?;
-            transcript.push(message);
-        }
+        let mut transcript = self
+            .persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
+            .await?;
         let handlers = config
             .handlers
             .into_iter()
@@ -118,19 +114,9 @@ impl Runtime {
             return Ok(Vec::new());
         };
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
-        let mut visible_messages = Vec::new();
-        for diagnostic in config.diagnostics {
-            self.persist_hook_text(
-                context,
-                attempt,
-                format!(
-                    "Hook diagnostic from {}: {}",
-                    diagnostic.source, diagnostic.message
-                ),
-                &mut visible_messages,
-            )
+        let mut visible_messages = self
+            .persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
             .await?;
-        }
         let handlers = config.handlers.into_iter().filter(|handler| {
             handler.event == hooks::HookEvent::PostToolUse
                 && handler
@@ -199,19 +185,9 @@ impl Runtime {
         cancellation: CancellationToken,
     ) -> Result<Option<String>, RuntimeError> {
         let config = self.load_hook_config(paths, cancellation.clone()).await?;
-        let mut visible_messages = Vec::new();
-        for diagnostic in config.diagnostics {
-            self.persist_hook_text(
-                context,
-                attempt,
-                format!(
-                    "Hook diagnostic from {}: {}",
-                    diagnostic.source, diagnostic.message
-                ),
-                &mut visible_messages,
-            )
+        let mut visible_messages = self
+            .persist_hook_config_diagnostics(context, attempt, config.diagnostics, false)
             .await?;
-        }
         let mut continuation = None;
         for handler in config
             .handlers
@@ -290,19 +266,9 @@ impl Runtime {
         cancellation: CancellationToken,
     ) -> Result<Vec<Message>, RuntimeError> {
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
-        let mut transcript = Vec::new();
-        for diagnostic in config.diagnostics {
-            self.persist_hook_text(
-                context,
-                attempt,
-                format!(
-                    "Hook configuration diagnostic from {}: {}",
-                    diagnostic.source, diagnostic.message
-                ),
-                &mut transcript,
-            )
+        let mut transcript = self
+            .persist_hook_config_diagnostics(context, attempt, config.diagnostics, true)
             .await?;
-        }
 
         let mut handler_count = 0;
         for handler in config.handlers {

@@ -5,8 +5,7 @@ pub use hull_core::TranscriptRecord;
 use hull_core::{
     Actor, ArtifactRef, AttemptId, CommandId, ContentHash, Message, MissionId, ProjectId,
     ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SeatModelSelectionOutcome, SliceId, SourceRevision, TaskId, Timestamp,
-    WakeId,
+    SeatModelSelection, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -70,8 +69,7 @@ pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableSourceReference, ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;
@@ -161,9 +159,7 @@ pub enum StoreError {
     SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
-    #[error(
-        "seat name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
+    #[error("seat name must be non-empty and contain no control characters")]
     InvalidSeatName,
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
@@ -223,8 +219,6 @@ pub enum StoreError {
     TaskNotActive,
     #[error("task owner does not match the command")]
     WrongOwner,
-    #[error("owner fence is stale or expired")]
-    StaleFence,
     #[error("seat already has an active owner")]
     OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
@@ -283,8 +277,6 @@ pub enum StoreError {
     AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("briefings require the user actor")]
-    BriefingNotAuthorized,
     #[error("todo plan is invalid")]
     InvalidTodoPlan,
     #[error("todo plan exceeds the saved-plan byte limit")]

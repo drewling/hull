@@ -167,7 +167,7 @@ fn update_selection(
     this.loading = false;
     let observation_target = match (selection, settings) {
         (Ok(selection), Ok(settings)) => {
-            if selection.selection.outcome == Some(hull_core::SeatModelSelectionOutcome::Failed) {
+            if selection.selection.pending_failed {
                 this.saved_notice_pending = false;
             }
             this.selection = Some(selection.clone());

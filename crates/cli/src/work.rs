@@ -50,7 +50,6 @@ pub(super) async fn work_create(
     let task = TaskId::new();
     runtime
         .create_work(CreateWorkInput {
-            command_id: hull_core::CommandId::new(),
             task,
             scope,
             title: title.clone(),
@@ -260,12 +259,11 @@ async fn start_created_work(
         .write_work_execution_input_artifact(project, task, vec![message.clone()])
         .await?;
     runtime
-        .set_work_execution_input(project, task, Actor::User, 0, input)
+        .set_work_execution_input(project, task, 0, input)
         .await?;
     let run = RunId::new();
     runtime
         .generate(
-            hull_core::CommandId::new(),
             seat,
             hull_runtime::SeatMessageExecution {
                 run,

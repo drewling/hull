@@ -25,7 +25,6 @@ use hull_core::{
 };
 use hull_runtime::{
     RuntimeError, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
-    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 use std::{
     borrow::Cow,
@@ -35,10 +34,10 @@ use std::{
 use tokio::sync::broadcast;
 
 use self::presentation::transcript_truncation_notice;
+use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
     seat_view::SeatViewTarget,
-    theme::CHAT_COLUMN_MAX_WIDTH,
 };
 
 const LIST_OVERDRAW: f32 = 180.0;

@@ -150,7 +150,7 @@ impl RuntimeTool for WebFetchTool {
 }
 
 pub(crate) fn registration() -> ToolRegistration {
-    ToolRegistration::new(Arc::new(WebFetchTool::new(Arc::new(SystemResolver))))
+    ToolRegistration::builtin_web(Arc::new(WebFetchTool::new(Arc::new(SystemResolver))))
 }
 
 async fn fetch_with_deadline(

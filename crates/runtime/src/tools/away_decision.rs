@@ -54,12 +54,7 @@ pub(super) async fn answer(
     let Ok(record) = runtime
         .store_call(move |store| {
             let projects: Vec<_> = project.into_iter().collect();
-            let scope = hull_store::DecisionReadScope::new(
-                Actor::User,
-                &projects,
-                project.is_none(),
-                project,
-            );
+            let scope = hull_store::DecisionReadScope::new(&projects, project.is_none(), project);
             store.get_decision(scope, decision)
         })
         .await
@@ -86,7 +81,7 @@ pub(super) async fn answer(
             if host {
                 store.answer_decision_from_host_run(answer, source, owner)
             } else {
-                store.answer_decision(answer)
+                store.answer_project_decision_from_run(answer, source, owner)
             }
         })
         .await;
@@ -152,7 +147,6 @@ fn build_answer(
     Ok(hull_store::AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: input.decision_id,
-            expected_revision: snapshot.request.revision,
             command: CommandId::from_uuid(call.id().as_uuid()),
             actor: Actor::System,
             origin: AnswerOrigin::Automatic {

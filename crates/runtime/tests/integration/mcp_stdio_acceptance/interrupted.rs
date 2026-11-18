@@ -40,13 +40,11 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     .unwrap();
     let (task, owner) =
         create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
-    let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
     let command = move |runtime: Runtime| async move {
         runtime
             .generate(
-                command_id,
                 owner,
                 hull_runtime::SeatMessageExecution {
                     run: run_id,
@@ -152,14 +150,12 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
     .unwrap();
     let (task, owner) =
         create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
-    let command_id = CommandId::new();
     let run_id = RunId::new();
     let message_id = MessageId::new();
     let activity = runtime.prepare_tool_activity(run_id).unwrap();
     let make_generate = move |runtime: Runtime| async move {
         runtime
             .generate(
-                command_id,
                 owner,
                 hull_runtime::SeatMessageExecution {
                     run: run_id,

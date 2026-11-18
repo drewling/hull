@@ -1,13 +1,20 @@
 //! Anchored model list with informational text outside its keyboard selection.
+const MODEL_MENU_MAX_WIDTH: f32 = 360.0;
 #[cfg(test)]
 mod tests;
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Render, Window, div,
-    prelude::*, px,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render, ScrollHandle,
+    Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Selectable, Sizable, list::ListItem, tooltip::Tooltip};
+use gpui_component::{
+    Icon, IconName, Selectable, Sizable,
+    input::{Input, InputEvent, InputState},
+    list::ListItem,
+    tooltip::Tooltip,
+};
+use gpui_kit::TestSupportExt;
 
 use super::{ModelChoiceListener, ModelPickerChoice};
 use crate::theme::{META_SIZE, spacing};
@@ -16,18 +23,19 @@ pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
     status: Option<String>,
     handler: Option<ModelChoiceListener>,
-    focus: FocusHandle,
+    search: Entity<InputState>,
     return_focus: FocusHandle,
     selected: usize,
     settings_highlighted: bool,
+    scroll: ScrollHandle,
 }
 
 impl ModelMenu {
     pub(super) fn new(
-        choices: Vec<ModelPickerChoice>,
-        status: Option<String>,
+        (choices, status): (Vec<ModelPickerChoice>, Option<String>),
         handler: Option<ModelChoiceListener>,
         return_focus: FocusHandle,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let selected = choices
@@ -35,15 +43,27 @@ impl ModelMenu {
             .position(|choice| choice.selected && enabled(choice))
             .or_else(|| choices.iter().position(enabled))
             .unwrap_or(choices.len());
-        Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.select_visible(cx);
+                this.reveal_selected(cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        let menu = Self {
             choices,
             status,
             handler,
-            focus: cx.focus_handle(),
+            search,
             return_focus,
             selected,
             settings_highlighted: false,
-        }
+            scroll: ScrollHandle::new(),
+        };
+        menu.reveal_selected(cx);
+        menu
     }
 
     pub(crate) fn update_contents(
@@ -52,6 +72,7 @@ impl ModelMenu {
         status: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let contents_changed = self.choices != choices || self.status != status;
         let highlighted_settings = self.settings_highlighted;
         let was_loading = self.status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let highlighted_target = self
@@ -80,7 +101,39 @@ impl ModelMenu {
                 .or_else(|| self.choices.iter().position(enabled))
                 .unwrap_or(self.choices.len())
         };
+        self.select_visible(cx);
+        if contents_changed {
+            self.reveal_selected(cx);
+        }
         cx.notify();
+    }
+
+    fn visible(&self, choice: &ModelPickerChoice, cx: &App) -> bool {
+        let query = self.search.read(cx).value().to_lowercase();
+        query.is_empty()
+            || !is_model(choice)
+            || choice.label.to_lowercase().contains(&query)
+            || choice.detail.to_lowercase().contains(&query)
+    }
+
+    fn select_visible(&mut self, cx: &App) {
+        let searching = !self.search.read(cx).value().is_empty();
+        let loading = self.status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
+        let current_visible = self.choices.get(self.selected).is_some_and(|choice| {
+            (enabled(choice) || loading)
+                && self.visible(choice, cx)
+                && (!searching || is_model(choice))
+        });
+        if (searching || !self.settings_highlighted) && !current_visible {
+            self.selected = self
+                .choices
+                .iter()
+                .position(|choice| {
+                    enabled(choice) && self.visible(choice, cx) && (!searching || is_model(choice))
+                })
+                .unwrap_or(self.choices.len() + usize::from(searching));
+            self.settings_highlighted = self.selected == self.choices.len();
+        }
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -88,15 +141,38 @@ impl ModelMenu {
             .choices
             .iter()
             .enumerate()
-            .filter_map(|(index, choice)| enabled(choice).then_some(index))
+            .filter_map(|(index, choice)| {
+                (enabled(choice) && self.visible(choice, cx)).then_some(index)
+            })
             .chain(std::iter::once(self.choices.len()))
             .collect();
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
             self.settings_highlighted = self.selected == self.choices.len();
+            self.reveal_selected(cx);
             cx.notify();
         }
+    }
+
+    fn reveal_selected(&self, cx: &App) {
+        if self.selected > self.choices.len() {
+            return;
+        }
+        let visible: Vec<_> = self
+            .choices
+            .iter()
+            .enumerate()
+            .filter(|(_, choice)| self.visible(choice, cx))
+            .collect();
+        let no_models = !self.search.read(cx).value().is_empty()
+            && !visible.iter().any(|(_, choice)| is_model(choice));
+        let prefix = usize::from(self.status.is_some()) + usize::from(no_models);
+        let row = visible
+            .iter()
+            .position(|(index, _)| *index == self.selected)
+            .unwrap_or(visible.len());
+        self.scroll.scroll_to_item(prefix + row);
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,30 +203,7 @@ impl ModelMenu {
         choice: &ModelPickerChoice,
         cx: &Context<Self>,
     ) -> gpui_kit::base::Button {
-        let label = if choice.selected && !enabled(choice) {
-            format!("{} · Saved", choice.label)
-        } else {
-            choice.label.clone()
-        };
-        let route = match &choice.target {
-            Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(
-                route,
-            ))) => Some(route.route_id.as_str()),
-            Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => {
-                Some(source_route.as_str())
-            }
-            _ => None,
-        };
-        let detail = route.map_or_else(
-            || choice.detail.clone(),
-            |route| format!("{}, route {route}", choice.detail),
-        );
-        let model_choice = matches!(
-            &choice.target,
-            Some(
-                super::ModelChoiceTarget::Configured(_) | super::ModelChoiceTarget::Catalog { .. }
-            )
-        );
+        let model_choice = is_model(choice);
         gpui_kit::base::Button::new(("model-choice-action", index))
             .role(if model_choice {
                 gpui::Role::MenuItemRadio
@@ -160,16 +213,7 @@ impl ModelMenu {
             .when(model_choice, |item| {
                 item.aria_toggled(choice.selected.into())
             })
-            .when(self.selected == index, |item| item.aria_active_descendant())
-            .accessibility_label(
-                if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
-                    "Couldn't load saved selection. Retry".to_owned()
-                } else if let Some(reason) = &choice.disabled_reason {
-                    format!("{label}, {detail}, unavailable: {reason}")
-                } else {
-                    format!("{label}, {detail}")
-                },
-            )
+            .accessibility_label(choice_accessible_label(choice))
             .disabled(!enabled(choice))
             .focusable(false)
             .tab_stop(false)
@@ -265,13 +309,46 @@ impl ModelMenu {
     }
 }
 
+fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
+    let label = if choice.selected && !enabled(choice) {
+        format!("{} · Saved", choice.label)
+    } else {
+        choice.label.clone()
+    };
+    let route = match &choice.target {
+        Some(super::ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
+            Some(route.route_id.as_str())
+        }
+        Some(super::ModelChoiceTarget::Catalog { source_route, .. }) => Some(source_route.as_str()),
+        _ => None,
+    };
+    let detail = route.map_or_else(
+        || choice.detail.clone(),
+        |route| format!("{}, route {route}", choice.detail),
+    );
+    if matches!(choice.target, Some(super::ModelChoiceTarget::Retry)) {
+        "Couldn't load saved selection. Retry".to_owned()
+    } else if let Some(reason) = &choice.disabled_reason {
+        format!("{label}, {detail}, unavailable: {reason}")
+    } else {
+        format!("{label}, {detail}")
+    }
+}
+
+fn is_model(choice: &ModelPickerChoice) -> bool {
+    matches!(
+        choice.target,
+        Some(super::ModelChoiceTarget::Configured(_) | super::ModelChoiceTarget::Catalog { .. })
+    )
+}
+
 fn enabled(choice: &ModelPickerChoice) -> bool {
     choice.disabled_reason.is_none() && choice.target.is_some()
 }
 
 impl Focusable for ModelMenu {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.search.focus_handle(cx)
     }
 }
 impl EventEmitter<DismissEvent> for ModelMenu {}
@@ -279,21 +356,44 @@ impl EventEmitter<DismissEvent> for ModelMenu {}
 impl Render for ModelMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings_index = self.choices.len();
+        let search_label = if let Some(choice) = self.choices.get(self.selected) {
+            format!(
+                "Search models. Highlighted: {}",
+                choice_accessible_label(choice)
+            )
+        } else if self.selected == settings_index {
+            "Search models. Highlighted: Manage providers".to_owned()
+        } else {
+            "Search models. No model highlighted".to_owned()
+        };
         let viewport = window.viewport_size();
+        let mut pending_heading = None;
+        let rows: Vec<_> = self
+            .choices
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                if choice.heading.is_some() {
+                    pending_heading = choice.heading.clone();
+                }
+                self.visible(choice, cx)
+                    .then(|| (index, pending_heading.take()))
+            })
+            .collect();
+        let no_models = !self.search.read(cx).value().is_empty()
+            && !rows
+                .iter()
+                .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
         div()
             .id("model-menu")
             .role(gpui::Role::Menu)
             .aria_label("Choose model")
-            .track_focus(&self.focus)
-            .w(
-                (viewport.width - px(spacing::MD * 2.0))
-                    .min(px(crate::theme::MODEL_MENU_MAX_WIDTH)),
-            )
+            .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
             .max_h(viewport.height * 0.6)
-            .overflow_y_scroll()
             .p(px(spacing::XS))
             .flex()
             .flex_col()
+            .gap(px(spacing::XS))
             .min_w_0()
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .bg(cx.hull_theme().surface)
@@ -305,105 +405,134 @@ impl Render for ModelMenu {
                     cx.stop_propagation();
                 }),
             )
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers != gpui::Modifiers::default() {
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !modifiers.alt
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.function
+                {
+                    cx.emit(DismissEvent);
+                    return;
+                }
+                if modifiers != gpui::Modifiers::default() {
                     return;
                 }
                 match event.keystroke.key.as_str() {
                     "up" => this.step(false, cx),
                     "down" => this.step(true, cx),
-                    "enter" | "space" => this.activate(this.selected, window, cx),
+                    "enter" => this.activate(this.selected, window, cx),
                     "escape" => cx.emit(DismissEvent),
-                    "tab" => {
-                        cx.emit(DismissEvent);
-                        return;
-                    }
                     _ => return,
                 }
                 window.prevent_default();
                 cx.stop_propagation();
             }))
-            .when_some(self.status.clone(), |menu, status| {
-                let unknown = status.contains("Unknown");
-                let displayed = if status.starts_with("Local session: Unknown") {
-                    "Connection not checked".to_owned()
-                } else {
-                    status.clone()
-                };
-                let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
-                menu.child(
-                    div()
-                        .id("model-session-status")
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .when(loading, |row| {
-                            row.child(crate::hull_spinner::hull_spinner(
-                                crate::theme::HULL_SPINNER_INLINE_SIZE,
-                                false,
-                                cx,
-                            ))
-                        })
-                        .aria_label(displayed.clone())
-                        .min_w_0()
-                        .whitespace_normal()
-                        .px(px(spacing::SM))
-                        .py(px(spacing::XS))
-                        .text_size(px(META_SIZE))
-                        .text_color(if unknown {
-                            cx.hull_theme().status_waiting
-                        } else {
-                            cx.hull_theme().text_muted
-                        })
-                        .child(div().min_w_0().whitespace_normal().child(displayed))
-                        .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx)),
-                )
-            })
-            .children(self.choices.iter().enumerate().map(|(index, choice)| {
+            .child(Input::new(&self.search).aria_label(search_label).w_full())
+            .child(
                 div()
+                    .id("model-menu-results")
                     .flex()
                     .flex_col()
-                    .flex_shrink_0()
-                    .when_some(choice.heading.clone(), |row, heading| {
-                        row.child(
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .when_some(self.status.clone(), |menu, status| {
+                        let unknown = status.contains("Unknown");
+                        let displayed = if status.starts_with("Local session: Unknown") {
+                            "Connection not checked".to_owned()
+                        } else {
+                            status.clone()
+                        };
+                        let loading = status == crate::model_picker::LOADING_MODEL_STATUS;
+                        menu.child(
                             div()
+                                .id("model-session-status")
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::XS))
+                                .when(loading, |row| {
+                                    row.child(crate::hull_spinner::hull_spinner(
+                                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                                        false,
+                                        cx,
+                                    ))
+                                })
+                                .aria_label(displayed.clone())
+                                .min_w_0()
+                                .whitespace_normal()
                                 .px(px(spacing::SM))
                                 .py(px(spacing::XS))
                                 .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
-                                .child(heading),
+                                .text_color(if unknown {
+                                    cx.hull_theme().status_waiting
+                                } else {
+                                    cx.hull_theme().text_muted
+                                })
+                                .child(div().min_w_0().whitespace_normal().child(displayed))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(status.clone()).build(window, cx)
+                                }),
                         )
                     })
-                    .child(
-                        self.item(index, choice, cx)
-                            .child(self.row(index, choice, cx)),
-                    )
-            }))
-            .child(
-                ListItem::new("model-settings")
-                    .role(gpui::Role::MenuItem)
-                    .when(self.selected == settings_index, |item| {
-                        item.aria_active_descendant()
+                    .when(no_models, |menu| {
+                        menu.child(
+                            div()
+                                .id("model-no-matches")
+                                .role(gpui::Role::Status)
+                                .aria_label("No models match.")
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child("No models match.")
+                                .test_support(),
+                        )
                     })
-                    .text_size(px(META_SIZE))
-                    .accessibility_label("Manage providers")
-                    .selected(self.selected == settings_index)
-                    .secondary_selected(self.selected == settings_index)
-                    .border_t_1()
-                    .border_color(cx.hull_theme().border)
-                    .child("Manage providers…")
-                    .suffix(|_, _| Icon::new(IconName::Settings).small())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.activate(settings_index, window, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .px(px(spacing::SM))
-                    .py(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().text_muted)
-                    .child("Applies to the next turn"),
+                    .children(rows.into_iter().filter_map(|(index, heading)| {
+                        self.choices.get(index).map(|choice| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_shrink_0()
+                                .when_some(heading, |row, heading| {
+                                    row.child(
+                                        div()
+                                            .px(px(spacing::SM))
+                                            .py(px(spacing::XS))
+                                            .text_size(px(META_SIZE))
+                                            .text_color(cx.hull_theme().text_muted)
+                                            .child(heading),
+                                    )
+                                })
+                                .child(
+                                    self.item(index, choice, cx)
+                                        .child(self.row(index, choice, cx)),
+                                )
+                        })
+                    }))
+                    .child(
+                        ListItem::new("model-settings")
+                            .role(gpui::Role::MenuItem)
+                            .text_size(px(META_SIZE))
+                            .accessibility_label("Manage providers")
+                            .selected(self.selected == settings_index)
+                            .secondary_selected(self.selected == settings_index)
+                            .border_t_1()
+                            .border_color(cx.hull_theme().border)
+                            .child("Manage providers…")
+                            .suffix(|_, _| Icon::new(IconName::Settings).small())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate(settings_index, window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .px(px(spacing::SM))
+                            .py(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().text_muted)
+                            .child("Applies to the next turn"),
+                    ),
             )
     }
 }

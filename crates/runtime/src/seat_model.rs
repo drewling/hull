@@ -1,7 +1,6 @@
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{
-    CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget,
-    SourceRevision,
+    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, SourceRevision,
 };
 use hull_providers::RouteId;
 use tokio_util::sync::CancellationToken;
@@ -112,7 +111,6 @@ impl Runtime {
     pub async fn request_catalog_model_change(
         &self,
         data_dir: &std::path::Path,
-        command_id: CommandId,
         request: CatalogModelRequest,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _operation = self.begin_public_operation()?;
@@ -124,15 +122,10 @@ impl Runtime {
         if settings.route_source.as_ref() != Some(&request.route_source) {
             return Err(RuntimeError::SeatModelRouteUnavailable);
         }
-        let source = registry
-            .host_settings
-            .as_ref()
-            .and_then(|settings| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .find(|route| route.id == request.source_route)
-            })
+        let source = settings
+            .route_summaries
+            .iter()
+            .find(|route| route.id == request.source_route)
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
         if source.oauth_provider.is_some() && !source.has_credential_metadata {
             return Err(RuntimeError::SeatModelRouteUnavailable);
@@ -164,7 +157,6 @@ impl Runtime {
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)??;
         self.request_seat_model_change_admitted(
-            command_id,
             request.project,
             request.seat,
             request.expected_revision,
@@ -228,7 +220,6 @@ impl Runtime {
     /// invalid, or persistence fails.
     pub async fn request_seat_model_change(
         &self,
-        command_id: CommandId,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
@@ -236,23 +227,12 @@ impl Runtime {
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
         let project = project.into();
-        self.request_seat_model_change_admitted(
-            command_id,
-            project,
-            seat,
-            expected_revision,
-            target,
-        )
-        .await
+        self.request_seat_model_change_admitted(project, seat, expected_revision, target)
+            .await
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The admitted and public paths share the same complete selection request."
-    )]
     async fn request_seat_model_change_admitted(
         &self,
-        command_id: CommandId,
         project: Option<ProjectId>,
         seat: SeatId,
         expected_revision: u64,
@@ -265,15 +245,7 @@ impl Runtime {
         resolve_target_route(&registry, &target)?;
         self.store_change(project, None, {
             let target = target.clone();
-            move |store| {
-                store.request_seat_model_change(
-                    command_id,
-                    project,
-                    seat,
-                    expected_revision,
-                    target,
-                )
-            }
+            move |store| store.request_seat_model_change(project, seat, expected_revision, target)
         })
         .await
     }
@@ -328,8 +300,7 @@ fn initial_model(registry: &RouteRegistry) -> Option<SeatModelRoute> {
 }
 
 pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {
-    let apply_pending = selection.pending.is_some()
-        && selection.outcome != Some(hull_core::SeatModelSelectionOutcome::Failed);
+    let apply_pending = selection.pending.is_some() && !selection.pending_failed;
     let target = if apply_pending {
         selection.pending.as_ref().unwrap_or(&selection.current)
     } else {
@@ -347,27 +318,18 @@ pub(crate) fn resolve_target_route(
             .host_settings
             .as_ref()
             .and_then(|settings| settings.default_route.as_ref())
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
-        SeatModelTarget::Explicit(route) => {
-            let Some(configured_route) =
-                registry.routes.get(&RouteId::from(route.route_id.as_str()))
-            else {
-                return Err(RuntimeError::SeatModelRouteUnavailable);
-            };
-            if !registry.providers.contains_key(&configured_route.provider) {
-                return Err(RuntimeError::SeatModelRouteUnavailable);
-            }
-            return Ok(route.clone());
-        }
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?
+            .as_str(),
+        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
-    let Some(configured_route) = registry.routes.get(route_id) else {
+    let Some(configured_route) = registry.routes.get(&RouteId::from(route_id)) else {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     };
     if !registry.providers.contains_key(&configured_route.provider) {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     }
     Ok(SeatModelRoute {
-        route_id: route_id.as_str().to_owned(),
+        route_id: route_id.to_owned(),
     })
 }
 

@@ -96,7 +96,15 @@ pub(super) fn render_profile_row(
         .when_some(
             row.feedback
                 .filter(|feedback| feedback.retry_route_refresh && !row.busy)
-                .map(|_| render_route_retry_action(index, &row_id, &route_retry_focus, cx)),
+                .map(|_| {
+                    render_route_retry_action(
+                        index,
+                        &row_id,
+                        provider_label(row.option.provider),
+                        &route_retry_focus,
+                        cx,
+                    )
+                }),
             gpui::ParentElement::child,
         );
 
@@ -155,12 +163,14 @@ pub(super) fn render_profile_row(
 fn render_route_retry_action(
     index: usize,
     row_id: &str,
+    provider: &str,
     focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
 ) -> Button {
     let restore_focus = focus.clone();
     Button::new(format!("{row_id}-retry-routes"))
         .label("Refresh models")
+        .accessibility_label(format!("Refresh models for {provider}"))
         .small()
         .outline()
         .track_focus(focus)
@@ -214,17 +224,18 @@ fn render_profile_action(
 ) -> Button {
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
     let is_saved = has_saved_session(row.status);
+    // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
+    let provider = provider_label(row.option.provider);
+    let phase = match (row.busy, is_saved) {
+        (true, true) => LoadingPhase::Updating,
+        (true, false) => LoadingPhase::Waiting,
+        (false, _) => LoadingPhase::Checking,
+    };
+    let (loading_label, loading_accessible) = loading_names(phase, provider);
     match action_kind {
         ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
-            .label(if row.busy {
-                if is_saved {
-                    "Updating…"
-                } else {
-                    "Waiting…"
-                }
-            } else {
-                "Checking…"
-            })
+            .label(loading_label)
+            .accessibility_label(loading_accessible)
             .small()
             .outline()
             .disabled(true)
@@ -233,6 +244,7 @@ fn render_profile_action(
             let restore_focus = action_focus.clone();
             Button::new(format!("{row_id}-action"))
                 .label("Disconnect")
+                .accessibility_label(format!("Disconnect {provider}"))
                 .small()
                 .outline()
                 .tooltip("Removes saved credentials for this provider from this Mac")
@@ -247,6 +259,7 @@ fn render_profile_action(
         }
         ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
             .label("Retry")
+            .accessibility_label(format!("Retry checking {provider}"))
             .small()
             .outline()
             .track_focus(action_focus)
@@ -261,6 +274,11 @@ fn render_profile_action(
                 } else {
                     "Connect"
                 })
+                .accessibility_label(if kind == ProfileActionKind::TryAgain {
+                    format!("Try connecting {provider} again")
+                } else {
+                    format!("Connect {provider}")
+                })
                 .small()
                 .outline()
                 .track_focus(action_focus)
@@ -274,6 +292,7 @@ fn render_profile_action(
         }
         ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
             .label("Connect")
+            .accessibility_label(format!("Connect {provider}"))
             .small()
             .outline()
             .disabled(true)
@@ -339,7 +358,7 @@ fn render_profile_status_line(
     }
     if row.busy {
         line = line.child(crate::hull_spinner::hull_spinner(
-            crate::theme::HULL_SPINNER_INLINE_SIZE,
+            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
             false,
             cx,
         ));
@@ -382,6 +401,22 @@ fn profile_action_kind(
     }
 }
 
+#[derive(Clone, Copy)]
+enum LoadingPhase {
+    Updating,
+    Waiting,
+    Checking,
+}
+
+/// Visible text and the spoken name of the disabled in-progress action, so they never disagree.
+fn loading_names(phase: LoadingPhase, provider: &str) -> (&'static str, String) {
+    match phase {
+        LoadingPhase::Updating => ("Updating…", format!("Updating {provider}")),
+        LoadingPhase::Waiting => ("Waiting…", format!("Waiting for {provider} sign-in")),
+        LoadingPhase::Checking => ("Checking…", format!("Checking {provider}")),
+    }
+}
+
 pub(super) fn provider_label(provider: AuthProvider) -> &'static str {
     match provider {
         AuthProvider::OpenAi => "OpenAI / ChatGPT",
@@ -418,4 +453,25 @@ fn status_presentation(status: ProfileStatus) -> String {
         ProfileStatus::Unavailable => "Couldn't check connection status. Retry.",
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LoadingPhase, loading_names};
+
+    #[test]
+    fn busy_actions_are_named_for_what_is_happening() {
+        assert_eq!(
+            loading_names(LoadingPhase::Waiting, "Anthropic").1,
+            "Waiting for Anthropic sign-in"
+        );
+        assert_eq!(
+            loading_names(LoadingPhase::Updating, "Anthropic").1,
+            "Updating Anthropic"
+        );
+        assert_eq!(
+            loading_names(LoadingPhase::Checking, "Anthropic").1,
+            "Checking Anthropic"
+        );
+    }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::CommandId;
 use tempfile::TempDir;
 
 fn route(name: &str) -> SeatModelRoute {
@@ -29,7 +30,6 @@ fn project_free_lead_model_is_pinned_and_persists_across_reopen() {
     assert_eq!(unchanged, pinned);
     let selected = store
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             pinned.revision,
@@ -62,7 +62,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         .unwrap();
     let target = SeatModelTarget::Explicit(route("selected"));
     assert!(matches!(
-        store.request_seat_model_change(CommandId::new(), other_project, seat, 0, target.clone()),
+        store.request_seat_model_change(other_project, seat, 0, target.clone()),
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
@@ -70,13 +70,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
-        store.request_seat_model_change(
-            CommandId::new(),
-            project,
-            SeatId::new(),
-            0,
-            target.clone()
-        ),
+        store.request_seat_model_change(project, SeatId::new(), 0, target.clone()),
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
@@ -95,7 +89,6 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let command = CommandId::new();
     let target = route("fast");
     let store = Store::open(&database).unwrap();
     store
@@ -116,7 +109,6 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
 
     let first = store
         .request_seat_model_change(
-            command,
             project,
             seat,
             initial.revision,
@@ -126,11 +118,8 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     assert_eq!(first.revision, 1);
     assert_eq!(first.current, SeatModelTarget::Explicit(target.clone()));
     assert_eq!(first.pending, None);
-    assert_eq!(first.outcome, Some(SeatModelSelectionOutcome::Applied));
-
     let repeated = store
         .request_seat_model_change(
-            CommandId::new(),
             project,
             seat,
             first.revision,
@@ -140,14 +129,85 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     assert_eq!(repeated.revision, 2);
     assert_eq!(repeated.current, first.current);
     assert_eq!(repeated.pending, None);
-    assert_eq!(repeated.outcome, Some(SeatModelSelectionOutcome::Applied));
     drop(store);
 
-    let reopened = Store::open(&database).unwrap();
     assert_eq!(
-        reopened.seat_model_selection(project, seat).unwrap(),
+        Store::open(&database)
+            .unwrap()
+            .seat_model_selection(project, seat)
+            .unwrap(),
         repeated
     );
+}
+
+#[test]
+fn stored_model_outcomes_remain_readable_without_rewriting_them() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("outcomes.sqlite3");
+    let mut store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Model", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let pending = SeatModelTarget::Explicit(route("pending"));
+    for outcome in ["applied", "pending", "superseded", "cleared", "failed"] {
+        store
+            .with_connection(|connection| {
+                connection.execute(
+                "UPDATE seats SET model_route_pending_json=?2,model_route_outcome=?3 WHERE id=?1",
+                params![seat.to_string(), serde_json::to_string(&pending)?, outcome],
+            )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        store = Store::open(&database).unwrap();
+        let selection = store.seat_model_selection(project, seat).unwrap();
+        assert_eq!(selection.pending, Some(pending.clone()));
+        assert_eq!(selection.pending_failed, outcome == "failed");
+        let saved: String = store
+            .with_connection(|connection| {
+                Ok(connection.query_row(
+                    "SELECT model_route_outcome FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(saved, outcome);
+    }
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    let selection = reopened.seat_model_selection(project, seat).unwrap();
+    assert_eq!(selection.pending, Some(pending));
+    assert!(selection.pending_failed);
+}
+
+#[test]
+fn stale_model_selection_revision_cannot_repeat_a_committed_change() {
+    let directory = TempDir::new().unwrap();
+    let store = Store::open(directory.path().join("stale-selection.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Model", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let target = SeatModelTarget::Explicit(route("selected"));
+    let first = store
+        .request_seat_model_change(project, seat, 0, target.clone())
+        .unwrap();
+    assert!(matches!(
+        store.request_seat_model_change(project, seat, 0, target),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), first);
 }
 
 #[test]
@@ -171,31 +231,18 @@ fn selecting_current_route_clears_pending_route() {
     let current = SeatModelTarget::Explicit(route("current"));
     let pending_target = SeatModelTarget::Explicit(route("pending"));
     let selected = store
-        .request_seat_model_change(CommandId::new(), project, seat, 0, current.clone())
+        .request_seat_model_change(project, seat, 0, current.clone())
         .unwrap();
     create_running_test_run(&store, project, seat);
     let pending = store
-        .request_seat_model_change(
-            CommandId::new(),
-            project,
-            seat,
-            selected.revision,
-            pending_target,
-        )
+        .request_seat_model_change(project, seat, selected.revision, pending_target)
         .unwrap();
 
     let cleared = store
-        .request_seat_model_change(
-            CommandId::new(),
-            project,
-            seat,
-            pending.revision,
-            current.clone(),
-        )
+        .request_seat_model_change(project, seat, pending.revision, current.clone())
         .unwrap();
     assert_eq!(cleared.current, current);
     assert_eq!(cleared.pending, None);
-    assert_eq!(cleared.outcome, Some(SeatModelSelectionOutcome::Cleared));
 }
 
 #[test]
@@ -228,7 +275,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
                 1,
                 &selected,
                 Some(&SeatModelTarget::HostDefault),
-                SeatModelSelectionOutcome::Pending,
+                false,
             )?;
             transaction.commit()?;
             Ok(())
@@ -263,7 +310,6 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
     assert_eq!(applied.revision, pending.revision + 1);
     assert_eq!(applied.current, SeatModelTarget::HostDefault);
     assert_eq!(applied.pending, None);
-    assert_eq!(applied.outcome, Some(SeatModelSelectionOutcome::Applied));
 }
 
 fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> hull_core::RunId {
@@ -317,12 +363,12 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     let current_target = SeatModelTarget::Explicit(route("valid"));
     let pending_target = SeatModelTarget::Explicit(route("unavailable"));
     store
-        .request_seat_model_change(CommandId::new(), project, seat, 0, current_target.clone())
+        .request_seat_model_change(project, seat, 0, current_target.clone())
         .unwrap();
     let run = create_running_test_run(&store, project, seat);
 
     let pending = store
-        .request_seat_model_change(CommandId::new(), project, seat, 1, pending_target.clone())
+        .request_seat_model_change(project, seat, 1, pending_target.clone())
         .unwrap();
     assert_eq!(
         store
@@ -355,7 +401,7 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     assert_eq!(failed.revision, pending.revision + 1);
     assert_eq!(failed.current, current_target);
     assert_eq!(failed.pending, Some(pending_target.clone()));
-    assert_eq!(failed.outcome, Some(SeatModelSelectionOutcome::Failed));
+    assert!(failed.pending_failed);
     drop(store);
     let reopened = Store::open(directory.path().join("release-pending.sqlite3")).unwrap();
     assert_eq!(

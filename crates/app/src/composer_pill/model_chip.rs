@@ -71,7 +71,7 @@ fn inactive_model_chip(
         theme.text_muted
     };
     let icon = if state == ModelChipState::Loading {
-        crate::hull_spinner::hull_spinner(crate::theme::HULL_SPINNER_INLINE_SIZE, true, cx)
+        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
     } else if unavailable {
         Icon::new(IconName::TriangleAlert)
             .size(px(ICON_SIZE_SM))
@@ -341,10 +341,10 @@ impl Composer {
                 }
                 let menu = cx.new(|cx| {
                     model_menu::ModelMenu::new(
-                        choices.clone(),
-                        status.clone(),
+                        (choices.clone(), status.clone()),
                         Some(handler.clone()),
                         return_focus.clone(),
+                        window,
                         cx,
                     )
                 });

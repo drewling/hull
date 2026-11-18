@@ -95,8 +95,8 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SeatModelTarget, SetPresenceInput, WorkExecutionInputPin, WorkExecutionInputV1,
+    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
@@ -132,7 +132,6 @@ pub use seat_model::{
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
-    transcript_blocks_without_repeated_hook_configuration_diagnostics,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};

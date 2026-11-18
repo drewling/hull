@@ -66,8 +66,10 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
     let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, seat));
+    let (send_subscription, send_events) =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let click = click_send_button(&shell, window).await;
     let timeout = window.executor().timer(Duration::from_secs(5));
     let outcome = match futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await {
         futures_util::future::Either::Left((Ok(()), _)) => None,
@@ -107,14 +109,19 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
                 }
             }
         }
+        let submission = window
+            .update(|_, cx| crate::seat_view::tests::submission_diagnostic(chat.read(cx), cx));
         let summary = window.update(|_, cx| {
             crate::transcript::tests::diagnostic(transcript.read(cx), Some(FIRST_REPLY))
         });
         panic!(
-            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; {summary}",
-            run.is_some()
+            "host descriptor gate failed: {category}; phase={phase}; running_observed={}; matching_completed={completed}; lagged={lagged}; closed={closed}; scan_limit={scan_limit}; composer_send_events={}; click={}; submission={submission}; transcript={summary}",
+            run.is_some(),
+            send_events.load(Ordering::Relaxed),
+            click.details
         );
     }
+    drop(send_subscription);
     let completed = async {
         let mut started = None;
         loop {
@@ -188,8 +195,10 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
     let (mut admitted, _) = host.subscribe_run_streams();
+    let send_event_observer = (preset == "ollama")
+        .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
     type_message(window, &chat, FIRST_PROMPT);
-    click_send_button(&shell, window).await;
+    let click = click_send_button(&shell, window).await;
     let first_reply = wait_for_reply(window, &transcript, &server, FIRST_REPLY);
     if let Err(error) = std::panic::AssertUnwindSafe(first_reply)
         .catch_unwind()
@@ -198,9 +207,16 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
         let evidence = window.update(|_, cx| {
             first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes, &mut admitted)
         });
-        eprintln!("first-response failure evidence: {evidence}");
+        let send_event_count = send_event_observer
+            .as_ref()
+            .map(|(_, count)| count.load(Ordering::Relaxed));
+        eprintln!(
+            "first-response failure evidence: {evidence}; composer_send_events={send_event_count:?}; click_disabled={:?}; click={}",
+            click.disabled, click.details
+        );
         std::panic::resume_unwind(error);
     }
+    drop(send_event_observer);
     finish_local_chat(window, &shell, &chat, &transcript, server).await;
 }
 
@@ -220,8 +236,16 @@ async fn finish_local_chat(
             && summary.contains("settled=true")
     );
     assert!(!summary.contains(FIRST_REPLY));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Not now"))
+        );
+    });
     type_message(window, chat, SECOND_PROMPT);
-    click_send_button(shell, window).await;
+    let _click = click_send_button(shell, window).await;
     wait_for_reply(window, transcript, &server, SECOND_REPLY).await;
 
     let (requests, phase) = server.finish();
@@ -316,7 +340,11 @@ async fn wait_for_disconnected_hull(
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     assert!(
@@ -345,12 +373,16 @@ async fn open_provider_settings(
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     let button = snapshots
         .iter()
-        .find(|item| item.label() == Some("Connect"))
+        .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
         .unwrap()
         .bounds();
     window.simulate_click(button.center(), Modifiers::default());
@@ -359,7 +391,23 @@ async fn open_provider_settings(
     }))
     .catch_unwind()
     .await
-    .unwrap_or_else(|_| panic!("provider recovery did not open Settings"));
+    .unwrap_or_else(|_| {
+        let evidence = snapshots
+            .iter()
+            .filter(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+            .map(|item| {
+                format!(
+                    "path={:?}, visible={}, disabled={:?}, bounds={:?}",
+                    item.path(),
+                    item.visible(),
+                    item.disabled(),
+                    item.bounds()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        panic!("provider recovery did not open Settings; Connect targets: {evidence}")
+    });
 }
 
 fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &str, keyed: bool) {
@@ -384,24 +432,48 @@ fn write_local_route(root: &std::path::Path, listener: &TcpListener, preset: &st
     .unwrap();
 }
 
-async fn click_send_button(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext) {
+struct SendClickEvidence {
+    disabled: Option<bool>,
+    details: String,
+}
+
+async fn click_send_button(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) -> SendClickEvidence {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let (position, status) = window.update(|window, cx| {
+        let (target, status, before) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let position = gpui_kit::base::test_support::snapshots(window)
+            let targets = gpui_kit::base::test_support::snapshots(window);
+            let target = targets
                 .iter()
                 .find(|item| item.label() == Some("Send message"))
-                .map(|item| item.bounds().center());
+                .map(|item| {
+                    (
+                        item.bounds().center(),
+                        item.disabled(),
+                        format!("{:?}", item.path()),
+                    )
+                });
             let status = shell
                 .read(cx)
                 .host_runtime_data()
                 .map(|data| data.provider_recovery_status());
-            (position, status)
+            (
+                target,
+                status,
+                send_target_snapshot_summary(window, &targets),
+            )
         });
-        if let Some(position) = position {
+        if let Some((position, disabled, selected_path)) = target {
             window.simulate_click(position, Modifiers::default());
-            return;
+            return SendClickEvidence {
+                disabled,
+                details: format!(
+                    "selected_path={selected_path}; center={position:?}; pre_click={before}"
+                ),
+            };
         }
         assert!(
             Instant::now() < deadline,
@@ -410,6 +482,30 @@ async fn click_send_button(shell: &gpui::Entity<AppShell>, window: &mut gpui::Vi
         window.run_until_parked();
         window.executor().timer(Duration::from_millis(16)).await;
     }
+}
+
+fn send_target_snapshot_summary(
+    window: &gpui::Window,
+    snapshots: &[gpui_kit::base::test_support::ElementSnapshot],
+) -> String {
+    let viewport = gpui::Bounds::new(Default::default(), window.viewport_size());
+    let mut targets: Vec<_> = snapshots
+        .iter()
+        .filter(|item| item.label() == Some("Send message"))
+        .map(|item| {
+            format!(
+                "path={:?}, visible={}, bounds={:?}, clipped={:?}, center={:?}, disabled={:?}",
+                item.path(),
+                item.visible(),
+                item.bounds(),
+                item.bounds().intersect(&viewport),
+                item.bounds().center(),
+                item.disabled(),
+            )
+        })
+        .collect();
+    targets.sort();
+    format!("viewport={viewport:?}; targets={targets:?}")
 }
 
 fn type_message(

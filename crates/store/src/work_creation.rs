@@ -180,8 +180,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the command conflicts with an earlier receipt, the project is missing,
-    /// or any database or serialization operation fails.
+    /// Returns an error if the project is missing, the seat is not a member, or persistence fails.
     pub fn create_task(
         &self,
         _command_id: CommandId,
@@ -201,6 +200,7 @@ impl Store {
             if !exists {
                 return Err(StoreError::ProjectNotFound);
             }
+            validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
                 "INSERT INTO tasks(id,project_id,title,accepted_at,owner) VALUES(?1,?2,?3,?4,?5)",
                 params![

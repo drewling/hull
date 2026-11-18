@@ -14,12 +14,11 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
+use crate::composer_pill::COMPOSER_ACTION_SIZE;
+use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{
-        COMPOSER_ACTION_SIZE, CONTROL_RADIUS, HULL_SPINNER_INLINE_SIZE, ICON_SIZE_SM, META_SIZE,
-        spacing,
-    },
+    theme::{CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

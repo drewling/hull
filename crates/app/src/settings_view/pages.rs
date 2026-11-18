@@ -10,10 +10,11 @@ use gpui_component::{Icon, IconName};
 
 use super::{SettingsEvent, SettingsView};
 use crate::hull_row::HullRow;
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT,
-    SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP, spacing,
+use crate::sidebar::{
+    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X,
+    SIDEBAR_STATUS_GAP,
 };
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, spacing};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -159,6 +160,7 @@ impl SettingsView {
             .gap(px(SIDEBAR_STATUS_GAP))
             .h(px(SIDEBAR_NAV_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
+            .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
             .accessibility_label(if self.page == page {
                 // Native accessibility adapters do not expose "selected" on a button, so say it.
@@ -175,7 +177,7 @@ impl SettingsView {
             .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)));
         div()
             .debug_selector(|| format!("settings-nav-{}", page.label()))
-            .when(fill, |wrapper| wrapper.w_full())
+            .when(fill, |wrapper| wrapper.w_full().px(px(SIDEBAR_ROW_INSET)))
             .child(row)
             .into_any_element()
     }

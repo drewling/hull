@@ -96,3 +96,95 @@ async fn cli_transcript_exposes_resumable_unverified_fragments() {
     assert_eq!(serde_json::from_str::<Message>(&json).unwrap(), expected);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
+
+const HOOK_WARNINGS: [&str; 4] = [
+    "Hook diagnostic from project hooks.json: hook configuration is not valid JSON",
+    "Hook diagnostic from project hooks.json: hook configuration is not valid JSON",
+    "Hook diagnostic from project hooks.json: hook configuration must contain a hooks object",
+    "Hook diagnostic from project hooks.json: hook configuration is not valid JSON",
+];
+
+async fn completed_hook_warnings(
+    runtime: &Runtime,
+    store: &Store,
+    root: &Path,
+) -> (ProjectId, SeatId) {
+    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
+    runtime
+        .create_project(CommandId::new(), project, "Work".into(), root.into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Builder".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    store
+        .create_task(CommandId::new(), project, task, "Work", seat)
+        .unwrap();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: RunTarget::Project { project, task },
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    for warning in HOOK_WARNINGS {
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                &Message::new(
+                    MessageId::new(),
+                    Role::HookNote,
+                    vec![ContentBlock::Text {
+                        text: warning.into(),
+                    }],
+                ),
+            )
+            .unwrap();
+    }
+    store
+        .finish_run(run, RunState::Completed, seat, None)
+        .unwrap();
+    (project, seat)
+}
+
+#[tokio::test]
+async fn cli_transcript_preserves_recorded_hook_warning_transitions() {
+    let directory = TempDir::new().unwrap();
+    let artifacts = directory.path().join("artifacts");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![]).unwrap();
+    let (project, seat) = completed_hook_warnings(&runtime, &store, directory.path()).await;
+    let response = cli::execute(
+        &runtime,
+        project,
+        &artifacts,
+        &cli::CliCommand::SeatTranscript {
+            seat: seat.to_string(),
+            cursor: None,
+        },
+    )
+    .await
+    .unwrap();
+    let blocks: Vec<hull_runtime::TranscriptMessageBlock> =
+        serde_json::from_value(response["messages"].clone()).unwrap();
+    let texts: Vec<_> = blocks
+        .iter()
+        .flat_map(|block| block.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, HOOK_WARNINGS);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}

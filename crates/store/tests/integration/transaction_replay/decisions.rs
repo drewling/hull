@@ -83,15 +83,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
     store.create_decision_for_run(input.clone()).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let history = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     assert!(matches!(
         store.create_decision_for_run(input),
@@ -100,15 +92,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(
         store
-            .decision_history_page(
-                Actor::User,
-                &[project],
-                false,
-                Some(project),
-                decision,
-                None,
-                20
-            )
+            .decision_history_page(&[project], false, Some(project), decision, None, 20)
             .unwrap()
             .items,
         history.items
@@ -159,7 +143,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .unwrap();
     let input = hull_core::AwayBriefingInput {
         interval,
-        actor: Actor::User,
         authorized_projects: vec![project],
         include_host: false,
     };
@@ -183,7 +166,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .answer_decision(hull_store::AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::FIRST,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -274,7 +256,7 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
     assert_eq!(
         store
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project),),
                 request.id,
             )
             .unwrap()
@@ -320,7 +302,7 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
     ));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -361,7 +343,7 @@ fn stale_tool_call_provenance_is_rejected_without_writing() {
     ));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -378,7 +360,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
     let foreign_task = TaskId::new();
     store
         .create_work(CreateWorkInput {
-            command_id: CommandId::new(),
             task: foreign_task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Unrelated same-scope task".into(),

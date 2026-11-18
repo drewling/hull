@@ -6,7 +6,7 @@ use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, WakeDispatchInput, WakeDispatchOutcome,
 };
 
-fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+pub(super) fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
     alternate.id = RouteId::from("host-away-alternate");
@@ -58,7 +58,7 @@ async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
         .unwrap();
 }
 
-async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
+pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::DecisionSnapshot {
     let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
         "ask",
         "project.ask_user",
@@ -161,7 +161,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         WakeDispatchInput {
             project: None,
             wake: wakes[0].clone(),
-            generate_command_id: CommandId::new(),
             route: Some(RouteId::from("host-away")),
             effort: None,
             max_output_tokens: None,
@@ -225,7 +224,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         .selection;
     runtime
         .request_seat_model_change(
-            CommandId::new(),
             None,
             seat,
             current.revision,
@@ -239,7 +237,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let input = WakeDispatchInput {
         project: None,
         wake: wakes[0].clone(),
-        generate_command_id: CommandId::new(),
         route: Some(RouteId::from("host-away")),
         effort: None,
         max_output_tokens: None,

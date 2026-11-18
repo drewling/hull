@@ -1,6 +1,6 @@
 use super::{
-    CommandId, ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelSelectionOutcome,
-    SeatModelTarget, Store, StoreError, TransactionBehavior,
+    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, Store, StoreError,
+    TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,6 @@ impl Store {
     /// target is invalid, or the Store cannot persist the selection.
     pub fn request_seat_model_change(
         &self,
-        _command_id: CommandId,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
@@ -90,28 +89,12 @@ impl Store {
             }
             let busy = seat_has_active_work(&transaction, project, seat)?;
             let same_as_current = current.current == target;
-            let (next_current, next_pending, outcome) = if same_as_current {
-                (
-                    current.current.clone(),
-                    None,
-                    if current.pending.is_some() {
-                        SeatModelSelectionOutcome::Cleared
-                    } else {
-                        SeatModelSelectionOutcome::Applied
-                    },
-                )
+            let (next_current, next_pending) = if same_as_current {
+                (current.current.clone(), None)
             } else if busy {
-                (
-                    current.current.clone(),
-                    Some(target),
-                    if current.pending.is_some() {
-                        SeatModelSelectionOutcome::Superseded
-                    } else {
-                        SeatModelSelectionOutcome::Pending
-                    },
-                )
+                (current.current.clone(), Some(target))
             } else {
-                (target, None, SeatModelSelectionOutcome::Applied)
+                (target, None)
             };
             let revision = current
                 .revision
@@ -124,7 +107,7 @@ impl Store {
                 revision,
                 &next_current,
                 next_pending.as_ref(),
-                outcome,
+                false,
             )?;
             let selection = SeatModelSelection {
                 project,
@@ -132,7 +115,7 @@ impl Store {
                 revision,
                 current: next_current,
                 pending: next_pending,
-                outcome: Some(outcome),
+                pending_failed: false,
             };
             transaction.commit()?;
             Ok(selection)
@@ -163,7 +146,7 @@ impl Store {
             let current = load_selection(&transaction, project, seat)?;
             if current.revision != expected_revision
                 || current.pending.as_ref() != Some(target)
-                || current.outcome == Some(SeatModelSelectionOutcome::Failed)
+                || current.pending_failed
                 || seat_has_active_work(&transaction, project, seat)?
             {
                 transaction.commit()?;
@@ -180,7 +163,7 @@ impl Store {
                 revision,
                 &current.current,
                 Some(target),
-                SeatModelSelectionOutcome::Failed,
+                true,
             )?;
             let failed = SeatModelSelection {
                 project,
@@ -188,7 +171,7 @@ impl Store {
                 revision,
                 current: current.current,
                 pending: Some(target.clone()),
-                outcome: Some(SeatModelSelectionOutcome::Failed),
+                pending_failed: true,
             };
             transaction.commit()?;
             Ok(Some(failed))
@@ -230,9 +213,11 @@ fn load_selection(
             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
         current,
         pending,
-        outcome: outcome
-            .map(|text| serde_json::from_value(serde_json::Value::String(text)))
-            .transpose()?,
+        pending_failed: match outcome.as_deref() {
+            None | Some("applied" | "pending" | "superseded" | "cleared") => false,
+            Some("failed") => true,
+            Some(_) => return Err(StoreError::MalformedRecord),
+        },
     })
 }
 
@@ -250,7 +235,7 @@ pub(super) fn validate_and_apply_admission(
     if !admission.apply_pending {
         return Ok(());
     }
-    if selection.outcome == Some(SeatModelSelectionOutcome::Failed) && selection.pending.is_some() {
+    if selection.pending_failed && selection.pending.is_some() {
         return Err(StoreError::RevisionConflict);
     }
     let selected = selection.pending.as_ref().unwrap_or(&selection.current);
@@ -269,15 +254,7 @@ pub(super) fn validate_and_apply_admission(
         .revision
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(
-        transaction,
-        project,
-        seat,
-        revision,
-        &pending,
-        None,
-        SeatModelSelectionOutcome::Applied,
-    )?;
+    persist_selection(transaction, project, seat, revision, &pending, None, false)?;
     Ok(())
 }
 
@@ -321,14 +298,11 @@ fn persist_selection(
     revision: u64,
     current: &SeatModelTarget,
     pending: Option<&SeatModelTarget>,
-    outcome: SeatModelSelectionOutcome,
+    pending_failed: bool,
 ) -> Result<(), StoreError> {
     let current_json = Some(serde_json::to_string(current)?);
     let pending_json = pending.map(serde_json::to_string).transpose()?;
-    let outcome_text = serde_json::to_value(outcome)?
-        .as_str()
-        .ok_or(StoreError::MalformedRecord)?
-        .to_owned();
+    let outcome_text = pending_failed.then_some("failed");
     let changed = transaction.execute(
         "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,
          model_route_revision=?5,model_route_outcome=?6 WHERE project_id IS ?1 AND id=?2",

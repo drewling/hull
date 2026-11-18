@@ -377,7 +377,7 @@ pub(super) mod tests {
         let project = data.project();
         let seat = SeatId::new();
         let task = TaskId::new();
-        let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
+        let (mut snapshot, answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
                 .create_seat(
@@ -391,7 +391,6 @@ pub(super) mod tests {
                 .unwrap();
             runtime
                 .create_work(CreateWorkInput {
-                    command_id: CommandId::new(),
                     task,
                     scope: Scope::new(project, None, None).unwrap(),
                     title: "Choose a route".into(),
@@ -439,7 +438,6 @@ pub(super) mod tests {
                     user_override_reason: None,
                 })
                 .unwrap();
-            answer.answer.expected_revision = DecisionRevision::new(2).unwrap();
             answer
         });
         block_on_without_tokio(setup).unwrap()

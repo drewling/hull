@@ -180,11 +180,9 @@ pub(super) async fn send(
         )));
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
-    let generate_command = CommandId::new();
     if explicit_route_override {
         runtime
             .generate(
-                generate_command,
                 seat_id,
                 hull_runtime::SeatMessageExecution {
                     run,
@@ -241,7 +239,6 @@ async fn select_model(
 
     let updated_selection = runtime
         .request_seat_model_change(
-            CommandId::new(),
             project,
             seat,
             selection.selection.revision,

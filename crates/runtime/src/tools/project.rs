@@ -333,6 +333,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
                     "seat": {"type": "string"},
                     "name": {"type": "string"}
                 },
@@ -492,6 +493,17 @@ impl ToolRegistration {
                         "type": "string",
                         "minLength": 1,
                         "description": "ID of a task in the current project. Returns its latest run state and final assistant text when that run completed."
+                    },
+                    "cursor": {
+                        "type": "object",
+                        "description": "The next_cursor from the preceding task result page, unchanged.",
+                        "properties": {
+                            "project": {"type":"string"}, "task": {"type":"string"},
+                            "run": {"type":"string"}, "message": {"type":"string"},
+                            "hash": {"type":"string", "minLength":64, "maxLength":64}, "offset": {"type":"integer"}
+                        },
+                        "required": ["project", "task", "run", "message", "hash", "offset"],
+                        "additionalProperties": false
                     }
                 },
                 "required": ["task_id"],

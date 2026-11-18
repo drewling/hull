@@ -177,7 +177,6 @@ pub struct PinnedProposal {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DecisionAnswer {
     pub decision: DecisionId,
-    pub expected_revision: DecisionRevision,
     pub command: CommandId,
     pub actor: Actor,
     pub origin: AnswerOrigin,
@@ -227,8 +226,6 @@ pub enum DecisionError {
     ResponseKindMismatch,
     #[error("decision response violates an option constraint")]
     ResponseConstraintViolation,
-    #[error("decision revision is stale")]
-    StaleRevision,
     #[error("answer actor is not the current holder")]
     NotCurrentHolder,
     #[error("answer actor or delegated authority is not authorized")]
@@ -352,7 +349,7 @@ impl DecisionAnswer {
     ///
     /// # Errors
     ///
-    /// Returns a [`DecisionError`] when the request, option, payload, revision, or authority is invalid.
+    /// Returns a [`DecisionError`] when the request, option, payload, or authority is invalid.
     pub fn validate_for(
         &self,
         request: &DecisionRequest,
@@ -364,9 +361,6 @@ impl DecisionAnswer {
         }
         if self.decision != request.id {
             return Err(DecisionError::OptionNotAllowed);
-        }
-        if self.expected_revision != request.revision {
-            return Err(DecisionError::StaleRevision);
         }
         if request.current_holder() != Some(current_holder) {
             return Err(DecisionError::NotCurrentHolder);
@@ -380,7 +374,10 @@ impl DecisionAnswer {
             }
             AnswerOrigin::Automatic {
                 delegating_authority,
-            } if self.actor != Actor::System || delegating_authority != current_holder => {
+            } if self.actor != Actor::System
+                || (delegating_authority != current_holder
+                    && delegating_authority != Actor::User) =>
+            {
                 return Err(DecisionError::ActorNotAuthorized);
             }
             _ => {}
@@ -508,7 +505,6 @@ mod tests {
     fn answer(request: &DecisionRequest, actor: Actor, origin: AnswerOrigin) -> DecisionAnswer {
         DecisionAnswer {
             decision: request.id,
-            expected_revision: request.revision,
             command: CommandId::new(),
             actor,
             origin,
@@ -651,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_answer_records_system_actor_and_requires_current_holder_delegation() {
+    fn automatic_answer_accepts_user_delegation_for_seat_holder() {
         let holder = Actor::Seat(crate::SeatId::new());
         let request = request(holder, Vec::new());
         let mut answer = answer(
@@ -664,6 +660,10 @@ mod tests {
         assert!(answer.validate_for(&request, holder).is_ok());
         answer.origin = AnswerOrigin::Automatic {
             delegating_authority: Actor::User,
+        };
+        assert!(answer.validate_for(&request, holder).is_ok());
+        answer.origin = AnswerOrigin::Automatic {
+            delegating_authority: Actor::System,
         };
         assert_eq!(
             answer.validate_for(&request, holder),

@@ -8,7 +8,12 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let grandchild_pid_path = root.path().join("cancel-grandchild.pid");
     fs::create_dir_all(root.path().join("project")).unwrap();
     let executable = std::env::current_exe().unwrap();
-    let child_args = child_checkpoint_args(&marker, &grandchild_pid_path);
+    let readiness = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let child_args = child_checkpoint_args(
+        &marker,
+        &grandchild_pid_path,
+        readiness.local_addr().unwrap(),
+    );
     let registration = process_registration(
         project,
         &root.path().join("project"),
@@ -38,7 +43,7 @@ async fn public_cancel_kills_started_process_and_persists_unknown_effect() {
     let generation_command = generate_command(&h, run);
     let generate = tokio::spawn(generation_command);
 
-    wait_for_checkpoint(&marker, &grandchild_pid_path).await;
+    wait_for_checkpoint(&readiness).await;
     let cancel_started = Instant::now();
     h.runtime.cancel(run).await.unwrap();
     assert!(cancel_started.elapsed() < Duration::from_secs(30));

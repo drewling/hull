@@ -139,16 +139,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
-- Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
+- Evidence: one mutable `decisions` row retains `snapshot_json` and indexed state/holder projections; history uses activity rows. Route changes retain an expected revision, while answers validate the current state, holder and option and retain an exact retry receipt.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
 - Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
 - Depends on: P2-04.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
-- Evidence: `seat_lifecycle`, `seat_turn_limits`, `seat_todo_plans` and the `model_route_current/pending/revision/outcome` columns (5 outcomes) total about 1.7K LOC.
-- How: put these on seats: `model`, `max_turns`, `working_dir`, `lifecycle`, `last_active_at`, and `todo_json` validated by the existing `core/todo.rs` type (one active item). Read the model at turn admission. About 350 LOC.
-- Boundary: main's seat-model JSON and revision/outcome state remains; preserve pending-model behavior and turn-admission consistency.
+- Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
+- How: simplify remaining seat state without changing existing data or the visible current, next-turn and failed model behavior.
+- Boundary: preserve pending-model behavior and turn-admission consistency.
 - Depends on: P2-04.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
@@ -179,7 +179,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-16 CommandId and revision CAS only where a user edit can race**, medium, simplify, M
 - Merges: RT-09, STORE-18.
-- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
+- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
 
@@ -192,9 +192,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: Runtime `project_definition.rs` uses one shared file cap and Store keeps per-entity source pins without a manifest-hash mirror. Runtime still has about 551 production lines and Store about 682, including duplicate graph validation and transactional comparison of the existing graph, root and source pins.
-- How: parse the manifest, read the referenced files with the single file cap, and insert in one transaction. Use one optional `definition_files(project_id, path, hash)` if change detection is needed. About 350 runtime and 200 store LOC.
-- Boundary: source-hash comparison and transactional graph/root checks remain in main; preserve validation and data-integrity behavior if collapsing this mirror.
+- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
+- How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
+- Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
 - Depends on: none.
 
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
@@ -219,8 +219,19 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: Hull chat, the designated project seat and workers are one seat kind with one tool catalog and dispatcher. Remove `requires_project_lead`, lead-based schema filtering and dispatch denial, `active_project_lead_matches`, and lead-authorized team command/query APIs. Replace them with run-owner-validated commands and queries, retaining transactional project membership and target checks. Put project listing, cross-project messaging and decision answers in the common tool catalog; remove the Hull-only answer check. Context supplies project, root, configured MCP/provider routes and decision IDs as data, not role permission. Keep the default lead prompt and recipient routing for proactive coordination, but neither grants extra authority. Keep seat labels as identity and UX.
 - Scope and safety: Host project listing and cross-project messaging have no inherent role restriction; make them common tools with explicit project and seat targets. Project file, shell and MCP capabilities are also common; select the target project/root/server from invocation data for any seat. The owner-directed "Limit file tools to project folders" setting is a planned optional control, not implemented by this slice. It is intended to default off for every seat: off permits ordinary paths available to Hull's OS user, while on requires a selected project and rejects traversal or symlink escapes from its canonical root. The setting does not control `@file`, shell, MCP, commands or skills; shell keeps the existing app OS identity. Keep provider credentials in Runtime and never return them to tools or transcripts. The profile is a relevance and privacy choice, not a capability gate; offer the same bounded, labelled, untrusted user context to any seat when relevant, or omit it by user choice. Every seat can use the Away-answer tool; keep the global Away setting and Store checks for the open decision, revision, option and continuation. "Ordinary, low-risk" remains prompt guidance, not a role gate. GOAL 20 still needs cursor continuation for bounded `project.grep`, `project.glob` and `project.list_dir` results; the P2-51 path scan disclosure does not add cursors.
 - Accept: Public Runtime tests show Hull chat, a designated project seat and a non-designated worker receive and invoke the same team, project-list, cross-project messaging, file/shell/MCP and answer tools. Verify file tools allow ordinary OS-user paths when the project-folder limit is off and reject root, traversal and symlink escapes for every seat when it is on; verify the setting does not change `@file`, shell, MCP, commands or skills. Verify project/root/server targets resolve from context and credentials never appear in tool output or transcripts. Away off rejects automatic answers; Away on lets any seat answer a valid open decision and resumes its continuation once. Store rejects wrong run owners and invalid project/decision targets without designation checks.
+- Restriction follow-up: remove the unsupported seat-held project-answer and Host-only automatic-answer restrictions identified in §7, while retaining Away, live-run, exact-call, scope and no-replay checks. Accept: a valid non-designated seat answers each supported project and Host decision and resumes its source once; wrong-owner, forged-call, invalid-target and Away-off attempts fail without mutation.
 - Follow-up: Implement the default-off preference and common dispatcher path gate in a focused PR. Keep P2-51 open until tests prove both off/on semantics across every seat; release acceptance includes this follow-up.
 - Order: Consolidate Store commands and reads first, retaining run-owner and project-target validation; unify Runtime tools and replace role-gate tests second; then make profile context a relevance/privacy choice. Keep the default lead prompt and routing as preferences. This supersedes P2-23's caller-role scopes. No authorization framework is needed.
+
+**P2-52 Continue shell output without hidden loss**, high, fix, M
+- Evidence: `runtime/src/shell.rs:205-233,406-425` retains only a 64 KiB ring; older output is marked as a gap but cannot be recovered. Foreground output also stops at a bounded limit without a continuation cursor. GOAL 20 requires disclosed and continuable gaps; the origin of the exact ring size is unestablished.
+- How: preserve output through a simple run-scoped continuation path with bounded memory and honest resource/I/O errors; retain project, owner and run authorization, cancellation and no-replay. Do not replace the ring with an arbitrary hidden quota.
+- Accept: public Runtime tests reconstruct mixed UTF-8 output above 64 KiB from the beginning for background and foreground paths, reject wrong scopes, and show cancellation, cleanup and disk/I/O failures without silent loss or replay. Do not close on background-only coverage.
+
+**P2-53 Remove or justify unsupported work-size limits**, medium, fix, S-M
+- Evidence: `core/src/todo.rs` and `store/src/todo.rs` cap serialized plans at 1,000,000 bytes; project-seat plan oversight returns a 64 KiB prefix with an omitted count but no continuation (`runtime/src/team_composition/reads.rs`). Work completion and cancellation reject result or reason text above 8 KiB and more than 32 evidence references, with an additional 64 KiB serialized payload cap (`runtime/src/tools/work_outcome.rs`, `store/src/work_outcome.rs`). The tool error mentions 32 references but not the byte limits, and offers no continuation for the rejected outcome. The former 10,000-project decision cap has been removed. No product rationale for these remaining exact limits was found; GOAL 20 prohibits hidden work ceilings.
+- How: trace actual callers and remove unsupported limits, or expose a real resource bound with a continuation path where applicable; retain authorization and bounded memory. Do not treat a stale method name as a role gate.
+- Accept: public tests exercise authorized work above the former limits without silent truncation, or demonstrate a disclosed real resource failure; wrong-project and wrong-owner access remains rejected.
 
 **P2-24 One agent loop; lib.rs back to a facade**, high, rewrite, L
 - Merges: RT-05, ARCH-14, RT-M02.
@@ -264,12 +275,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 
-**P2-50 Screen geometry out of the token file**, low, simplify, S
-- Merges: APP-25.
-- Evidence: 28 of the 73 constants in `theme.rs` are screen-specific. `shell.rs:34-42` imports 25 of them. There are 131 raw `px` literals.
-- How: `theme.rs` keeps spacing, type, radius, colour and control heights, and geometry moves into each view. Extend the ratchet to count `px\([0-9]`.
-- Depends on: none.
-
 ### Phase 3: the UX core loop
 
 **Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
@@ -283,34 +288,20 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
 - Merges: UX-04.
-- Evidence: inbox questions render read-only in the transcript (`transcript/presentation.rs:511-571`), and answers exist only in `decisions_view/answer.rs`. Hull chat shows nothing. gpui-component ships `questionnaire`.
-- Boundary: Hull chat now uses the shared seat transcript; inline answer controls in both chats remain unverified.
-- How: build the answer block on `gpui_component::questionnaire` if it fits, otherwise move it to `components/answer.rs`. Render it under the question row in both chats, submitting through the same decision command. The Inbox stays as the aggregate view.
+- Evidence: Hull and project-seat transcripts render the shared inline `DecisionsView` for questions (`transcript/questions.rs`). Mounted scripted journeys in `seat_view/tests/live_questions.rs` answer in each chat and observe automatic continuation. The Inbox remains the aggregate view.
+- Boundary: native clean-install answering and continuation with a real model remain unverified in both chats.
+- How: verify the existing inline answer and continuation path on a clean install with a real model. Preserve the shared decision command and Inbox aggregate.
 - Depends on: P2-09.
-
-**P3-04 Show edits as diffs**, high, fix, S
-- Merges: UX-18.
-- Evidence: there is no diff rendering anywhere in the app. edit and apply_patch show as generic tool cards. gpui-component ships `diff`.
-- Boundary: main still renders edit/apply_patch as generic tool cards; no applied-diff bytes are exposed to the UI.
-- How: `gpui_component::diff::{DiffState, Diff}`, collapsed by default inside the `tool_calls.rs` row, with a patch synthesised for edit. About 80 LOC.
-- Depends on: applied-diff bytes; patch fragments do not prove what was applied and deletes lack before-content.
 
 **P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
 - Merges: UX-22.
 - Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
-- How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows and a diff, Inbox, palette. Put the build SHA in the caption.
-- Depends on: P3-01 to P3-05.
-
-**P3-17 Rail items reachable by keyboard with a visible focus ring**, medium, fix, S
-- Evidence: rail item, Away-on dot, footer inset and switcher placement changes merged in #3188 (`fb4f9527`). I inspected `/tmp/hd-core/dd01c.png` and `df01c.png`; both show the toggle tooltip, not seat roving. The lead supplied a 02:51Z designer report for build commit `d043fb5b` (artifact `a39e20a8`) describing a 4-seat fixture with collapsed rail at light 1280: Builder focus, Down x5 to Lead and clamp, Up x5 back to Builder, immediate first movement, and focus-ring tracking. This interaction is reported, not independently observed here, and the screenshots do not corroborate it. Still unverified: dark mode, 760px Escape/Tab/Space on a bundle launched via `open`, and the running-seat dot (no running fixture was observed).
-- Boundary: dark/light capture evidence at both widths and a running-seat dot fixture remain unverified.
-- How: make the rail items focusable in the page Tab order (existing `HullRow` focus state) and keep Up/Down roving; one mounted key-path test.
-- Accept: from the page, Tab reaches each rail item with a visible ring in light and dark at 760 and 1280; Enter/Space activates; Esc returns focus to the content.
-- Depends on: none.
+- How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows, Inbox, palette. Put the build SHA in the caption.
+- Depends on: P3-01 to P3-03 and P3-05.
 
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Evidence: from the first user trial of main 1185ea7a (designer native review of the trial bundle, light). (a) Rail: the first item (Hull chat) sits 2-6px under the title-row hairline, so the rail looks jammed against the top; #3166 changed shape and size, not the top inset. (b) Expanded sidebar: seat rows are plain text indented about 56px with no icon while the collapsed rail shows letter avatars and the project row has a folder icon; the Hull/Inbox, projects and seats groups have no gap between them. (c) Chat: the page title is left-aligned at the pane edge while messages, composer and notices share a centred column (max 720px in code), and the composer pill can stack up to three status lines (notice, chip row, error or Next). (d) Model picker: the popup is sound after #3134; the rough part is its placement and the stacked notices. Seat symbols: the owner adopted the 64-symbol catalog (FigCraft 60129542206, thread 55834574909) and #3278 derives symbol and hue from the seat id, so collisions are possible; reconcile the assignment rule, collision handling and agent-managed identity before claiming parity (no manual team control beyond a seat's model). The 760px overlay shadow is requested but not built, and its numbers in FigCraft are not owner-approved.
-- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment and picker placement still need review.
+- Boundary: expanded seat avatars and one prioritized composer status are implemented; rail inset, group spacing, header alignment, picker placement and a running-seat dot fixture still need review.
 - How, existing primitives only: (1) `rail_item` gets a top inset of one rail gap (8px) and the same gap under the last item. (2) Reuse the rail seat avatar (`rail_seat_row`) as the leading 20px slot of the expanded seat row in `sidebar/rows.rs`, status dot unchanged, and one 8px group-gap token in `theme.rs`. (3) Align chat and seat page headers to the message column; one composer status line: notice or error or Next, never more than one visible. (4) Keep the model chip and move the provider notice into that single status line; no new picker.
 - Accept: light and dark at 760 and 1280: the first rail icon has an 8px inset from the title row; every expanded seat row has an avatar and aligns with the project text; the header left edge equals the message column edge; at most one status line under the composer in each state; no regression of the P3-15, P3-17 and sidebar-collapse acceptance. Order: rail inset and seat avatars, then header and single status line, then group spacing, then model picker placement. Also check natively, light and dark: the project switcher and project actions menus against FigCraft (check on the left, Quit Hull with its shortcut, Appearance submenu with Increase contrast, actions card 160 by 98 on a 28px pitch) and the shared titlebar in wide and compact.
 - Depends on: sidebar collapse (#3178).
@@ -336,21 +327,22 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: native light and dark; chips fill and focus the composer; keyboard path; Open folder stays available. Provisional until the inventory handoff. The older provider-disconnected composer frame (FigCraft 46) predates the first-run recovery in hull.md rows 35 and 36 and is reconciled to them, not followed. The proposed guide (FigCraft 64424518061, 64424518267) shows only on an empty Hull chat, "Not now" lasts the session, it ends with the first message, the no-provider composer stays disabled, sign-in cancel and errors stay in Settings > Providers.
 
 **P3-23 Composer menus: model picker and / skill list**, medium, fix, M
-- Evidence: the picker has catalog, discovery, loading, timeout and not-connected states (`model_picker`, `composer_pill/model_menu.rs`) but no "Search models" box, no Active, Pending or Offline tags and no keyboard legend in code; the / list (`seat_view/command_suggestions.rs`) is flat with source labels and has no group headings or "Manage skills". Visual parity with the frames (picker 30064771989 and siblings, skills 30064772278 and siblings) is UNKNOWN for current main.
-- How: picker per the frames with every tag taken from real state (search, Active, Pending, Offline, retry, skeleton, legend, 280px); / list grouped by source with description and a return hint. "Manage skills" and tokenized insertion are built only if GOAL or the owner confirm them as capabilities; no machinery added only to match a visual.
+- Evidence: the picker has a searchable model list and catalog, discovery, loading, timeout and not-connected states (`model_picker`, `composer_pill/model_menu.rs`); the / list (`seat_view/command_suggestions.rs`) groups results by actual source with descriptions. Mounted tests cover filtering, keyboard selection and draft-only insertion. Native visual parity with the frames (picker 30064771989 and siblings, skills 30064772278 and siblings) remains unknown.
+- How: verify picker and skill list against the frames with every state taken from real data. "Manage skills" and tokenized insertion are built only if GOAL or the owner confirm them as capabilities; no machinery added only to match a visual.
 - Accept: native light and dark with keyboard; selecting a skill never sends; tags never invent state.
 
 **P3-24 Transcript activity line and approved states**, medium, fix, S-M
-- Evidence: owner approved the transcript activity visual (FigCraft thread 55834574917, frame 60129542594; Working line frames 64424518445, 64424518431, 64424518416). Code on main: tool activity is observed per run (`transcript/activity.rs`; `ToolActivitySnapshot` carries only the run, attempt, sequence, `active_call_count` and phase), finished calls show as summary rows (`transcript/presentation/tool_calls.rs`; for example 'Message to {recipient}' with a Sent or Queued preview, and counted lines for list calls; the FigCraft sample text 'Messaged Hull lead' is illustrative), the Hull spinner exists with a static reduced-motion phase (`hull_spinner.rs`), and an empty transcript shows a centred 'Working…' or 'Using a tool…' status with `Role::Status`. NOT in code: the inline line under the messages, a live description of the running tool (the snapshot has no tool name or arguments), the single cycling line and the expandable raw output; native parity UNKNOWN. Compaction shows only the divider (#3277) and the runtime still compacts; the 'Summary of prior work' text in 60129542594 is superseded by owner direction 55834574860.
-- How: one inline status line with the Hull spinner under the last message while a run is active: the running tool's description when the runtime reports one, 'Working' between tools, gone on every terminal state; calls expand to sanitized details. Today `tool_result_details_text` bounds the text and redacts URLs (`bounded_text`, `redact_embedded_urls`) and `clean_tool_text` also drops control and bidi characters, but only for the selected summary arguments; the expanded detail must meet all three for everything it shows (bounded, URLs redacted, control and bidi dropped) and never show secrets, hidden reasoning or a compaction summary. A live tool description needs the tool name and a short label added to `ToolActivitySnapshot` in Runtime (a small API addition, not provider reasoning); without it the line stays generic. No reasoning or thought summaries, no new event stream, and never a visible compaction summary.
+- Evidence: owner approved the transcript activity visual (FigCraft thread 55834574917, frame 60129542594; Working line frames 64424518445, 64424518431, 64424518416). Code on main: tool activity is observed per run (`transcript/activity.rs`; `ToolActivitySnapshot` carries the run, attempt, sequence, `active_call_count`, phase and an optional fixed allowlisted description), finished calls show as summary rows (`transcript/presentation/tool_calls.rs`; for example 'Message to {recipient}' with a Sent or Queued preview, and counted lines for list calls; the FigCraft sample text 'Messaged Hull lead' is illustrative), the Hull spinner exists with a static reduced-motion phase (`hull_spinner.rs`), and an empty transcript shows a centred 'Working…' or 'Using a tool…' status with `Role::Status`. #3368 adds the inline status under messages and #3378 adds fixed descriptions for recognized tools; unknown or overlapping calls use the generic status, with no arguments, paths, results or errors in descriptions. Mounted activity tests cover placement, status role and terminal disappearance; Runtime tests cover fixed descriptions, overlap and terminal clearing. Native parity remains unverified, and tool details may still expose credentials. Compaction shows only the divider (#3277) and the runtime still compacts; the 'Summary of prior work' text in 60129542594 is superseded by owner direction 55834574860.
+- How: one inline status line with the Hull spinner under the last message while a run is active: the running tool's description when the runtime reports one, 'Working' between tools, gone on every terminal state; calls expand to sanitized details. `tool_result_details_text` removes control and bidi characters, redacts URLs and bounds expanded output; `clean_tool_text` applies the same protections to selected summary arguments. Preserve those protections and apply the best-effort credential handling below without claiming complete detection. Preserve the fixed descriptions and generic fallback for unknown or overlapping tools. No hidden reasoning, thought summaries, new event stream or visible compaction summary.
 - Accept: native streaming, between tools, tool running, finished and sanitized detail states in light and dark; the line disappears on finish, failure and stop; the spinner is static under reduced motion and VoiceOver reads a status such as 'Hull is working'; no compaction summary anywhere in the UI; tests for terminal disappearance and the status role.
+- Credential exposure follow-up: preserve useful tool output while applying proportionate best-effort redaction to recognized credentials in detail, standalone display and copy paths. Trace persistence/provider-history semantics separately before changing canonical tool results; do not claim complete detection. Accept: tests cover recognized credential patterns across success, error and denied outputs and copy, preserve benign text, and document remaining unsupported patterns without silently hiding all output.
 
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
 - Merges: none (release gate from the TC-09 revision and the keep list).
 - Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
-- Boundary: no real-model release smoke has been independently run; the local-build/no-Developer-ID decision remains binding until the owner changes it.
+- Boundary: no real-model release smoke has been independently run. DECISIONS permits clearly labelled ad-hoc non-notarized prereleases without Developer ID; this does not establish clean-install core-loop acceptance.
 - How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
-- Depends on: issue #3000 (Developer ID).
+- Depends on: a configured real provider and a scratch data directory; Developer ID is not a prerequisite for the user-authorized ad-hoc prerelease.
 
 ---
 
@@ -387,7 +379,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - tokio confined to one runtime thread bridged into GPUI. `panic_log.rs`.
 - Offscreen capture as an opt-in feature, `scripts/ui-capture/dev.sh`, and the `capture_seed` example.
 - Honest unknown states ("Cost unknown", "at least $X", skeletons). Status dot only when running. Inbox J/K, number keys, Enter and Esc. Stop replacing Send. Drafts surviving restart. Copy on turns and code.
-- The context ring with cache hit rate, the 720px chat column, the compaction divider, one autonomy switch and no approval gates, the plain-wording and no-em-dash rules, cold independent scoring (with a smaller rubric), and the Cmd-K palette with no-match guidance.
+- The context ring with cache hit rate, the 720px chat column, the compaction divider, one autonomy switch and no approval gates, the plain-wording and no-em-dash rules, cold independent scoring (with a smaller rubric), and the Cmd-K palette with no-match guidance. Chat-completions can report total prompt tokens while the ring is omitted: transient usage retains normalized input and optional cache fields, not the reported total, and the ring requires both cache-read and cache-write counts. Do not infer an omitted cache field as zero.
 - Inbox link safety: URL confirmation, `safe_reference_text`, sanitised references.
 
 **Tests and tooling**
@@ -403,13 +395,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ## 5. Alpha release checklist
 
-**Build, signing, notarisation**
-- [ ] Signed with Developer ID, `--options runtime`, a secure timestamp and minimal entitlements (audio input only).
-- [ ] `notarytool submit --wait` succeeds and the ticket is stapled. `spctl -a -vv Hull.app` reports "accepted" on a machine that has never seen Hull.
+**Build and distribution**
+- [ ] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements.
 - [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
-- [ ] A downloaded zip opens without a Gatekeeper override.
+- [ ] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly.
 - [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
 - [ ] The README quick start works for someone outside the team.
 
@@ -447,14 +438,67 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q2 | Which licence? | A permissive licence (MIT or Apache-2.0) fits the "others install it" alpha and the GPL look-only policy for references. Block release.yml until it is chosen. |
-| Q3 | Get a paid Apple Developer ID for notarisation now? | Yes. Without it there is no alpha other people can install. |
-| Q4 | Approve the gate bundle (PR nextest, ratchet script, staged lint denies, cargo-deny at release). After that, collapse staging and dev to main only? | Approve the bundle now. Keep staging and dev until PR test time is measured under about 15 minutes, then collapse. A merge queue is not available on a private personal repo, so manual owner merge is the gate. |
-| Q6 | Undo: keep `hull undo` with a single-phase `undo_files` table, or rely on git? | Rely on git for alpha (GOAL 14 says "undo only if trivial"). Delete the CLI subcommand. Add a single-phase table only if users ask. |
 | Q7 | Should user-model learning default to on? | On by default, with a visible off switch in Settings. "Use" follows away mode. A model that does nothing by default cannot deliver away mode. |
-| Q8 | Keep the New work modal, or make Cmd-N focus the lead's chat with Schedule in the composer? | Make it the lead's chat. Schedule moves into the composer. Delete the modal once one-off scheduling is proven there. |
 | Q12 | Hull chat home vs "Hull" naming: keep "Hull chat" as the sidebar label? | Keep "Hull chat" per GOAL, use "Hull" only for the app, and never name a demo project "Hull". |
 | Q13 | Delete `docs/adr/` and fold still-true lines into DECISIONS, and remove `project.yaml` if OpenRig no longer needs it? | Delete the ADRs now (they actively defend machinery being removed). Leave `project.yaml` until the rig is confirmed to no longer read it. |
 | Q14 | After the alpha tag, carry `user_profile` and `routines` across schema bumps? | Yes, with a plain SQL copy of those two tables (not a migration framework). Everything else may still start fresh. |
 | Q15 | Keep the full shortcut recorder or editor for alpha? | No. A read-only list plus "Open keymap file". Rebinding still works through the file. |
 | Q16 | Which CLI subcommands stay (`seat send`, `transcript`, `inbox`)? | Keep any subcommand referenced by scripts or the rig. Fold the rest into `hull -p` flags. Decide after the grep in P2-31. |
+
+## 7. Gate and restriction inventory
+
+The owner requested this inventory, including justified and uncertain restrictions. It is not a release gate. Entries describe observed behavior at the cited revision, not proof that a restriction is effective on every path. Keep required safety invariants when removing an unsupported restriction.
+
+### Store and decision paths
+
+Reviewed at `76a0f4d87`; paths below are under `crates/store/src` unless stated otherwise.
+
+- **Investigate and fix, P2-51:** `decision/commands.rs:422-449` requires a Host target and Host seat for automatic Host answers and rejects the source run. Project-seat runs cannot answer through that path. Origin: `845bd50bc` (#3269); the same-run rationale is not established. Preserve live-run, exact-call and no-replay checks.
+- **Investigate and fix, P2-51:** `decision/commands.rs:302-317` permits a System actor without an owner only for a User-held decision; `crates/runtime/src/tools/away_decision.rs:132-145` uses that actor for automatic answers, rejecting seat-held project decisions. Origins: `b617fb8d0` and `17fa22455`; no product authority for that holder restriction was found. GOAL 9 permits ordinary Away answers by any seat.
+- **Uncertain:** `decision.rs:106-115` permits only User to read Host decisions, introduced in `ad117540f` (#3261). The current Runtime Away tool supplies User on this path, so an effective agent-facing denial is not established.
+- **Uncertain:** `briefing.rs:66-69` permits only User to read the return briefing, introduced in `ed79ca639` (#303). GOAL 10 specifies a user briefing but does not explicitly prohibit agent reads; current Runtime supplies User, so an effective denial is not established.
+- **Uncertain:** `work_lifecycle.rs:189-203` limits task execution input to User. The extraction is `da5ac2be0`; earlier policy origin and whether other delegation paths make this restrictive remain unverified.
+- **Justified:** `work_lifecycle.rs:10-16` requires explicit User work acceptance, as required by DECISIONS. `away.rs:28-32` and `decision/commands.rs:293-298` enforce the user-controlled Away switch and prevent automatic answers while it is off, per GOAL 10.
+- **Justified integrity:** `pending_messages.rs:130-155` checks sender run ownership and target membership; `todo.rs:95-102` checks owner and live run. These prevent impersonation and wrong-target writes, consistent with P2-51.
+- **Not an effective lead-only gate:** `todo.rs:30-41` limits a Seat actor's ordinary API to itself, while User can read an authorized project; origin `bedcb0c93` (#503). `todo.rs:58-70` and `crates/runtime/src/team_composition/reads.rs:410-420` also allow another validated project run owner to read a seat plan. The `for_project_lead` name is stale.
+- **Uncertain limits:** `decision.rs:13,114` caps authorized projects at 10,000; `todo.rs:90-94` and `crates/core/src/todo.rs:6` cap a serialized plan at 1 MB. Origin and necessity were not established; assess against GOAL 20 without assuming either is an authorization gate.
+
+### Runtime and tools
+
+Reviewed at `e9cc76564`; paths below are under `crates/runtime/src` unless stated otherwise.
+
+- **User choice:** GOAL 10 and DECISIONS reject a general per-action approval or ask-first gate for ordinary work, including shell and configured MCP. `tool_dispatch.rs:48-107,236-353` applies identity, scope, schema and cancellation checks, not an interactive approval. Configured `PreToolUse` hooks may deny or transform calls (`hooks.rs:327-358`, `hook_runtime.rs:282-300`); hooks are an intended capability, not a default permission screen.
+- **User choice:** `project_file_read/paging/tests.rs:160-178` accepts parent, absolute and symlink paths under the default OS-user file scope. DECISIONS makes the optional project-root limit default-off and planned; do not describe current file tools as a sandbox.
+- **Narrow privacy controls, P3-24:** `project_shell.rs:295-332` provides a bounded environment, `bounded_process.rs:67` clears the inherited environment, `crates/providers/src/route.rs:47-70` redacts route Debug output, and `web_fetch.rs:23-27,133-164` rejects credential-bearing URLs and filters targets. These do not universally sanitize arbitrary tool output. `crates/app/src/transcript/presentation/tool_calls.rs:217-254` can expose arbitrary results despite the broad `docs/RUST.md` secret invariant; do not claim universal protection.
+- **Technical boundary:** process cancellation and timeout kill process groups; `bounded_process.rs:431-455` and `tools.rs:509-515` disclose that descendants using `setsid` may escape. Foreground shell has no timeout unless supplied (`project_shell.rs:53-63`). Fixed-executable bounded processes and environment filtering are safety boundaries, not interactive approval gates.
+- **Uncertain limits, possible GOAL 20 gap:** `shell.rs:12-14,58,205-233,415-420` limits active shells to 128 and retains a 64 KiB output ring; older bytes are marked as a gap but cannot be recovered by cursor. GOAL 20 requires visible and continuable truncation; assess that mismatch. `hooks.rs:10-11,235-242` defaults hooks to 60 seconds with a 24-hour maximum and 64 KiB output. The exact numeric origins for those limits were not established; do not remove them blindly.
+- **Bounded and disclosed:** `web_fetch.rs:23-27` limits input to 2 MiB, output to 80 KiB and duration to 30 seconds, alongside local-target protections. `project_file_read/paging.rs:9-10,31-56` uses 64 KiB continuation pages with version and offset; `project_search.rs:199,282-299` skips files over 1 MiB and reports them. Recheck that continuation and disclosure meet GOAL rather than assuming a cap is an approval gate.
+
+### Settings, visual verification and release
+
+Design reviewed `a81bdce36`; classification of audit-only requirements is not a decision to remove them.
+
+- **Justified:** GOAL and AGENTS require screen specs, a 9+ cold rubric for new or restructured screens, proportionate evidence for small fixes, keyboard and focus states, confirmation of agent-supplied URLs and paths, scratch test data, and no silent deletion. The rubric requires a running app and an independent scorer; it includes keyboard, contrast and VoiceOver.
+- **Justified:** GOAL and DECISIONS limit manual team controls to seat provider/model, require no ordinary-work approval list, protect credentials from transcripts and errors, and require local voice without silent upload. A model download requires an explicit user action.
+- **Audit-authored, authority uncertain:** P3-20 asks for native light/dark captures for each Settings page and state, keyboard and VoiceOver checked by a person, and restoration of the last Settings page. The rubric requires a running app and working VoiceOver but does not expressly require a person to operate it. No GOAL requirement for persistent last Settings page was found; #3433 preserves the page during the view lifetime, not demonstrably across restart.
+- **Audit convention:** P3-20 frame classifications distinguish approved, proposed and obsolete work; GOAL does not independently require owner approval of each frame. The previously held Voice states were subsequently approved in the shared snapshot according to the operator; individual later error-copy adaptations were not separately illustrated.
+- **Design-authored, uncertain:** provider marks were omitted over vendor trademark concerns, documented in `docs/design/screens/settings-shortcuts.md`. The design frames show marks; no GOAL or DECISIONS prohibition was found. Assess actual licences and the approved design rather than treating the concern as an automatic gate.
+- **Design choice, not an established prohibition:** the incomplete Voice model has no in-app removal control. The manual-team-control rule does not itself prohibit model removal, and AGENTS prohibits silent deletion, not an explicit confirmed action. Any removal must preserve user data and require a clear user action.
+- **Script limitation:** `scripts/ui-capture/capture.sh:66-77` rejects unsigned and ad-hoc binaries. This is not a blanket signing gate. The user directs use of the existing shared signer when available and already authorized, without Keychain prompts or new credential authority; use another safe scratch route or report a concrete blocker if unavailable. An unlocked desktop can be a real environment constraint, not a universal approval rule.
+- **Corrected assumptions:** absence of an accessibility-tree ref alone does not establish a product accessibility defect; a signing requirement for P3-18 review and a 45px density requirement were retracted. Native interaction and actual design parity still require evidence.
+- **Applicable scope:** FigCraft assessed #3433 Settings and #3434 Hull welcome as material screen restructures, so the GOAL cold 9+ rubric applies. #3424 existing overlays, #3456 rail spacing and the #3453 Voice install card are focused changes, not separate screen restructures; apply proportionate evidence without adding a second cold-screen gate. P3-17, P3-18, P3-20, P3-22 and P3-23 retain their own open acceptance until demonstrated.
+- **Approval supersedes stale labels:** the user approved all designs in saved snapshot `6a3ec08b2d07e63011384e2c09f19145197b593106e06b8efc23faaa05008eb6`, including saved Voice install, first-run and rail examples called proposed above. This does not prove implementation parity or approve later separately authored error copy, and does not revive explicitly obsolete hidden compaction summaries.
+- **User choice:** #3454 replaces the earlier local-build-only release restriction with labelled ad-hoc, non-notarized prereleases. Verify each artifact against its own source SHA and applicable CI, not an unrelated newer main run.
+
+### Team process
+
+Process review at `e9cc76564`; current GitHub policy APIs returned 403, so server-side protection cannot be inferred from local text.
+
+- **Required:** CI runs fmt, strict Clippy, full `scripts/check` and workspace nextest; main downloads require successful CI for the exact source SHA and immutable release tags. Clean-install core-loop evidence is an alpha acceptance requirement, not a prerequisite for unrelated source review or artifact inspection.
+- **Not present:** DECISIONS names `scripts/pr-rules`, but that file is absent from the reviewed tree and CI does not run it. Do not invent a check for it; reconcile the stale decision against the actual workflow.
+- **Uncertain review enforcement:** DECISIONS says one review while AGENTS calls review advisory; the user explicitly requested independent review. Branch-protection and ruleset APIs returned 403, so actual server-side approval requirements are unverified. Honor real protections without inventing a GitHub approval.
+- **Stale queue holds:** #3444 is merged despite a retained release hold; #3424's integration row cites an older head; #3335 was merged despite old slot wording. #3447's test-only repair row is blocked on its own green CI even for further investigation; verify that dependency rather than extending it to all work. Reconcile each against current evidence.
+- **Stale signing recommendation:** the old Developer ID decision request and audit signing recommendations do not gate the user-authorized ad-hoc prerelease. Developer ID and notarization remain distinct product choices, not silently completed.
+- **Removed invented hold:** a blanket freeze on independent merges while main CI was red appeared in `~/.config/openrig-pi/teams/hull/landing-policy.md`; it was removed after the user requested an inventory. Exact-head required CI and independent review still apply. Investigate main failures and revert causally implicated changes when warranted.
+- **Superseded:** the old local-build-only release restriction was replaced by the user's authorization for ad-hoc main downloads in #3454. The team culture was corrected; published artifacts still need source-SHA and applicable CI verification.
+- **Corrected:** a lead-only Away profile hold was withdrawn after the user clarified that Away profile context is intended for all seats. #3451 implements that behavior; no new provider or seat distribution restriction was authorized.

@@ -588,14 +588,7 @@ impl TranscriptView {
         }
         let run = page.run;
         let next_cursor = page.next_cursor;
-        let existing_messages = self.rows.iter().filter_map(|row| match &row.kind {
-            TranscriptRowKind::Prompt { .. } => None,
-            TranscriptRowKind::Block(block) => Some(&block.message),
-        });
-        let blocks = transcript_blocks_without_repeated_hook_configuration_diagnostics(
-            existing_messages,
-            page.blocks,
-        );
+        let blocks = page.blocks;
         let count = blocks.len();
         self.prepare_code_scroll_controls(run, &blocks, cx);
         let rows = blocks
