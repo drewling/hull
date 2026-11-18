@@ -410,3 +410,19 @@ async fn incomplete_response_emits_typed_incomplete_event() {
         matches!(events.as_slice(), [Ok(ProviderEvent::Usage(usage)), Ok(ProviderEvent::Incomplete)] if usage.input == 5 && usage.output == 3)
     );
 }
+
+#[test]
+fn request_body_omits_output_cap_when_none_is_configured() {
+    let route = Route::new(
+        RouteId::from("openai-no-cap"),
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        "gpt-6-luna",
+        None,
+    );
+    let request = ProviderRequest::new(route, vec![text(Role::User, "hello")], Vec::new(), None);
+
+    let body = super::request_body(&request, false).expect("build OpenAI request body");
+
+    assert!(body.get("max_output_tokens").is_none());
+}
