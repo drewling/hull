@@ -578,11 +578,6 @@ impl AppShell {
             .into_any_element()
     }
 
-    fn toggle_runtime_startup_details(&mut self, cx: &mut Context<Self>) {
-        self.runtime_startup_details_expanded = !self.runtime_startup_details_expanded;
-        cx.notify();
-    }
-
     fn render_runtime_startup_error(
         &self,
         error: String,
@@ -590,6 +585,12 @@ impl AppShell {
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
+        // Collapsed, say what to do if Retry keeps failing; expanded, the reason replaces that line.
+        let shown = if details_expanded {
+            error
+        } else {
+            RUNTIME_STARTUP_NEXT_STEP.to_owned()
+        };
         let retry_shell = cx.entity().downgrade();
         let details_shell = cx.entity().downgrade();
         div()
@@ -614,13 +615,6 @@ impl AppShell {
                 cx,
             ))
             .child(
-                div()
-                    .debug_selector(|| "runtime-bootstrap-next-step".to_owned())
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(RUNTIME_STARTUP_NEXT_STEP),
-            )
-            .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
                     .label(if details_expanded {
                         "Hide details"
@@ -632,23 +626,25 @@ impl AppShell {
                     .on_click(move |_, _, app| {
                         // The view or window may already be closed.
                         details_shell
-                            .update(app, super::AppShell::toggle_runtime_startup_details)
+                            .update(app, |shell, cx| {
+                                shell.runtime_startup_details_expanded =
+                                    !shell.runtime_startup_details_expanded;
+                                cx.notify();
+                            })
                             .ok();
                     }),
             )
-            .when(details_expanded, |element| {
-                element.child(
-                    div()
-                        .id("runtime-bootstrap-error-detail")
-                        .role(gpui::Role::Label)
-                        .max_w_full()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .aria_label(error.clone())
-                        .child(error)
-                        .test_support(),
-                )
-            })
+            .child(
+                div()
+                    .id("runtime-bootstrap-error-detail")
+                    .role(gpui::Role::Label)
+                    .max_w_full()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .aria_label(shown.clone())
+                    .child(shown)
+                    .test_support(),
+            )
             .into_any_element()
     }
 
