@@ -305,6 +305,8 @@ fn measure(
     let stdout_path = output.join(format!("app-{seats}-{sample}.out"));
     let stderr_path = output.join(format!("app-{seats}-{sample}.err"));
     let start = Instant::now();
+    let mut tmpdir = std::ffi::OsString::from("TMPDIR=");
+    tmpdir.push(std::env::temp_dir());
     let status = Command::new("launchctl")
         .args(["submit", "-l", &label, "-o"])
         .arg(stdout_path)
@@ -316,6 +318,7 @@ fn measure(
             std::process::id()
         ))
         .arg(format!("HOME={}", std::env::var("HOME")?))
+        .arg(tmpdir)
         .arg(app)
         .arg("--data-dir")
         .arg(data)
@@ -731,6 +734,58 @@ mod tests {
             }
             _ => panic!("unknown teardown fixture mode {mode}"),
         }
+    }
+
+    #[test]
+    fn footprint_launch_passes_its_scratch_tmpdir_to_the_app() {
+        const CHILD: &str = "HULL_FOOTPRINT_TMPDIR_CHILD";
+        const ARGS: &str = "HULL_FOOTPRINT_TMPDIR_ARGS";
+        if std::env::var_os(CHILD).is_some() {
+            let output = std::path::Path::new(&std::env::var(ARGS).expect("fixture output"))
+                .parent()
+                .expect("fixture directory")
+                .to_path_buf();
+            assert!(super::measure(&output.join("app"), &output, 1, 1, &output).is_err());
+            return;
+        }
+
+        let scratch = tempfile::tempdir().expect("fixture directory");
+        let bin = scratch.path().join("bin");
+        let temp = scratch.path().join("tmp");
+        fs::create_dir(&bin).expect("fixture bin");
+        fs::create_dir(&temp).expect("fixture temp");
+        let launchctl = bin.join("launchctl");
+        fs::write(
+            &launchctl,
+            "#!/bin/sh\nif [ \"$1\" = submit ]; then\n  while [ \"$1\" != -- ]; do shift; done\n  shift\n  unset TMPDIR\n  \"$@\"\n  exit $?\nfi\nexit 0\n",
+        )
+        .expect("fake launchctl");
+        fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o700)).expect("executable");
+        let app = scratch.path().join("app");
+        fs::write(
+            &app,
+            "#!/bin/sh\nprintf '%s' \"${TMPDIR-}\" > \"$HULL_FOOTPRINT_TMPDIR_ARGS\"\nexit 9\n",
+        )
+        .expect("fake app");
+        fs::set_permissions(&app, fs::Permissions::from_mode(0o700)).expect("executable");
+        let args = scratch.path().join("args");
+        let status = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "tests::footprint_launch_passes_its_scratch_tmpdir_to_the_app",
+            ])
+            .env(CHILD, "1")
+            .env(ARGS, &args)
+            .env("TMPDIR", &temp)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").expect("PATH")),
+            )
+            .status()
+            .expect("run fixture");
+        assert!(status.success());
+        let child_tmpdir = fs::read_to_string(args).expect("captured app environment");
+        assert_eq!(child_tmpdir, temp.to_string_lossy());
     }
 
     #[test]
