@@ -119,6 +119,8 @@ struct SettingsReturnState {
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
+    inbox_seat_subscription: Option<Subscription>,
+    pending_inbox_seat: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
     hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
@@ -391,6 +393,8 @@ impl AppShell {
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
+            inbox_seat_subscription: None,
+            pending_inbox_seat: None,
             routines_view: None,
             routines_subscription: None,
             hull_conversation: None,

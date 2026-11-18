@@ -1,7 +1,9 @@
 mod bootstrap;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;
-pub(crate) use bootstrap::{AnswerSubmissionError, HostStartupError, HostStartupIssue, InboxQuery};
+pub(crate) use bootstrap::{
+    AnswerSubmissionError, HostStartupError, HostStartupIssue, InboxQuery, TriageRetryError,
+};
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, SeatMessageResult, StartedRun, routines,
     user_model,

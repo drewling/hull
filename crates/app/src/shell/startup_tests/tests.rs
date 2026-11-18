@@ -73,6 +73,17 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     cx.executor().allow_parking();
     let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
     let project = data.project();
+    let other_project = hull_core::ProjectId::new();
+    let other_root = root.path().join("other-project");
+    std::fs::create_dir(&other_root).unwrap();
+    executor
+        .block_on(runtime.create_project(
+            CommandId::new(),
+            other_project,
+            "Other project".into(),
+            other_root,
+        ))
+        .unwrap();
     let seat = SeatId::new();
     executor
         .block_on(runtime.create_seat(
@@ -142,7 +153,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
                 project: Some(project),
                 seat,
             },
-            Some((project_data, seat_view)),
+            Some((project_data.clone(), seat_view)),
             "Ask a question".into(),
             RunId::new(),
         )
@@ -186,4 +197,99 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         })
         .await;
     assert!(window.update(|_, cx| shell.read(cx).runtime_data.is_none()));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.switch_project(other_project, "Other project".into(), false, cx);
+            shell.enter_inbox(window, cx);
+        });
+    });
+    window.update(|window, cx| {
+        inbox.update(cx, |view, cx| {
+            crate::decisions_view::tests::select_row(view, decision, window, cx);
+        });
+    });
+    let targets = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Open Requester"))
+        },
+    )
+    .await;
+    let open_seat = targets
+        .iter()
+        .find(|item| item.label() == Some("Open Requester"))
+        .unwrap();
+    let open_position = open_seat.bounds().center();
+    let reads = test_support::occupy_read_slots(&project_data, window).await;
+    window.simulate_click(open_position, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(shell.pending_inbox_seat, Some((project, seat)));
+            shell.open_hull_conversation(window, cx);
+        });
+    });
+    drop(reads);
+    window
+        .condition(&shell, |shell, _| {
+            !shell.load_in_flight && shell.capacity_wait_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.destination,
+            crate::shell::AppDestination::HullConversation
+        );
+        assert!(shell.pending_inbox_seat.is_none());
+    });
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+        inbox.update(cx, |view, cx| {
+            crate::decisions_view::tests::select_row(view, decision, window, cx);
+        });
+    });
+    let targets = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Open Requester"))
+        },
+    )
+    .await;
+    let open_seat = targets
+        .iter()
+        .find(|item| item.label() == Some("Open Requester"))
+        .unwrap();
+    window.simulate_click(open_seat.bounds().center(), gpui::Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == crate::shell::AppDestination::Seats
+                && shell.seat_view_target
+                    == Some(SeatViewTarget {
+                        project: Some(project),
+                        seat,
+                    })
+        })
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+        inbox.update(cx, |_, cx| {
+            cx.emit(crate::decisions_view::OpenRequestingSeat {
+                project: Some(project),
+                seat: SeatId::new(),
+            })
+        });
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.pending_inbox_seat.is_none()
+                && shell.destination == crate::shell::AppDestination::ProjectHome
+                && shell.new_work_notice.as_deref() == Some("The requesting seat is unavailable.")
+        })
+        .await;
 }
