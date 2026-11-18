@@ -37,6 +37,97 @@ fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: 
 }
 
 #[gpui::test]
+async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, _store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    let items = (0..4_000)
+        .map(|index| hull_core::TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: "x".repeat(256),
+            status: if index == 0 {
+                TodoStatus::InProgress
+            } else {
+                TodoStatus::Completed
+            },
+            blocked_reason: None,
+        })
+        .collect::<Vec<_>>();
+    let json = serde_json::to_string(&items).unwrap();
+    assert!(json.len() > hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES);
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET todo_revision=1,todo_items_json=?2 WHERE id=?1",
+            rusqlite::params![seat.to_string(), json],
+        )
+        .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(view.state, TodoPlanLoadState::Failed(_))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label()
+                    == Some("This saved plan is too large to show. It remains saved."))
+        );
+    });
+    let unchanged: String = connection
+        .query_row(
+            "SELECT todo_items_json FROM seats WHERE id=?1",
+            [seat.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unchanged, json);
+}
+
+#[gpui::test]
+async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::new(),
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(view.state, TodoPlanLoadState::Failed(_))
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("The saved plan could not be read."))
+        );
+    });
+}
+
+#[gpui::test]
 async fn hull_plan_reads_saved_steps_and_expands_from_the_keyboard(
     test_cx: &mut gpui::TestAppContext,
 ) {

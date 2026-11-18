@@ -8,8 +8,9 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Icon, Sizable, h_flex};
-use gpui_kit::assets::IconName;
+use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoPlan, TodoStatus};
+use hull_runtime::RuntimeStoreErrorKind;
 
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
@@ -289,24 +290,37 @@ impl SeatTodoView {
                     .text_color(cx.hull_theme().text_muted)
                     .child("Reading the saved plan")
                     .into_any_element(),
-                TodoPlanLoadState::Failed(error) => div()
-                    .w_full()
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .bg(cx.hull_theme().raised)
-                    .px(px(spacing::SM))
-                    .py(px(spacing::XS))
-                    .text_size(px(META_SIZE))
-                    .text_color(cx.hull_theme().status_error)
-                    .child(match error {
+                TodoPlanLoadState::Failed(error) => {
+                    let message = match error {
                         ProjectLoadError::Busy => "Hull is busy. Try again shortly.",
+                        ProjectLoadError::Runtime(error)
+                            if error.store_error_kind()
+                                == Some(RuntimeStoreErrorKind::TodoPlanTooLarge) =>
+                        {
+                            "This saved plan is too large to show. It remains saved."
+                        }
                         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
                             "The saved plan could not be read."
                         }
                         ProjectLoadError::ExecutorStopped => {
                             "Hull is stopping. Reopen the project to retry."
                         }
-                    })
-                    .into_any_element(),
+                    };
+                    div()
+                        .id("seat-plan-load-error")
+                        .w_full()
+                        .rounded(px(crate::theme::CONTROL_RADIUS))
+                        .bg(cx.hull_theme().raised)
+                        .px(px(spacing::SM))
+                        .py(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().status_error)
+                        .role(gpui::Role::Status)
+                        .aria_label(message)
+                        .test_support()
+                        .child(message)
+                        .into_any_element()
+                }
                 TodoPlanLoadState::Ready(plan) => div()
                     .id("seat-todo-plan-scroll")
                     .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT))
