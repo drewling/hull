@@ -1,0 +1,246 @@
+//! Explicit user corrections to already-automatic decisions.
+use super::*;
+use crate::theme::ActiveHullTheme as _;
+use gpui_component::input::Textarea;
+use gpui_kit::TestSupportExt;
+use hull_core::USER_PROFILE_MAX_BYTES;
+use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
+
+pub(super) struct CorrectionState {
+    pub(super) decision: DecisionId,
+    pub(super) editor: Entity<TextareaState>,
+    revision: Option<u64>,
+    status: Option<&'static str>,
+    status_error: bool,
+    record_group: FocusHandle,
+    task: Option<Task<()>>,
+    submitting: bool,
+    _editor_observer: Subscription,
+}
+
+impl DecisionsView {
+    pub(super) fn clear_correction(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.correction.take() {
+            if state.submitting {
+                self.correction_unconfirmed.insert(state.decision);
+            }
+            self.correction_drafts
+                .insert(state.decision, state.editor.read(cx).value().to_string());
+        }
+    }
+
+    pub(super) fn start_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(decision) = self
+            .automatic_answer
+            .as_ref()
+            .map(|(decision, _)| *decision)
+            .filter(|decision| self.state.selected == Some(*decision) && self.correction.is_none())
+        else {
+            return;
+        };
+        let editor =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your correction"));
+        if let Some(draft) = self.correction_drafts.get(&decision) {
+            editor.update(cx, |editor, cx| editor.set_value(draft, window, cx));
+        }
+        let observer = cx.observe(&editor, move |this, editor, cx| {
+            this.correction_drafts
+                .insert(decision, editor.read(cx).value().to_string());
+            cx.notify();
+        });
+        editor.read(cx).focus_handle(cx).focus(window, cx);
+        self.correction = Some(CorrectionState {
+            decision,
+            editor,
+            revision: None,
+            status: Some("Checking learning settings…"),
+            status_error: false,
+            record_group: cx.focus_handle(),
+            task: None,
+            submitting: false,
+            _editor_observer: observer,
+        });
+        let data = self.data.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let profile = data.load_user_profile().await;
+            this.update(cx, |this, cx| {
+                let Some(state) = this
+                    .correction
+                    .as_mut()
+                    .filter(|state| state.decision == decision)
+                else {
+                    return;
+                };
+                state.task = None;
+                state.status_error = profile.is_err();
+                state.status = match profile {
+                    Ok(profile) if profile.learning_enabled => {
+                        state.revision = Some(profile.revision);
+                        None
+                    }
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned, then close and reopen this correction."),
+                    Err(_) => Some("Could not check learning settings. Close and try again."),
+                };
+                cx.notify();
+            })
+            .ok();
+        });
+        if let Some(state) = self.correction.as_mut() {
+            state.task = Some(task);
+        }
+        cx.notify();
+    }
+
+    fn submit_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(state) = self.correction.as_ref() else {
+            return;
+        };
+        let Some(revision) = state.revision else {
+            return;
+        };
+        let text = state.editor.read(cx).value().to_string();
+        if state.task.is_some() || text.trim().is_empty() || text.len() > USER_PROFILE_MAX_BYTES {
+            return;
+        }
+        let decision = state.decision;
+        if state.record_group.contains_focused(window, cx) {
+            self.detail_focus_handle.focus(window, cx);
+        }
+        let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| snapshot.request.id == decision)
+        else {
+            return;
+        };
+        let project = snapshot.request.scope.project();
+        let projects = self.state.authorized_projects.clone();
+        let data = self.data.clone();
+        let correction = UserCorrection {
+            decision,
+            profile_revision: revision,
+            text,
+        };
+        let task = cx.spawn(async move |this, cx| {
+            let result = data.record_user_correction(projects, project, correction).await;
+            this.update(cx, |this, cx| {
+                let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return };
+                state.task = None;
+                state.submitting = false;
+                if result.is_err() {
+                    this.correction_unconfirmed.insert(decision);
+                }
+                state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
+                state.status = Some(match result {
+                    Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned, then close and reopen this correction." }
+                    Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
+                    Err(_) => "Could not confirm whether the correction was saved. Check Learned before trying again.",
+                });
+                cx.notify();
+            }).ok();
+        });
+        if let Some(state) = self.correction.as_mut() {
+            state.task = Some(task);
+            state.submitting = true;
+            state.status_error = false;
+            state.status = Some("Recording correction…");
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_correction(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (decision, answer) = self.automatic_answer.as_ref().filter(|_| !self.inline)?;
+        let snapshot = self
+            .state
+            .selected()
+            .filter(|snapshot| snapshot.request.id == *decision)?;
+        let option = snapshot
+            .request
+            .response_options
+            .iter()
+            .find(|option| option.id == answer.selected_option)?;
+        let payload = match &answer.payload {
+            DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(value),
+            } => value.clone(),
+            DecisionResponsePayload::Approve => "Approved".to_owned(),
+            DecisionResponsePayload::Reject { reason } => format!(
+                "Rejected{}",
+                reason
+                    .as_ref()
+                    .map_or(String::new(), |reason| format!(": {reason}"))
+            ),
+            DecisionResponsePayload::Defer { until } => until.map_or_else(
+                || "Deferred".to_owned(),
+                |time| format!("Deferred until {time}"),
+            ),
+            DecisionResponsePayload::ResolveBlock { answer } => answer.clone(),
+        };
+        let original = if payload == option.label {
+            payload
+        } else {
+            format!("{}: {payload}", option.label)
+        };
+        let theme = cx.hull_theme();
+        let mut panel = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
+            div()
+                .text_color(theme.text_muted)
+                .child(format!("Automatically answered: {original}")),
+        ).when(self.correction_unconfirmed.contains(decision), |panel| panel.child(div().id("correction-unconfirmed").role(gpui::Role::Status).aria_label("An earlier correction attempt may have saved. Check Settings > Learned before retrying.").text_color(theme.status_error).child("An earlier correction attempt may have saved. Check Settings > Learned before retrying.").test_support()));
+        if let Some(state) = self
+            .correction
+            .as_ref()
+            .filter(|state| state.decision == *decision)
+        {
+            panel = panel.child(self.render_correction_editor(state, cx));
+        } else {
+            panel = panel.child(
+                div().flex().child(
+                    Button::new("start-user-correction")
+                        .label("Correct this answer")
+                        .small()
+                        .outline()
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.start_correction(window, cx)),
+                        ),
+                ),
+            );
+        }
+        Some(panel.into_any_element())
+    }
+
+    fn render_correction_editor(
+        &self,
+        state: &CorrectionState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let value = state.editor.read(cx).value();
+        let invalid = value.trim().is_empty() || value.len() > USER_PROFILE_MAX_BYTES;
+        div().flex().flex_col().gap(px(spacing::XS))
+            .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
+                "If an earlier attempt may have saved, check Settings > Learned before retrying. Recording again can duplicate or restore forgotten evidence."))
+            .child(div().capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
+                window.focus_next(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }).capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }).child(Textarea::new(&state.editor).aria_label("Correction").disabled(state.submitting).h(px(INBOX_ANSWER_INPUT_HEIGHT))))
+            .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("The question, automatic answer and your correction are saved as Learned evidence. They must fit without removing existing evidence. The answer is not changed or rerun."))
+            .when(value.len() > USER_PROFILE_MAX_BYTES, |panel| panel.child(
+                div().text_color(theme.status_error).child("This correction exceeds the total Learned storage budget.")
+            ))
+            .when_some(state.status, |panel, status| panel.child(div().id("correction-status").role(gpui::Role::Status).aria_label(status).text_color(if state.status_error { theme.status_error } else { theme.text_muted }).child(status).test_support()))
+            .child(div().flex().gap(px(spacing::XS))
+                .child(div().track_focus(&state.record_group).tab_stop(false).child(Button::new("record-user-correction").label("Record correction").small().outline()
+                    .disabled(invalid || state.revision.is_none() || state.task.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_correction(window, cx)))))
+                .child(Button::new("close-user-correction").label("Close").small().ghost()
+                    .disabled(state.task.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
+    }
+}

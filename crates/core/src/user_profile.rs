@@ -4,6 +4,21 @@ use serde::{Deserialize, Serialize};
 /// The complete learned profile and its evidence share this byte budget.
 pub const USER_PROFILE_MAX_BYTES: usize = 16 * 1024;
 pub const USER_PROFILE_MAX_EVIDENCE: usize = 64;
+/// An explicit user action against one previously automatic answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserCorrection {
+    pub decision: DecisionId,
+    pub profile_revision: u64,
+    pub text: String,
+}
+
+/// A paused profile does not retain a correction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UserCorrectionOutcome {
+    Recorded,
+    LearningPaused,
+    InsufficientSpace,
+}
 
 /// Why an evidence row was retained.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

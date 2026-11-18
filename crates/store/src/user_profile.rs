@@ -178,6 +178,41 @@ pub(crate) fn record_decision_evidence(
     Ok(())
 }
 
+/// Unlike automatic evidence retention, an explicit correction must not evict earlier evidence.
+pub(crate) fn record_explicit_correction(
+    transaction: &Transaction<'_>,
+    decision: hull_core::DecisionId,
+    text: &str,
+) -> Result<(), StoreError> {
+    let evidence = ProfileEvidence {
+        id: EventId::new(),
+        source: ProfileEvidenceSource::Override(decision),
+        text: text.to_owned(),
+        at: Timestamp::now(),
+    };
+    transaction.execute(
+        "INSERT INTO user_profile_evidence(id,source_json,text,at) VALUES(?1,?2,?3,?4)",
+        params![
+            evidence.id.to_string(),
+            serde_json::to_string(&evidence.source)?,
+            evidence.text,
+            crate::seat_view::timestamp_text(evidence.at)
+        ],
+    )?;
+    let count: i64 =
+        transaction.query_row("SELECT COUNT(*) FROM user_profile_evidence", [], |row| {
+            row.get(0)
+        })?;
+    if usize::try_from(count).map_or(true, |count| count > USER_PROFILE_MAX_EVIDENCE) {
+        return Err(StoreError::LimitExceeded);
+    }
+    check_budget(transaction)?;
+    transaction.execute(
+        "UPDATE user_profile SET rewrite_required=1,new_evidence_count=new_evidence_count+1,revision=revision+1 WHERE singleton=1", [],
+    )?;
+    Ok(())
+}
+
 fn read_profile(transaction: &Transaction<'_>) -> Result<UserProfileSnapshot, StoreError> {
     let (text, previous_text, learning_enabled, rewrite_required, new_evidence_count, forget_rebuild_required, revision): (String, Option<String>, bool, bool, i64, bool, i64) = transaction.query_row(
         "SELECT text,previous_text,learning_enabled,rewrite_required,new_evidence_count,forget_rebuild_required,revision FROM user_profile WHERE singleton=1", [],
