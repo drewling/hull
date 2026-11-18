@@ -278,7 +278,8 @@ impl AppShell {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.destination != AppDestination::Settings {
+        let opening = self.destination != AppDestination::Settings;
+        if opening {
             self.settings_return = Some(super::SettingsReturnState {
                 destination: self.destination,
                 selected_index: self.selected_index,
@@ -320,6 +321,9 @@ impl AppShell {
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
                 view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
+                if opening {
+                    view.focus_page_entry(window, cx);
+                }
             });
         }
         cx.notify();
