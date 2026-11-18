@@ -30,6 +30,8 @@ fn sensitive_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase().replace(['-', '_'], "");
     [
         "apikey",
+        "accesskey",
+        "awsaccesskeyid",
         "token",
         "password",
         "secret",
