@@ -252,7 +252,6 @@ impl Composer {
             .as_ref()
             .and_then(|dictation| dictation.read(cx).notice().map(str::to_owned));
         if let Some(notice) = self.status.notice.clone().or(dictation_notice) {
-            let loading_notice = notice == crate::model_picker::LOADING_MODEL_STATUS;
             return vec![
                 div()
                     .id(format!("{}.status", self.config.id_prefix))
@@ -262,12 +261,6 @@ impl Composer {
                     .aria_label(notice.clone())
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .when(loading_notice, |this| {
-                        this.flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
-                            .child(hull_spinner(HULL_SPINNER_INLINE_SIZE, true, cx))
-                    })
                     .child(notice)
                     .test_support()
                     .into_any_element(),
