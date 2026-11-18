@@ -592,7 +592,7 @@ pub(crate) fn registration(data_dir: &Path) -> ToolRegistration {
     let (providers, configuration_error) = load_providers(data_dir);
     let schema = tool_schema();
     let schema_json = schema.to_string();
-    ToolRegistration::new(Arc::new(WebSearchTool {
+    ToolRegistration::builtin_web(Arc::new(WebSearchTool {
         schema: ToolSchema {
             name: "web_search".to_owned(),
             version: 1,

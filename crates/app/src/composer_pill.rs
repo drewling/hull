@@ -86,6 +86,7 @@ pub(crate) struct ComposerRecoveryNotice {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ModelChipState {
+    Hidden,
     Ready,
     #[default]
     Quiet,

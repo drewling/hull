@@ -277,8 +277,17 @@ async fn foreground_small_output_is_a_readable_complete_page_and_exit_failure_st
 #[tokio::test]
 async fn timed_out_foreground_remains_an_error_with_a_continuation() {
     let outcome = foreground_outcome("printf before; exec /bin/sleep 30", Some(1)).await;
+    let (code, has_before, has_cursor) = match &outcome {
+        hull_core::ToolOutcome::Error { code, message } => (
+            code.chars().take(64).collect::<String>(),
+            message.contains("before"),
+            message.contains("task_id"),
+        ),
+        _ => ("non_error".to_owned(), false, false),
+    };
     assert!(
-        matches!(outcome, hull_core::ToolOutcome::Error { code, message } if code == "process_timeout" && message.contains("before") && message.contains("task_id"))
+        code == "process_timeout" && has_before && has_cursor,
+        "code={code}; has_before={has_before}; has_cursor={has_cursor}"
     );
 }
 

@@ -188,8 +188,16 @@ impl Runtime {
             .shell_environment
             .as_ref()
             .and_then(|env| env.user_root.clone());
+        // Share only trusted built-ins, keeping one set of provider cooldowns across seats.
+        let shared_web = ["web_search", "web_fetch"].map(|name| {
+            self.inner
+                .tools
+                .get(&(None, name.to_owned()))
+                .filter(|tool| matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
+                .cloned()
+        });
         let registrations = crate::tools::host_tool_registrations_with_user_root(
-            project, root, data_dir, user_root,
+            project, root, data_dir, user_root, shared_web,
         );
         for registration in registrations {
             if registration
@@ -203,7 +211,20 @@ impl Runtime {
             let bytes = serde_json::to_vec(&schema.schema).map_err(|_| {
                 OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration)
             })?;
-            if name.trim().is_empty()
+            let collision = self
+                .inner
+                .tools
+                .get(&(None, name.clone()))
+                .is_some_and(|host| match (&host.backend, &registration.backend) {
+                    (crate::ToolBackend::Skill { .. }, crate::ToolBackend::Skill { .. }) => false,
+                    (
+                        crate::ToolBackend::BuiltinWeb(host),
+                        crate::ToolBackend::BuiltinWeb(project),
+                    ) => !Arc::ptr_eq(host, project),
+                    _ => true,
+                });
+            if collision
+                || name.trim().is_empty()
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&bytes)
                 || !schema.schema.is_object()
@@ -214,24 +235,6 @@ impl Runtime {
                     RuntimeError::InvalidToolRegistration,
                 ));
             }
-        }
-        if tools.iter().any(|(name, project_tool)| {
-            self.inner
-                .tools
-                .get(&(None, name.clone()))
-                .is_some_and(|host_tool| {
-                    !matches!(
-                        (&host_tool.backend, &project_tool.backend),
-                        (
-                            crate::ToolBackend::Skill { .. },
-                            crate::ToolBackend::Skill { .. }
-                        )
-                    )
-                })
-        }) {
-            return Err(OpenHostRuntimeError::Runtime(
-                RuntimeError::InvalidToolRegistration,
-            ));
         }
         Ok(tools)
     }

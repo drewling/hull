@@ -51,8 +51,6 @@ impl AwayTriageClaim {
             AwayTriageClaimMode::Retry { retry, .. } => Some(retry),
             AwayTriageClaimMode::Automatic { .. } => None,
         };
-        let earlier_unavailable =
-            retry.is_some() && snapshot.away_triage != Some(AwayTriage::Ready);
         if self.message.seat != hull
             || self.message.from_seat != hull
             || self.message.work.is_some()
@@ -92,7 +90,6 @@ impl AwayTriageClaim {
             initial_message_fingerprint,
             retry,
             retry_payload_hash: retry.map(|_| self.payload_hash()).transpose()?,
-            earlier_unavailable,
         });
         save_snapshot(transaction, snapshot)?;
         Ok(self.message.id)

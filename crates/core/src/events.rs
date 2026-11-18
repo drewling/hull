@@ -36,7 +36,6 @@ pub enum AwayTriage {
         initial_message_fingerprint: [u8; 32],
         retry: Option<AwayTriageRetry>,
         retry_payload_hash: Option<[u8; 32]>,
-        earlier_unavailable: bool,
     },
 }
 

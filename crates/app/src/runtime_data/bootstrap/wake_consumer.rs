@@ -245,51 +245,29 @@ async fn defer_host_dispatch_error(
         return;
     }
     report_runtime_error(Severity::Warning, None, "host_wake_dispatch", error);
-    let now = Timestamp::now();
-    let mut cursor = None;
-    loop {
-        let page = match runtime
-            .pending_host_wakes_due_page(now, cursor, MAX_DUE_WAKE_PAGE_SIZE)
-            .await
-        {
-            Ok(page) => page,
-            Err(read_error) => {
-                report_runtime_error(Severity::Warning, None, "host_wake_retry_read", &read_error);
-                return;
-            }
-        };
-        if let Some(pending) = page.wakes.into_iter().find(|wake| wake.id == attempted.id) {
-            // A concurrent claim or retry must not be overwritten by this failed attempt.
-            if pending.revision != attempted.revision {
-                return;
-            }
-            match runtime
-                .defer_wake_failure(pending, WakeFailure::Transient, now)
-                .await
-            {
-                Ok(WakeRetryDecision::RetryAt(retry_at)) => {
-                    tracing::warn!(wake = %attempted.id, %retry_at, "host wake retry deferred");
-                }
-                Ok(WakeRetryDecision::Stop) => {
-                    tracing::error!(wake = %attempted.id, "host wake retries exhausted");
-                }
-                Err(defer_error) => report_runtime_error(
-                    Severity::Warning,
-                    None,
-                    "host_wake_retry_persist",
-                    &defer_error,
-                ),
-            }
-            return;
+    // Store atomically rejects a wake already claimed or changed since this scan.
+    match runtime
+        .defer_wake_failure(attempted.clone(), WakeFailure::Transient, Timestamp::now())
+        .await
+    {
+        Ok(WakeRetryDecision::RetryAt(retry_at)) => {
+            tracing::warn!(wake = %attempted.id, %retry_at, "host wake retry deferred");
         }
-        let Some(next) = page.next_cursor else {
-            return;
-        };
-        if cursor == Some(next) {
-            tracing::error!("host wake retry cursor did not advance");
-            return;
+        Ok(WakeRetryDecision::Stop) => {
+            tracing::error!(wake = %attempted.id, "host wake retries exhausted");
         }
-        cursor = Some(next);
+        Err(error)
+            if error.is_revision_conflict()
+                || matches!(
+                    error.store_error_kind(),
+                    Some(RuntimeStoreErrorKind::WakeNotEligible)
+                ) => {}
+        Err(defer_error) => report_runtime_error(
+            Severity::Warning,
+            None,
+            "host_wake_retry_persist",
+            &defer_error,
+        ),
     }
 }
 

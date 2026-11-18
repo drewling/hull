@@ -236,6 +236,14 @@ async fn finish_local_chat(
             && summary.contains("settled=true")
     );
     assert!(!summary.contains(FIRST_REPLY));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Not now"))
+        );
+    });
     type_message(window, chat, SECOND_PROMPT);
     let _click = click_send_button(shell, window).await;
     wait_for_reply(window, transcript, &server, SECOND_REPLY).await;
@@ -332,7 +340,11 @@ async fn wait_for_disconnected_hull(
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     assert!(
@@ -361,12 +373,16 @@ async fn open_provider_settings(
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     let button = snapshots
         .iter()
-        .find(|item| item.label() == Some("Connect"))
+        .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
         .unwrap()
         .bounds();
     window.simulate_click(button.center(), Modifiers::default());
@@ -378,7 +394,7 @@ async fn open_provider_settings(
     .unwrap_or_else(|_| {
         let evidence = snapshots
             .iter()
-            .filter(|item| item.label() == Some("Connect"))
+            .filter(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
             .map(|item| {
                 format!(
                     "path={:?}, visible={}, disabled={:?}, bounds={:?}",

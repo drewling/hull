@@ -150,7 +150,6 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
     let rename = |seat, name: &str| {
         store
             .rename_seat(hull_core::RenameSeatInput {
-                command_id: CommandId::new(),
                 project: target,
                 seat,
                 name: name.into(),
@@ -349,7 +348,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
     };
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Renamed".into(),
