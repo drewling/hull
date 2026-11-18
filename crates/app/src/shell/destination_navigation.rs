@@ -392,6 +392,7 @@ impl AppShell {
         if let Some(view) = &self.settings_view {
             view.update(cx, |view, cx| {
                 view.select_page(crate::settings_view::SettingsPage::Voice, cx);
+                view.focus_page_entry(window, cx);
             });
         }
     }
