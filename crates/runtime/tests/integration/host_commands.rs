@@ -270,6 +270,111 @@ async fn host_model_can_load_user_skill_without_project_authority() {
 }
 
 #[tokio::test]
+async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("call", "skill", serde_json::json!({"name":"hull-work"})),
+        text_turn("done"),
+    ]));
+    let route = Route::new(
+        RouteId::from("route"),
+        ProviderId::from("provider"),
+        "https://example.invalid",
+        "model",
+        None,
+    );
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("provider"),
+            name: "provider".into(),
+            adapter: provider,
+        }],
+        vec![ToolRegistration::skill(root.path())],
+        None,
+    )
+    .unwrap();
+    let registry = runtime.host_command_registry(None).await.unwrap();
+    assert!(
+        registry
+            .entries()
+            .iter()
+            .any(|entry| entry.name == "hull-work")
+    );
+    let run = RunId::new();
+    runtime
+        .send_to_seat(input(&runtime, "Use the Hull work skill", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("hull:skill/hull-work") && text.contains("before closing the work")))))
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn built_in_skill_shortcut_pins_hull_source_and_content() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, provider) = setup(root.path());
+    let run = RunId::new();
+    runtime
+        .send_to_seat(input(&runtime, "/hull-team", run))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let request = provider.requests(|requests| requests[0].messages.clone());
+    assert!(request.iter().flat_map(Message::content).any(|block| {
+        matches!(block, ContentBlock::Text { text } if text.contains("hull:skill/hull-team") && text.contains("Coordinate work in Hull"))
+    }));
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| {
+        matches!(block, ContentBlock::Text { text } if text.contains("hull:skill/hull-team") && text.contains("Coordinate work in Hull"))
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[test]
+fn built_in_skill_collision_is_visible_and_does_not_replace_hull_guidance() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().canonicalize().unwrap();
+    let source = project.join(".agents/skills/hull-work/SKILL.md");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        &source,
+        "---\nname: hull-work\ndescription: Custom collision\n---\nCustom body\n",
+    )
+    .unwrap();
+    let registry = hull_runtime::skills::SkillRegistry::discover(Some(&project), None);
+    let skill = registry.load("hull-work").unwrap();
+    assert_eq!(
+        skill.metadata.source.to_string_lossy(),
+        "hull:skill/hull-work"
+    );
+    assert!(skill.body.contains("before closing the work"));
+    assert!(skill.metadata.shadowed_sources.contains(&source));
+    assert!(
+        registry
+            .diagnostics()
+            .iter()
+            .any(|item| item.source == source)
+    );
+}
+
+#[tokio::test]
 async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
@@ -365,6 +470,9 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
                 .count(),
             1
         );
+        assert!(requests[0].messages.iter().flat_map(Message::content).any(|block| {
+            matches!(block, ContentBlock::Text { text } if text.contains("hull-team") && text.contains("hull-work") && text.contains("hull-questions"))
+        }));
     });
     let transcript = runtime
         .transcript_content_page(Some(project), run, None, 100, 65536)
@@ -392,12 +500,13 @@ async fn missing_home_discovery_does_not_invent_a_user_skill_root() {
     let (runtime, provider) = setup(root.path());
     let registry = runtime.host_command_registry(None).await.unwrap();
     assert!(registry.entries().iter().any(|entry| entry.name == "help"));
-    assert!(
-        registry
-            .entries()
-            .iter()
-            .all(|entry| entry.source.is_none())
-    );
+    assert!(registry.entries().iter().all(|entry| {
+        entry.scope.is_none()
+            && entry
+                .source
+                .as_ref()
+                .is_none_or(|source| source.to_string_lossy().starts_with("hull:skill/"))
+    }));
     assert_eq!(provider.request_count(), 0);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -18,9 +18,27 @@ use thiserror::Error;
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
+const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
+    (
+        "hull-team",
+        "Coordinate projects, leads and seats in Hull.",
+        include_str!("skills/hull-team.txt"),
+    ),
+    (
+        "hull-work",
+        "Carry out, report and finish an assignment in Hull.",
+        include_str!("skills/hull-work.txt"),
+    ),
+    (
+        "hull-questions",
+        "Handle questions, Away decisions and interrupted work in Hull.",
+        include_str!("skills/hull-questions.txt"),
+    ),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillScope {
+    BuiltIn,
     Project,
     User,
 }
@@ -130,10 +148,23 @@ impl SkillRegistry {
         user_root: Option<&Path>,
         directory_limit: usize,
     ) -> Self {
-        let mut candidates = Vec::new();
+        let mut candidates = BUILTIN_SKILLS
+            .iter()
+            .map(|(name, description, _)| Candidate {
+                metadata: SkillMetadata {
+                    name: (*name).to_owned(),
+                    description: (*description).to_owned(),
+                    source: PathBuf::from(format!("hull:skill/{name}")),
+                    scope: SkillScope::BuiltIn,
+                    disable_model_invocation: false,
+                    shadowed_sources: Vec::new(),
+                },
+                priority: 0,
+            })
+            .collect::<Vec<_>>();
         let mut diagnostics = Vec::new();
         let mut invalid_definition_names = Vec::new();
-        let mut priority = 0;
+        let mut priority = 1;
 
         'roots: for (scope, root) in [
             (SkillScope::Project, project_root),
@@ -243,6 +274,14 @@ impl SkillRegistry {
             .find(|entry| entry.name == name)
             .cloned()
             .ok_or(SkillLoadError::NotFound)?;
+        if metadata.scope == SkillScope::BuiltIn {
+            let body = BUILTIN_SKILLS
+                .iter()
+                .find(|(name, _, _)| *name == metadata.name)
+                .map(|(_, _, body)| (*body).to_owned())
+                .ok_or(SkillLoadError::Changed)?;
+            return Ok(LoadedSkill { metadata, body });
+        }
         let skills_root = metadata
             .source
             .parent()
@@ -612,7 +651,16 @@ mod tests {
         fs::rename(&root, temp.path().join("original")).unwrap();
         std::os::unix::fs::symlink(&outside, &root).unwrap();
         let registry = SkillRegistry::discover(Some(&root), None);
-        assert!(registry.entries().is_empty());
+        assert!(
+            registry
+                .entries()
+                .iter()
+                .all(|entry| entry.scope == SkillScope::BuiltIn)
+        );
+        assert!(matches!(
+            registry.load("escape"),
+            Err(SkillLoadError::NotFound)
+        ));
         assert!(
             registry
                 .diagnostics()
@@ -850,7 +898,7 @@ mod tests {
 
         let registry = SkillRegistry::discover(Some(&project), None);
 
-        assert_eq!(registry.entries().len(), 1);
+        assert_eq!(registry.entries().len(), 4);
         assert_eq!(registry.load("large-body").unwrap().body, body);
     }
 
@@ -902,7 +950,7 @@ mod tests {
 
         let registry = SkillRegistry::discover(Some(&project), None);
 
-        assert_eq!(registry.entries().len(), 0);
+        assert_eq!(registry.entries().len(), 3);
         assert_eq!(registry.diagnostics().len(), 1);
         let diagnostic = &registry.diagnostics()[0];
         assert_eq!(diagnostic.source, source);
@@ -940,7 +988,7 @@ mod tests {
             );
         }
         let registry = SkillRegistry::discover(Some(&project), None);
-        assert_eq!(registry.entries().len(), 66);
+        assert_eq!(registry.entries().len(), 69);
         let index = registry.model_index();
         assert!(index.contains("- skill-65: A small skill."));
         assert!(!index.contains("additional skills omitted"));
