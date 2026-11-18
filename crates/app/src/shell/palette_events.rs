@@ -210,11 +210,18 @@ impl AppShell {
                     _ => {}
                 }
             }
-            PaletteResultId::Command(
-                PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts,
-            ) => {
+            PaletteResultId::Command(PaletteCommandId::OpenSettings) => {
                 self.close_palette(window, cx);
                 self.open_settings(window, cx);
+            }
+            PaletteResultId::Command(PaletteCommandId::OpenShortcuts) => {
+                self.close_palette(window, cx);
+                self.open_settings(window, cx);
+                if let Some(settings) = self.settings_view.clone() {
+                    settings.update(cx, |settings, cx| {
+                        settings.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
+                    });
+                }
             }
             PaletteResultId::Command(PaletteCommandId::NewWork) => {
                 self.close_palette(window, cx);

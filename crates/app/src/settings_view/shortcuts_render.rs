@@ -43,6 +43,7 @@ impl SettingsView {
             .is_none()
             .then(|| open_keymap_file_button(cx, "open-keymap-file").into_any_element());
         let content = div()
+            .debug_selector(|| "settings-shortcuts-page".to_owned())
             .w_full()
             .flex()
             .flex_col()
