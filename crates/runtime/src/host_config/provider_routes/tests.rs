@@ -342,6 +342,7 @@ fn host_runtime_registers_skill_tool_without_a_user_home() {
         directory.path(),
         directory.path(),
         None,
+        [None, None],
     );
 
     assert!(tools.iter().any(|tool| tool.schema().name == "skill"));
