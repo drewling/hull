@@ -192,10 +192,21 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             !view.transcript.read(cx).is_initial_hull_history_pending()
         })
         .await;
-    let snapshots = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-    });
+    // With the Runtime stopped the Hull work plan fails on its own task and adds a retry row and a
+    // notice below the composer; measure the composer only after that has settled.
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            let labelled = |text: &str| {
+                items
+                    .iter()
+                    .any(|item| item.label().is_some_and(|label| label.contains(text)))
+            };
+            labelled("Retry loading saved steps") && labelled("shutting down")
+        },
+    )
+    .await;
     assert!(
         snapshots.iter().any(|item| item.disabled() == Some(true)
             && item
@@ -215,11 +226,13 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
         assert!(!view.read(cx).composer_sending);
     });
+    // The Hull work plan can show its own "Retry" above the transcript; the history retry is the lower one.
     let retry = snapshots
         .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .unwrap()
-        .bounds();
+        .filter(|item| item.label() == Some("Retry"))
+        .map(|item| item.bounds())
+        .max_by(|a, b| f32::from(a.origin.y).total_cmp(&f32::from(b.origin.y)))
+        .unwrap();
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     window.simulate_click(retry.center(), Modifiers::default());
     window.run_until_parked();
