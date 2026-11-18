@@ -45,7 +45,6 @@ async fn answered_host_wake(runtime: &Runtime) -> hull_runtime::WakeIntent {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: decision.request.id,
-                expected_revision: decision.request.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,

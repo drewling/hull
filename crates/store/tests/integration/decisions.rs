@@ -39,7 +39,6 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -330,7 +329,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -389,7 +387,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -702,7 +699,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -873,7 +869,6 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,

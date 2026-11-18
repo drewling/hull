@@ -385,7 +385,6 @@ fn host_answer(snapshot: &DecisionSnapshot, wake: WakeId) -> AnswerDecisionInput
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: snapshot.request.id,
-            expected_revision: snapshot.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -1532,7 +1531,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.id,
-            expected_revision: question.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
