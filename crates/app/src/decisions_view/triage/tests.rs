@@ -54,8 +54,11 @@ async fn press_retry_during_history(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|item| item.label()
-            == Some("Only the latest request is shown; any earlier links aren’t available.")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Earlier requests aren’t shown here."))
+        );
         assert!(snapshots.iter().any(|item| item.label()
             == Some("A request for Hull was recorded; progress can’t be confirmed.")));
     });

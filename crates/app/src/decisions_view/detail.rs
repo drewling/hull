@@ -237,14 +237,10 @@ impl DecisionsView {
                     div()
                         .id("triage-earlier-links")
                         .role(gpui::Role::Status)
-                        .aria_label(
-                            "Only the latest request is shown; any earlier links aren’t available.",
-                        )
+                        .aria_label("Earlier requests aren’t shown here.")
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
-                        .child(
-                            "Only the latest request is shown; any earlier links aren’t available.",
-                        )
+                        .child("Earlier requests aren’t shown here.")
                         .test_support(),
                 );
             }
