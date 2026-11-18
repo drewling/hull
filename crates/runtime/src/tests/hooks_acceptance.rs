@@ -95,8 +95,13 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
+async fn question_with_blocked_post_hook() -> (
+    tempfile::TempDir,
+    Runtime,
+    ProjectId,
+    RunId,
+    tokio::task::JoinHandle<Result<(), RuntimeError>>,
+) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let user_data = root.path().join("user-data");
@@ -138,6 +143,12 @@ async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
         })
     };
     wait_for_hook_readiness(&started, "post-tool hook should start").await;
+    (root, runtime, project, run, generation)
+}
+
+#[tokio::test]
+async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
+    let (_root, runtime, project, run, generation) = question_with_blocked_post_hook().await;
     let context = crate::DecisionReadContext::for_local_user(vec![project]).unwrap();
     let page = runtime
         .decision_inbox_page(

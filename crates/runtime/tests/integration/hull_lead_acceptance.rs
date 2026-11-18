@@ -3765,6 +3765,57 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     );
 }
 
+async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(CommandId::new(), project, task, "Decide".into(), seat)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            seat,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((hull_core::Scope::of_project(project), task)),
+                route: RouteId::from("lead-route"),
+                max_output_tokens: None,
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Proceed".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+async fn set_away_for_triage(runtime: &Runtime) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+}
+
+fn set_triage_route(runtime: &Runtime, enabled: bool) {
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: enabled.then(|| RouteId::from("hull-route")),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+}
+
 #[tokio::test]
 async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
     let root = tempfile::tempdir().unwrap();
@@ -3786,45 +3837,9 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
         store,
         ..
     } = garden_with_providers(root.path(), host.clone(), lead_provider).await;
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
-        .unwrap();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: hull_core::Actor::User,
-            expected_revision: policy.revision,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(hull_core::AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-    let task = hull_core::TaskId::new();
-    runtime
-        .create_task(CommandId::new(), project, task, "Decide".into(), lead)
-        .await
-        .unwrap();
-    runtime
-        .generate(
-            lead,
-            SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((hull_core::Scope::of_project(project), task)),
-                route: RouteId::from("lead-route"),
-                max_output_tokens: None,
-            },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Proceed".into(),
-                }],
-            )],
-            None,
-        )
-        .await
-        .unwrap();
+    set_triage_route(&runtime, false);
+    set_away_for_triage(&runtime).await;
+    ask_for_triage(&runtime, project, lead).await;
     let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
     let page = runtime
         .decision_inbox_page(
@@ -3839,12 +3854,7 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
     assert_eq!(question.away_triage, Some(hull_core::AwayTriage::Ready));
     assert!(store.pending_messages(None).unwrap().is_empty());
     assert_eq!(host.request_count(), 0);
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    set_triage_route(&runtime, true);
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("restored route starts the ready question");
@@ -3864,18 +3874,10 @@ async fn away_question_waits_for_host_route_and_recovers_after_restoration() {
     assert_eq!(host.request_count(), 1);
 }
 
-#[tokio::test]
-async fn route_loss_after_claim_recovers_queued_and_then_other_ready_question() {
-    let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let host = Arc::new(
-        ScriptedProvider::new(vec![
-            text_turn("First reviewed"),
-            text_turn("Second reviewed"),
-        ])
-        .with_gate(started.clone(), release.clone()),
-    );
+async fn garden_with_two_ready_questions(
+    root: &std::path::Path,
+    host: Arc<ScriptedProvider>,
+) -> Garden {
     let lead_provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn(
             "first",
@@ -3888,67 +3890,32 @@ async fn route_loss_after_claim_recovers_queued_and_then_other_ready_question() 
             serde_json::json!({"question":"Second?","options":["Yes","No"]}),
         ),
     ]));
+    let garden = garden_with_providers(root, host, lead_provider).await;
     let Garden {
         project,
         lead,
         runtime,
-        store,
         ..
-    } = garden_with_providers(root.path(), host.clone(), lead_provider).await;
+    } = &garden;
     let second = SeatId::new();
     runtime
         .create_seat(
             CommandId::new(),
-            project,
+            *project,
             second,
             "Second".into(),
             "worker".into(),
         )
         .await
         .unwrap();
-    for seat in [lead, second] {
-        let task = hull_core::TaskId::new();
-        runtime
-            .create_task(CommandId::new(), project, task, "Decide".into(), seat)
-            .await
-            .unwrap();
-        runtime
-            .generate(
-                seat,
-                SeatMessageExecution {
-                    run: RunId::new(),
-                    work: Some((hull_core::Scope::of_project(project), task)),
-                    route: RouteId::from("lead-route"),
-                    max_output_tokens: None,
-                },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Proceed".into(),
-                    }],
-                )],
-                None,
-            )
-            .await
-            .unwrap();
+    for seat in [*lead, second] {
+        ask_for_triage(runtime, *project, seat).await;
     }
+    garden
+}
+
+async fn assert_one_claimed_one_ready(runtime: &Runtime, project: ProjectId) {
     let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: hull_core::Actor::User,
-            expected_revision: policy.revision,
-            mode: hull_core::PresenceMode::Away,
-            interval: Some(hull_core::AwayIntervalId::new()),
-        })
-        .await
-        .unwrap();
-    // The claim is committed before its delivery task is polled on this current-thread executor.
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
-        .unwrap();
     let page = runtime
         .decision_inbox_page(
             &context,
@@ -3976,20 +3943,34 @@ async fn route_loss_after_claim_recovers_queued_and_then_other_ready_question() 
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn route_loss_after_claim_recovers_queued_and_then_other_ready_question() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("First reviewed"),
+            text_turn("Second reviewed"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let Garden {
+        project,
+        runtime,
+        store,
+        ..
+    } = garden_with_two_ready_questions(root.path(), host.clone()).await;
+    set_away_for_triage(&runtime).await;
+    // The claim is committed before its delivery task is polled on this current-thread executor.
+    set_triage_route(&runtime, false);
+    assert_one_claimed_one_ready(&runtime, project).await;
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
     assert_eq!(host.request_count(), 0);
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("hull-route")),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    set_triage_route(&runtime, true);
+    set_triage_route(&runtime, true);
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .expect("queued question starts after restoration");

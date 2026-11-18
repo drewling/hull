@@ -24,7 +24,7 @@ fn run_decision_source(
     }
 }
 
-fn question_with_saved_result() -> (
+fn question_without_result() -> (
     TempDir,
     Store,
     ProjectId,
@@ -49,6 +49,10 @@ fn question_with_saved_result() -> (
             request,
         })
         .unwrap();
+    (directory, store, project, owner, run, decision, source)
+}
+
+fn append_question_result(store: &Store, run: RunId, decision: DecisionId) {
     let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
     let result = hull_core::ContentBlock::ToolResult(hull_core::ToolResult::new(
         call,
@@ -57,7 +61,7 @@ fn question_with_saved_result() -> (
     store
         .append_transcript(
             run,
-            attempt,
+            AttemptId::FIRST,
             &hull_core::Message::new(
                 hull_core::MessageId::new(),
                 hull_core::Role::Tool,
@@ -65,7 +69,20 @@ fn question_with_saved_result() -> (
             ),
         )
         .unwrap();
-    (directory, store, project, owner, run, decision, source)
+}
+
+fn question_with_saved_result() -> (
+    TempDir,
+    Store,
+    ProjectId,
+    SeatId,
+    RunId,
+    DecisionId,
+    hull_core::DecisionSource,
+) {
+    let fixture = question_without_result();
+    append_question_result(&fixture.1, fixture.4, fixture.5);
+    fixture
 }
 
 #[test]
@@ -213,22 +230,7 @@ fn canceled_source_cannot_be_promoted_after_its_hook() {
 
 #[test]
 fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
-    let directory = TempDir::new().unwrap();
-    let store = open_store(&directory);
-    let project = create_project(&store);
-    let owner = SeatId::new();
-    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
-    let request = run_decision_request(project, owner, task);
-    let decision = request.id;
-    let source = run_decision_source(&store, run, attempt, decision);
-    store
-        .create_decision_for_run(CreateDecisionForRunInput {
-            source,
-            actor: Actor::Seat(owner),
-            owner,
-            request,
-        })
-        .unwrap();
+    let (_directory, store, project, _owner, run, decision, source) = question_without_result();
     store
         .set_presence(hull_core::SetPresenceInput {
             command_id: CommandId::new(),
@@ -262,22 +264,7 @@ fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
             .complete_away_triage_hook(Some(project), decision, source)
             .is_err()
     );
-    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
-    let result = hull_core::ContentBlock::ToolResult(hull_core::ToolResult::new(
-        call,
-        hull_core::ToolOutcome::Success { content: vec![] },
-    ));
-    store
-        .append_transcript(
-            run,
-            attempt,
-            &hull_core::Message::new(
-                hull_core::MessageId::new(),
-                hull_core::Role::Tool,
-                vec![result],
-            ),
-        )
-        .unwrap();
+    append_question_result(&store, run, decision);
     assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
     assert!(store.next_away_triage().unwrap().is_none());
     assert!(

@@ -194,7 +194,7 @@ async fn user_can_answer_current_question_after_it_routes_to_them() {
 }
 
 #[tokio::test]
-async fn user_can_answer_host_seat_holder_but_not_project_seat_holder() {
+async fn user_cannot_answer_or_retry_project_seat_held_question() {
     let directory = TempDir::new().unwrap();
     let (runtime, store) = make_runtime(&directory, &directory.path().join("holder-scope.sqlite3"));
     let project = ProjectId::new();
@@ -240,8 +240,22 @@ async fn user_can_answer_host_seat_holder_but_not_project_seat_holder() {
             .await
             .is_err()
     );
+    let project_record = runtime
+        .get_decision(&context, project, project_request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(project_record.snapshot.request.state, DecisionState::Open);
+}
+
+#[tokio::test]
+async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
+    let directory = TempDir::new().unwrap();
+    let (runtime, store) = make_runtime(&directory, &directory.path().join("host-holder.sqlite3"));
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     let hull = runtime.hull_seat_id();
-    let mut host_request = decision_request(project, hull, task, Timestamp::now());
+    let mut host_request =
+        decision_request(ProjectId::new(), hull, TaskId::new(), Timestamp::now());
     host_request.scope = hull_core::DecisionScope::Host;
     host_request.origin.task = None;
     store
@@ -253,7 +267,16 @@ async fn user_can_answer_host_seat_holder_but_not_project_seat_holder() {
         .unwrap();
     assert!(
         runtime
-            .retry_away_triage(&context, None, host_request.id, retry(&host_request))
+            .retry_away_triage(
+                &context,
+                None,
+                host_request.id,
+                hull_core::AwayTriageRetry {
+                    command: CommandId::new(),
+                    expected_revision: host_request.revision,
+                    expected: hull_core::AwayTriageExpectation::Unattributed,
+                }
+            )
             .await
             .is_err()
     );
@@ -267,12 +290,6 @@ async fn user_can_answer_host_seat_holder_but_not_project_seat_holder() {
         .unwrap()
         .unwrap();
     assert_eq!(host.snapshot.request.state, DecisionState::Answered);
-    let project_record = runtime
-        .get_decision(&context, project, project_request.id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(project_record.snapshot.request.state, DecisionState::Open);
 }
 
 #[tokio::test]
