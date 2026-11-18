@@ -66,6 +66,9 @@ impl AppShell {
         }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
+            if let Some(view) = &self.settings_view {
+                view.update(cx, |view, cx| view.leave(cx));
+            }
         }
         if self.destination != destination {
             self.pending_inbox_seat = None;
@@ -378,6 +381,15 @@ impl AppShell {
         self.selected_index = None;
         self.seat_view_target = None;
         cx.notify();
+    }
+
+    pub(super) fn open_voice_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings(window, cx);
+        if let Some(view) = &self.settings_view {
+            view.update(cx, |view, cx| {
+                view.select_page(crate::settings_view::SettingsPage::Voice, cx);
+            });
+        }
     }
 
     pub(super) fn open_user_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {

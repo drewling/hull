@@ -11,6 +11,7 @@ gpui_kit::assets::icon_assets!(
         Keyboard,
         Sparkles,
         Circle,
+        Bird,
         ListChecks,
         Files,
         Target

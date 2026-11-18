@@ -12,7 +12,7 @@ use std::{
 };
 use tar::Archive;
 use tempfile::{NamedTempFile, TempDir};
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, sync::watch};
 use tokio_util::sync::CancellationToken;
 
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
@@ -42,19 +42,34 @@ pub fn model_installed(artifact_root: &Path) -> bool {
     model_files_are_complete(&model_directory(artifact_root))
 }
 
+/// Where an install is, for a caller that shows it. Only the download has a measurable amount.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InstallPhase {
+    /// Archive bytes received so far, never more than the pinned archive size.
+    Downloading { bytes: u64 },
+    /// Everything after the download: the saved archive is hashed again, unpacked and moved into
+    /// place. None of those steps reports progress, so show this as indeterminate.
+    Verifying,
+}
+
+/// Size in bytes of the pinned model archive: the total that `InstallPhase::Downloading` counts toward.
+pub const MODEL_DOWNLOAD_BYTES: u64 = MODEL_ARCHIVE_BYTES;
+
 /// Installs the pinned local model under the app's artifact root.
 ///
-/// This network operation is called only by the explicit `hull voice install` command.
-/// It never accesses the microphone. An existing complete model is left untouched. An incomplete
-/// Hull-managed model is replaced only after the new one is downloaded and verified.
+/// This network operation runs only on an explicit user action (`hull voice install` or the Voice
+/// settings page), never automatically. It never accesses the microphone. An existing complete model
+/// is left untouched; an incomplete Hull-managed one is replaced only after the new one is
+/// downloaded and verified. `progress` receives each `InstallPhase` as the install moves through it.
 ///
 /// # Errors
 /// Returns an error if downloading, checksum validation, safe extraction, or promotion fails,
 /// if the supplied cancellation token is canceled, or (`IncompleteInstallation`) if the model
-/// location is a symlink, a plain file or holds files Hull does not manage; those are left as is.
+/// location is a symlink, a plain file or a folder Hull cannot confirm it wrote; those are left as is.
 pub async fn install_voice_model(
     artifact_root: &Path,
     cancellation: CancellationToken,
+    progress: Option<&watch::Sender<InstallPhase>>,
 ) -> Result<bool, VoiceError> {
     if cancellation.is_cancelled() {
         return Err(VoiceError::Cancelled);
@@ -81,9 +96,7 @@ pub async fn install_voice_model(
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let stream = response
-        .bytes_stream()
-        .map(|chunk| chunk.map_err(VoiceError::from));
+    let stream = with_progress(response.bytes_stream(), progress, MODEL_ARCHIVE_BYTES);
     write_archive_stream(
         stream,
         &mut output,
@@ -95,6 +108,9 @@ pub async fn install_voice_model(
     output.flush().await?;
     output.sync_all().await?;
     drop(output);
+    if let Some(progress) = progress {
+        progress.send_replace(InstallPhase::Verifying);
+    }
 
     let staging = TempDir::new_in(&voice_root)?;
     let staging = extract_to_staging(
@@ -152,12 +168,25 @@ fn promote_verified_model(
 
 /// What is in a model directory. Anything that cannot be read is an error, never "incomplete".
 #[derive(Debug, PartialEq)]
-enum ModelState {
+pub enum ModelState {
     Complete,
-    /// Missing or empty model files and nothing else but Hull's own file names.
+    /// Missing or empty model files, with Hull's own file names and Hull's own NOTICE.txt (or nothing
+    /// at all), so Hull can tell it wrote them and may replace them.
     IncompleteManaged,
-    /// Entries Hull did not write: directories, links or other names.
+    /// Anything else: directories, links, other names, or model-named files with no Hull NOTICE.txt.
+    /// Hull cannot show it wrote these, so it never replaces them.
     Foreign,
+}
+
+/// The state of the model folder under `artifact_root`, or `None` when there is no folder. A folder
+/// that cannot be read counts as `Foreign`, so the card never offers to replace what it cannot see.
+pub fn model_state(artifact_root: &Path) -> Option<ModelState> {
+    let directory = model_directory(artifact_root);
+    match fs::symlink_metadata(&directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => Some(ModelState::Foreign),
+        Ok(_) => Some(inspect_model(&directory).unwrap_or(ModelState::Foreign)),
+    }
 }
 
 fn inspect_model(directory: &Path) -> io::Result<ModelState> {
@@ -166,27 +195,26 @@ fn inspect_model(directory: &Path) -> io::Result<ModelState> {
     if !fs::symlink_metadata(directory)?.file_type().is_dir() {
         return Ok(ModelState::Foreign);
     }
+    let (mut entries, mut hull_notice) = (0, false);
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
-        let managed = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| MODEL_FILES.contains(&name) || name == "NOTICE.txt");
-        if !managed || !entry.file_type()?.is_file() {
+        let name = entry.file_name();
+        let name = name.to_str().unwrap_or_default();
+        if !(MODEL_FILES.contains(&name) || name == "NOTICE.txt") || !entry.file_type()?.is_file() {
             return Ok(ModelState::Foreign);
         }
-    }
-    for name in MODEL_FILES {
-        match fs::metadata(directory.join(name)) {
-            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => {}
-            Ok(_) => return Ok(ModelState::IncompleteManaged),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(ModelState::IncompleteManaged);
-            }
-            Err(error) => return Err(error),
+        entries += 1;
+        if name == "NOTICE.txt" {
+            hull_notice = fs::read(entry.path())? == ATTRIBUTION.as_bytes();
         }
     }
-    Ok(ModelState::Complete)
+    if model_files_are_complete(directory) {
+        Ok(ModelState::Complete)
+    } else if entries == 0 || hull_notice {
+        Ok(ModelState::IncompleteManaged)
+    } else {
+        Ok(ModelState::Foreign)
+    }
 }
 
 /// Moves the old directory aside in one atomic step and inspects what actually moved, because
@@ -242,6 +270,28 @@ fn settle_replacement(
 /// error names it, so the caller never reports success or loses the location.
 fn restore_aside(aside: &Path, destination: &Path) -> Result<(), VoiceError> {
     fs::rename(aside, destination).map_err(|_| VoiceError::FolderKept(aside.to_path_buf()))
+}
+
+/// Reports cumulative bytes as chunks arrive, so the caller can show "N of total". The count never
+/// passes `total`: a server that sends more is rejected by the size guard in `write_archive_stream`,
+/// which runs after this adapter sees the chunk, so progress must not show an impossible figure first.
+fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
+    stream: impl Stream<Item = Result<B, E>> + 'a,
+    progress: Option<&'a watch::Sender<InstallPhase>>,
+    total: u64,
+) -> impl Stream<Item = Result<B, VoiceError>> + 'a {
+    let mut downloaded = 0_u64;
+    stream.map(move |chunk| {
+        let chunk = chunk.map_err(Into::into)?;
+        downloaded =
+            downloaded.saturating_add(u64::try_from(chunk.as_ref().len()).unwrap_or(u64::MAX));
+        if let Some(progress) = progress {
+            progress.send_replace(InstallPhase::Downloading {
+                bytes: downloaded.min(total),
+            });
+        }
+        Ok(chunk)
+    })
 }
 
 fn model_files_are_complete(directory: &Path) -> bool {
@@ -530,6 +580,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn download_progress_is_cumulative_across_chunks() {
+        let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
+        let chunks =
+            futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 3]), Ok(vec![0_u8; 4])]);
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 10));
+
+        stream.next().await.expect("first chunk").expect("ok");
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 3 }
+        );
+        stream.next().await.expect("second chunk").expect("ok");
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 7 }
+        );
+    }
+
+    #[tokio::test]
+    async fn download_progress_never_passes_the_pinned_total() {
+        let (progress, mut seen) = watch::channel(InstallPhase::Downloading { bytes: 0 });
+        let chunks =
+            futures_util::stream::iter([Ok::<_, VoiceError>(vec![0_u8; 4]), Ok(vec![0_u8; 4])]);
+        let mut stream = std::pin::pin!(with_progress(chunks, Some(&progress), 5));
+
+        stream.next().await.expect("first chunk").expect("ok");
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 4 }
+        );
+        stream.next().await.expect("oversized chunk").expect("ok");
+        assert_eq!(
+            *seen.borrow_and_update(),
+            InstallPhase::Downloading { bytes: 5 },
+            "an oversized chunk is rejected later, so progress stops at the total"
+        );
+    }
+
+    #[tokio::test]
     async fn complete_local_model_is_kept_without_a_network_request() {
         let artifact_root = tempfile::tempdir().expect("artifact root");
         let model = artifact_root
@@ -541,7 +630,7 @@ mod tests {
             fs::write(model.join(name), b"existing model data").expect("write model file");
         }
 
-        let installed = install_voice_model(artifact_root.path(), CancellationToken::new())
+        let installed = install_voice_model(artifact_root.path(), CancellationToken::new(), None)
             .await
             .expect("reuse installed model");
 
@@ -565,6 +654,7 @@ mod tests {
         let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
         write_model(&staging, &MODEL_FILES, b"new");
         write_model(&destination, &MODEL_FILES[..1], b"old");
+        fs::write(destination.join("NOTICE.txt"), ATTRIBUTION).expect("Hull's own notice");
         assert!(promote_verified_model(&staging, &destination, root.path()).expect("promote"));
         assert_eq!(
             fs::read(destination.join(MODEL_FILES[1])).expect("new file"),
@@ -781,6 +871,32 @@ mod tests {
             "{result:?}"
         );
         assert_eq!(fs::read(aside.join(MODEL_FILES[0])).expect("kept"), b"old");
+    }
+
+    #[test]
+    fn model_named_files_without_hulls_notice_are_never_replaced() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
+        write_model(&staging, &MODEL_FILES, b"new");
+        // Same names as Hull's files, but nothing shows Hull wrote them: the person's own.
+        write_model(&destination, &MODEL_FILES[..1], b"mine");
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        fs::write(destination.join("NOTICE.txt"), b"someone else's notice").expect("write notice");
+        assert_eq!(
+            inspect_model(&destination).expect("inspect"),
+            ModelState::Foreign
+        );
+        assert!(matches!(
+            promote_verified_model(&staging, &destination, root.path()),
+            Err(VoiceError::IncompleteInstallation)
+        ));
+        assert_eq!(
+            fs::read(destination.join(MODEL_FILES[0])).expect("kept"),
+            b"mine"
+        );
     }
 
     #[test]

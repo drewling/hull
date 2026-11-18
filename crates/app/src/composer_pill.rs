@@ -405,7 +405,8 @@ impl Render for Composer {
                 pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
             })
             .when(!status.initial_history_pending, |pill| {
-                pill.child(toolbar).children(status_messages)
+                // Status above the toolbar keeps Send fixed when the line comes and goes (#3572).
+                pill.children(status_messages).child(toolbar)
             });
         let open_folder = (!status.initial_history_pending)
             .then(|| self.open_folder_element(cx))
