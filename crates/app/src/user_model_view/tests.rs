@@ -111,12 +111,13 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
             .find(|item| item.label() == Some("Reset profile"))
             .expect("reset action");
         assert_eq!(reset.disabled(), Some(true));
-        // The approved empty state omits Update now, but it stays present and disabled.
-        let update = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Update now"))
-            .expect("Update now stays present in the empty state");
-        assert_eq!(update.disabled(), Some(true));
+        // The approved empty state has nothing to rebuild, so it offers no Update now at all.
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Update now")),
+            "the empty state offers no Update now"
+        );
     });
 }
 
@@ -145,7 +146,7 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
             .collect();
         assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
         assert!(
-            labels.iter().any(|label| label == "Update now"),
+            labels.iter().any(|label| label == "Reset profile"),
             "stale profile stays visible"
         );
         assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
