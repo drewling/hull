@@ -29,7 +29,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 - `scripts/check --fast` before pushing; CI runs `scripts/check` in full.
 - Machine-specific target and sccache settings belong in `~/.cargo/config.toml`, never committed.
 - Tests and captures use `--data-dir <scratch>`. Use real data only when the owner asks.
-- Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`; keep them out of git.
+- Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`. Do not commit them to git; attach them to the PR description or a PR comment when taken. Attaching is not required to merge.
 
 ## Code and safety
 
