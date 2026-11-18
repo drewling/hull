@@ -46,6 +46,7 @@ pub enum RuntimeStoreErrorKind {
     OwnerBusy,
     WakeNotEligible,
     WorkBlocked,
+    TodoPlanTooLarge,
     Database,
     Filesystem,
     Serialization,
@@ -178,6 +179,7 @@ impl RuntimeError {
             StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
             StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
+            StoreError::TodoPlanTooLarge => RuntimeStoreErrorKind::TodoPlanTooLarge,
             _ => RuntimeStoreErrorKind::Other,
         })
     }
