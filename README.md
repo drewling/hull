@@ -44,9 +44,7 @@ When a seat needs you, the question lands in one inbox with who is asking and wh
 
 ### Start work in a sentence
 
-After signing in, press ⌘N, describe the task, and choose a project and seat or leave the seat on Auto. Run it now or schedule it. Small jobs need no mission.
-
-<img src="assets/readme/composer.webp" width="100%" alt="The New work dialog with a typed request, project and seat pickers, a model picker and Run now or Schedule choices">
+Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
 
 ### A model of how you decide
 
