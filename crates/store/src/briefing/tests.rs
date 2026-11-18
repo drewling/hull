@@ -1,6 +1,6 @@
 use super::*;
 use hull_core::{
-    AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId,
+    Actor, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
 };
 
@@ -54,7 +54,6 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -252,7 +251,6 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     assert!(matches!(
         store.away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         }),
@@ -270,7 +268,6 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     assert!(matches!(
         store.away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         }),
@@ -324,7 +321,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -379,7 +375,6 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -437,7 +432,6 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -480,7 +474,6 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let reopened = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })

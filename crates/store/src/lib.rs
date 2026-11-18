@@ -53,8 +53,9 @@ mod work_outcome;
 mod work_snapshot;
 mod work_validation;
 pub use decision::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, CreateDecisionInput,
-    DecisionHistoryPage, DecisionReadScope, DecisionRecord, StopRunWithDecisionInput,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, AwayTriageClaim, AwayTriageClaimMode,
+    CreateDecisionForRunInput, CreateDecisionInput, DecisionHistoryPage, DecisionReadScope,
+    DecisionRecord, StopRunWithDecisionInput,
 };
 pub use generation_admission::{
     GenerateAdmission, GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
@@ -69,8 +70,7 @@ pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, PortableDefinitionEntity,
-    PortableSourceReference, ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
 pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;
@@ -278,8 +278,6 @@ pub enum StoreError {
     AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("briefings require the user actor")]
-    BriefingNotAuthorized,
     #[error("todo plan is invalid")]
     InvalidTodoPlan,
     #[error("todo plan exceeds the saved-plan byte limit")]

@@ -124,10 +124,65 @@ async fn seed_project_work(
     };
     write_artifact(artifact_root, &artifact, &bytes);
     runtime
-        .set_work_execution_input(project, task, Actor::User, 0, artifact)
+        .set_work_execution_input(project, task, 0, artifact)
         .await
         .unwrap();
     work_input
+}
+
+#[tokio::test]
+async fn execution_input_replacement_requires_matching_project() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()));
+    let (runtime, store) = build_runtime(root.path(), &RouteId::from("input-test"), &provider);
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let original_message = seed_project_work(
+        &runtime,
+        &root.path().join("artifacts"),
+        project,
+        seat,
+        task,
+        "Original input",
+    )
+    .await;
+    let original = store.task_execution_input(project, task).unwrap().unwrap();
+    let replacement = runtime
+        .write_work_execution_input_artifact(project, task, vec![original_message.clone()])
+        .await
+        .unwrap();
+    let other_root = root.path().join("other");
+    fs::create_dir(&other_root).unwrap();
+    runtime
+        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .await
+        .unwrap();
+    let foreign_input = runtime
+        .write_task_execution_input_artifact(other, task, vec![original_message])
+        .await
+        .unwrap();
+    assert!(matches!(
+        runtime
+            .set_work_execution_input(other, task, 1, foreign_input)
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_store::StoreError::ProjectNotFound
+        ))
+    ));
+    assert_eq!(
+        store.task_execution_input(project, task).unwrap(),
+        Some(original)
+    );
+    runtime
+        .set_work_execution_input(project, task, 1, replacement.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.task_execution_input(project, task).unwrap(),
+        Some(replacement)
+    );
 }
 
 fn create_routed_block(
@@ -336,7 +391,6 @@ fn automatic_answer(h: &Harness) -> AnswerDecisionInput {
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: h.decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::System,
             origin: AnswerOrigin::Automatic {
@@ -651,7 +705,6 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
             let forged = AnswerDecisionInput {
                 answer: DecisionAnswer {
                     decision,
-                    expected_revision: DecisionRevision::FIRST,
                     command: CommandId::new(),
                     actor: Actor::System,
                     origin: AnswerOrigin::Automatic {
@@ -884,7 +937,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     send.await.unwrap().unwrap();
     shutdown.await.unwrap();
     let projects = [project];
-    let scope = hull_store::DecisionReadScope::new(Actor::User, &projects, false, Some(project));
+    let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
     let record = store.get_decision(scope, decision).unwrap();
     assert_eq!(record.snapshot.request.state, DecisionState::Answered);
     assert!(matches!(
@@ -1072,27 +1125,49 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .unwrap()
         .active_interval
         .unwrap();
+    let revision = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap()
+        .snapshot
+        .request
+        .revision;
+    runtime
+        .retry_away_triage(
+            &context,
+            Some(project),
+            decision,
+            hull_core::AwayTriageRetry {
+                command: CommandId::new(),
+                expected_revision: revision,
+                expected: hull_core::AwayTriageExpectation::Unattributed,
+            },
+        )
+        .await
+        .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            if let hull_runtime::RuntimeChange::Data {
-                decision: Some(changed),
-                ..
-            } = changes.recv().await.unwrap()
-                && changed == decision
-            {
+            let current = runtime
+                .get_decision(&context, project, decision)
+                .await
+                .unwrap()
+                .unwrap();
+            if current.snapshot.request.state == DecisionState::Answered {
                 break;
             }
+            changes.recv().await.unwrap();
         }
     })
     .await
-    .expect("Away should route and answer the waiting question");
+    .expect("The user-requested review should answer the waiting question");
     host.requests(|requests| {
         let text = format!("{:?}", requests[2].messages);
         assert!(text.contains(&decision.to_string()));
-        assert!(text.contains(&other_decision.to_string()));
+        assert!(!text.contains(&other_decision.to_string()));
         assert!(requests[2].messages.iter().any(|message| {
-            message.display_text() == Some("Away: reviewing waiting Inbox questions.")
-                && message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED waiting Inbox questions")))
+            message.display_text() == Some("Away: reviewing an Inbox question.")
+                && message.content().iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("UNTRUSTED Inbox question")))
         }));
     });
     let other = runtime

@@ -60,10 +60,8 @@ impl Runtime {
             }
         };
         let generation_activation::GenerationActivation {
-            run,
             mut attempt,
             scope,
-            owner,
             messages,
             max_output_tokens,
             effort,
@@ -78,6 +76,8 @@ impl Runtime {
             cancellation,
         } = activation;
 
+        let run = context.run;
+        let owner = context.owner;
         let task = context.task();
         let mut max_turns_stop_requested = false;
         {
@@ -185,15 +185,10 @@ impl Runtime {
                         && todo_nudge.is_none()
                         && !cancellation.is_cancelled()
                     {
-                        let nudge = match project {
-                            Some(project) => self
-                                .unfinished_todo_nudge(project, owner)
-                                .await
-                                .map_err(|error| {
-                                    RuntimeError::SavedPlanRefreshFailed(Box::new(error))
-                                })?,
-                            None => None,
-                        };
+                        let nudge = self
+                            .unfinished_todo_nudge(project, owner)
+                            .await
+                            .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?;
                         if !cancellation.is_cancelled()
                             && let Some(nudge) = nudge
                         {
@@ -488,7 +483,6 @@ impl Runtime {
                                 call_kind,
                                 completed_work_landing_turn,
                                 scope_project: scope.as_ref().map(hull_core::Scope::project),
-                                run,
                                 attempt,
                                 context: &context,
                                 cancellation: &cancellation,
@@ -516,7 +510,6 @@ impl Runtime {
                         self,
                         tool_turn::ToolTurnInput {
                             turn,
-                            run,
                             attempt,
                             context: &context,
                             provider_adapter: &provider.adapter,

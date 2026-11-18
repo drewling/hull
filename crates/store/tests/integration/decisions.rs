@@ -12,6 +12,7 @@ use hull_store::{
 use tempfile::TempDir;
 
 mod resolve_block;
+mod triage;
 
 #[test]
 fn manual_answer_evidence_commits_once_with_the_validated_decision() {
@@ -39,7 +40,6 @@ fn manual_answer_evidence_commits_once_with_the_validated_decision() {
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -264,7 +264,7 @@ fn large_overrides_stay_bounded_without_blocking_decision_routes() {
     }
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             last.unwrap(),
         )
         .unwrap();
@@ -306,7 +306,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
     }
     let input = AwayBriefingInput {
         interval,
-        actor: Actor::User,
         authorized_projects: vec![project],
         include_host: false,
     };
@@ -331,7 +330,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -390,7 +388,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -417,7 +414,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
     let briefing = store
         .away_briefing(AwayBriefingInput {
             interval,
-            actor: Actor::User,
             authorized_projects: vec![project],
             include_host: false,
         })
@@ -452,21 +448,13 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
 fn assert_answered_history(store: &Store, project: ProjectId, decision: DecisionId) {
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
     assert_eq!(record.snapshot.request.state, DecisionState::Answered);
     let history = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     assert_eq!(
         history
@@ -588,26 +576,10 @@ fn two_decisions_with_first_routed() -> (TempDir, Store, ProjectId, DecisionId, 
 fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     let (_directory, store, project, first_id, second_id) = two_decisions_with_first_routed();
     let first_page = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            first_id,
-            None,
-            1,
-        )
+        .decision_history_page(&[project], false, Some(project), first_id, None, 1)
         .unwrap();
     let second_history = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            second_id,
-            None,
-            10,
-        )
+        .decision_history_page(&[project], false, Some(project), second_id, None, 10)
         .unwrap();
     assert_eq!(second_history.items.len(), 1);
     assert_eq!(
@@ -616,7 +588,6 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
     );
     assert!(matches!(
         store.decision_history_page(
-            Actor::User,
             &[project],
             false,
             Some(project),
@@ -632,15 +603,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
 fn decision_history_paginates_to_the_opened_event() {
     let (_directory, store, project, first_id, _) = two_decisions_with_first_routed();
     let first_page = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            first_id,
-            None,
-            1,
-        )
+        .decision_history_page(&[project], false, Some(project), first_id, None, 1)
         .unwrap();
     assert_eq!(
         first_page.items[0].kind,
@@ -648,7 +611,6 @@ fn decision_history_paginates_to_the_opened_event() {
     );
     let next = store
         .decision_history_page(
-            Actor::User,
             &[project],
             false,
             Some(project),
@@ -703,7 +665,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     store.create_decision(create).unwrap();
     let created_record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
@@ -738,7 +700,6 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: DecisionRevision::new(2).unwrap(),
             command: CommandId::new(),
             actor: Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -759,7 +720,7 @@ fn decision_create_route_answer_and_history_survive_reopen() {
     let reopened = Store::open(&path).unwrap();
     let answered_record = reopened
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
@@ -796,7 +757,7 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -831,7 +792,7 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
     assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -855,7 +816,7 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
         .unwrap();
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[], true, Some(project)),
+            hull_store::DecisionReadScope::new(&[], true, Some(project)),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -863,7 +824,7 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
 
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             request.id,
         )
         .unwrap();
@@ -909,7 +870,6 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::new(2).unwrap(),
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -927,20 +887,12 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
 
     let before = store
         .get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project)),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision,
         )
         .unwrap();
     let history_before = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     let duplicate = store.create_decision(CreateDecisionInput {
         actor: Actor::Seat(requester),
@@ -952,22 +904,14 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
     assert_eq!(
         store
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project),),
                 decision,
             )
             .unwrap(),
         before
     );
     let history_after = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     assert_eq!(history_after.items, history_before.items);
 }
@@ -1007,7 +951,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     assert!(matches!(result, Err(StoreError::SeatNotFound)));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -1038,20 +982,11 @@ fn route_override_reason_is_preserved_in_event_history() {
         })
         .unwrap();
     let latest = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            1,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 1)
         .unwrap();
     assert_eq!(latest.items.len(), 1);
     let older = store
         .decision_history_page(
-            Actor::User,
             &[project],
             false,
             Some(project),
@@ -1161,6 +1096,70 @@ fn inbox_pages_continue_after_the_last_decision_id() {
             .decisions
             .is_empty()
     );
+}
+
+#[test]
+fn inbox_cursor_keeps_urgency_order_after_its_holder_changes() {
+    let (_directory, store, project, requester, task, item, owner) = setup();
+    let timestamp = Timestamp::now();
+    let (mut urgent, mut normal) = (Vec::new(), None);
+    for urgency in [
+        DecisionUrgency::Urgent,
+        DecisionUrgency::Urgent,
+        DecisionUrgency::Normal,
+    ] {
+        let mut question = request(project, requester, task, item);
+        question.created_at = timestamp;
+        question.urgency = urgency;
+        if urgency == DecisionUrgency::Urgent {
+            urgent.push(question.id);
+        } else {
+            normal = Some(question.id);
+        }
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(requester),
+                owner,
+                request: question,
+            })
+            .unwrap();
+    }
+    urgent.sort_unstable();
+    let page = |after, limit| {
+        store
+            .decision_inbox_page(
+                Actor::User,
+                &[project],
+                false,
+                DecisionInboxFilter::InProgressElsewhere,
+                after,
+                limit,
+            )
+            .unwrap()
+    };
+    let first = page(None, 1);
+    assert_eq!(first.decisions[0].request.id, urgent[0]);
+    let cursor = first.next_after_id.unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            command_id: CommandId::new(),
+            decision: cursor,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::Seat(requester),
+            owner: Some(owner),
+            user_override_reason: None,
+        })
+        .unwrap();
+    let remaining = page(Some(cursor), 10);
+    assert_eq!(
+        remaining
+            .decisions
+            .iter()
+            .map(|item| item.request.id)
+            .collect::<Vec<_>>(),
+        vec![urgent[1], normal.unwrap()]
+    );
+    assert!(remaining.next_after_id.is_none());
 }
 
 #[test]
@@ -1450,15 +1449,7 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
     assert_eq!(away.mode, hull_core::PresenceMode::Present);
     let started = std::time::Instant::now();
     let page = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     let history_elapsed = started.elapsed();
     eprintln!(
@@ -1469,7 +1460,6 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
     assert!(page.items.windows(2).all(|pair| pair[0].id < pair[1].id));
     let older = store
         .decision_history_page(
-            Actor::User,
             &[project],
             false,
             Some(project),

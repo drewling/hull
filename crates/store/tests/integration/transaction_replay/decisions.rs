@@ -24,6 +24,264 @@ fn run_decision_source(
     }
 }
 
+fn question_without_result() -> (
+    TempDir,
+    Store,
+    ProjectId,
+    SeatId,
+    RunId,
+    DecisionId,
+    hull_core::DecisionSource,
+) {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let decision = request.id;
+    let source = run_decision_source(&store, run, attempt, decision);
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
+            source,
+            actor: Actor::Seat(owner),
+            owner,
+            request,
+        })
+        .unwrap();
+    (directory, store, project, owner, run, decision, source)
+}
+
+fn append_question_result(store: &Store, run: RunId, decision: DecisionId) {
+    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
+    let result = hull_core::ContentBlock::ToolResult(hull_core::ToolResult::new(
+        call,
+        hull_core::ToolOutcome::Success { content: vec![] },
+    ));
+    store
+        .append_transcript(
+            run,
+            AttemptId::FIRST,
+            &hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Tool,
+                vec![result],
+            ),
+        )
+        .unwrap();
+}
+
+fn question_with_saved_result() -> (
+    TempDir,
+    Store,
+    ProjectId,
+    SeatId,
+    RunId,
+    DecisionId,
+    hull_core::DecisionSource,
+) {
+    let fixture = question_without_result();
+    append_question_result(&fixture.1, fixture.4, fixture.5);
+    fixture
+}
+
+#[test]
+fn interrupted_source_after_result_does_not_become_ready_on_reopen() {
+    let (directory, store, project, _, run, decision, source) = question_with_saved_result();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: hull_core::AwayPolicyRevision::FIRST,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .unwrap();
+    drop(store);
+    let reopened = open_store(&directory);
+    let record = reopened
+        .get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            decision,
+        )
+        .unwrap();
+    assert_eq!(record.snapshot.away_triage, None);
+    assert!(reopened.next_away_triage().unwrap().is_none());
+    assert!(
+        reopened
+            .complete_away_triage_hook(Some(project), decision, source)
+            .is_err()
+    );
+    assert_eq!(
+        reopened
+            .run_record(Some(project), run)
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Interrupted
+    );
+    assert!(reopened.pending_messages(None).unwrap().is_empty());
+}
+
+#[test]
+fn manual_answer_wins_over_late_hook_completion() {
+    let (_directory, store, project, _owner, _run, decision, source) = question_with_saved_result();
+    let snapshot = store
+        .get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            decision,
+        )
+        .unwrap()
+        .snapshot;
+    let option = &snapshot.request.response_options[0];
+    store
+        .answer_decision(hull_store::AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: hull_core::DecisionResponsePayload::Choose {
+                    value: hull_core::DecisionValue::Text("Use the proposed option".into()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(hull_core::WakeId::new()),
+        })
+        .unwrap();
+    assert!(
+        !store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert!(store.pending_messages(None).unwrap().is_empty());
+}
+
+#[test]
+fn explicit_retry_wins_over_late_hook_completion() {
+    let (_directory, store, project, _owner, _run, decision, source) = question_with_saved_result();
+    let hull = store.hull_seat_id();
+    let message = hull_store::PendingMessage {
+        id: hull_core::MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text: "Review again".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let id = message.id;
+    let retry = hull_core::AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: hull_core::DecisionRevision::FIRST,
+        expected: hull_core::AwayTriageExpectation::Unattributed,
+    };
+    store
+        .claim_away_triage(hull_store::AwayTriageClaim {
+            project: Some(project),
+            decision,
+            message,
+            mode: hull_store::AwayTriageClaimMode::Retry {
+                actor: Actor::User,
+                retry,
+            },
+        })
+        .unwrap()
+        .unwrap();
+    assert!(
+        !store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert_eq!(
+        store
+            .pending_messages(None)
+            .unwrap()
+            .iter()
+            .map(|message| message.id)
+            .collect::<Vec<_>>(),
+        vec![id]
+    );
+}
+
+#[test]
+fn canceled_source_cannot_be_promoted_after_its_hook() {
+    let (_directory, store, project, owner, run, decision, source) = question_with_saved_result();
+    store
+        .finish_run(run, hull_core::RunState::Cancelled, owner, None)
+        .unwrap();
+    assert!(
+        store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .is_err()
+    );
+    let record = store
+        .get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            decision,
+        )
+        .unwrap();
+    assert_eq!(record.snapshot.away_triage, None);
+    assert!(store.pending_messages(None).unwrap().is_empty());
+}
+
+#[test]
+fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
+    let (_directory, store, project, _owner, run, decision, source) = question_without_result();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: hull_core::AwayPolicyRevision::FIRST,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .unwrap();
+    let hull = store.hull_seat_id();
+    let pending = hull_store::PendingMessage {
+        id: hull_core::MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text: "Review the question".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let claim = || hull_store::AwayTriageClaim {
+        project: Some(project),
+        decision,
+        message: pending.clone(),
+        mode: hull_store::AwayTriageClaimMode::Automatic {
+            expected_revision: hull_core::DecisionRevision::FIRST,
+        },
+    };
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
+    assert!(
+        store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .is_err()
+    );
+    append_question_result(&store, run, decision);
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
+    assert!(store.next_away_triage().unwrap().is_none());
+    assert!(
+        store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), Some(pending.id));
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
+    assert!(
+        !store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+}
+
 #[test]
 fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let directory = TempDir::new().unwrap();
@@ -83,15 +341,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
     store.create_decision_for_run(input.clone()).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let history = store
-        .decision_history_page(
-            Actor::User,
-            &[project],
-            false,
-            Some(project),
-            decision,
-            None,
-            20,
-        )
+        .decision_history_page(&[project], false, Some(project), decision, None, 20)
         .unwrap();
     assert!(matches!(
         store.create_decision_for_run(input),
@@ -100,15 +350,7 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(
         store
-            .decision_history_page(
-                Actor::User,
-                &[project],
-                false,
-                Some(project),
-                decision,
-                None,
-                20
-            )
+            .decision_history_page(&[project], false, Some(project), decision, None, 20)
             .unwrap()
             .items,
         history.items
@@ -159,7 +401,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .unwrap();
     let input = hull_core::AwayBriefingInput {
         interval,
-        actor: Actor::User,
         authorized_projects: vec![project],
         include_host: false,
     };
@@ -183,7 +424,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
         .answer_decision(hull_store::AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision,
-                expected_revision: DecisionRevision::FIRST,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: hull_core::AnswerOrigin::Manual,
@@ -274,7 +514,7 @@ fn live_ask_user_can_be_created_when_cancelled_work_has_no_source_task() {
     assert_eq!(
         store
             .get_decision(
-                hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+                hull_store::DecisionReadScope::new(&[project], false, Some(project),),
                 request.id,
             )
             .unwrap()
@@ -320,7 +560,7 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
     ));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)
@@ -361,7 +601,7 @@ fn stale_tool_call_provenance_is_rejected_without_writing() {
     ));
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(Actor::User, &[project], false, Some(project),),
+            hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
         Err(StoreError::DecisionNotFound)

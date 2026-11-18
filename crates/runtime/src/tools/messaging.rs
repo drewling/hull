@@ -332,17 +332,21 @@ impl Runtime {
                     for message in messages {
                         runtime.spawn_delivery(message);
                     }
+                    if project.is_none() {
+                        crate::ask_user::route_waiting_away_questions(&runtime).await;
+                    }
                 }
                 Err(error) => tracing::warn!(%error, "pending messages could not be read"),
             }
         });
     }
 
-    fn spawn_delivery(&self, message: PendingMessage) {
+    pub(crate) fn spawn_delivery(&self, message: PendingMessage) {
         let runtime = self.clone();
         tokio::spawn(async move {
-            if let Err(error) = runtime.deliver_pending_message(message).await {
-                tracing::warn!(%error, "message delivery did not complete");
+            match runtime.deliver_pending_message(message).await {
+                Ok(()) => crate::ask_user::route_waiting_away_questions(&runtime).await,
+                Err(error) => tracing::warn!(%error, "message delivery did not complete"),
             }
         });
     }
@@ -458,7 +462,10 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
 
 impl Runtime {
     /// The Hull lead has no saved model selection, so it runs on the host's default route.
-    fn hull_lead_execution(&self, run: RunId) -> Result<SeatMessageExecution, RuntimeError> {
+    pub(crate) fn hull_lead_execution(
+        &self,
+        run: RunId,
+    ) -> Result<SeatMessageExecution, RuntimeError> {
         let registry = self.route_registry_snapshot()?;
         let settings = registry
             .host_settings

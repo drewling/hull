@@ -1,13 +1,12 @@
 use super::{NativeSearchContext, Runtime, RuntimeError, ToolOutcome, ToolResult};
 use crate::provider_stream::ProviderTurn;
 use crate::{Provider, Route, turn_loop};
-use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, RunId};
+use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext};
 use std::collections::HashSet;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ToolTurnInput<'a> {
     pub(super) turn: ProviderTurn,
-    pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
@@ -40,7 +39,6 @@ pub(super) async fn run(
 ) -> Result<bool, RuntimeError> {
     let ToolTurnInput {
         turn,
-        run,
         attempt,
         context,
         provider_adapter,
@@ -61,6 +59,7 @@ pub(super) async fn run(
         turn_loop,
     } = state;
 
+    let run = context.run;
     let mut assistant_content = Vec::with_capacity(turn.tool_calls.len() + 1);
     if !turn.text.is_empty() {
         assistant_content.push(ContentBlock::Text { text: turn.text });
@@ -188,10 +187,24 @@ pub(super) async fn run(
             .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
+        if cancellation.is_cancelled() {
+            *provider_error = Some(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            ));
+            break;
+        }
         if effective_call.name() == "project.ask_user"
             && matches!(outcome, ToolOutcome::Success { .. })
         {
-            crate::ask_user::route_away_question(runtime, context, &effective_call).await;
+            let decision = hull_core::DecisionId::from_uuid(effective_call.id().as_uuid());
+            let source = hull_core::DecisionSource::ToolCall {
+                run,
+                attempt,
+                assistant_message: assistant_message_id,
+                call: effective_call.id(),
+            };
+            crate::ask_user::route_away_question(runtime, context.project(), source, decision)
+                .await;
             *awaiting_user_answer = true;
             final_text.clear();
             final_text.push_str("Waiting for your answer before continuing this work.");

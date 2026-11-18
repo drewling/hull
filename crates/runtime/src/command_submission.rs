@@ -1,6 +1,6 @@
 use super::{
-    Actor, AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError,
-    StoreError, TaskId, workflows,
+    AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError, TaskId,
+    workflows,
 };
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
@@ -18,6 +18,37 @@ impl Runtime {
         })
         .await?;
         Ok(())
+    }
+
+    /// Records an explicit human correction to an already-automatic answer.
+    ///
+    /// # Errors
+    /// Rejects stale profile revisions, unauthorized or non-automatic decisions, and Store errors.
+    pub async fn record_user_correction(
+        &self,
+        context: &crate::DecisionReadContext,
+        project: Option<hull_core::ProjectId>,
+        correction: hull_core::user_profile::UserCorrection,
+    ) -> Result<hull_core::user_profile::UserCorrectionOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let projects = context.authorized_projects.clone();
+        let include_host = context.include_host;
+        let decision = correction.decision;
+        let changes = self.inner.changes.clone();
+        let scheduler = self.inner.routine_scheduler_changed.clone();
+        self.store_call(move |store| {
+            let scope = hull_store::DecisionReadScope::new(&projects, include_host, project);
+            let outcome = store.record_user_correction(scope, &correction)?;
+            if outcome == hull_core::user_profile::UserCorrectionOutcome::Recorded {
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project,
+                    decision: Some(decision),
+                }));
+                scheduler.notify_one();
+            }
+            Ok(outcome)
+        })
+        .await
     }
 
     /// Creates a project task and its initial obligation.
@@ -75,19 +106,15 @@ impl Runtime {
     /// Pins a validated execution input to a work item.
     ///
     /// # Errors
-    /// Returns an error if the actor, input, or work revision is invalid.
+    /// Returns an error if the input, project, or work revision is invalid.
     pub async fn set_work_execution_input(
         &self,
         project: ProjectId,
         task: TaskId,
-        actor: Actor,
         expected_revision: u64,
         input: ArtifactRef,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        if actor != Actor::User {
-            return Err(RuntimeError::Store(StoreError::WorkNotAuthorized));
-        }
         let artifact_root = self.inner.artifact_root.clone();
         let artifact = input.clone();
         self.blocking_call(move || {
@@ -95,7 +122,7 @@ impl Runtime {
         })
         .await?;
         self.store_change(Some(project), None, move |store| {
-            store.set_work_execution_input(project, task, actor, expected_revision, &input)
+            store.set_work_execution_input(project, task, expected_revision, &input)
         })
         .await?;
         Ok(())

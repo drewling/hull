@@ -60,6 +60,10 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
+    /// The Forget button to focus once it is drawn again after its confirmation was cancelled.
+    restore_forget_focus: Option<EventId>,
+    /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
+    reload_error: Option<String>,
 }
 
 impl UserModelView {
@@ -83,6 +87,8 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
+            restore_forget_focus: None,
+            reload_error: None,
         };
         view.reload(None, cx);
         view
@@ -153,10 +159,16 @@ impl UserModelView {
                                     }
                                 });
                             }
+                            this.reload_error = None;
                             this.profile = Some(profile);
                         }
                         Err(_) => {
-                            this.notice = Some("Could not load the profile. Try again.".into())
+                            this.reload_error = Some(if this.profile.is_some() {
+                                "Could not refresh the profile. This is the last one that loaded."
+                                    .into()
+                            } else {
+                                "Could not load the profile. Try again.".into()
+                            });
                         }
                     }
                     cx.notify();
@@ -223,13 +235,9 @@ impl UserModelView {
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.confirmation.take();
         match previous {
-            Some(Confirmation::Forget(id)) => {
-                cx.on_next_frame(window, move |this, window, cx| {
-                    if let Some(focus) = this.evidence_focus.get(&id) {
-                        focus.focus(window, cx);
-                    }
-                });
-            }
+            // The Forget button is drawn again only by the render this cancel triggers; `render` then
+            // focuses it one frame later, because a handle no element tracks yet cannot take focus.
+            Some(Confirmation::Forget(id)) => self.restore_forget_focus = Some(id),
             Some(Confirmation::Reset) => {
                 cx.on_next_frame(window, |this, window, cx| {
                     this.reset_focus.focus(window, cx)

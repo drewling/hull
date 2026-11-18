@@ -15,7 +15,7 @@ impl AppShell {
     ) {
         let key = event.keystroke.key.as_str();
         let normalized_key = key.to_ascii_lowercase();
-        let content_enter = self.content_owns_enter(event, window, cx);
+        let content_enter = self.prepare_content_enter(event, window, cx);
         if (matches!(
             normalized_key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "enter"
@@ -23,6 +23,14 @@ impl AppShell {
             || (event.keystroke.modifiers.platform && matches!(normalized_key.as_str(), "1" | "2"))
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
+        }
+        // The Settings sidebar is a sibling of the Settings view, so its arrow keys arrive here.
+        if self.destination == AppDestination::Settings
+            && let Some(settings) = self.settings_view.clone()
+            && settings.update(cx, |view, cx| view.handle_nav_key(event, window, cx))
+        {
+            window.prevent_default();
+            return;
         }
         if self.handle_named_shortcut(event, window, cx) {
             return;
@@ -140,12 +148,16 @@ impl AppShell {
         true
     }
 
-    fn content_owns_enter(
-        &self,
+    fn prepare_content_enter(
+        &mut self,
         event: &gpui::KeyDownEvent,
         window: &Window,
         cx: &Context<Self>,
     ) -> bool {
+        // A new press cannot release a palette selection whose Execute arrived late.
+        if event.keystroke.key.eq_ignore_ascii_case("enter") && !event.is_held {
+            self.ui.palette_enter_key_up_pending = false;
+        }
         matches!(
             self.destination,
             AppDestination::AwayBriefing | AppDestination::ProjectHome

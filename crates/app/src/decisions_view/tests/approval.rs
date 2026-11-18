@@ -313,24 +313,34 @@ async fn approval_confirmation(test_cx: &mut gpui::TestAppContext, activation: &
         });
         window.draw(cx).clear(cx);
     });
-    let invalidated = window.update(|_, cx| {
-        let view = view.read(cx);
-        (
-            view.confirmation.is_none(),
-            view.state.answer_status.clone(),
-        )
+    window.update(|window, cx| {
+        view.read(cx)
+            .confirmation_confirm_focus
+            .clone()
+            .focus(window, cx)
     });
-    assert_eq!(
-        invalidated,
-        (
-            true,
+    window.simulate_keystrokes(activation);
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.confirmation.is_some(),
+            "confirmation awaits authoritative comparison"
+        );
+        assert!(
+            !view.state.can_answer(),
+            "approval is disabled while reconciling"
+        );
+        assert!(
+            !view.state.answer_in_flight,
+            "stale activation must not submit"
+        );
+        assert_eq!(
+            view.state.answer_status.as_deref(),
             Some(
-                "This question changed while you were confirming. Review it before answering."
-                    .to_owned()
-            ),
-        )
-    );
-    assert!(window.update(|window, cx| view.read(cx).row_focus_handle.is_focused(window)));
+                "This question changed elsewhere. Checking its current status. Your draft is kept."
+            )
+        );
+    });
     window.update(|window, cx| {
         let destination = cx.focus_handle();
         view.update(cx, |view, cx| view.focus(window, cx));

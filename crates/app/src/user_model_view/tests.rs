@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{IntoElement, Render, div};
 
 #[gpui::test]
 async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
@@ -111,7 +112,128 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
             .find(|item| item.label() == Some("Reset profile"))
             .expect("reset action");
         assert_eq!(reset.disabled(), Some(true));
+        // The approved empty state has nothing to rebuild, so it offers no Update now at all.
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Update now")),
+            "the empty state offers no Update now"
+        );
     });
+}
+
+#[gpui::test]
+async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    // A refresh that fails after a change keeps the change's own notice and the last profile, and still offers Retry.
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.notice = Some("Learning paused.".into());
+            view.reload_error = Some("Could not refresh the profile.".into());
+        });
+        window.draw(cx).clear(cx);
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+        assert!(
+            labels.iter().any(|label| label == "Reset profile"),
+            "stale profile stays visible"
+        );
+        assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
+    });
+    // Put the view in the state a failed first read leaves it in.
+    let retry = window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.notice = None;
+            view.profile = None;
+            view.reload_error = Some("Could not load the profile. Try again.".into());
+        });
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+    });
+    window.simulate_click(
+        retry.expect("Retry is offered after a failed load"),
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry")),
+            "Retry goes away once the profile loads"
+        );
+    });
+}
+
+#[gpui::test]
+async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let before = store.user_profile().unwrap();
+    // A stopped runtime refuses both the change and the read after it, as a real failure would.
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    let update = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Update now"))
+            .map(|item| item.bounds().center())
+    });
+    window.simulate_click(
+        update.expect("Update now is offered"),
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(&view, |view, _| view.reload_error.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.profile.is_some(), "the last loaded profile stays");
+        assert!(view.notice.is_some(), "the change's own failure is kept");
+        let labels: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect();
+        assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
+    });
+    let after = store.user_profile().unwrap();
+    assert_eq!(
+        after.revision, before.revision,
+        "the failed change wrote nothing"
+    );
 }
 
 #[gpui::test]
@@ -178,6 +300,53 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         window.draw(cx).clear(cx);
         assert!(view.read(cx).reset_focus.is_focused(window));
         assert!(view.read(cx).confirmation.is_none());
+    });
+    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+}
+
+#[gpui::test]
+async fn cancel_forget_restores_focus_to_the_forget_button(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let evidence = store.user_profile().unwrap().evidence[0].id;
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).evidence_focus.get(&evidence).unwrap().clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("tab enter");
+    for _ in 0..4 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, cx| {
+        assert!(view.read(cx).confirmation.is_none());
+        assert!(
+            view.read(cx)
+                .evidence_focus
+                .get(&evidence)
+                .unwrap()
+                .is_focused(window),
+            "focus returns to the Forget button that opened the confirmation"
+        );
     });
     assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
 }
@@ -332,4 +501,40 @@ async fn forgetting_last_evidence_focuses_learning_switch(test_cx: &mut gpui::Te
         );
     });
     assert!(store.user_profile().unwrap().evidence.is_empty());
+}
+
+struct SlotHolder;
+
+impl Render for SlotHolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[gpui::test]
+async fn the_first_profile_load_waits_for_a_free_read_slot_instead_of_showing_an_error(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_holder, holder_window) = test_cx.add_window_view(|_, _| SlotHolder);
+    let slots =
+        crate::runtime_data::test_support::occupy_host_read_slots(&data.host_data(), holder_window)
+            .await;
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.loading, "the load is waiting for a slot");
+        assert!(view.profile.is_none() && view.reload_error.is_none());
+    });
+    drop(slots);
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    window.update(|_, cx| assert!(view.read(cx).reload_error.is_none()));
 }

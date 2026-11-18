@@ -5,14 +5,16 @@ use super::{
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
-use rusqlite::{Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
+
+type InboxCursorKey = (i64, String, String);
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
     authorization: (&[ProjectId], bool),
     actor: Actor,
     filter: DecisionInboxFilter,
-    after_id: Option<DecisionId>,
+    after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
     let (projects, include_host) = authorization;
@@ -30,19 +32,18 @@ fn load_inbox_candidates(
     let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
     let mut statement = transaction.prepare(
         "SELECT d.snapshot_json FROM decisions d
-         WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?7=1 AND d.project_id IS NULL)) AND d.state=?2
-           AND (?3 IS NULL OR (
-             (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)>(SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END FROM decisions WHERE decision_id=?3)
-             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=(SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END FROM decisions WHERE decision_id=?3) AND d.created_at>(SELECT created_at FROM decisions WHERE decision_id=?3))
-             OR ((CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END)=(SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END FROM decisions WHERE decision_id=?3) AND d.created_at=(SELECT created_at FROM decisions WHERE decision_id=?3) AND d.decision_id>?3)))
-           AND (?4 IS NULL OR (?5=1 AND d.current_holder_json=?4) OR (?5=0 AND d.current_holder_json!=?4))
-         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?6",
+         WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?9=1 AND d.project_id IS NULL)) AND d.state=?2
+           AND (?3 IS NULL OR (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id)>(?3,?4,?5))
+           AND (?6 IS NULL OR (?7=1 AND d.current_holder_json=?6) OR (?7=0 AND d.current_holder_json!=?6))
+         ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?8",
     )?;
     let rows = statement.query_map(
         params![
             project_ids,
             state,
-            after_id.map(|id| id.to_string()),
+            after.map(|key| key.0),
+            after.map(|key| key.1.as_str()),
+            after.map(|key| key.2.as_str()),
             holder_json,
             holder_equal,
             query_limit,
@@ -70,8 +71,7 @@ impl Store {
         scope: DecisionReadScope<'_>,
         decision: DecisionId,
     ) -> Result<DecisionRecord, StoreError> {
-        let projects =
-            canonical_projects(scope.authorized_projects, scope.include_host, scope.actor)?;
+        let projects = canonical_projects(scope.authorized_projects, scope.include_host)?;
         if scope
             .project
             .map_or(!scope.include_host, |project| !projects.contains(&project))
@@ -103,26 +103,29 @@ impl Store {
         limit: usize,
     ) -> Result<DecisionInboxPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        let projects = canonical_projects(authorized_projects, include_host)?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            if let Some(after_id) = after_id {
-                let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM decisions WHERE decision_id=?1 AND (project_id IN (SELECT value FROM json_each(?2)) OR (?3=1 AND project_id IS NULL)))",
-                    params![after_id.to_string(), serde_json::to_string(&projects)?, include_host],
-                    |row| row.get(0),
-                )?;
-                if !exists {
-                    return Err(StoreError::InvalidDecisionCursor);
-                }
-            }
+            let after = if let Some(after_id) = after_id {
+                let id = after_id.to_string();
+                let row: Option<(i64, String)> = transaction.query_row(
+                    "SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END,created_at FROM decisions
+                     WHERE decision_id=?1 AND (project_id IN (SELECT value FROM json_each(?2)) OR (?3=1 AND project_id IS NULL))",
+                    params![id, serde_json::to_string(&projects)?, include_host],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                ).optional()?;
+                let (urgency, created_at) = row.ok_or(StoreError::InvalidDecisionCursor)?;
+                Some((urgency, created_at, id))
+            } else {
+                None
+            };
             let (decisions, has_more) = load_inbox_candidates(
                 &transaction,
                 (&projects, include_host),
                 actor,
                 filter,
-                after_id,
+                after.as_ref(),
                 limit,
             )?;
             let next = if has_more {
@@ -145,7 +148,6 @@ impl Store {
     /// Returns an error for invalid context, an unauthorized project, or excessive limits.
     pub fn decision_history_page(
         &self,
-        actor: Actor,
         authorized_projects: &[ProjectId],
         include_host: bool,
         project: Option<ProjectId>,
@@ -154,7 +156,7 @@ impl Store {
         limit: usize,
     ) -> Result<DecisionHistoryPage, StoreError> {
         validate_page_limit(limit)?;
-        let projects = canonical_projects(authorized_projects, include_host, actor)?;
+        let projects = canonical_projects(authorized_projects, include_host)?;
         if project.map_or(!include_host, |project| !projects.contains(&project)) {
             return Err(StoreError::DecisionNotFound);
         }

@@ -325,6 +325,7 @@ impl DecisionsView {
     ) {
         let decision = snapshot.request.id;
         let project = snapshot.request.scope.project();
+        let original_snapshot = snapshot.clone();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         let window_handle = self.window_handle;
@@ -348,8 +349,23 @@ impl DecisionsView {
                     }) {
                         this.interrupted_decisions.insert(decision);
                     }
+                    let refreshed = result.as_ref().is_ok_and(Option::is_some);
+                    let unchanged = result.as_ref().is_ok_and(|record| {
+                        record.as_ref().is_some_and(|record| {
+                            record.snapshot.request == original_snapshot.request
+                                && record.snapshot.blocker_pin == original_snapshot.blocker_pin
+                                && record.snapshot.source == original_snapshot.source
+                        })
+                    });
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
+                        this.finish_triage_refresh(decision, refreshed);
+                        if !unchanged && this.confirmation.as_ref().is_some_and(|input| input.answer.decision == decision) {
+                            this.confirmation = None;
+                            this.confirmation_focus = super::ConfirmationFocusState::Idle;
+                            this.state.answer_status = Some("This question changed while you were confirming. Review it before answering.".to_owned());
+                            this.row_focus_handle.focus(window, cx);
+                        }
                         if this.state.selected != selected {
                             this.invalidate_review_link_activation();
                             this.sync_answer_editor(window, cx);
@@ -501,8 +517,16 @@ impl DecisionsView {
             return;
         };
         let id = selected.request.id;
-        self.history_for = Some(id);
         let project = selected.request.scope.project();
+        self.automatic_answer = None;
+        if self
+            .correction
+            .as_ref()
+            .is_some_and(|correction| correction.decision != id)
+        {
+            self.clear_correction(cx);
+        }
+        self.history_for = Some(id);
         let data = self.data.clone();
         self.history_task = Some(cx.spawn(async move |this, cx| {
             let history = data
@@ -519,11 +543,11 @@ impl DecisionsView {
                     .ok()
                     .flatten()
                     .and_then(|record| record.answer)
-                    .is_some_and(|answer| {
+                    .filter(|answer| {
                         matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
                     })
             } else {
-                false
+                None
             };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
@@ -533,10 +557,11 @@ impl DecisionsView {
                 match history {
                     Ok(page) => {
                         this.notices.error = None;
+                        this.automatic_answer = automatic.clone().map(|answer| (id, answer));
                         this.history = page
                             .items
                             .iter()
-                            .map(|activity| format_history_activity(activity, automatic))
+                            .map(|activity| format_history_activity(activity, automatic.is_some()))
                             .collect();
                     }
                     Err(error) => {
@@ -558,7 +583,7 @@ fn format_history_activity(activity: &hull_core::DecisionActivity, automatic: bo
         hull_core::DecisionActivityKind::Answered => format!(
             "{} · {}",
             if automatic {
-                "Answered by Hull while you were away"
+                "Answered automatically while you were away"
             } else {
                 "Answered"
             },

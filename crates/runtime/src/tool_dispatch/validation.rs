@@ -15,7 +15,7 @@ pub(super) fn validate_tool_backend(
 ) -> Result<(), RuntimeError> {
     let scoped = |project| context.project() == Some(project) || validated_target == Some(project);
     match backend {
-        ToolBackend::Host(tool) => {
+        ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
             if tool.validate(context, call) {
                 Ok(())
             } else {
@@ -93,7 +93,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectListMissions { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project }
-        | ToolBackend::ProjectReadSeatPlan { project }
         | ToolBackend::ProjectCreateRoutine { project }
         | ToolBackend::ProjectCreateOwnRoutine { project }
         | ToolBackend::ProjectListOwnRoutines { project }

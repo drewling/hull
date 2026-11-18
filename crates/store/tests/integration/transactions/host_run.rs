@@ -113,7 +113,6 @@ fn answer_host_tool_decision(
     let input = hull_store::AnswerDecisionInput {
         answer: hull_core::DecisionAnswer {
             decision: decision.id,
-            expected_revision: hull_core::DecisionRevision::FIRST,
             command: CommandId::new(),
             actor: hull_core::Actor::User,
             origin: hull_core::AnswerOrigin::Manual,
@@ -174,7 +173,7 @@ fn host_decisions_are_readable_with_no_project_authorization() {
     assert_eq!(inbox.decisions[0].request.id, decision.id);
     let record = store
         .get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            hull_store::DecisionReadScope::new(&[], true, None),
             decision.id,
         )
         .unwrap();
@@ -183,15 +182,7 @@ fn host_decisions_are_readable_with_no_project_authorization() {
         hull_core::DecisionScope::Host
     );
     let history = store
-        .decision_history_page(
-            hull_core::Actor::User,
-            &[],
-            true,
-            None,
-            decision.id,
-            None,
-            10,
-        )
+        .decision_history_page(&[], true, None, decision.id, None, 10)
         .unwrap();
     assert_eq!(history.items.len(), 1);
     assert_eq!(
@@ -201,39 +192,68 @@ fn host_decisions_are_readable_with_no_project_authorization() {
 }
 
 #[test]
+fn host_inbox_cursor_requires_host_authorization() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let first = create_host_tool_decision(&store);
+    store
+        .finish_run(first.run, hull_core::RunState::Completed, first.owner, None)
+        .unwrap();
+    let second = create_host_tool_decision(&store);
+    let page = store
+        .decision_inbox_page(
+            hull_core::Actor::User,
+            &[],
+            true,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            None,
+            1,
+        )
+        .unwrap();
+    let cursor = page.next_after_id.unwrap();
+    let remaining = store
+        .decision_inbox_page(
+            hull_core::Actor::User,
+            &[],
+            true,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            Some(cursor),
+            1,
+        )
+        .unwrap();
+    let mut ids = vec![
+        page.decisions[0].request.id,
+        remaining.decisions[0].request.id,
+    ];
+    ids.sort_unstable();
+    let mut expected = vec![first.id, second.id];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+    let project = create_project(&store, directory.path());
+    assert!(matches!(
+        store.decision_inbox_page(
+            hull_core::Actor::User,
+            &[project],
+            false,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            Some(cursor),
+            1,
+        ),
+        Err(StoreError::InvalidDecisionCursor)
+    ));
+}
+
+#[test]
 fn host_decision_scope_rejects_implicit_authority() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let decision = create_host_tool_decision(&store);
     assert!(matches!(
         store.get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], false, None,),
+            hull_store::DecisionReadScope::new(&[], false, None,),
             decision.id,
         ),
         Err(StoreError::LimitExceeded)
-    ));
-    assert!(matches!(
-        store.get_decision(
-            hull_store::DecisionReadScope::new(
-                hull_core::Actor::Seat(decision.owner),
-                &[],
-                true,
-                None,
-            ),
-            decision.id,
-        ),
-        Err(StoreError::DecisionNotAuthorized)
-    ));
-    assert!(matches!(
-        store.decision_inbox_page(
-            hull_core::Actor::Seat(decision.owner),
-            &[],
-            true,
-            hull_core::DecisionInboxFilter::WaitingOnYou,
-            None,
-            10,
-        ),
-        Err(StoreError::DecisionNotAuthorized)
     ));
 }
 
@@ -538,7 +558,7 @@ fn host_interrupted_stop_is_terminal_and_survives_reopen() {
     let reopened = Store::open(&database).unwrap();
     let record = reopened
         .get_decision(
-            hull_store::DecisionReadScope::new(hull_core::Actor::User, &[], true, None),
+            hull_store::DecisionReadScope::new(&[], true, None),
             decision.id,
         )
         .unwrap();

@@ -25,6 +25,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CaptureFixture {
     Standard,
+    EmptyHull,
     InboxHandling,
     ProjectHome,
     BusySeatSend,
@@ -161,6 +162,10 @@ fn parse_args(
 ) -> Result<(CaptureFixture, PathBuf), ()> {
     let first = args.next().ok_or(())?;
     let (fixture, root) = match first.to_str() {
+        Some("--empty-hull-fixture") => (
+            CaptureFixture::EmptyHull,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--inbox-handling-fixture") => (
             CaptureFixture::InboxHandling,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -212,7 +217,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -237,6 +242,10 @@ async fn seed(
     let store = Store::open(root.join("hull.sqlite"))?;
     let artifacts = root.join("artifacts");
     let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
+    if fixture == CaptureFixture::EmptyHull {
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        return Ok(format!("seeded empty Hull data in {}", root.display()));
+    }
     let project = runtime
         .create_project(
             CommandId::new(),
@@ -597,10 +606,9 @@ fn seed_transcript(
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-        project,
         seat,
         run,
-        actor: Actor::Seat(seat),
+        attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: 0,
         content: TodoPlanContent { items },

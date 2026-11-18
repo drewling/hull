@@ -203,7 +203,6 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
                 decision: question.id,
-                expected_revision: question.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,

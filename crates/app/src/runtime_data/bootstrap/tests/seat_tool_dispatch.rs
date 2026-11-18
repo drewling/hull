@@ -318,12 +318,15 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     assert!(nudges[0].contains("Inspect and update the source file"));
     assert!(nudges[0].contains("Verify the app-dispatched result"));
 
-    let projected_plan = data.load_seat_todo_plan(started.owner).await.unwrap();
+    let projected_plan = data
+        .load_seat_todo_plan(Some(project), started.owner)
+        .await
+        .unwrap();
     let stored_plan = store
         .get_seat_todo_plan(
             hull_core::Actor::Seat(started.owner),
             &[],
-            project,
+            Some(project),
             started.owner,
         )
         .unwrap();

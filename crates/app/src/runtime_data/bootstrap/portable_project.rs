@@ -1,4 +1,4 @@
-use super::{ReadAdmission, RuntimeHostData};
+use super::RuntimeHostData;
 use hull_runtime::{ProjectFolderImport, ProjectFolderImportError};
 use std::path::PathBuf;
 
@@ -15,11 +15,10 @@ impl RuntimeHostData {
         &self,
         root: PathBuf,
     ) -> PortableProjectFolderOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy | ReadAdmission::Closed => {
-                return PortableProjectFolderOutcome::Unavailable;
-            }
+        // The person asked for this folder, so a full read queue is waited out rather than shown as
+        // "Could not open"; only a stopped host is refused.
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return PortableProjectFolderOutcome::Unavailable;
         };
         let runtime = self.runtime.clone();
         self.executor
@@ -106,6 +105,48 @@ mod tests {
                 PortableProjectFolderOutcome::InvalidDefinition
             ));
         });
+    }
+
+    #[test]
+    fn opening_a_folder_waits_for_a_free_read_slot_and_a_stopped_host_is_unavailable() {
+        let root = tempfile::tempdir().expect("temporary data root");
+        let mut host =
+            crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
+                .expect("host");
+        let data = crate::runtime_data::test_support::create_host_project(&host);
+        let folder = tempfile::tempdir().expect("portable project folder");
+        write_definition(
+            folder.path(),
+            ProjectId::new(),
+            SeatId::new(),
+            "Waiting project",
+        );
+        let held: Vec<_> = (0..super::super::MAX_ACTIVE_READS)
+            .map(|_| {
+                super::super::tests::block_on_without_tokio(data.tracker.begin_when_available())
+                    .expect("open tracker")
+            })
+            .collect();
+        let imported = super::super::tests::block_on_without_tokio(async {
+            let mut import = Box::pin(data.import_project_folder(folder.path().to_path_buf()));
+            // A full read queue is waited out, not shown as "Could not open".
+            assert!(
+                futures_util::future::poll_immediate(&mut import)
+                    .await
+                    .is_none()
+            );
+            drop(held);
+            import.await
+        });
+        assert!(matches!(
+            imported,
+            PortableProjectFolderOutcome::Imported(_)
+        ));
+        host.shutdown_and_join();
+        let refused = super::super::tests::block_on_without_tokio(
+            data.import_project_folder(folder.path().to_path_buf()),
+        );
+        assert!(matches!(refused, PortableProjectFolderOutcome::Unavailable));
     }
 
     fn write_definition(root: &std::path::Path, project: ProjectId, lead: SeatId, name: &str) {

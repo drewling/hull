@@ -6,6 +6,8 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 
+use gpui_kit::TestSupportExt;
+
 use crate::{
     composer_pill::{
         Composer, ComposerEvent, ComposerRecoveryNotice, ComposerStatus, ModelChipState,
@@ -138,29 +140,20 @@ impl SeatView {
         let Some(seat) = self.seat() else {
             return div()
                 .w_full()
-                .flex()
-                .justify_center()
-                .border_b_1()
-                .border_color(cx.hull_theme().border)
-                .child(
-                    div()
-                        .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                        .max_w_full()
-                        .min_w_0()
-                        .px(px(spacing::MD))
-                        .py(px(spacing::SM))
-                        .text_size(px(TITLE_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Hull")
-                        .when(self.away, |header| {
-                            header.child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .text_color(cx.hull_theme().accent)
-                                    .child("Away is on"),
-                            )
-                        }),
-                )
+                .when(self.away, |view| {
+                    view.child(
+                        div()
+                            .id("hull-away-status")
+                            .role(gpui::Role::Status)
+                            .aria_label("Away is on")
+                            .px(px(spacing::MD))
+                            .py(px(spacing::XS))
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().accent)
+                            .child("Away is on")
+                            .test_support(),
+                    )
+                })
                 .into_any_element();
         };
         let title = match &seat.current_task {
@@ -307,13 +300,17 @@ impl SeatView {
             glow: self.transcript.read(cx).composer_glow(),
             open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
-            model_chip_state: picker.map_or(ModelChipState::Quiet, |picker| {
-                if provider_recovery_primary {
-                    ModelChipState::Quiet
-                } else {
-                    picker.chip_state()
-                }
-            }),
+            model_chip_state: if self.first_run_owns_connect(cx) {
+                ModelChipState::Hidden
+            } else {
+                picker.map_or(ModelChipState::Quiet, |picker| {
+                    if provider_recovery_primary {
+                        ModelChipState::Quiet
+                    } else {
+                        picker.chip_state()
+                    }
+                })
+            },
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
@@ -423,6 +420,8 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
+        let first_run = self.first_run_guide(cx);
+        let showing_first_run = first_run.is_some();
         div()
             .key_context("SeatChat")
             .on_action(
@@ -471,7 +470,10 @@ impl Render for SeatView {
             .bg(cx.hull_theme().bg)
             .child(self.render_header(window, cx))
             .when_some(self.todo_view.clone(), gpui::ParentElement::child)
-            .child(self.transcript.clone())
+            .children(first_run)
+            .when(!showing_first_run, |this| {
+                this.child(self.transcript.clone())
+            })
             .child(
                 div()
                     .w_full()
@@ -535,6 +537,14 @@ impl SeatView {
         }
         self.provider_recovery
             .as_ref()
+            .filter(|recovery| {
+                !(self.showing_first_run(cx)
+                    && matches!(
+                        self.data.provider_recovery_status(),
+                        hull_runtime::ProviderRecoveryStatus::NoRoute
+                    )
+                    && recovery.actions == [super::provider_recovery::Action::OpenSettings])
+            })
             .filter(|_| {
                 self.model_picker.as_ref().is_none_or(|picker| {
                     super::provider_recovery::ready(&self.data, picker.read(cx))
@@ -556,7 +566,7 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
-                inline: !self.showing_open_folder(cx)
+                inline: (!self.showing_open_folder(cx) || self.first_run_dismissed)
                     && matches!(
                         self.data.provider_recovery_status(),
                         hull_runtime::ProviderRecoveryStatus::NoRoute

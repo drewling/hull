@@ -119,6 +119,8 @@ struct SettingsReturnState {
 pub struct AppShell {
     inbox: Option<gpui::Entity<crate::decisions_view::DecisionsView>>,
     inbox_subscription: Option<Subscription>,
+    inbox_seat_subscription: Option<Subscription>,
+    pending_inbox_seat: Option<(hull_core::ProjectId, hull_core::SeatId)>,
     routines_view: Option<gpui::Entity<RoutinesView>>,
     routines_subscription: Option<gpui::Subscription>,
     hull_conversation: Option<gpui::Entity<SeatViewEntity>>,
@@ -293,6 +295,7 @@ impl AppShell {
         }
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
+        cx.notify();
     }
 
     fn install_global_runtime_host(
@@ -390,6 +393,8 @@ impl AppShell {
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
+            inbox_seat_subscription: None,
+            pending_inbox_seat: None,
             routines_view: None,
             routines_subscription: None,
             hull_conversation: None,
@@ -566,6 +571,12 @@ impl AppShell {
                             Err(error) => {
                                 shell.runtime_startup_error = Some(error);
                                 shell.runtime_startup_details_expanded = false;
+                                if let Some(view) = &shell.settings_view {
+                                    view.update(cx, |view, cx| {
+                                        view.set_runtime_state(None, false, cx)
+                                    });
+                                }
+                                cx.notify();
                                 return;
                             }
                         };
