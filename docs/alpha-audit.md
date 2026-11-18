@@ -307,7 +307,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Depends on: sidebar collapse (#3178).
 
 **P3-19 Remove Auto model selection**, high, fix, M
-- Evidence: `SeatModelTarget::HostDefault` follows the configured default on each admission, and the model picker exposes Auto rather than a specific model. FigCraft picker states already remove Auto.
+- Evidence: creation paths pin a configured route, existing unselected seats pin when a route becomes available, and the production picker offers explicit routes rather than Auto. `SeatModelTarget::HostDefault` remains as persisted compatibility for seats without an available route. `model_restart` covers a new seat and an existing unselected seat across a later default change.
 - How: pin an explicit route for each seat, including agent-created seats, without resetting existing data. Resolve old unselected or HostDefault values once when a route becomes available. Keep missing-provider recovery, model discovery and next-turn pending behavior. Remove the Auto picker option and label; show the selected provider and model.
 - Accept: first run with and without a provider, agent-created seats, persisted selections and later default changes, picker interaction, routines, Away and CLI all use the intended explicit route across restart. Verify the updated FigCraft picker state natively. Retire the compatibility variant at the next independently required schema bump.
 
