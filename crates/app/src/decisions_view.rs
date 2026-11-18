@@ -229,7 +229,6 @@ impl DecisionsView {
         self.close_detail(window, cx);
         self.confirmation = None;
         self.confirmation_focus = ConfirmationFocusState::Idle;
-        self.cancel_answer_recording(cx);
         self.state.clear_for_project_scope_change();
         self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
         self.direct_decision_target = None;
@@ -684,6 +683,7 @@ impl DecisionsView {
     }
 
     fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_answer_recording(cx);
         self.detail_open = false;
         self.invalidate_review_link_activation();
         self.sync_detail_visibility(window, cx);
@@ -703,9 +703,10 @@ impl DecisionsView {
         }
     }
 
-    pub(crate) fn set_inline_visibility(&mut self, visible: bool) {
+    pub(crate) fn set_inline_visibility(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.inline {
             if self.detail_visible && !visible {
+                self.cancel_answer_recording(cx);
                 self.invalidate_review_link_activation();
             }
             self.detail_visible = visible;
