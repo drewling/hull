@@ -12,6 +12,7 @@ use hull_store::{
 use tempfile::TempDir;
 
 mod resolve_block;
+mod triage;
 
 #[test]
 fn manual_answer_evidence_commits_once_with_the_validated_decision() {

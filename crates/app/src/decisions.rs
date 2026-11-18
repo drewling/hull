@@ -391,10 +391,6 @@ impl InboxState {
     }
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
-            && !self
-                .handling_rows
-                .iter()
-                .any(|row| Some(row.request.id) == self.selected)
             && self.pending_answer.is_none()
             && self
                 .reconciling
@@ -402,15 +398,19 @@ impl InboxState {
             && !self
                 .selected
                 .is_some_and(|id| self.reconciliation_unknown.contains(&id))
-            && (self.selected_is_direct_detail()
-                || self.filter == DecisionInboxFilter::WaitingOnYou)
             && self.selected().is_some_and(|r| {
+                let host = r.request.scope.project().is_none();
                 r.request.state == DecisionState::Open
+                    && (host
+                        || !self
+                            .handling_rows
+                            .iter()
+                            .any(|row| row.request.id == r.request.id))
+                    && (self.selected_is_direct_detail()
+                        || self.filter == DecisionInboxFilter::WaitingOnYou)
                     && r.request
-                        .current_hop
-                        .and_then(|n| usize::try_from(n).ok())
-                        .and_then(|n| r.request.route.get(n))
-                        .is_some_and(|h| h.holder == Actor::User)
+                        .current_holder()
+                        .is_some_and(|holder| host || holder == Actor::User)
             })
     }
 
@@ -475,11 +475,13 @@ impl InboxState {
         match result {
             Ok(Some(snapshot)) => {
                 self.reconciliation_unknown.remove(&decision);
-                if self.selected() == Some(&snapshot) {
-                    self.answer_status = None;
-                    return true;
-                }
-                if self.direct_detail_id != Some(decision)
+                let request_unchanged = self.selected().is_some_and(|selected| {
+                    selected.request == snapshot.request
+                        && selected.blocker_pin == snapshot.blocker_pin
+                        && selected.source == snapshot.source
+                });
+                if !request_unchanged
+                    && self.direct_detail_id != Some(decision)
                     && self.filter != DecisionInboxFilter::Answered
                     && snapshot.request.state != DecisionState::Open
                 {
@@ -492,16 +494,18 @@ impl InboxState {
                 }
                 if self.direct_detail_id == Some(decision) {
                     self.direct_detail = Some(snapshot);
-                } else if let Some(row) =
-                    self.rows.iter_mut().find(|row| row.request.id == decision)
+                } else if let Some(row) = self
+                    .rows
+                    .iter_mut()
+                    .chain(&mut self.handling_rows)
+                    .find(|row| row.request.id == decision)
                 {
                     *row = snapshot;
                 } else {
                     self.rows.push(snapshot);
                 }
-                self.answer_status = Some(
-                    "This question changed elsewhere. Review its current status before answering. Your draft is kept."
-                        .into(),
+                self.answer_status = (!request_unchanged).then(||
+                    "This question changed elsewhere. Review its current status before answering. Your draft is kept.".into()
                 );
             }
             Ok(None) => {
@@ -535,10 +539,12 @@ impl InboxState {
         };
         if input.answer.actor != Actor::User
             || input.answer.origin != hull_core::AnswerOrigin::Manual
-            || input
-                .answer
-                .validate_for(&snapshot.request, Actor::User)
-                .is_err()
+            || snapshot.request.current_holder().is_none_or(|holder| {
+                input
+                    .answer
+                    .validate_for(&snapshot.request, holder)
+                    .is_err()
+            })
         {
             self.answer_status =
                 Some("This answer no longer matches the question. Your draft is kept.".into());

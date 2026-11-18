@@ -13,6 +13,7 @@ mod key_dispatch;
 mod keyboard;
 mod loading;
 pub(crate) mod presentation;
+mod triage;
 use crate::dictation::Dictation;
 use keyboard::{
     InboxActionAvailability, InboxChoiceKey, InboxFocusStop, InboxKeyAction, InboxKeyInputState,
@@ -110,6 +111,8 @@ pub(crate) struct DecisionsView {
     submitted_decisions: HashMap<DecisionId, Option<ProjectId>>,
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
+    triage_retries: HashMap<DecisionId, triage::RetryState>,
+    triage_retry_task: Option<Task<()>>,
     focus_handle: FocusHandle,
     escape_key_down: bool,
     _escape_focus_out: Subscription,
@@ -360,6 +363,8 @@ impl DecisionsView {
             submitted_decisions: HashMap::new(),
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
+            triage_retries: HashMap::new(),
+            triage_retry_task: None,
             focus_handle,
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,
@@ -473,7 +478,7 @@ impl DecisionsView {
     pub(crate) fn refresh_external(
         &mut self,
         changed_decisions: &[hull_core::DecisionId],
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         for decision in changed_decisions {
@@ -489,21 +494,11 @@ impl DecisionsView {
         if let Some(snapshot) = selected {
             self.reconcile_decision(&snapshot, cx);
         }
+        // The matching decision is being reconciled above; retain confirmation until
+        // the authoritative request is compared, while can_answer blocks submission.
         let confirmation = self.confirmation.take();
-        let changed_confirmation = confirmation
-            .as_ref()
-            .is_some_and(|input| changed_decisions.contains(&input.answer.decision));
         self.reload(false, cx);
-        if changed_confirmation {
-            self.confirmation_focus = ConfirmationFocusState::Idle;
-            self.state.answer_status = Some(
-                "This question changed while you were confirming. Review it before answering."
-                    .into(),
-            );
-            self.row_focus_handle.focus(window, cx);
-        } else {
-            self.confirmation = confirmation;
-        }
+        self.confirmation = confirmation;
     }
 
     pub(crate) fn refresh_external_projects(

@@ -168,6 +168,10 @@ fn consume_pending_message(
     {
         return Err(StoreError::InvalidTransition);
     }
+    // Typed claims and superseded ambiguous rows must not race generic recovery.
+    if !crate::pending_messages::pending_matches_triage_claim(transaction, pending)? {
+        return Err(StoreError::InvalidTransition);
+    }
     let has_pin =
         if let Some((project, task)) = pending.work {
             transaction.query_row(
