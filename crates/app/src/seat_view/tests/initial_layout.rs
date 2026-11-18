@@ -192,8 +192,9 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             !view.transcript.read(cx).is_initial_hull_history_pending()
         })
         .await;
-    // With the Runtime stopped the Hull work plan fails on its own task and adds a retry row and a
-    // notice below the composer; measure the composer only after that has settled.
+    // With the Runtime stopped, the model picker's load fails after the first paint and its error
+    // notice appears below the composer (moving it up), and the Hull work plan shows its own
+    // retry row; measure the composer only after both have settled.
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -226,7 +227,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
         assert!(!view.read(cx).composer_sending);
     });
-    // The Hull work plan can show its own "Retry" above the transcript; the history retry is the lower one.
+    // The failed Hull work plan also shows a "Retry" above the transcript; the history retry is the lower one.
     let retry = snapshots
         .iter()
         .filter(|item| item.label() == Some("Retry"))
