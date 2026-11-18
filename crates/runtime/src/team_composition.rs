@@ -16,7 +16,7 @@ mod reads;
 mod task_result;
 pub(super) use reads::{
     list_active_work_of_project, list_project_active_work, list_project_missions,
-    list_project_seats, list_seats_of_project, read_project_seat_plan,
+    list_project_seats, list_seats_of_project,
 };
 pub(super) use task_result::read_project_task_result;
 

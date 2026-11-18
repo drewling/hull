@@ -185,15 +185,10 @@ impl Runtime {
                         && todo_nudge.is_none()
                         && !cancellation.is_cancelled()
                     {
-                        let nudge = match project {
-                            Some(project) => self
-                                .unfinished_todo_nudge(project, owner)
-                                .await
-                                .map_err(|error| {
-                                    RuntimeError::SavedPlanRefreshFailed(Box::new(error))
-                                })?,
-                            None => None,
-                        };
+                        let nudge = self
+                            .unfinished_todo_nudge(project, owner)
+                            .await
+                            .map_err(|error| RuntimeError::SavedPlanRefreshFailed(Box::new(error)))?;
                         if !cancellation.is_cancelled()
                             && let Some(nudge) = nudge
                         {

@@ -749,7 +749,6 @@ async fn admitted_team_read_tools_finish_during_drain() {
             vec![
                 ToolRegistration::project_list_seats(project),
                 ToolRegistration::project_list_missions(project),
-                ToolRegistration::project_read_seat_plan(project),
                 ToolRegistration::project_read_task_result(project),
             ]
         },
@@ -759,8 +758,8 @@ async fn admitted_team_read_tools_finish_during_drain() {
                 ("missions", "project.list_missions", serde_json::json!({})),
                 (
                     "plan",
-                    "project.read_seat_plan",
-                    serde_json::json!({"seat_id": seat}),
+                    "todo",
+                    serde_json::json!({"action": "read", "seat_id": seat}),
                 ),
                 (
                     "result",

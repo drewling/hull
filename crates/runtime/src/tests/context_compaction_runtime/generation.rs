@@ -233,7 +233,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     assert_eq!(tool_calls.load(Ordering::SeqCst), 1);
     let plan_before_restart = runtime
         .store_call(move |store| {
-            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], project, seat)
+            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], Some(project), seat)
         })
         .await
         .unwrap();
@@ -254,7 +254,7 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     );
     let plan_after_restart = reopened
         .store_call(move |store| {
-            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], project, seat)
+            store.get_seat_todo_plan(hull_core::Actor::Seat(seat), &[], Some(project), seat)
         })
         .await
         .unwrap();

@@ -41,16 +41,15 @@ fn seat_todo_plan_survives_reopen() {
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
         .unwrap();
     let initial = store
-        .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+        .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
         .unwrap();
     assert_eq!(initial.revision, 0);
     assert!(initial.items.is_empty());
     let run = active_run(&store, project, seat);
     let input = ReplaceSeatTodoPlanInput {
-        project,
         seat,
         run,
-        actor: Actor::Seat(seat),
+        attempt: hull_core::AttemptId::FIRST,
         owner: seat,
         expected_revision: 0,
         content: TodoPlanContent {
@@ -69,16 +68,15 @@ fn seat_todo_plan_survives_reopen() {
     ));
     assert_eq!(
         store
-            .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+            .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
             .unwrap(),
         saved
     );
     let replace = |expected_revision, items| {
         store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            project,
             seat,
             run,
-            actor: Actor::Seat(seat),
+            attempt: hull_core::AttemptId::FIRST,
             owner: seat,
             expected_revision,
             content: TodoPlanContent { items },
@@ -106,20 +104,20 @@ fn seat_todo_plan_survives_reopen() {
     ));
     assert_eq!(
         store
-            .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+            .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
             .unwrap(),
         saved
     );
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let restored = reopened
-        .get_seat_todo_plan(Actor::Seat(seat), &[], project, seat)
+        .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
         .unwrap();
     assert_eq!(restored, saved);
 }
 
 #[test]
-fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
+fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -157,28 +155,135 @@ fn project_member_plan_read_checks_run_owner_and_hides_foreign_seats() {
     store.ensure_project_lead(project, lead, None).unwrap();
     let lead_run = active_run(&store, project, lead);
     let plan = store
-        .get_seat_todo_plan_for_run_owner(lead_run, lead, project, worker)
+        .get_seat_todo_plan_for_run_owner(lead_run, hull_core::AttemptId::FIRST, lead, worker)
         .unwrap();
     assert_eq!(plan.seat, worker);
     assert_eq!(plan.items, [] as [hull_core::TodoItem; 0]);
+    assert_eq!(
+        store
+            .get_seat_todo_plan_for_run_owner(
+                lead_run,
+                hull_core::AttemptId::FIRST,
+                lead,
+                foreign_seat
+            )
+            .unwrap()
+            .project,
+        Some(foreign_project)
+    );
     assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(lead_run, lead, project, foreign_seat),
-        Err(StoreError::SeatNotFound)
-    ));
-    assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(lead_run, lead, project, SeatId::new()),
+        store.get_seat_todo_plan_for_run_owner(
+            lead_run,
+            hull_core::AttemptId::FIRST,
+            lead,
+            SeatId::new()
+        ),
         Err(StoreError::SeatNotFound)
     ));
     let worker_run = active_run(&store, project, worker);
     assert_eq!(
         store
-            .get_seat_todo_plan_for_run_owner(worker_run, worker, project, lead)
+            .get_seat_todo_plan_for_run_owner(worker_run, hull_core::AttemptId::FIRST, worker, lead)
             .unwrap()
             .seat,
         lead
     );
     assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(worker_run, lead, project, worker),
+        store.get_seat_todo_plan_for_run_owner(
+            worker_run,
+            hull_core::AttemptId::FIRST,
+            lead,
+            worker
+        ),
         Err(StoreError::WrongOwner)
     ));
+}
+
+#[test]
+fn concurrent_seat_edits_conflict_without_losing_the_winner() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let first = SeatId::new();
+    let second = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Shared", directory.path())
+        .unwrap();
+    for seat in [first, second] {
+        store
+            .create_seat(CommandId::new(), project, seat, "Seat", "worker")
+            .unwrap();
+    }
+    let first_run = active_run(&store, project, first);
+    let second_run = active_run(&store, project, second);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles = [(first, first_run), (second, second_run)].map(|(owner, run)| {
+        let store = store.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+                seat: first,
+                run,
+                attempt: hull_core::AttemptId::FIRST,
+                owner,
+                expected_revision: 0,
+                content: TodoPlanContent {
+                    items: vec![TodoItem {
+                        id: TodoItemId::new(),
+                        title: owner.to_string(),
+                        status: TodoStatus::InProgress,
+                        blocked_reason: None,
+                    }],
+                },
+            })
+        })
+    });
+    let [left, right] = handles.map(|handle| handle.join().unwrap());
+    assert_eq!(usize::from(left.is_ok()) + usize::from(right.is_ok()), 1);
+    assert!(
+        matches!(left, Err(StoreError::RevisionConflict))
+            || matches!(right, Err(StoreError::RevisionConflict))
+    );
+    let saved = store
+        .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.items.len(), 1);
+    assert!(
+        saved.items[0].title == first.to_string() || saved.items[0].title == second.to_string()
+    );
+    let stale = hull_core::AttemptId::FIRST.next().unwrap();
+    assert!(matches!(
+        store.get_seat_todo_plan_for_run_owner(first_run, stale, first, first),
+        Err(StoreError::WrongOwner)
+    ));
+    let attempt = ReplaceSeatTodoPlanInput {
+        seat: first,
+        run: first_run,
+        attempt: stale,
+        owner: first,
+        expected_revision: saved.revision,
+        content: TodoPlanContent {
+            items: saved.items.clone(),
+        },
+    };
+    assert!(matches!(
+        store.replace_seat_todo_plan(attempt.clone()),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            attempt: hull_core::AttemptId::FIRST,
+            seat: SeatId::new(),
+            ..attempt
+        }),
+        Err(StoreError::SeatNotFound)
+    ));
+    assert_eq!(
+        store
+            .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
+            .unwrap(),
+        saved
+    );
 }
