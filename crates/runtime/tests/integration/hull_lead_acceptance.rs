@@ -3577,6 +3577,223 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     assert_eq!(provider.request_count(), 1);
 }
 
+fn spawn_busy_hull(
+    runtime: Runtime,
+    route: RouteId,
+) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
+    tokio::spawn(async move {
+        runtime
+            .send_to_seat(DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Keep Hull busy".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route,
+                    max_output_tokens: None,
+                },
+            })
+            .await?
+            .wait_for_completion()
+            .await
+    })
+}
+
+fn delayed_host_provider(
+    project: ProjectId,
+    decision: hull_core::DecisionId,
+    option: hull_core::DecisionOptionId,
+    gates: (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>),
+    answer: &str,
+) -> Arc<ScriptedProvider> {
+    Arc::new(
+        ScriptedProvider::new(vec![
+            text_turn("The first turn finished"),
+            tool_turn(
+                "late-answer",
+                "answer_decision",
+                serde_json::json!({
+                    "project_id": project, "decision_id": decision, "option_id": option,
+                    "answer": answer, "basis": "Looks reversible"
+                }),
+            ),
+            text_turn("Left in Inbox"),
+        ])
+        .with_gate(gates.0, gates.1),
+    )
+}
+
+fn configured_delayed_host(
+    root: &std::path::Path,
+    store: Store,
+    host: Arc<ScriptedProvider>,
+    name: &str,
+) -> Runtime {
+    let (host_route, provider_id) = route(name);
+    let runtime = Runtime::new(
+        store,
+        root.join("artifacts"),
+        vec![host_route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "host".into(),
+            adapter: host,
+        }],
+    )
+    .unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(RouteId::from(name)),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
+}
+
+async fn set_present_after_away(runtime: &Runtime) {
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: hull_core::Actor::User,
+            expected_revision: policy.revision,
+            mode: hull_core::PresenceMode::Present,
+            interval: policy.active_interval,
+        })
+        .await
+        .unwrap();
+}
+
+async fn check_present_triage(
+    host: &ScriptedProvider,
+    started: &tokio::sync::Notify,
+    release: &tokio::sync::Notify,
+    decision: hull_core::DecisionId,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("queued triage reaches Hull");
+    host.requests(|requests| {
+        let text = format!("{:?}", requests[1].messages);
+        assert!(text.contains(&decision.to_string()));
+        assert!(!text.contains("Private profile preference"));
+    });
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("rejected answer reaches Hull");
+    host.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("could not be confirmed"))
+    });
+    release.notify_one();
+}
+
+async fn ready_project_question(
+    root: &std::path::Path,
+) -> (
+    Store,
+    ProjectId,
+    hull_core::DecisionId,
+    hull_core::DecisionOptionId,
+) {
+    let lead_provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "ask",
+        "project.ask_user",
+        serde_json::json!({"question":"Proceed?", "options":["Yes","No"]}),
+    )]));
+    let Garden {
+        project,
+        lead,
+        runtime,
+        store,
+        ..
+    } = garden_with_providers(root, Arc::new(ScriptedProvider::new(vec![])), lead_provider).await;
+    super::profile_cadence::seed_profile(&store, root, "Private profile preference");
+    ask_for_triage(&runtime, project, lead).await;
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let page = runtime
+        .decision_inbox_page(
+            &context,
+            hull_core::DecisionInboxFilter::WaitingOnYou,
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.decisions.len(), 1);
+    let question = &page.decisions[0];
+    assert_eq!(question.away_triage, Some(hull_core::AwayTriage::Ready));
+    let decision = question.request.id;
+    let option = question.request.response_options[0].id;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    (store, project, decision, option)
+}
+
+#[tokio::test]
+async fn automatic_claim_queued_while_away_admits_once_after_return_without_answering() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, project, decision, option) = ready_project_question(root.path()).await;
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let host = delayed_host_provider(
+        project,
+        decision,
+        option,
+        (started.clone(), release.clone()),
+        "Yes",
+    );
+    let runtime =
+        configured_delayed_host(root.path(), store.clone(), host.clone(), "automatic-return");
+    let first = spawn_busy_hull(runtime.clone(), RouteId::from("automatic-return"));
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    set_away_for_triage(&runtime).await;
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let record = runtime
+        .get_decision(&context, project, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    let Some(hull_core::AwayTriage::Claimed {
+        message,
+        retry: None,
+        ..
+    }) = record.snapshot.away_triage
+    else {
+        panic!("expected automatic claim")
+    };
+    assert_eq!(
+        runtime
+            .away_triage_delivery(&context, Some(project), decision)
+            .await
+            .unwrap(),
+        Some((message, hull_core::AwayTriageDelivery::Queued))
+    );
+    set_present_after_away(&runtime).await;
+    release.notify_one();
+    first.await.unwrap().unwrap();
+    check_present_triage(&host, &started, &release, decision).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(host.request_count(), 3);
+    let projects = [project];
+    let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
+    let saved = store.get_decision(scope, decision).unwrap();
+    assert_eq!(saved.snapshot.request.state, hull_core::DecisionState::Open);
+    assert!(saved.answer.is_none());
+    assert!(
+        matches!(store.away_triage_delivery(scope, decision).unwrap(), Some((id, hull_core::AwayTriageDelivery::Admitted { state: hull_core::RunState::Completed, .. })) if id == message)
+    );
+    assert!(store.pending_messages(None).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     use hull_core::{Actor, AwayIntervalId, PresenceMode, SetPresenceInput, Timestamp};
@@ -3589,63 +3806,16 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let option = input.answer.selected_option;
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let host = Arc::new(
-        ScriptedProvider::new(vec![
-            text_turn("The first turn finished"),
-            tool_turn(
-                "late-answer",
-                "answer_decision",
-                serde_json::json!({
-                    "project_id": project.to_string(), "decision_id": decision.to_string(),
-                    "option_id": option.to_string(), "answer": "Keep", "basis": "Looks reversible"
-                }),
-            ),
-            text_turn("Left in Inbox"),
-        ])
-        .with_gate(started.clone(), release.clone()),
+    let host = delayed_host_provider(
+        project,
+        decision,
+        option,
+        (started.clone(), release.clone()),
+        "Keep",
     );
-    let (host_route, provider_id) = route("delayed-triage");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
-        vec![host_route],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "host".into(),
-            adapter: host.clone(),
-        }],
-    )
-    .unwrap();
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("delayed-triage")),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
-    let first_runtime = runtime.clone();
-    let first = tokio::spawn(async move {
-        first_runtime
-            .send_to_seat(DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: first_runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Keep Hull busy".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("delayed-triage"),
-                    max_output_tokens: None,
-                },
-            })
-            .await?
-            .wait_for_completion()
-            .await
-    });
+    let runtime =
+        configured_delayed_host(root.path(), store.clone(), host.clone(), "delayed-triage");
+    let first = spawn_busy_hull(runtime.clone(), RouteId::from("delayed-triage"));
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -3707,39 +3877,14 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         Some((message, hull_core::AwayTriageDelivery::Queued))
     );
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
-    let policy = runtime.away_policy().await.unwrap();
-    runtime
-        .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
-            actor: Actor::User,
-            expected_revision: policy.revision,
-            mode: PresenceMode::Present,
-            interval: Some(interval),
-        })
-        .await
-        .unwrap();
+    set_present_after_away(&runtime).await;
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), first)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .expect("queued triage should reach Hull");
-    host.requests(|requests| {
-        let text = format!("{:?}", requests[1].messages);
-        assert!(text.contains(&decision.to_string()));
-        assert!(!text.contains("Private profile preference"));
-    });
-    release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .expect("the rejected answer result should reach Hull");
-    host.requests(|requests| {
-        assert!(format!("{:?}", requests[2].messages).contains("could not be confirmed"))
-    });
-    release.notify_one();
+    check_present_triage(&host, &started, &release, decision).await;
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
         runtime.shutdown(ShutdownMode::Drain),
