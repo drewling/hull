@@ -1,13 +1,12 @@
 name: Rust CI
 
-# PR workflows run from this trusted base file. Reject forks before checkout because the
-# full job uses a self-hosted Mac and its signing keychain.
+# Preserve full checks on every branch push; add a trusted-base PR-open experiment.
+# Fork PRs fail before checkout because the full job uses a self-hosted Mac.
 on:
   push:
-    branches: [main]
   pull_request_target:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened]
   workflow_dispatch:
 
 permissions:
