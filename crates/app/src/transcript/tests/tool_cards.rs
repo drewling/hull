@@ -1,6 +1,93 @@
 use super::*;
 
 #[test]
+fn non_file_tool_preview_shows_a_redacted_first_line_without_changing_the_result() {
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "shell", serde_json::json!({})).expect("valid shell tool call");
+    assert_eq!(tool_result_preview(&call, None), None);
+    let original = "\n  Build completed at https://private.example/?token=secret\nSecond line";
+    let result = ToolResult::new(
+        id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: original.to_owned(),
+            }],
+        },
+    );
+    let preview =
+        tool_result_preview(&call, Some(&result)).expect("completed output has a preview");
+    assert_eq!(preview, "Build completed at [URL redacted]");
+    assert!(tool_result_details_text(Some(&result)).contains("Second line"));
+    assert!(
+        matches!(result.outcome(), ToolOutcome::Success { content } if matches!(content.first(), Some(ContentBlock::Text { text }) if text == original))
+    );
+}
+
+#[test]
+fn non_file_failure_previews_mask_recognizable_credentials() {
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "shell", serde_json::json!({})).expect("valid shell tool call");
+    for outcome in [
+        ToolOutcome::Error {
+            code: "failed".to_owned(),
+            message: "OPENAI_API_KEY=fixture-value-123".to_owned(),
+        },
+        ToolOutcome::Denied {
+            reason: "OPENAI_API_KEY=fixture-value-123".to_owned(),
+        },
+    ] {
+        let result = ToolResult::new(id, outcome);
+        let preview = tool_result_preview(&call, Some(&result)).expect("failure has a preview");
+        assert!(!preview.contains("fixture-value-123"));
+        assert!(preview.contains("[credential redacted]"));
+    }
+}
+
+#[test]
+fn oversized_non_file_result_stays_available_without_a_collapsed_preview() {
+    let id = ToolCallId::new();
+    let call = ToolCall::new(id, "shell", serde_json::json!({})).expect("valid shell tool call");
+    let text = "x".repeat(MAX_HOOK_TOOL_RESULT_CHARS * 4 + 1);
+    let result = ToolResult::new(
+        id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text: text.clone() }],
+        },
+    );
+    assert_eq!(tool_result_preview(&call, Some(&result)), None);
+    assert!(tool_result_details_text(Some(&result)).ends_with('…'));
+    assert!(
+        matches!(result.outcome(), ToolOutcome::Success { content } if matches!(content.first(), Some(ContentBlock::Text { text: original }) if original == &text))
+    );
+}
+
+#[test]
+fn file_tool_previews_never_fall_back_to_file_content() {
+    let id = ToolCallId::new();
+    let result = ToolResult::new(
+        id,
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "private file content".to_owned(),
+            }],
+        },
+    );
+    for name in [
+        "project.read_file",
+        "project.write_file",
+        "project.edit",
+        "project.apply_patch",
+        "project.grep",
+        "project.glob",
+        "project.list_dir",
+    ] {
+        let call = ToolCall::new(id, name, serde_json::json!({"path":"../private"}))
+            .expect("tool call accepts untrusted input");
+        assert_eq!(tool_result_preview(&call, Some(&result)), None);
+    }
+}
+
+#[test]
 fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     let read_id = ToolCallId::new();
     let read = ToolCall::new(

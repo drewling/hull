@@ -58,6 +58,16 @@ fn render_tool_call_card(
         .get(&(message_key.run(), call.id()));
     let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
+    let fallback_preview = file_details
+        .as_ref()
+        .and_then(|details| details.preview.as_ref())
+        .is_none()
+        .then(|| tool_result_preview(call, result))
+        .flatten();
+    let preview = file_details
+        .as_ref()
+        .and_then(|details| details.preview.as_deref())
+        .or(fallback_preview.as_deref());
     let (status, status_color) = tool_call_status(result, cx);
     let id = format!(
         "transcript-tool-call-{}-{}",
@@ -72,6 +82,11 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
+    let label = format!(
+        "{} details for {name}, status {status}{}",
+        if expanded { "Hide" } else { "Show" },
+        preview.map_or_else(String::new, |text| format!(", result {text}"))
+    );
     let mut card = div()
         .w_full()
         .px(px(crate::theme::spacing::MD))
@@ -82,11 +97,7 @@ fn render_tool_call_card(
                 .w_full()
                 .ghost()
                 .selected(expanded)
-                .accessibility_label(format!(
-                    "{} details for {name}, status {}",
-                    if expanded { "Hide" } else { "Show" },
-                    status
-                ))
+                .accessibility_label(label)
                 .tooltip(if expanded {
                     "Hide tool details"
                 } else {
@@ -103,13 +114,7 @@ fn render_tool_call_card(
                         } else {
                             gpui_component::IconName::ChevronRight
                         }))
-                        .child(render_tool_card_title(
-                            &name,
-                            file_details
-                                .as_ref()
-                                .and_then(|details| details.preview.as_deref()),
-                            cx,
-                        ))
+                        .child(render_tool_card_title(&name, preview, cx))
                         .child(
                             div()
                                 .text_size(px(crate::theme::META_SIZE))
@@ -212,6 +217,46 @@ fn render_tool_detail_section(label: &str, text: &str, cx: &gpui::App) -> gpui::
                 .child(label.to_owned()),
         )
         .child(content)
+}
+
+pub(in crate::transcript) fn tool_result_preview(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+) -> Option<String> {
+    let name = decode_provider_tool_name(call.name())?;
+    if matches!(
+        name.as_str(),
+        "project.read_file"
+            | "project.write_file"
+            | "project.edit"
+            | "project.apply_patch"
+            | "project.grep"
+            | "project.glob"
+            | "project.list_dir"
+    ) {
+        return None;
+    }
+    let result = result?;
+    let small_output = match result.outcome() {
+        hull_core::ToolOutcome::Success { content } => match content.as_slice() {
+            [ContentBlock::Text { text }] => text.len() <= MAX_HOOK_TOOL_RESULT_CHARS * 4,
+            _ => false,
+        },
+        hull_core::ToolOutcome::Error { message, .. } => {
+            message.len() <= MAX_HOOK_TOOL_RESULT_CHARS * 4
+        }
+        hull_core::ToolOutcome::Denied { reason } => reason.len() <= MAX_HOOK_TOOL_RESULT_CHARS * 4,
+        hull_core::ToolOutcome::Cancelled => true,
+    };
+    if !small_output {
+        return None;
+    }
+    let details = tool_result_details_text(Some(result));
+    details
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| bounded_text(line, MAX_TOOL_CARD_PREVIEW_CHARS))
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
