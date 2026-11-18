@@ -1,0 +1,173 @@
+use super::{SkillDiagnosticKind, SkillLoadError};
+use hull_core::ContentHash;
+use serde::Deserialize;
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
+
+#[derive(Debug)]
+pub(super) enum MetadataReadError {
+    Io(std::io::Error),
+    MissingFrontmatter,
+    TooLarge,
+    Invalid {
+        name: Option<String>,
+        line: Option<usize>,
+    },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Frontmatter {
+    pub(super) name: Option<String>,
+    pub(super) description: Option<String>,
+    #[serde(rename = "disable-model-invocation")]
+    pub(super) disable_model_invocation: bool,
+}
+
+pub(super) fn metadata_read_diagnostic(
+    error: MetadataReadError,
+    invalid_definition_names: &mut Vec<String>,
+) -> (String, SkillDiagnosticKind) {
+    let kind = match &error {
+        MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
+            SkillDiagnosticKind::IncompleteDiscovery
+        }
+        MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
+            SkillDiagnosticKind::Definition
+        }
+    };
+    let message = match error {
+        MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
+        MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
+        MetadataReadError::TooLarge => "skill file is larger than the project file limit".into(),
+        MetadataReadError::Invalid { name, line } => {
+            if let Some(name) = name {
+                invalid_definition_names.push(name);
+            }
+            line.map_or_else(
+                || "skill frontmatter is invalid YAML".into(),
+                |line| format!("skill frontmatter is invalid YAML at line {line}"),
+            )
+        }
+    };
+    (message, kind)
+}
+
+pub(super) fn read_frontmatter(
+    path: &Path,
+) -> Result<(Frontmatter, ContentHash), MetadataReadError> {
+    let content = read_bounded_text(path)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::InvalidData => MetadataReadError::Invalid {
+                name: None,
+                line: None,
+            },
+            _ => MetadataReadError::Io(error),
+        })?
+        .ok_or(MetadataReadError::TooLarge)?;
+    let Some((yaml, _body)) = split_frontmatter(&content) else {
+        return Err(MetadataReadError::MissingFrontmatter);
+    };
+    let definition_hash = ContentHash::sha256(content.as_bytes());
+    let frontmatter =
+        serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
+            name: recover_name(yaml),
+            line: error
+                .location()
+                .map(|location| location.line().saturating_add(1)),
+        })?;
+    Ok((frontmatter, definition_hash))
+}
+
+fn recover_name(yaml: &str) -> Option<String> {
+    let name = yaml.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        (key.trim() == "name").then(|| value.trim().trim_matches(['"', '\'']))
+    })?;
+    valid_name(name).then(|| name.to_owned())
+}
+
+pub(super) fn read_skill_body(
+    path: &Path,
+    skills_root: &Path,
+    expected_name: &str,
+) -> Result<String, SkillLoadError> {
+    let canonical_root = fs::canonicalize(skills_root).map_err(SkillLoadError::Read)?;
+    let skill_dir = path.parent().ok_or(SkillLoadError::Changed)?;
+    let canonical_skill_dir = fs::canonicalize(skill_dir).map_err(SkillLoadError::Read)?;
+    let canonical_source = fs::canonicalize(path).map_err(SkillLoadError::Read)?;
+    if !canonical_skill_dir.starts_with(&canonical_root)
+        || !canonical_source.starts_with(&canonical_skill_dir)
+    {
+        return Err(SkillLoadError::Changed);
+    }
+    let metadata = fs::metadata(&canonical_source).map_err(SkillLoadError::Read)?;
+    if !metadata.is_file() {
+        return Err(SkillLoadError::Changed);
+    }
+    let content = read_bounded_text(&canonical_source)
+        .map_err(SkillLoadError::Read)?
+        .ok_or(SkillLoadError::Changed)?;
+    parse_skill_body(&content, expected_name).map(str::to_owned)
+}
+
+pub(super) fn parse_skill_body<'a>(
+    content: &'a str,
+    expected_name: &str,
+) -> Result<&'a str, SkillLoadError> {
+    let (frontmatter, body) = split_frontmatter(content).ok_or(SkillLoadError::Changed)?;
+    let metadata: Frontmatter =
+        serde_yaml_ng::from_str(frontmatter).map_err(|_| SkillLoadError::Changed)?;
+    if metadata.name.as_deref() != Some(expected_name)
+        || metadata.description.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(SkillLoadError::Changed);
+    }
+    Ok(body)
+}
+
+fn read_bounded_text(path: &Path) -> std::io::Result<Option<String>> {
+    let max_bytes = crate::MAX_PROJECT_FILE_BYTES as u64;
+    let file = File::open(path)?;
+    let mut content = String::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_string(&mut content)?;
+    if content.len() as u64 > max_bytes {
+        Ok(None)
+    } else {
+        Ok(Some(content))
+    }
+}
+
+fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
+    let first_line_end = content.find('\n')? + 1;
+    if content[..first_line_end].trim_end_matches(['\r', '\n']) != "---" {
+        return None;
+    }
+    let rest = &content[first_line_end..];
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let next_offset = offset + line.len();
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            return Some((&rest[..offset], &rest[next_offset..]));
+        }
+        offset = next_offset;
+    }
+    if rest[offset..].trim_end_matches(['\r', '\n']) == "---" {
+        return Some((&rest[..offset], ""));
+    }
+    None
+}
+
+pub(super) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}

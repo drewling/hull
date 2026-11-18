@@ -1,6 +1,8 @@
 use hull_core::{CommandId, ProjectId};
 use hull_providers::Route;
-use hull_runtime::{Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceScope};
+use hull_runtime::{
+    Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
+};
 use hull_store::Store;
 use std::{fs, path::Path};
 use tempfile::TempDir;
@@ -65,6 +67,20 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
         .skill_management_snapshot(Some(project))
         .await
         .unwrap();
+    assert!(
+        snapshot
+            .sources
+            .iter()
+            .filter(|source| source.kind == SkillSourceKind::Fixed)
+            .all(|source| !source.can_unregister)
+    );
+    assert!(
+        snapshot
+            .definitions
+            .iter()
+            .filter(|definition| definition.source_id.0 == "builtin")
+            .all(|definition| !definition.can_delete)
+    );
     let winner = snapshot
         .definitions
         .iter()
@@ -78,7 +94,7 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
         .find(|definition| definition.description == "User review")
         .unwrap();
     assert_eq!(shadowed.status, SkillDefinitionStatus::Shadowed);
-    assert_eq!(shadowed.shadowed_by, Some(winner_source));
+    assert_eq!(shadowed.shadowed_by, Some(winner_source.clone()));
     let identity = winner.identity.clone();
     let revision = winner.revision.clone();
     runtime
@@ -103,7 +119,17 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
         .find(|definition| definition.identity == identity)
         .unwrap();
     assert!(disabled_definition.would_be_active);
-    assert_eq!(disabled_definition.would_shadow, None);
+    assert_eq!(disabled_definition.shadowed_by_if_enabled, None);
+    let current_winner = disabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    assert_eq!(current_winner.status, SkillDefinitionStatus::Active);
+    assert_eq!(
+        disabled_definition.effective_same_name,
+        Some(current_winner.identity.clone())
+    );
     runtime
         .set_skill_definition_enabled(
             Some(project),
@@ -121,6 +147,130 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
         definition.description == "Project review"
             && definition.status == SkillDefinitionStatus::Active
     }));
+    let user_definition = enabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    runtime
+        .set_skill_definition_enabled(
+            Some(project),
+            user_definition.identity.clone(),
+            user_definition.revision.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+    let disabled_lower = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let disabled_lower = disabled_lower
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    assert_eq!(disabled_lower.shadowed_by_if_enabled, Some(winner_source));
+    assert!(!disabled_lower.would_be_active);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let fixed_root = scratch.path().join("project/.agents/skills");
+    let user_root = scratch.path().join("user-skills");
+    write_skill(&fixed_root, "review", "Fixed review", "fixed body");
+    write_skill(&user_root, "review", "User review", "user body");
+    let registered = runtime
+        .register_skill_source(SkillSourceScope::User, &user_root)
+        .await
+        .unwrap();
+    let snapshot = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let fixed = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "Fixed review")
+        .unwrap()
+        .clone();
+    let shadowed = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.source_id == registered.id)
+        .unwrap()
+        .clone();
+    assert_eq!(shadowed.status, SkillDefinitionStatus::Shadowed);
+    let loaded_shadowed = runtime
+        .read_skill_definition(Some(project), shadowed.identity, shadowed.revision)
+        .await
+        .unwrap();
+    assert_eq!(loaded_shadowed.body, "user body");
+
+    runtime
+        .set_skill_definition_enabled(
+            Some(project),
+            fixed.identity.clone(),
+            fixed.revision.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+    let disabled = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap()
+        .definitions
+        .into_iter()
+        .find(|definition| definition.identity == fixed.identity)
+        .unwrap();
+    assert_eq!(disabled.status, SkillDefinitionStatus::Disabled);
+    let loaded_disabled = runtime
+        .read_skill_definition(Some(project), disabled.identity, disabled.revision)
+        .await
+        .unwrap();
+    assert_eq!(loaded_disabled.body, "fixed body");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn fixed_root_reveal_requires_the_current_definition_revision() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let fixed_root = scratch.path().join("project/.agents/skills");
+    let file = write_skill(&fixed_root, "review", "Fixed review", "body");
+    let definition = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap()
+        .definitions
+        .into_iter()
+        .find(|definition| definition.description == "Fixed review")
+        .unwrap();
+    assert!(definition.can_delete);
+    let revealed = runtime
+        .skill_definition_reveal_path(
+            Some(project),
+            definition.identity.clone(),
+            definition.revision.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revealed, file);
+
+    write_skill(&fixed_root, "review", "Fixed review", "changed body");
+    let stale = runtime
+        .skill_definition_reveal_path(Some(project), definition.identity, definition.revision)
+        .await;
+    assert!(matches!(
+        stale,
+        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -238,6 +388,29 @@ async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
     let target = file.with_file_name("saved.md");
     fs::rename(&file, &target).unwrap();
     symlink("saved.md", &file).unwrap();
+
+    let read = runtime
+        .read_skill_definition(
+            Some(project),
+            skill.identity.clone(),
+            skill.revision.clone(),
+        )
+        .await;
+    assert!(matches!(
+        read,
+        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+    ));
+    let reveal = runtime
+        .skill_definition_reveal_path(
+            Some(project),
+            skill.identity.clone(),
+            skill.revision.clone(),
+        )
+        .await;
+    assert!(matches!(
+        reveal,
+        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+    ));
 
     let result = runtime
         .delete_skill_definition(Some(project), skill.identity, skill.revision)
