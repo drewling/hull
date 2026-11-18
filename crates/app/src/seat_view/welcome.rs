@@ -86,11 +86,7 @@ impl SeatView {
                                 .test_support(),
                         )
                     })
-                    .when_some(
-                        self.render_command_suggestions(cx),
-                        gpui::ParentElement::child,
-                    )
-                    .child(self.composer.clone())
+                    .child(self.render_composer_with_suggestions(false, cx))
                     .when(show_examples, |column| {
                         column.child(self.render_welcome_examples(cx))
                     }),
@@ -195,6 +191,47 @@ impl Render for SeatView {
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         div()
             .key_context("SeatChat")
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::MoveUp, window, cx| {
+                    if this.handle_command_key("up", window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::MoveDown, window, cx| {
+                    if this.handle_command_key("down", window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .capture_action(cx.listener(
+                |this, event: &gpui_component::input::Enter, window, cx| {
+                    if !event.secondary
+                        && !event.shift
+                        && (this.command_enter_pending
+                            || this.handle_command_key("enter", window, cx))
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                },
+            ))
+            .capture_action(
+                cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                    if this.handle_command_key("escape", window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key.eq_ignore_ascii_case("enter") {
+                    this.command_enter_pending = false;
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::keymap::FindInChat, window, cx| {
                     this.transcript
@@ -266,11 +303,33 @@ impl SeatView {
             .items_center()
             .px(px(spacing::MD))
             .py(px(spacing::SM))
+            .child(self.render_composer_with_suggestions(initial_history_pending, cx))
+    }
+
+    fn render_composer_with_suggestions(
+        &self,
+        initial_history_pending: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .relative()
+            .w_full()
+            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .when_some(
                 (!initial_history_pending)
                     .then(|| self.render_command_suggestions(cx))
                     .flatten(),
-                gpui::ParentElement::child,
+                |container, suggestions| {
+                    container.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .bottom_full()
+                            .mb(px(spacing::XS))
+                            .w_full()
+                            .child(suggestions),
+                    )
+                },
             )
             .child(self.composer.clone())
     }

@@ -178,6 +178,133 @@ async fn query_changed_during_busy_discovery_is_retried(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+async fn enter_in_suggestions_inserts_skill_without_sending(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let skill = root.path().join(".agents/skills/review");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: review\ndescription: Review work\n---\nReview the work",
+    )
+    .unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/rev");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("/review") && label.contains("User skill"))
+            })
+        },
+    )
+    .await;
+    let (_subscription, sends) =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&view, cx));
+    window.simulate_keystrokes("down");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    for is_held in [false, true] {
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+    }
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/review ");
+        assert!(!view.read(cx).composer_sending);
+    });
+    assert_eq!(sends.load(std::sync::atomic::Ordering::SeqCst), 0);
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "/review \n"));
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The same long list verifies keyboard reveal and dismissal without changing the draft."
+)]
+async fn arrow_navigation_reveals_skills_and_escape_keeps_the_draft(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    for index in 0..12 {
+        let name = format!("review{index:02}");
+        let skill = root.path().join(".agents/skills").join(&name);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Review work\n---\nReview the work"),
+        )
+        .unwrap();
+    }
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/review");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("/review00"))
+            })
+        },
+    )
+    .await;
+    for _ in 0..12 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = window.debug_bounds("seat-command-suggestions").unwrap();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let selected = snapshots
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.contains("/review11"))
+            })
+            .unwrap();
+        assert!(selected.visible());
+        assert!(
+            selected
+                .label()
+                .is_some_and(|label| label.starts_with("Selected:"))
+        );
+        assert!(
+            selected.bounds().top() >= bounds.top()
+                && selected.bounds().bottom() <= bounds.bottom()
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/review");
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("/review11")))
+        );
+    });
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
