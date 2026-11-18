@@ -45,3 +45,37 @@ fn app_runtime_starts_without_invalid_provider_routes_and_preserves_the_file() {
     drop(host);
     fs::remove_dir_all(root).expect("the database is closed before cleanup");
 }
+
+#[test]
+fn a_freed_read_slot_reaches_the_load_waiting_behind_a_capacity_waiter() {
+    let tracker = std::sync::Arc::new(super::super::read_admission::ReadTracker::new());
+    let mut held: Vec<_> = (0..super::super::MAX_ACTIVE_READS)
+        .map(|_| block_on_without_tokio(tracker.begin_when_available()).expect("tracker is open"))
+        .collect();
+    block_on_without_tokio(async {
+        // The project loader waits for capacity first and reserves nothing; the model load queues behind it.
+        let mut capacity = Box::pin(tracker.wait_for_capacity());
+        let mut load = Box::pin(tracker.begin_when_available());
+        assert!(
+            futures_util::future::poll_immediate(&mut capacity)
+                .await
+                .is_none()
+        );
+        assert!(
+            futures_util::future::poll_immediate(&mut load)
+                .await
+                .is_none()
+        );
+        drop(held.pop());
+        assert_eq!(
+            futures_util::future::poll_immediate(&mut capacity).await,
+            Some(true)
+        );
+        assert!(
+            futures_util::future::poll_immediate(&mut load)
+                .await
+                .is_some(),
+            "the freed slot is still free, so the waiting load must not stay asleep"
+        );
+    });
+}

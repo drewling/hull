@@ -155,14 +155,10 @@ impl RuntimeModelData {
         &self,
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, String> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return Err("Hull is busy. Try again in a moment.".to_owned());
-            }
-            ReadAdmission::Closed => {
-                return Err("Hull stopped. Reopen the project and try again.".to_owned());
-            }
+        // The picker loads this once and shows what it gets, so a full read queue is waited out
+        // here rather than reported as an error nobody retries.
+        let Some(guard) = self.tracker.begin_when_available().await else {
+            return Err("Hull stopped. Reopen the project and try again.".to_owned());
         };
         let runtime = self.runtime.clone();
         let project = self.project;
