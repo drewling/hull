@@ -103,8 +103,14 @@ impl Runtime {
             }
         }
         if call.name() == "list_projects" {
-            let (call, outcome) =
-                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
+            let (call, outcome) = crate::tools::host::dispatch(
+                self,
+                execution_context,
+                call,
+                cancellation,
+                native_search,
+            )
+            .await?;
             return not_dispatched(&call, outcome);
         }
         let project = match targeted_project.or_else(|| context.project()) {
