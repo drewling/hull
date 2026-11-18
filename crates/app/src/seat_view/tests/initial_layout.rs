@@ -92,7 +92,7 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
     window.simulate_input("draft retained");
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {
-        assert_eq!(view.read(cx).editor.read(cx).value(), "draft retained\n");
+        assert_eq!(view.read(cx).editor.read(cx).value(), "draft retained");
         assert!(
             !view.read(cx).composer_sending,
             "keyboard send waits for history"
@@ -114,7 +114,7 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).editor.read(cx).value(),
-            "draft retained\nafter loading"
+            "draft retainedafter loading"
         );
     });
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
@@ -301,7 +301,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
     window.simulate_input("keep this draft");
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {
-        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
         assert!(!view.read(cx).composer_sending);
     });
     // The failed Hull work plan also shows a "Retry" above the transcript; the history retry is the lower one.
@@ -330,7 +330,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             editor,
             "retry does not relocate the composer"
         );
-        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
         assert!(
             items.iter().any(|item| item.disabled() == Some(true)
                 && item
@@ -372,7 +372,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             item.label()
                 .is_some_and(|label| label.contains("Load Hull chat history before sending"))
         }));
-        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft\n");
+        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
     });
     recovered_executor
         .block_on(recovered_runtime.shutdown(ShutdownMode::Drain))

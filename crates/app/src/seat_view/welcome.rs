@@ -3,7 +3,7 @@
 use super::SeatView;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, spacing};
-use gpui::{Context, Render, Window, div, prelude::*, px, svg};
+use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
@@ -195,6 +195,19 @@ impl Render for SeatView {
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         div()
             .key_context("SeatChat")
+            .on_action(
+                cx.listener(|this, event: &gpui_component::input::Enter, window, cx| {
+                    if !event.secondary
+                        && !event.shift
+                        && this.editor.read(cx).focus_handle(cx).is_focused(window)
+                    {
+                        cx.stop_propagation();
+                    } else {
+                        // Other focused controls, including the model picker, own their Enter.
+                        cx.propagate();
+                    }
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::keymap::FindInChat, window, cx| {
                     this.transcript
