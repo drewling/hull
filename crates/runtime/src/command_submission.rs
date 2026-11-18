@@ -219,7 +219,7 @@ impl Runtime {
     /// Returns an error if the seat cannot be saved.
     pub async fn create_seat(
         &self,
-        command_id: CommandId,
+        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: String,
@@ -229,7 +229,6 @@ impl Runtime {
         let initial_model = self.initial_seat_model()?;
         self.store_change(Some(project), None, move |store| {
             store.create_seat_configured(hull_core::CreateSeatInput {
-                command_id,
                 project,
                 seat,
                 name,

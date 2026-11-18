@@ -97,7 +97,6 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
         actor: Actor::Seat(f.owner),
     };
     let seat_input = hull_core::CreateSeatInput {
-        command_id: CommandId::new(),
         project: f.target,
         seat,
         name: "New worker".into(),
@@ -317,7 +316,6 @@ fn seat_creation_requires_a_live_project_member_run() {
     let authority = lead_run_authority(&store, project, worker);
     let new_seat = SeatId::new();
     let input = hull_core::CreateSeatInput {
-        command_id: CommandId::new(),
         project,
         seat: new_seat,
         name: "New seat".into(),
