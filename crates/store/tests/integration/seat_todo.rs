@@ -287,3 +287,77 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
         saved
     );
 }
+
+#[test]
+fn host_plan_survives_reopen_and_archived_target_is_not_changed() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let hull = store.hull_seat_id();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat: hull,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    store
+        .create_project(CommandId::new(), project, "Target", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .unwrap();
+    let write = |seat, title: &str| ReplaceSeatTodoPlanInput {
+        seat,
+        run,
+        attempt: hull_core::AttemptId::FIRST,
+        owner: hull,
+        expected_revision: 0,
+        content: TodoPlanContent {
+            items: vec![TodoItem {
+                id: TodoItemId::new(),
+                title: title.into(),
+                status: TodoStatus::InProgress,
+                blocked_reason: None,
+            }],
+        },
+    };
+    let host = store
+        .replace_seat_todo_plan(write(hull, "Host plan"))
+        .unwrap();
+    let saved = store
+        .replace_seat_todo_plan(write(worker, "Worker plan"))
+        .unwrap();
+    store.set_project_archived(project, true).unwrap();
+    assert!(matches!(
+        store.get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker),
+        Err(StoreError::SeatNotFound)
+    ));
+    let mut rejected = write(worker, "Must not save");
+    rejected.expected_revision = saved.revision;
+    assert!(matches!(
+        store.replace_seat_todo_plan(rejected),
+        Err(StoreError::SeatNotFound)
+    ));
+    store.set_project_archived(project, false).unwrap();
+    assert_eq!(
+        store
+            .get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker)
+            .unwrap(),
+        saved
+    );
+    drop(store);
+    let reopened = Store::open(&database).unwrap();
+    assert_eq!(reopened.hull_seat_id(), hull);
+    assert_eq!(
+        reopened
+            .get_seat_todo_plan(Actor::Seat(hull), &[], None, hull)
+            .unwrap(),
+        host
+    );
+}
