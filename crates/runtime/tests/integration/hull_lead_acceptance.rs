@@ -3672,17 +3672,24 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         .snapshot
         .request
         .revision;
+    let retry = hull_core::AwayTriageRetry {
+        command: CommandId::new(),
+        expected_revision: revision,
+        expected: hull_core::AwayTriageExpectation::Unattributed,
+    };
+    let stale = hull_core::AwayTriageRetry {
+        expected_revision: hull_core::DecisionRevision::FIRST,
+        ..retry
+    };
+    assert_ne!(revision, stale.expected_revision);
+    let error = runtime
+        .retry_away_triage(&context, Some(project), decision, stale)
+        .await
+        .unwrap_err();
+    assert!(error.triage_retry_needs_refresh());
+    assert!(!hull_runtime::RuntimeError::StoreWorkerFailed.triage_retry_needs_refresh());
     runtime
-        .retry_away_triage(
-            &context,
-            Some(project),
-            decision,
-            hull_core::AwayTriageRetry {
-                command: CommandId::new(),
-                expected_revision: revision,
-                expected: hull_core::AwayTriageExpectation::Unattributed,
-            },
-        )
+        .retry_away_triage(&context, Some(project), decision, retry)
         .await
         .unwrap();
     assert_eq!(store.pending_messages(None).unwrap().len(), 1);
@@ -3851,6 +3858,24 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             release.notify_one();
         } else {
             assert_eq!(host.request_count(), 0);
+            let policy = runtime.away_policy().await.unwrap();
+            runtime
+                .set_presence(SetPresenceInput {
+                    command_id: CommandId::new(),
+                    actor: Actor::User,
+                    expected_revision: policy.revision,
+                    mode: PresenceMode::Away,
+                    interval: Some(AwayIntervalId::new()),
+                })
+                .await
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+                .await
+                .expect("a question completed while Present routes after switching Away");
+            host.requests(|requests| {
+                assert!(format!("{:?}", requests[0].messages).contains(&decision.to_string()))
+            });
+            release.notify_one();
         }
         assert_eq!(
             runtime

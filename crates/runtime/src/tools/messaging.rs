@@ -332,6 +332,9 @@ impl Runtime {
                     for message in messages {
                         runtime.spawn_delivery(message);
                     }
+                    if project.is_none() {
+                        crate::ask_user::route_waiting_away_questions(&runtime).await;
+                    }
                 }
                 Err(error) => tracing::warn!(%error, "pending messages could not be read"),
             }

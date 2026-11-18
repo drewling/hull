@@ -544,7 +544,7 @@ impl crate::Runtime {
         context: &crate::DecisionReadContext,
         project: Option<hull_core::ProjectId>,
         decision: DecisionId,
-    ) -> Result<Option<hull_core::AwayTriageDelivery>, RuntimeError> {
+    ) -> Result<Option<(hull_core::MessageId, hull_core::AwayTriageDelivery)>, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;

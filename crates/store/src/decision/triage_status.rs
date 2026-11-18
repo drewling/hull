@@ -10,53 +10,6 @@ use hull_core::{
 use rusqlite::{Transaction, TransactionBehavior};
 
 impl Store {
-    /// Returns one exact queued typed triage message, without collecting the whole backlog.
-    ///
-    /// # Errors
-    /// Returns an error if the saved claims or pending messages cannot be read.
-    pub fn next_pending_away_triage(&self) -> Result<Option<crate::PendingMessage>, StoreError> {
-        let hull = self.hull_seat_id();
-        self.with_connection(|connection| {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let result = {
-                let mut statement = transaction.prepare(
-                    "SELECT snapshot_json FROM decisions ORDER BY created_at,decision_id",
-                )?;
-                let mut rows = statement.query([])?;
-                let mut result = None;
-                while let Some(row) = rows.next()? {
-                    let snapshot: DecisionSnapshot =
-                        serde_json::from_str(&row.get::<_, String>(0)?)?;
-                    if let Some(AwayTriage::Claimed {
-                        message,
-                        message_fingerprint,
-                        initial_message_fingerprint,
-                        ..
-                    }) = snapshot.away_triage
-                        && delivery(
-                            &transaction,
-                            hull,
-                            message,
-                            message_fingerprint,
-                            initial_message_fingerprint,
-                        )? == AwayTriageDelivery::Queued
-                    {
-                        result = crate::pending_messages::read_hull_pending(
-                            &transaction,
-                            hull,
-                            message,
-                        )?;
-                        break;
-                    }
-                }
-                result
-            };
-            transaction.commit()?;
-            Ok(result)
-        })
-    }
-
     /// Selects one eligible question after earlier typed triage has finished.
     ///
     /// The scan covers Host and every active project; the following claim rechecks all state.
@@ -106,7 +59,7 @@ impl Store {
         &self,
         scope: DecisionReadScope<'_>,
         decision: DecisionId,
-    ) -> Result<Option<AwayTriageDelivery>, StoreError> {
+    ) -> Result<Option<(MessageId, AwayTriageDelivery)>, StoreError> {
         let projects = canonical_projects(scope.authorized_projects, scope.include_host)?;
         if scope
             .project
@@ -130,13 +83,16 @@ impl Store {
                     message_fingerprint,
                     initial_message_fingerprint,
                     ..
-                }) => Some(delivery(
-                    &transaction,
-                    hull,
+                }) => Some((
                     message,
-                    message_fingerprint,
-                    initial_message_fingerprint,
-                )?),
+                    delivery(
+                        &transaction,
+                        hull,
+                        message,
+                        message_fingerprint,
+                        initial_message_fingerprint,
+                    )?,
+                )),
                 _ => None,
             };
             transaction.commit()?;

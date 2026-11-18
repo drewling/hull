@@ -187,6 +187,12 @@ pub(super) async fn run(
             .await?;
         protected_context.extend(feedback.iter().cloned());
         conversation.extend(feedback);
+        if cancellation.is_cancelled() {
+            *provider_error = Some(RuntimeError::Provider(
+                hull_providers::ProviderError::Cancelled,
+            ));
+            break;
+        }
         if effective_call.name() == "project.ask_user"
             && matches!(outcome, ToolOutcome::Success { .. })
         {

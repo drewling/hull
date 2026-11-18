@@ -118,6 +118,7 @@ fn delivery(
             decision,
         )
         .unwrap()
+        .map(|(_, status)| status)
 }
 
 fn away(store: &Store) {
@@ -254,10 +255,14 @@ fn automatic_claim_is_atomic_and_survives_reopen() {
     assert_eq!(store.claim_away_triage(input).unwrap(), Some(id));
     assert!(store.next_away_triage().unwrap().is_none());
     assert_eq!(
-        delivery(&store, project, decision),
-        Some(hull_core::AwayTriageDelivery::Queued)
+        store
+            .away_triage_delivery(
+                hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+                decision
+            )
+            .unwrap(),
+        Some((id, hull_core::AwayTriageDelivery::Queued))
     );
-    assert_eq!(store.next_pending_away_triage().unwrap().unwrap().id, id);
     let allowed = [ProjectId::new()];
     let scope = hull_store::DecisionReadScope::new(&allowed, false, Some(project));
     assert!(matches!(
@@ -366,7 +371,6 @@ fn restart_preserves_interrupted_attempt_without_automatic_replay() {
             state: hull_core::RunState::Interrupted,
         })
     );
-    assert!(reopened.next_pending_away_triage().unwrap().is_none());
     assert!(reopened.next_away_triage().unwrap().is_none());
     assert!(reopened.pending_messages(None).unwrap().is_empty());
 }
@@ -406,7 +410,6 @@ fn unknown_attempt_is_not_retried_and_does_not_freeze_another_question() {
         delivery(&store, project, first),
         Some(hull_core::AwayTriageDelivery::Unknown)
     );
-    assert!(store.next_pending_away_triage().unwrap().is_none());
     assert_eq!(
         store.next_away_triage().unwrap().unwrap().request.id,
         second
