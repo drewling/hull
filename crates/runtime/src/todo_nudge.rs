@@ -93,7 +93,7 @@ mod tests {
         let active_id = TodoItemId::new();
         let pending_id = TodoItemId::new();
         let plan = TodoPlan {
-            project: ProjectId::new(),
+            project: Some(ProjectId::new()),
             seat: SeatId::new(),
             revision: 7,
             items: vec![
@@ -150,7 +150,7 @@ mod tests {
             blocked_reason: None,
         });
         let plan = TodoPlan {
-            project: ProjectId::new(),
+            project: Some(ProjectId::new()),
             seat: SeatId::new(),
             revision: 11,
             items,
