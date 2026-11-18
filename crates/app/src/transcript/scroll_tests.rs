@@ -221,8 +221,8 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
             item.label()
                 .is_some_and(|label| label.contains("of 2") && label.starts_with("Loaded turns"))
         }));
-        view.update(cx, |view, cx| view.navigator_focus.focus(window, cx));
     });
+    focus_turn_navigator_by_traversal(window, &view);
     window.simulate_keystrokes("home enter");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -248,6 +248,24 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
         assert_eq!(view.list.logical_scroll_top().item_ix, 0);
     });
     click_second_loaded_turn(window, &view);
+}
+
+fn focus_turn_navigator_by_traversal(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TranscriptView>,
+) {
+    let mut reached = false;
+    for _ in 0..10 {
+        window.update(|window, cx| window.focus_next(cx));
+        if window.update(|window, cx| view.read(cx).navigator_focus.is_focused(window)) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "the navigator must be reachable by focus traversal"
+    );
 }
 
 fn click_second_loaded_turn(
