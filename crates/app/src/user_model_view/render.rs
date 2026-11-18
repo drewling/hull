@@ -13,6 +13,10 @@ const SECTION_HEADING_SIZE: f32 = 16.0;
 /// The empty state's icon disc, from the frame (44px with a 14px glyph).
 const EMPTY_ICON_DISC: f32 = 44.0;
 const EMPTY_ICON_SIZE: f32 = 14.0;
+/// The empty-state explanation wraps to centred lines of about this width.
+const EMPTY_TEXT_MAX_WIDTH: f32 = 300.0;
+/// The Learned empty icon uses the rose seat tone (FigCraft color/seat-symbol-rose), as drawn.
+const EMPTY_ICON_TONE: usize = 4;
 
 fn heading(text: &'static str) -> gpui::Div {
     div()
@@ -196,7 +200,10 @@ impl UserModelView {
             .justify_between()
             .items_center()
             .gap(px(spacing::MD))
-            .py(px(spacing::SM))
+            .pt(px(spacing::SM))
+            .pb(px(spacing::LG))
+            .border_b_1()
+            .border_color(theme.border)
             .child(
                 div()
                     .flex()
@@ -533,7 +540,8 @@ fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
         .flex_col()
         .items_center()
         .gap(px(spacing::XS))
-        .py(px(spacing::XXXL))
+        .pt(px(spacing::XXXL + spacing::XS))
+        .pb(px(spacing::XXXL))
         .child(
             div()
                 .size(px(EMPTY_ICON_DISC))
@@ -545,7 +553,7 @@ fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
                 .child(
                     Icon::new(gpui_kit::assets::IconName::Sparkles)
                         .size(px(EMPTY_ICON_SIZE))
-                        .text_color(theme.accent),
+                        .text_color(theme.seat_tones[EMPTY_ICON_TONE]),
                 ),
         )
         .child(heading("Nothing learned yet"))
@@ -554,6 +562,7 @@ fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .text_center()
+                .max_w(px(EMPTY_TEXT_MAX_WIDTH))
                 .child("As you answer questions and override choices, Hull will start to build a profile here."),
         )
 }
