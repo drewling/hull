@@ -11,6 +11,8 @@ pub(super) struct CorrectionState {
     pub(super) editor: Entity<TextareaState>,
     revision: Option<u64>,
     status: Option<&'static str>,
+    status_error: bool,
+    record_group: FocusHandle,
     task: Option<Task<()>>,
     submitting: bool,
     _editor_observer: Subscription,
@@ -49,6 +51,8 @@ impl DecisionsView {
             editor,
             revision: None,
             status: Some("Checking learning settings…"),
+            status_error: false,
+            record_group: cx.focus_handle(),
             task: None,
             submitting: false,
             _editor_observer: observer,
@@ -65,12 +69,13 @@ impl DecisionsView {
                     return;
                 };
                 state.task = None;
+                state.status_error = profile.is_err();
                 state.status = match profile {
                     Ok(profile) if profile.learning_enabled => {
                         state.revision = Some(profile.revision);
                         None
                     }
-                    Ok(_) => Some("Learning is off. This correction will not be recorded."),
+                    Ok(_) => Some("Learning is off. Enable it in Settings > Learned to record this correction."),
                     Err(_) => Some("Could not check learning settings. Close and try again."),
                 };
                 cx.notify();
@@ -83,7 +88,7 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn submit_correction(&mut self, cx: &mut Context<Self>) {
+    fn submit_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.correction.as_ref() else {
             return;
         };
@@ -95,6 +100,9 @@ impl DecisionsView {
             return;
         }
         let decision = state.decision;
+        if state.record_group.contains_focused(window, cx) {
+            self.detail_focus_handle.focus(window, cx);
+        }
         let Some(snapshot) = self
             .state
             .selected()
@@ -116,9 +124,10 @@ impl DecisionsView {
                 let Some(state) = this.correction.as_mut().filter(|state| state.decision == decision) else { return };
                 state.task = None;
                 state.submitting = false;
+                state.status_error = matches!(result, Err(_) | Ok(UserCorrectionOutcome::InsufficientSpace));
                 state.status = Some(match result {
                     Ok(UserCorrectionOutcome::Recorded) => { state.revision = None; "Correction saved as Learned evidence. The profile may update later." }
-                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Learning is off. This correction was not recorded." }
+                    Ok(UserCorrectionOutcome::LearningPaused) => { state.revision = None; "Not recorded: learning is off. Enable it in Settings > Learned." }
                     Ok(UserCorrectionOutcome::InsufficientSpace) => "Not recorded: there is not enough space in Learned. Existing evidence was kept.",
                     Err(_) => "Could not confirm whether the correction was saved. Check Learned before trying again.",
                 });
@@ -128,6 +137,7 @@ impl DecisionsView {
         if let Some(state) = self.correction.as_mut() {
             state.task = Some(task);
             state.submitting = true;
+            state.status_error = false;
             state.status = Some("Recording correction…");
         }
         cx.notify();
@@ -204,7 +214,7 @@ impl DecisionsView {
         let invalid = value.trim().is_empty() || value.len() > USER_PROFILE_MAX_BYTES;
         div().flex().flex_col().gap(px(spacing::XS))
             .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted).child(
-                "If an earlier attempt may have saved, check Learned first. Recording again can duplicate or restore forgotten evidence."))
+                "If an earlier attempt may have saved, check Settings > Learned before retrying. Recording again can duplicate or restore forgotten evidence."))
             .child(div().capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
                 window.focus_next(cx);
                 window.prevent_default();
@@ -218,11 +228,11 @@ impl DecisionsView {
             .when(value.len() > USER_PROFILE_MAX_BYTES, |panel| panel.child(
                 div().text_color(theme.status_error).child("This correction exceeds the total Learned storage budget.")
             ))
-            .when_some(state.status, |panel, status| panel.child(div().id("correction-status").role(gpui::Role::Status).aria_label(status).child(status).test_support()))
+            .when_some(state.status, |panel, status| panel.child(div().id("correction-status").role(gpui::Role::Status).aria_label(status).text_color(if state.status_error { theme.status_error } else { theme.text_muted }).child(status).test_support()))
             .child(div().flex().gap(px(spacing::XS))
-                .child(Button::new("record-user-correction").label("Record correction").small().outline()
+                .child(div().track_focus(&state.record_group).tab_stop(false).child(Button::new("record-user-correction").label("Record correction").small().outline()
                     .disabled(invalid || state.revision.is_none() || state.task.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_correction(cx))))
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_correction(window, cx)))))
                 .child(Button::new("close-user-correction").label("Close").small().ghost()
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))

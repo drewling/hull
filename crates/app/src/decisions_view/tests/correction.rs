@@ -207,6 +207,16 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         },
     )
     .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Record correction")
+                    && item.focused() == Some(true))
+        );
+    });
     let saved = executor.block_on(runtime.user_profile()).unwrap();
     assert_eq!(saved.evidence.len(), 1);
     assert_eq!(
@@ -274,21 +284,30 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         .unwrap();
     assert_eq!(outcome, UserCorrectionOutcome::LearningPaused);
     assert_eq!(executor.block_on(runtime.user_profile()).unwrap(), paused);
-    let close = crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Close")),
-    )
-    .await;
-    window.simulate_click(
-        close
-            .iter()
-            .find(|item| item.label() == Some("Close"))
-            .unwrap()
-            .bounds()
-            .center(),
-        gpui::Modifiers::default(),
+    let mut close_focused = false;
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        close_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Close") && item.focused() == Some(true))
+        });
+        if close_focused {
+            break;
+        }
+    }
+    assert!(
+        close_focused,
+        "Close remains keyboard reachable after recording"
     );
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     let start = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -313,7 +332,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         std::time::Duration::from_secs(5),
         |items| {
             items.iter().any(|item| {
-                item.label() == Some("Learning is off. This correction will not be recorded.")
+                item.label() == Some("Learning is off. Enable it in Settings > Learned to record this correction.")
             })
         },
     )
