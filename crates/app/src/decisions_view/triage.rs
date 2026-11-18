@@ -1,5 +1,9 @@
 //! Explicit, warned retries of the selected question's Away triage.
 #[cfg(test)]
+mod host_tests;
+#[cfg(test)]
+mod reconcile_tests;
+#[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
 use crate::{
@@ -221,34 +225,41 @@ impl DecisionsView {
                 .await;
             // The Runtime write continues independently if the view is closed.
             this.update(cx, |this, cx| {
-                this.triage_retry_task = None;
-                match result {
-                    Ok(_) => {
-                        this.triage_retries.remove(&decision);
-                        if let Some(snapshot) = this
-                            .state
-                            .selected()
-                            .filter(|snapshot| snapshot.request.id == decision)
-                            .cloned()
-                        {
-                            this.reconcile_decision(&snapshot, cx);
-                        }
-                    }
-                    Err(TriageRetryError::Unknown) => {
-                        if let Some(state) = this.triage_retries.get_mut(&decision) {
-                            state.phase = RetryPhase::Unknown;
-                        }
-                    }
-                    Err(TriageRetryError::RefreshRequired) => {
-                        if let Some(state) = this.triage_retries.get_mut(&decision) {
-                            state.phase = RetryPhase::NeedsRefresh;
-                        }
-                    }
-                }
-                cx.notify();
+                this.finish_triage_retry(decision, result, cx);
             })
             .ok();
         }));
+        cx.notify();
+    }
+
+    fn finish_triage_retry(
+        &mut self,
+        decision: DecisionId,
+        result: Result<MessageId, TriageRetryError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.triage_retry_task = None;
+        match result {
+            Ok(_) => {
+                self.triage_retries.remove(&decision);
+                if let Some(snapshot) = self
+                    .state
+                    .selected()
+                    .filter(|snapshot| snapshot.request.id == decision)
+                    .cloned()
+                {
+                    self.reconcile_decision(&snapshot, cx);
+                }
+            }
+            Err(error) => {
+                if let Some(state) = self.triage_retries.get_mut(&decision) {
+                    state.phase = match error {
+                        TriageRetryError::Unknown => RetryPhase::Unknown,
+                        TriageRetryError::RefreshRequired => RetryPhase::NeedsRefresh,
+                    };
+                }
+            }
+        }
         cx.notify();
     }
 }

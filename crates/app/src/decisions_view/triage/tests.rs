@@ -1,6 +1,114 @@
 use super::*;
 use gpui::Focusable as _;
 
+async fn press_retry_during_history(
+    window: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<DecisionsView>,
+    decision: DecisionId,
+    reads: impl Sized,
+) {
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(
+                |item| item.label() == Some("Hull’s review of this question isn’t confirmed.")
+            ));
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Ask Hull again"))
+            .expect("explicit warned retry")
+            .bounds()
+    });
+    window.simulate_mouse_down(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    drop(reads);
+    window
+        .condition(view, |view, _| {
+            view.history_for == Some(decision) && !view.history.is_empty()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let current = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Ask Hull again"))
+            .expect("retry still available")
+            .bounds();
+        assert_eq!(current, bounds, "history must not move the pressed control");
+    });
+    window.simulate_mouse_up(
+        bounds.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(view, |view, _| {
+            view.state.selected().is_some_and(|snapshot| {
+                matches!(snapshot.away_triage, Some(AwayTriage::Claimed { .. }))
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label()
+                    == Some(
+                        "Only the latest request is shown; any earlier links aren’t available."
+                    ))
+        );
+    });
+}
+
+fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
+    let (editor_before, retry) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let bounds = |label| {
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        };
+        (bounds("Your answer"), bounds("Ask Hull again"))
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(400.), gpui::px(300.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let editor = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Your answer"))
+            .unwrap();
+        let retry_after = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Ask Hull again"))
+            .unwrap();
+        assert!(
+            editor.bounds().top() < editor_before.top(),
+            "wheel brings answer into view"
+        );
+        assert!(
+            editor.bounds().bottom() < retry_after.bounds().top(),
+            "answer is not covered by retry"
+        );
+        assert_eq!(
+            retry_after.bounds(),
+            retry,
+            "retry remains anchored while scrolling"
+        );
+    });
+}
+
 #[gpui::test]
 async fn history_arriving_during_retry_click_keeps_controls_and_manual_draft(
     test_cx: &mut gpui::TestAppContext,
@@ -46,50 +154,7 @@ async fn history_arriving_during_retry_click_keeps_controls_and_manual_draft(
         decision
     });
     window.simulate_input("Keep this manual answer");
-    let bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(
-                |item| item.label() == Some("Hull’s review of this question isn’t confirmed.")
-            ));
-        snapshots
-            .iter()
-            .find(|item| item.label() == Some("Ask Hull again"))
-            .expect("explicit warned retry")
-            .bounds()
-    });
-    window.simulate_mouse_down(
-        bounds.center(),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::default(),
-    );
-    drop(reads);
-    window
-        .condition(&view, |view, _| {
-            view.history_for == Some(decision) && !view.history.is_empty()
-        })
-        .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let current = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label() == Some("Ask Hull again"))
-            .expect("retry still available")
-            .bounds();
-        assert_eq!(current, bounds, "history must not move the pressed control");
-    });
-    window.simulate_mouse_up(
-        bounds.center(),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::default(),
-    );
-    window
-        .condition(&view, |view, _| {
-            view.state.selected().is_some_and(|snapshot| {
-                matches!(snapshot.away_triage, Some(AwayTriage::Claimed { .. }))
-            })
-        })
-        .await;
+    press_retry_during_history(window, &view, decision, reads).await;
     window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.editor.read(cx).value(), "Keep this manual answer");
@@ -126,48 +191,7 @@ async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
         .await;
     window.update(|window, cx| view.read(cx).row_focus_handle.clone().focus(window, cx));
     window.simulate_keystrokes("enter");
-    let (editor_before, retry) = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let bounds = |label| {
-            snapshots
-                .iter()
-                .find(|item| item.label() == Some(label))
-                .unwrap()
-                .bounds()
-        };
-        (bounds("Your answer"), bounds("Ask Hull again"))
-    });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(gpui::px(400.), gpui::px(300.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-700.))),
-        ..Default::default()
-    });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        let editor = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Your answer"))
-            .unwrap();
-        let retry_after = snapshots
-            .iter()
-            .find(|item| item.label() == Some("Ask Hull again"))
-            .unwrap();
-        assert!(
-            editor.bounds().top() < editor_before.top(),
-            "wheel brings answer into view"
-        );
-        assert!(
-            editor.bounds().bottom() < retry_after.bounds().top(),
-            "answer is not covered by retry"
-        );
-        assert_eq!(
-            retry_after.bounds(),
-            retry,
-            "retry remains anchored while scrolling"
-        );
-    });
+    assert_narrow_scroll(window);
     let mut focused = false;
     for _ in 0..10 {
         focused = window.update(|window, cx| {

@@ -221,6 +221,25 @@ impl DecisionsView {
                     .child(status)
                     .test_support(),
             );
+            if matches!(
+                snapshot.away_triage,
+                Some(hull_core::AwayTriage::Claimed { retry: Some(_), .. })
+            ) {
+                content = content.child(
+                    div()
+                        .id("triage-earlier-links")
+                        .role(gpui::Role::Status)
+                        .aria_label(
+                            "Only the latest request is shown; any earlier links aren’t available.",
+                        )
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(
+                            "Only the latest request is shown; any earlier links aren’t available.",
+                        )
+                        .test_support(),
+                );
+            }
         }
         if !request.blocked.summary.trim().is_empty() {
             content = content.child(
