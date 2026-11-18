@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use hull_core::{SeatModelRoute, SeatModelTarget};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
-use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
+use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
 type ModelIdentity = (String, String);
 
@@ -55,10 +55,30 @@ fn annotate_choices(
     selected: Option<&SeatModelTarget>,
     failed: Option<&SeatModelTarget>,
 ) {
+    let running = selection.is_some_and(|view| {
+        matches!(
+            view.current_route,
+            hull_runtime::SeatModelRouteStatus::Configured { .. }
+        )
+    });
     if failed.is_none() && selection.is_some_and(|view| view.selection.pending.is_some()) {
+        // The chosen model applies next turn; the model running now stays marked Active.
+        let current =
+            selection.map(|view| ModelChoiceTarget::Configured(view.selection.current.clone()));
         for choice in choices.iter_mut() {
             if choice.selected {
-                choice.label.push_str(" · applies next turn");
+                choice.tags.push(ModelTag::Pending);
+            } else if running && choice.target == current {
+                choice.tags.push(ModelTag::Active);
+            }
+        }
+    } else {
+        for choice in choices.iter_mut().filter(|choice| choice.selected) {
+            // A saved choice whose provider cannot be used is Offline; otherwise it is the one running.
+            if choice.disabled_reason.is_some() {
+                choice.tags.push(ModelTag::Offline);
+            } else if running {
+                choice.tags.push(ModelTag::Active);
             }
         }
     }
@@ -83,14 +103,16 @@ fn annotate_choices(
             heading: None,
             // Same shape as every unavailable saved row: what it was, why, then what to do. The
             // menu appends "· Saved" to the label, so the label must not say "saved" itself.
-            label: "Removed model".to_owned(),
+            label: REMOVED_MODEL_LABEL.to_owned(),
             detail: "The saved model was removed".to_owned(),
             target: None,
             selected: true,
-            disabled_reason: Some("Choose another configured model".to_owned()),
-        });
+            disabled_reason: Some("Choose another configured model".to_owned()), ..Default::default() });
     }
 }
+
+/// Label of the saved row whose route no longer exists. The menu keys its non-interactive block on it.
+pub(crate) const REMOVED_MODEL_LABEL: &str = "Removed model";
 
 fn selected_discovered_identity(
     settings: &HostProviderRouteSettings,
@@ -154,22 +176,16 @@ fn provider_choices(
         groups.entry(route.provider_name).or_default().push(route);
     }
     let mut groups = groups.into_iter().collect::<Vec<_>>();
-    groups.sort_by_key(|(name, routes)| {
-        (
-            routes
-                .iter()
-                .all(|route| route.oauth_provider.is_some() && !route.has_credential_metadata),
-            *name,
-        )
-    });
+    let signed_out = |routes: &[&ConfiguredRouteSummary]| {
+        routes
+            .iter()
+            .all(|route| route.oauth_provider.is_some() && !route.has_credential_metadata)
+    };
+    groups.sort_by_key(|(name, routes)| (signed_out(routes), *name));
     let mut choices = Vec::new();
     let mut seen_configured = HashSet::new();
     for (provider_name, routes) in groups {
-        if include_catalog
-            && routes
-                .iter()
-                .all(|route| route.oauth_provider.is_some() && !route.has_credential_metadata)
-        {
+        if include_catalog && signed_out(&routes) {
             choices.extend(signed_out_choices(
                 provider_name,
                 &routes,
@@ -197,6 +213,7 @@ fn provider_choices(
                 target: Some(ModelChoiceTarget::Configured(target)),
                 disabled_reason: (route.oauth_provider.is_some() && !route.has_credential_metadata)
                     .then(|| "Connect this provider first".to_owned()),
+                ..Default::default()
             });
             group_index += 1;
         }
@@ -228,6 +245,7 @@ fn signed_out_choices(
             ))),
             selected: true,
             disabled_reason: Some("Connect this provider first".to_owned()),
+            ..Default::default()
         });
     }
     choices.push(connect_choice(provider, saved.is_none()));
@@ -242,6 +260,7 @@ fn connect_choice(provider: &str, show_heading: bool) -> ModelPickerChoice {
         target: Some(ModelChoiceTarget::OpenSettings),
         selected: false,
         disabled_reason: None,
+        ..Default::default()
     }
 }
 
@@ -282,6 +301,7 @@ fn discovered_choices(
             }),
             selected: Some(&identity) == selected_discovered,
             disabled_reason: None,
+            ..Default::default()
         });
         heading_shown = true;
     }
@@ -371,7 +391,7 @@ mod tests {
         let shown = choices(&settings, Some(&selection), false, &[]);
         let removed = &shown[0];
         assert!(removed.selected && removed.target.is_none());
-        assert_eq!(removed.label, "Removed model");
+        assert_eq!(removed.label, REMOVED_MODEL_LABEL);
         assert_eq!(removed.detail, "The saved model was removed");
         assert_eq!(
             removed.disabled_reason.as_deref(),
@@ -623,7 +643,11 @@ mod tests {
         let (settings, mut selection) = pending_fixture();
         let pending = choices(&settings, Some(&selection), false, &[]);
         assert!(pending[1].selected);
-        assert!(pending[1].label.contains("applies next turn"));
+        assert_eq!(pending[1].tags, [ModelTag::Pending]);
+        assert!(
+            !pending[1].label.contains("applies next turn"),
+            "the state is a tag now, not label text"
+        );
         let (composer, window) =
             cx.add_window_view(|window, cx| menu_composer(window, cx, pending));
         window.update(|window, cx| {
