@@ -5,7 +5,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
-use gpui_kit::TestSupportExt as _;
 
 use gpui_kit::TestSupportExt;
 
