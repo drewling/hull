@@ -572,13 +572,11 @@ pub(super) async fn rename_seat(
     else {
         return invalid_arguments();
     };
-    let command_id = CommandId::from_uuid(call.id().as_uuid());
     let seat = arguments.seat;
     match runtime
         .store_change(Some(project), None, move |store| {
             store.rename_seat_for_run_owner(
                 RenameSeatInput {
-                    command_id,
                     project,
                     seat,
                     name: arguments.name,
