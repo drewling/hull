@@ -132,6 +132,21 @@ fn redact_url(text: &str) -> Option<String> {
     Some(format!("{prefix}{url}{suffix}"))
 }
 
+fn sensitive_assignment(text: &str) -> Option<(&str, &str, char)> {
+    text.char_indices().find_map(|(index, character)| {
+        if !matches!(character, '=' | ':') {
+            return None;
+        }
+        let prefix = text.get(..index)?;
+        let value = text.get(index + character.len_utf8()..)?;
+        prefix
+            .split_whitespace()
+            .last()
+            .is_some_and(sensitive_name)
+            .then_some((prefix, value, character))
+    })
+}
+
 fn append_redacted_assignment(
     output: &mut String,
     prefix: &str,
@@ -141,61 +156,56 @@ fn append_redacted_assignment(
     output.push_str(prefix);
     output.push(delimiter);
     output.push_str(REDACTED);
-    let name = prefix.split_whitespace().last().unwrap_or_default();
-    let suffix = aws_credential_suffix(name, value);
-    if let Some(suffix) = suffix {
-        output.push_str("; ");
-        output.push_str(suffix);
+    value.trim().is_empty()
+        || value.trim().eq_ignore_ascii_case("bearer")
+        || value.trim_start().starts_with(['{', '['])
+        || value.trim_start().starts_with(['"', '\'']) && !value.trim_end().ends_with(['"', '\''])
+}
+
+fn append_unassigned_plain_text(output: &mut String, text: &str) -> bool {
+    let mut bearer = false;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let trimmed = word.trim_end_matches(char::is_whitespace);
+        let spacing = &word[trimmed.len()..];
+        let token = trimmed.trim_start_matches(['(', '[', '`', '"', '\'']);
+        if bearer || token.starts_with("sk-") {
+            output.push_str(REDACTED);
+        } else if let Some(redacted) = redact_url(trimmed) {
+            output.push_str(&redacted);
+        } else {
+            output.push_str(trimmed);
+        }
+        bearer = token.eq_ignore_ascii_case("bearer");
+        output.push_str(spacing);
     }
-    suffix.is_none()
-        && (value.trim().is_empty()
-            || value.trim().eq_ignore_ascii_case("bearer")
-            || value.trim_start().starts_with(['{', '['])
-            || value.trim_start().starts_with(['"', '\''])
-                && !value.trim_end().ends_with(['"', '\'']))
+    if bearer {
+        output.push_str(REDACTED);
+    }
+    bearer
 }
 
 fn redact_plain(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let content = line.strip_suffix('\n').unwrap_or(line);
-        if let Some((prefix, value, delimiter)) =
-            content.char_indices().find_map(|(index, character)| {
-                if !matches!(character, '=' | ':') {
-                    return None;
+        let mut remainder = content;
+        loop {
+            let Some((prefix, value, delimiter)) = sensitive_assignment(remainder) else {
+                if append_unassigned_plain_text(&mut output, remainder) {
+                    return output;
                 }
-                let prefix = content.get(..index)?;
-                let value = content.get(index + character.len_utf8()..)?;
-                prefix
-                    .split_whitespace()
-                    .last()
-                    .is_some_and(sensitive_name)
-                    .then_some((prefix, value, character))
-            })
-        {
+                break;
+            };
+            let name = prefix.split_whitespace().last().unwrap_or_default();
+            let suffix = aws_credential_suffix(name, value);
             if append_redacted_assignment(&mut output, prefix, value, delimiter) {
                 return output;
             }
-        } else {
-            let mut bearer = false;
-            for word in content.split_inclusive(char::is_whitespace) {
-                let trimmed = word.trim_end_matches(char::is_whitespace);
-                let spacing = &word[trimmed.len()..];
-                let token = trimmed.trim_start_matches(['(', '[', '`', '"', '\'']);
-                if bearer || token.starts_with("sk-") {
-                    output.push_str(REDACTED);
-                } else if let Some(redacted) = redact_url(trimmed) {
-                    output.push_str(&redacted);
-                } else {
-                    output.push_str(trimmed);
-                }
-                bearer = token.eq_ignore_ascii_case("bearer");
-                output.push_str(spacing);
-            }
-            if bearer {
-                output.push_str(REDACTED);
-                return output;
-            }
+            let Some(suffix) = suffix else {
+                break;
+            };
+            output.push_str("; ");
+            remainder = suffix;
         }
         if line.ends_with('\n') {
             output.push('\n');

@@ -362,6 +362,22 @@ fn aws_credential_assignments_preserve_safe_trailing_text_in_details_and_copy() 
 }
 
 #[test]
+fn aws_suffixes_redact_later_aws_assignments_in_details_and_copy() {
+    let secret = "A".repeat(40);
+    let input = format!(
+        "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; AWS_SECRET_ACCESS_KEY={secret}; execution finished"
+    );
+    assert_tool_result_masks(&input, "AKIA0000000000000000", "; request completed");
+    assert_tool_result_masks(&input, &secret, "; execution finished");
+}
+
+#[test]
+fn aws_suffixes_redact_token_assignments_in_details_and_copy() {
+    let input = "Tool error: AWS_ACCESS_KEY_ID=AKIA0000000000000000; request completed; token=fixture-token-456";
+    assert_tool_result_masks(input, "fixture-token-456", "; request completed");
+}
+
+#[test]
 fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
     for (input, hidden, visible) in [
         (
