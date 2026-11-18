@@ -8,6 +8,7 @@ use hull_core::{
     TaskId, Timestamp, WorkExecutionInputV1,
 };
 use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
 
 /// A message to a seat that has not yet been handed to that seat's turn.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,6 +22,85 @@ pub struct PendingMessage {
     /// Optional user-facing summary; model-facing text remains unchanged.
     pub display_text: Option<String>,
     pub created_at: Timestamp,
+}
+
+pub(super) fn insert_pending_in_transaction(
+    transaction: &rusqlite::Transaction<'_>,
+    message: &PendingMessage,
+) -> Result<(), StoreError> {
+    transaction.execute(
+        "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![message.id.to_string(), message.seat.to_string(), message.work.map(|(_, task)| task.to_string()), message.from_seat.to_string(), message.text, message.display_text, timestamp_text(message.created_at)],
+    )?;
+    Ok(())
+}
+
+pub(super) fn transcript_message_fingerprint(message: &Message) -> Result<[u8; 32], StoreError> {
+    Ok(Sha256::digest(serde_json::to_vec(message)?).into())
+}
+
+pub(super) fn triage_initial_fingerprint(
+    transaction: &rusqlite::Transaction<'_>,
+    pending: &PendingMessage,
+) -> Result<[u8; 32], StoreError> {
+    let (text, sender) = framed_pending_text(transaction, pending)?;
+    let mut initial = Message::new(pending.id, Role::User, vec![ContentBlock::Text { text }])
+        .with_sender_label(sender);
+    if let Some(display) = &pending.display_text {
+        initial = initial.with_display_text(display.clone());
+    }
+    transcript_message_fingerprint(&initial)
+}
+
+pub(super) fn triage_message_fingerprint(message: &PendingMessage) -> Result<[u8; 32], StoreError> {
+    let bytes = serde_json::to_vec(&(
+        message.id,
+        message.seat,
+        message.work,
+        message.from_seat,
+        &message.text,
+        &message.display_text,
+        timestamp_text(message.created_at),
+    ))?;
+    Ok(Sha256::digest(bytes).into())
+}
+
+pub(super) fn read_hull_pending(
+    transaction: &rusqlite::Transaction<'_>,
+    hull: SeatId,
+    id: MessageId,
+) -> Result<Option<PendingMessage>, StoreError> {
+    let row: Option<(String, Option<String>, String)> = transaction.query_row(
+        "SELECT text,display_text,created_at FROM pending_messages WHERE id=?1 AND seat_id=?2 AND from_seat=?2 AND task_id IS NULL",
+        params![id.to_string(), hull.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?;
+    let Some((text, display_text, created_at)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(PendingMessage {
+        id,
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text,
+        display_text,
+        created_at: parse_timestamp(&created_at)?,
+    }))
+}
+
+pub(super) fn remove_claimed_triage(
+    transaction: &rusqlite::Transaction<'_>,
+    hull: SeatId,
+    id: MessageId,
+    expected: [u8; 32],
+) -> Result<bool, StoreError> {
+    let Some(message) = read_hull_pending(transaction, hull, id)? else {
+        return Ok(false);
+    };
+    if triage_message_fingerprint(&message)? != expected {
+        return Ok(false);
+    }
+    Ok(transaction.execute("DELETE FROM pending_messages WHERE id=?1", [id.to_string()])? == 1)
 }
 
 pub(super) fn framed_pending_text(
@@ -216,18 +296,7 @@ impl Store {
                     )?;
                 }
             }
-            transaction.execute(
-                "INSERT INTO pending_messages(id, seat_id, task_id, from_seat, text, display_text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    message.id.to_string(),
-                    message.seat.to_string(),
-                    message.work.map(|(_, task)| task.to_string()),
-                    message.from_seat.to_string(),
-                    message.text,
-                    message.display_text,
-                    timestamp_text(message.created_at),
-                ],
-            )?;
+            insert_pending_in_transaction(&transaction, message)?;
             transaction.commit()?;
             Ok(())
         })

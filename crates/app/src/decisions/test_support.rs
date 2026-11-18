@@ -41,6 +41,7 @@ pub(crate) fn fixture() -> (DecisionSnapshot, AnswerDecisionInput) {
         },
         blocker_pin: None,
         source: None,
+        away_triage: None,
     };
     let input = AnswerDecisionInput {
         answer: DecisionAnswer {

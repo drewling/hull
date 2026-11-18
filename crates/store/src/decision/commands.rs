@@ -100,6 +100,7 @@ impl Store {
                     run: input.run,
                     attempt: input.attempt,
                 }),
+                away_triage: Some(hull_core::AwayTriage::Manual),
             };
             save_snapshot(&transaction, &snapshot)?;
             super::append_decision_activity(
@@ -366,6 +367,11 @@ impl Store {
                 .revision
                 .next()
                 .ok_or(StoreError::LimitExceeded)?;
+            if let Some(hull_core::AwayTriage::Claimed { message, message_fingerprint, .. }) = snapshot.away_triage {
+                crate::pending_messages::remove_claimed_triage(
+                    &transaction, self.hull_seat_id(), message, message_fingerprint,
+                )?;
+            }
             snapshot.request.state = DecisionState::Answered;
             snapshot.request.current_hop = None;
             for hop in &mut snapshot.request.route {

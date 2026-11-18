@@ -179,6 +179,7 @@ fn persist_decision_create(
         request: request.clone(),
         blocker_pin: pin,
         source,
+        away_triage: source.map(|_| hull_core::AwayTriage::HookPending),
     };
     save_snapshot(&transaction, &snapshot)?;
     super::append_decision_activity(

@@ -30,7 +30,10 @@ pub use decision_history::{
     DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionInboxFilter,
     DecisionInboxPage, DecisionOverride, DecisionRecord,
 };
-pub use events::{Actor, DecisionBlockerPin, DecisionSnapshot, RunState};
+pub use events::{
+    Actor, AwayTriage, AwayTriageDelivery, AwayTriageExpectation, AwayTriageRetry,
+    DecisionBlockerPin, DecisionSnapshot, RunState,
+};
 pub use ids::{
     AttemptId, AwayIntervalId, CommandId, DecisionId, DecisionOptionId, EventId,
     InvalidProviderCallId, InvalidRevision, MessageId, MissionId, OccurrenceId, PodId, ProjectId,

@@ -25,6 +25,88 @@ fn run_decision_source(
 }
 
 #[test]
+fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = create_project(&store);
+    let owner = SeatId::new();
+    let (run, attempt, task) = start_attempt_with_source(&store, project, owner);
+    let request = run_decision_request(project, owner, task);
+    let decision = request.id;
+    let source = run_decision_source(&store, run, attempt, decision);
+    store
+        .create_decision_for_run(CreateDecisionForRunInput {
+            source,
+            actor: Actor::Seat(owner),
+            owner,
+            request,
+        })
+        .unwrap();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: hull_core::AwayPolicyRevision::FIRST,
+            mode: hull_core::PresenceMode::Away,
+            interval: Some(hull_core::AwayIntervalId::new()),
+        })
+        .unwrap();
+    let hull = store.hull_seat_id();
+    let pending = hull_store::PendingMessage {
+        id: hull_core::MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text: "Review the question".into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let claim = || hull_store::AwayTriageClaim {
+        project: Some(project),
+        decision,
+        message: pending.clone(),
+        mode: hull_store::AwayTriageClaimMode::Automatic {
+            expected_revision: hull_core::DecisionRevision::FIRST,
+        },
+    };
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
+    assert!(
+        store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .is_err()
+    );
+    let call = hull_core::ToolCallId::from_uuid(decision.as_uuid());
+    let result = hull_core::ContentBlock::ToolResult(hull_core::ToolResult::new(
+        call,
+        hull_core::ToolOutcome::Success { content: vec![] },
+    ));
+    store
+        .append_transcript(
+            run,
+            attempt,
+            &hull_core::Message::new(
+                hull_core::MessageId::new(),
+                hull_core::Role::Tool,
+                vec![result],
+            ),
+        )
+        .unwrap();
+    assert!(
+        store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), Some(pending.id));
+    assert_eq!(store.claim_away_triage(claim()).unwrap(), None);
+    assert!(
+        !store
+            .complete_away_triage_hook(Some(project), decision, source)
+            .unwrap()
+    );
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+}
+
+#[test]
 fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);

@@ -83,6 +83,10 @@ pub use hull_core::{DecisionHistoryPage, DecisionRecord};
 mod answer_authority;
 mod commands;
 mod queries;
+mod triage;
+mod triage_status;
+
+pub use triage::{AwayTriageClaim, AwayTriageClaimMode};
 
 fn canonical_projects(
     projects: &[ProjectId],
