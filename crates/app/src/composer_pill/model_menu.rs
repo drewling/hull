@@ -10,6 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     Icon, IconName, Selectable, Sizable,
+    button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     list::ListItem,
     tooltip::Tooltip,
@@ -482,14 +483,33 @@ impl Render for ModelMenu {
                         )
                     })
                     .when(no_models, |menu| {
+                        // Say what was searched for and offer the one way out, as the approved frame does.
+                        let message = format!("No models match “{}”", self.search.read(cx).value());
                         menu.child(
                             div()
                                 .id("model-no-matches")
                                 .role(gpui::Role::Status)
-                                .aria_label("No models match.")
+                                .aria_label(message.clone())
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
                                 .text_size(px(META_SIZE))
                                 .text_color(cx.hull_theme().text_muted)
-                                .child("No models match.")
+                                .child(div().min_w_0().truncate().child(message))
+                                .child(
+                                    Button::new("model-search-clear")
+                                        .label("Clear search")
+                                        .xsmall()
+                                        .ghost()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.search.update(cx, |search, cx| {
+                                                search.set_value("", window, cx);
+                                            });
+                                        })),
+                                )
                                 .test_support(),
                         )
                     })
