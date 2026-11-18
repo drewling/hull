@@ -139,7 +139,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-09 Decisions: one mutable row per question**, high, rewrite, L
 - Merges: STORE-08, ARCH-19.
-- Evidence: `decision_snapshots` is keyed by `(decision_id, cursor)` with an FK to events (`current_schema.sql:9-19`). The inbox query uses an as-of `MAX(cursor)` correlated subquery (`decision/queries.rs:43-52`). DecisionBlockerPin and expected_revision appear on every command. The store family is about 2.1K LOC.
+- Evidence: one mutable `decisions` row retains `snapshot_json` and indexed state/holder projections; history uses activity rows. Route changes retain an expected revision, while answers validate the current state, holder and option and retain an exact retry receipt.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
 - Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
 - Depends on: P2-04.
@@ -179,7 +179,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-16 CommandId and revision CAS only where a user edit can race**, medium, simplify, M
 - Merges: RT-09, STORE-18.
-- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
+- Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
 
@@ -192,7 +192,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
-- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat pins are consumed as instruction authority; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
+- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
 - How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
 - Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
 - Depends on: none.
@@ -229,7 +229,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: public Runtime tests reconstruct mixed UTF-8 output above 64 KiB from the beginning for background and foreground paths, reject wrong scopes, and show cancellation, cleanup and disk/I/O failures without silent loss or replay. Do not close on background-only coverage.
 
 **P2-53 Remove or justify unsupported work-size limits**, medium, fix, S-M
-- Evidence: `store/src/decision.rs:13,114` caps authorized projects at 10,000; `store/src/todo.rs:90-94` and `core/src/todo.rs:6` cap serialized plans at 1 MiB. No product rationale for those exact limits was found; GOAL 20 prohibits hidden work ceilings.
+- Evidence: `core/src/todo.rs` and `store/src/todo.rs` cap serialized plans at 1,000,000 bytes; project-seat plan oversight returns a 64 KiB prefix with an omitted count but no continuation (`runtime/src/team_composition/reads.rs`). Work completion and cancellation reject result or reason text above 8 KiB and more than 32 evidence references, with an additional 64 KiB serialized payload cap (`runtime/src/tools/work_outcome.rs`, `store/src/work_outcome.rs`). The tool error mentions 32 references but not the byte limits, and offers no continuation for the rejected outcome. The former 10,000-project decision cap has been removed. No product rationale for these remaining exact limits was found; GOAL 20 prohibits hidden work ceilings.
 - How: trace actual callers and remove unsupported limits, or expose a real resource bound with a continuation path where applicable; retain authorization and bounded memory. Do not treat a stale method name as a role gate.
 - Accept: public tests exercise authorized work above the former limits without silent truncation, or demonstrate a disclosed real resource failure; wrong-project and wrong-owner access remains rejected.
 

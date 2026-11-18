@@ -385,7 +385,6 @@ fn host_answer(snapshot: &DecisionSnapshot, wake: WakeId) -> AnswerDecisionInput
     AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: snapshot.request.id,
-            expected_revision: snapshot.request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -1532,7 +1531,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: question.id,
-            expected_revision: question.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,
@@ -2158,7 +2156,6 @@ async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
     let wrong_owner = SeatId::new();
     let result = garden.store.rename_seat_for_run_owner(
         hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project: garden.project,
             seat: worker,
             name: "Wrong".into(),
@@ -3028,7 +3025,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .unwrap();
     store
         .rename_seat(hull_core::RenameSeatInput {
-            command_id: CommandId::new(),
             project,
             seat: sender,
             name: "Renamed".into(),

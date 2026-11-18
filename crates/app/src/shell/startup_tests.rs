@@ -51,12 +51,7 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
             shell.destination_restore_finished && shell.hull_conversation.is_some()
         })
         .await;
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
-    )
-    .await;
+    wait_for_connect(window).await;
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("draft stays here");
@@ -67,30 +62,55 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Send message"))
-        },
+        configured_first_run,
     )
     .await;
     std::fs::remove_file(&route_path).unwrap();
     emit_connection_completion(window, &shell);
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
-    )
-    .await;
+    wait_for_connect(window).await;
     std::fs::write(&route_path, route).unwrap();
     emit_connection_completion(window, &shell);
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
+        configured_first_run,
+    )
+    .await;
+}
+
+fn configured_first_run(items: &[gpui_kit::base::test_support::ElementSnapshot]) -> bool {
+    items
+        .iter()
+        .any(|item| item.label() == Some("Send message"))
+        && !items
+            .iter()
+            .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        && items.iter().any(|item| item.label() == Some("Not now"))
+        && items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        })
+        && items.iter().any(|item| {
+            item.label() == Some("01: Provider configured")
+                && item.role() == Some(gpui::Role::Label)
+        })
+        && items.iter().any(|item| {
+            item.label() == Some("Send a message to check the connection.")
+                && item.role() == Some(gpui::Role::Label)
+        })
+        && items.iter().any(|item| {
+            item.label() == Some("Message Hull") && item.value() == Some("draft stays here")
+        })
+}
+
+async fn wait_for_connect(window: &mut gpui::VisualTestContext) {
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
         |items| {
             items
                 .iter()
-                .any(|item| item.label() == Some("Send message"))
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
         },
     )
     .await;
@@ -278,19 +298,11 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
 }
 
 #[gpui::test]
-async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
+async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("first-project");
-    std::fs::create_dir(&folder).unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
-    test_cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(crate::keymap::KeymapState::load_from_path(
-            root.path().join("keymap.json"),
-        ));
-    });
-    let launch = scratch_launch(root.path(), &shell_path);
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
     window
         .condition(&shell, |shell, cx| {
@@ -303,7 +315,228 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
+    wait_for_connect(window).await;
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Keep this draft");
+    let dismiss = assert_first_run_guide(window);
+    window.simulate_click(dismiss.center(), Modifiers::default());
+    let connect = assert_first_run_dismissed(window);
+    window.simulate_click(connect.center(), Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == super::AppDestination::Settings
+        })
+        .await;
+    return_to_hull_chat(window, &shell, &chat).await;
+    window.update(|_, cx| {
+        assert_eq!(
+            shell
+                .read(cx)
+                .hull_conversation
+                .as_ref()
+                .unwrap()
+                .entity_id(),
+            chat.entity_id()
+        );
+    });
+    assert_first_run_dismissed(window);
+}
+
+fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for heading in ["Welcome to Hull", "Getting started"] {
+            assert!(
+                snapshots.iter().any(|item| item.label() == Some(heading)
+                    && item.role() == Some(gpui::Role::Heading))
+            );
+        }
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Getting started guide")
+                    && item.role() == Some(gpui::Role::Group))
+        );
+        assert_first_run_labels(&snapshots);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| item.label() == Some("Connect a provider"))
+                .count(),
+            1
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        }));
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Dictate"))
+        }));
+        assert!(
+            snapshots.iter().any(|item| item.label()
+                == Some("Send message unavailable: Connect a provider to start work.")
+                && item.disabled() == Some(true)),
+            "Send snapshots: {:?}",
+            snapshots
+                .iter()
+                .filter_map(|item| item
+                    .label()
+                    .filter(|label| label.starts_with("Send message"))
+                    .map(|label| (label.to_owned(), item.disabled())))
+                .collect::<Vec<_>>()
+        );
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Not now"))
+            .unwrap()
+            .bounds()
+    })
+}
+
+fn assert_first_run_labels(items: &[gpui_kit::base::test_support::ElementSnapshot]) {
+    for label in [
+        "01: Connect a provider",
+        "02: Talk to Hull",
+        "03: Open a project when you need one",
+        "Your AI team, led through one conversation.",
+        "A quick guide — you can explore without a project.",
+        "Configure a provider to power conversations.",
+        "Tell your lead what you need; Hull coordinates the team.",
+        "Add a folder when your work needs one.",
+    ] {
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some(label) && item.role() == Some(gpui::Role::Label))
+        );
+    }
+}
+
+fn assert_first_run_dismissed(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Open folder"))
+        );
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        }));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Message Hull")
+                    && item.value() == Some("Keep this draft"))
+        );
+        snapshots
+            .iter()
+            .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+            .unwrap()
+            .bounds()
+    })
+}
+
+#[gpui::test]
+async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window
+        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .await;
+    wait_for_connect(window).await;
+    assert_first_run_guide(window);
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        r#"{"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":"http://127.0.0.1:9/v1","model":"fixture"}]}"#,
+    ).unwrap();
+    window.update(|window, cx| {
+        chat.update(cx, |chat, cx| chat.provider_settings_changed(cx));
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Refreshing provider settings")
+                    && item.role() == Some(gpui::Role::Button)
+                    && item.disabled() == Some(true))
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider")
+                    && item.role() == Some(gpui::Role::Button))
+        );
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        }));
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Getting started guide"))
+                && !items
+                    .iter()
+                    .any(|item| item.label() == Some("Refreshing provider settings"))
+        },
+    )
+    .await;
+}
+
+struct FolderTestPhase(&'static str);
+
+impl Drop for FolderTestPhase {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            eprintln!("first-folder test phase: {}", self.0);
+        }
+    }
+}
+
+#[gpui::test]
+async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
+    let mut phase = FolderTestPhase("startup");
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("first-project");
+    std::fs::create_dir(&folder).unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, cx| {
+            shell.destination_restore_finished
+                && shell.sidebar.read(cx).has_no_projects()
+                && shell.hull_conversation.is_some()
+        })
+        .await;
+    let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
+    window
+        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .await;
+    phase.0 = "provider controls";
     verify_provider_controls(window, &shell, &chat).await;
+    phase.0 = "cancel folder picker";
     window.simulate_keystrokes("shift-tab");
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
@@ -312,6 +545,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         .condition(&shell, |shell, _| shell.project_picker_task.is_none())
         .await;
     assert_composer_focused(window, "focus returns to Hull composer after cancelling");
+    phase.0 = "open folder picker";
     window.simulate_keystrokes("shift-tab");
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
@@ -326,6 +560,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         window,
         "focus returns to Hull composer after the picker closes",
     );
+    phase.0 = "project completion";
     window
         .condition(&shell, |shell, cx| {
             !shell.sidebar.read(cx).projects().is_empty() && shell.project_command_task.is_none()
@@ -401,6 +636,15 @@ fn assert_first_project_in_hull(
         assert_eq!(shell.destination, super::AppDestination::HullConversation);
         assert_eq!(shell.sidebar.read(cx).projects().len(), 1);
     });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        }));
+    });
 }
 
 async fn verify_provider_controls(
@@ -408,10 +652,15 @@ async fn verify_provider_controls(
     shell: &gpui::Entity<AppShell>,
     chat: &gpui::Entity<crate::seat_view::SeatView>,
 ) {
+    let mut phase = FolderTestPhase("provider target");
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+        },
     )
     .await;
     let provider_button =
@@ -424,7 +673,7 @@ async fn verify_provider_controls(
             assert!(
                 snapshots
                     .iter()
-                    .any(|s| s.label().is_some_and(|label| label == "Connect")),
+                    .any(|s| matches!(s.label(), Some("Connect" | "Connect a provider"))),
                 "provider recovery offers one Connect action beside Open folder"
             );
             assert!(
@@ -435,16 +684,18 @@ async fn verify_provider_controls(
             );
             snapshots
                 .iter()
-                .find(|s| s.label().is_some_and(|label| label == "Connect"))
+                .find(|s| matches!(s.label(), Some("Connect" | "Connect a provider")))
                 .expect("Connect action")
                 .bounds()
         });
+    phase.0 = "provider pointer activation";
     window.simulate_click(provider_button.center(), Modifiers::default());
     window
         .condition(shell, |shell, _| {
             shell.destination == super::AppDestination::Settings
         })
         .await;
+    phase.0 = "provider keyboard activation";
     return_to_hull_chat(window, shell, chat).await;
     verify_provider_keyboard(window, shell, chat).await;
 }
@@ -467,8 +718,11 @@ async fn verify_provider_keyboard(
             Some(true)
         );
     });
-    window.simulate_keystrokes("shift-tab");
+    window.simulate_keystrokes("shift-tab shift-tab");
     window.simulate_keystrokes("enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
     window
         .condition(shell, |shell, _| {
             shell.destination == super::AppDestination::Settings
@@ -590,6 +844,22 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
                     .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
         }),
         "Hull chat visibly reports that provider settings are unavailable"
+    );
+    assert!(
+        snapshots
+            .iter()
+            .any(|item| item.label() == Some("Getting started guide"))
+    );
+    assert!(
+        snapshots
+            .iter()
+            .any(|item| item.label() == Some("Message Hull"))
+    );
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.label() == Some("Connect a provider")
+                && item.role() == Some(gpui::Role::Button))
     );
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.open_settings(window, cx));

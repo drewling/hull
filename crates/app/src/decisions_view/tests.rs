@@ -49,7 +49,6 @@ pub(crate) fn prepare_confirmation(
     view.confirmation = Some(AnswerDecisionInput {
         answer: DecisionAnswer {
             decision,
-            expected_revision: request.revision,
             command: CommandId::new(),
             actor: Actor::User,
             origin: AnswerOrigin::Manual,

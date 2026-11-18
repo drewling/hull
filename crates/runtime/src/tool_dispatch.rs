@@ -119,9 +119,14 @@ impl Runtime {
                 );
             }
             None => {
-                let (call, outcome) =
-                    crate::tools::host::dispatch(self, execution_context, call, cancellation)
-                        .await?;
+                let (call, outcome) = crate::tools::host::dispatch(
+                    self,
+                    execution_context,
+                    call,
+                    cancellation,
+                    native_search,
+                )
+                .await?;
                 return not_dispatched(&call, outcome);
             }
         };
@@ -167,8 +172,14 @@ impl Runtime {
                 | "project.create_slice"
                 | "project.rename_seat"
         ) {
-            let (call, outcome) =
-                crate::tools::host::dispatch(self, execution_context, call, cancellation).await?;
+            let (call, outcome) = crate::tools::host::dispatch(
+                self,
+                execution_context,
+                call,
+                cancellation,
+                native_search,
+            )
+            .await?;
             return not_dispatched(&call, outcome);
         }
         let project_registration =
@@ -399,7 +410,9 @@ impl Runtime {
         } else {
             let description = if matches!(
                 &registration.backend,
-                ToolBackend::Host(_) | ToolBackend::BoundedProcess { .. }
+                ToolBackend::Host(_)
+                    | ToolBackend::BuiltinWeb(_)
+                    | ToolBackend::BoundedProcess { .. }
             ) {
                 None
             } else {
@@ -759,7 +772,7 @@ impl Runtime {
             .await?
         } else {
             match &registration.backend {
-                ToolBackend::Host(tool) => match tool
+                ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => match tool
                     .invoke_with_native_search(
                         tool_execution_context,
                         call.clone(),

@@ -139,7 +139,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .answer_decision(AnswerDecisionInput {
             answer: hull_core::DecisionAnswer {
                 decision: decision.id,
-                expected_revision: decision.revision,
                 command: CommandId::new(),
                 actor: Actor::User,
                 origin: AnswerOrigin::Manual,

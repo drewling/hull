@@ -1,15 +1,14 @@
 use super::*;
 use hull_core::{
     Actor, AnswerOrigin, AttemptId, AwayIntervalId, AwayPolicyRevision, ContentBlock,
-    DecisionAnswer, DecisionResponsePayload, DecisionRevision, DecisionSource, DecisionValue,
-    Message, MessageId, PresenceMode, Role, SetPresenceInput, ToolCall, ToolCallId, WakeId,
+    DecisionAnswer, DecisionResponsePayload, DecisionSource, DecisionValue, Message, MessageId,
+    PresenceMode, Role, SetPresenceInput, ToolCall, ToolCallId, WakeId,
 };
 
 fn automatic_answer(decision: &HostDecision, call: ToolCallId) -> hull_store::AnswerDecisionInput {
     hull_store::AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: decision.id,
-            expected_revision: DecisionRevision::FIRST,
             command: CommandId::from_uuid(call.as_uuid()),
             actor: Actor::System,
             origin: AnswerOrigin::Automatic {

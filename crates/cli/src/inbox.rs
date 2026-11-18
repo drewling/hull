@@ -61,7 +61,6 @@ pub(super) async fn answer_inbox(
     let command = CommandId::new();
     let answer = DecisionAnswer {
         decision: decision_id,
-        expected_revision: decision.request.revision,
         command,
         actor: Actor::User,
         origin: AnswerOrigin::Manual,
