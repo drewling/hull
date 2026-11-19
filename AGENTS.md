@@ -69,7 +69,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 
 - Open focused PRs against `main`, with a conventional-commit title describing the user-visible change. Follow `.github/pull_request_template.md`, including `## Deleted`.
 - The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`). For UI changes, independently compare the actual changed behavior and proportionate captures with the approved design; report unobserved states instead of assigning scores.
-- If main goes red, stop integration and preserve the failure evidence. Revert a causally implicated change and its tests; for a previously observed unrelated failure, investigate and recover without oscillating unrelated changes or bypassing required checks. Every pushed branch ends merged or deleted.
+- If main goes red, the lead announces it and preserves the failure evidence. If the cause is established, revert the causally implicated change and its tests first. If not, the lead decides which open PRs overlap the failure: only those hold, and an unrelated red gets its own fix row. That row is independent and non-blocking: it never holds other integration, and it is worked in parallel. Never bypass required checks. Every pushed branch ends merged or deleted.
 
 ## Documentation
 
