@@ -359,11 +359,10 @@ async fn discover_cannot_leave_while_non_cancellable_install_is_running(
     });
     let scratch = tempfile::tempdir().unwrap();
     let destination_path = scratch.path().join("skills");
-    let target_path = destination_path.join("example-skill");
     let destination = SkillSourceView {
         id: hull_runtime::skills::SkillSourceId("fixture-source".to_owned()),
         scope: Some(SkillSourceScope::User),
-        path: Some(destination_path),
+        path: Some(destination_path.clone()),
         kind: hull_runtime::SkillSourceKind::Custom,
         availability: hull_runtime::SkillSourceAvailability::Available,
         can_unregister: true,
@@ -373,7 +372,7 @@ async fn discover_cannot_leave_while_non_cancellable_install_is_running(
             view.install = Some(CandidateInstall {
                 candidate,
                 destination,
-                state: CandidateInstallState::Installing(target_path),
+                state: CandidateInstallState::Installing(destination_path.join("example-skill")),
             });
             view.busy = true;
             view.back_to_skills(cx);

@@ -54,7 +54,7 @@ impl SkillsView {
             .child(h_flex().justify_between().child("Status").child(status))
             .child(h_flex().justify_between().child("Source").child(source))
             .child(self.render_detail_actions(reveal_enabled, cx))
-            .when(self.definition_expanded, |page| {
+            .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(
                     div()
                         .w_full()
@@ -65,14 +65,17 @@ impl SkillsView {
                         .child(detail.body.clone()),
                 )
             })
-            .when(detail.can_delete && !self.confirm_delete, |page| {
-                page.child(
-                    Button::new("delete-skill-definition")
-                        .label("Delete definition…")
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
-                )
-            })
-            .when(self.confirm_delete, |page| {
+            .when(
+                detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,
+                |page| {
+                    page.child(
+                        Button::new("delete-skill-definition")
+                            .label("Delete definition…")
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                    )
+                },
+            )
+            .when(detail.mode == SkillDetailMode::ConfirmDelete, |page| {
                 page.child(render_delete_confirmation(self.busy, cx))
             })
             .child(
@@ -80,7 +83,6 @@ impl SkillsView {
                     .label("Done")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.detail = None;
-                        this.confirm_delete = false;
                         cx.notify();
                     })),
             )
@@ -99,7 +101,9 @@ impl SkillsView {
                     .label("View definition")
                     .outline()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.definition_expanded = true;
+                        if let Some(detail) = &mut this.detail {
+                            detail.mode = SkillDetailMode::Expanded;
+                        }
                         cx.notify();
                     })),
             )
@@ -132,7 +136,7 @@ impl SkillsView {
             .snapshot
             .as_ref()
             .is_some_and(|snapshot| snapshot.discovery_complete);
-        let list = self.render_skill_list(rows, cx);
+        let list = self.render_skill_list(&rows, cx);
         let theme = cx.hull_theme();
         div()
             .w_full()
@@ -175,15 +179,7 @@ impl SkillsView {
                 )
             })
             .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
-                let message = match (query.is_empty(), complete) {
-                    (true, true) => "No skills found. Add a folder to make its skills available.",
-                    (true, false) => {
-                        "No skills found in scanned folders. Results may be incomplete."
-                    }
-                    (false, true) => "No skills match your search.",
-                    (false, false) => "No matches in scanned folders. Results may be incomplete.",
-                };
-                page.child(message)
+                page.child(empty_skills_message(&query, complete))
             })
             .when(has_rows, |page| page.child(list))
             .child(super::folders::render_folder_dialog(self, cx))
@@ -210,7 +206,7 @@ impl SkillsView {
 
     fn render_skill_list(
         &self,
-        definitions: Vec<SkillDefinitionView>,
+        definitions: &[SkillDefinitionView],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
@@ -222,10 +218,19 @@ impl SkillsView {
             .overflow_hidden()
             .children(
                 definitions
-                    .into_iter()
+                    .iter()
                     .map(|definition| render_skill_row(self, definition, cx)),
             )
             .into_any_element()
+    }
+}
+
+fn empty_skills_message(query: &str, complete: bool) -> &'static str {
+    match (query.is_empty(), complete) {
+        (true, true) => "No skills found. Add a folder to make its skills available.",
+        (true, false) => "No skills found in scanned folders. Results may be incomplete.",
+        (false, true) => "No skills match your search.",
+        (false, false) => "No matches in scanned folders. Results may be incomplete.",
     }
 }
 
@@ -271,38 +276,15 @@ fn render_skill_count(count: usize, cx: &gpui::App) -> impl IntoElement {
 
 fn render_skill_row(
     view: &SkillsView,
-    definition: SkillDefinitionView,
+    definition: &SkillDefinitionView,
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
-    let enabled = definition.status != SkillDefinitionStatus::Disabled;
-    let can_toggle = definition.can_disable
-        && definition.status != SkillDefinitionStatus::Indeterminate
-        && !view.busy;
-    let source_id = definition.source_id.clone();
-    let identity = definition.identity.clone();
-    let revision = definition.revision.clone();
-    let name = definition.name.clone();
-    let scope = skill_source_scope(view, &definition);
-    let status_label = skill_definition_status(view, &definition);
-    let primary = render_skill_primary(
-        definition,
-        identity.clone(),
-        revision.clone(),
-        scope,
-        status_label,
-        theme,
-        cx.weak_entity(),
-    );
-    let toggle = render_skill_toggle(
-        source_id.0.clone(),
-        name,
-        identity,
-        revision,
-        enabled,
-        can_toggle,
-        cx.weak_entity(),
-    );
+    let scope = skill_source_scope(view, definition);
+    let status_label = skill_definition_status(view, definition);
+    let weak = cx.weak_entity();
+    let primary = render_skill_primary(definition, &scope, &status_label, theme, weak.clone());
+    let toggle = render_skill_toggle(definition, view.busy, weak);
     h_flex()
         .w_full()
         .items_center()
@@ -329,21 +311,24 @@ fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
 }
 
 fn render_skill_primary(
-    definition: SkillDefinitionView,
-    identity: SkillDefinitionIdentity,
-    revision: Option<hull_core::ContentHash>,
-    scope: String,
-    status_label: String,
+    definition: &SkillDefinitionView,
+    scope: &str,
+    status_label: &str,
     theme: crate::theme::Theme,
     weak: WeakEntity<SkillsView>,
 ) -> impl IntoElement {
-    let name = definition.name;
-    let description = definition.description;
-    let status = definition.status;
-    let can_delete = definition.can_delete;
-    let (click_identity, click_revision) = (identity, revision);
-    let click_name = name.clone();
-    let click_description = description.clone();
+    let name = definition.name.clone();
+    let description = definition.description.clone();
+    let request = SkillDetail {
+        identity: definition.identity.clone(),
+        revision: definition.revision.clone(),
+        name: name.clone(),
+        description: description.clone(),
+        body: String::new(),
+        status: definition.status,
+        can_delete: definition.can_delete,
+        mode: SkillDetailMode::Summary,
+    };
     div()
         .flex_1()
         .min_w_0()
@@ -356,22 +341,8 @@ fn render_skill_primary(
                 .ghost()
                 .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
                 .on_click(move |_, _, cx| {
-                    let identity = click_identity.clone();
-                    let revision = click_revision.clone();
-                    let name = click_name.clone();
-                    let description = click_description.clone();
-                    weak.update(cx, |view, cx| {
-                        view.read_definition(
-                            identity,
-                            revision,
-                            name,
-                            description,
-                            status,
-                            can_delete,
-                            cx,
-                        )
-                    })
-                    .ok();
+                    weak.update(cx, |view, cx| view.read_definition(request.clone(), cx))
+                        .ok();
                 }),
         )
         .child(
@@ -389,14 +360,18 @@ fn render_skill_primary(
 }
 
 fn render_skill_toggle(
-    source_id: String,
-    name: String,
-    identity: SkillDefinitionIdentity,
-    revision: Option<hull_core::ContentHash>,
-    enabled: bool,
-    can_toggle: bool,
+    definition: &SkillDefinitionView,
+    busy: bool,
     weak: WeakEntity<SkillsView>,
 ) -> impl IntoElement {
+    let source_id = &definition.source_id.0;
+    let name = &definition.name;
+    let enabled = definition.status != SkillDefinitionStatus::Disabled;
+    let can_toggle = definition.can_disable
+        && definition.status != SkillDefinitionStatus::Indeterminate
+        && !busy;
+    let identity = definition.identity.clone();
+    let revision = definition.revision.clone();
     Switch::new(format!("skill-enabled-{source_id}-{name}"))
         .checked(enabled)
         .disabled(!can_toggle)
@@ -498,7 +473,9 @@ fn render_delete_confirmation(busy: bool, cx: &mut Context<SkillsView>) -> impl 
                     Button::new("cancel-delete-skill")
                         .label("Cancel")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_delete = false;
+                            if let Some(detail) = &mut this.detail {
+                                detail.mode = SkillDetailMode::Summary;
+                            }
                             cx.notify();
                         })),
                 ),

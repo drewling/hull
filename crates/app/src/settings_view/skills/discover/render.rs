@@ -108,18 +108,19 @@ fn render_toolbar(
     let busy = view.busy;
     let can_manage = view.data.is_some() && !view.loading && repositories.is_some();
     let can_add = can_manage && !busy;
+    let manage_state = if !can_manage {
+        RepositoryManagementState::Unavailable
+    } else if busy {
+        RepositoryManagementState::Busy
+    } else {
+        RepositoryManagementState::Ready
+    };
     h_flex()
         .w_full()
         .items_center()
         .gap(px(spacing::SM))
         .child(div().flex_1().child(Input::new(&view.filter)))
-        .child(render_manage_dialog(
-            repositories,
-            scans,
-            busy,
-            can_manage,
-            cx,
-        ))
+        .child(render_manage_dialog(repositories, scans, manage_state, cx))
         .child(render_add_dialog(view, can_add, cx))
 }
 
@@ -136,7 +137,7 @@ fn render_empty_repositories(
     let has_suggestions = !suggestions.is_empty();
     let rows = suggestions.into_iter().map(|suggestion| {
         render_suggestion(
-            suggestion.id,
+            &suggestion.id,
             suggestion.description,
             cx.weak_entity(),
             can_add,
@@ -179,7 +180,7 @@ fn render_empty_repositories(
 }
 
 fn render_suggestion(
-    id: GitHubSkillRepositoryId,
+    id: &GitHubSkillRepositoryId,
     description: String,
     weak: WeakEntity<DiscoverSkillsView>,
     enabled: bool,
@@ -311,14 +312,14 @@ fn render_candidates(
         .children(
             candidates
                 .into_iter()
-                .map(|candidate| render_candidate(view, candidate, theme, cx)),
+                .map(|candidate| render_candidate(view, &candidate, theme, cx)),
         )
         .into_any_element()
 }
 
 fn render_candidate(
     view: &DiscoverSkillsView,
-    candidate: GitHubSkillCandidate,
+    candidate: &GitHubSkillCandidate,
     theme: crate::theme::Theme,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> AnyElement {
@@ -362,7 +363,7 @@ fn render_candidate(
                         .child(safe_text(&candidate.description)),
                 )
                 .child(super::install::render_candidate_metadata(
-                    &candidate, 8, theme, false,
+                    candidate, 8, theme, false,
                 )),
         )
         .child(super::install::render_candidate_install_dialog(
@@ -432,13 +433,21 @@ fn render_add_dialog(
         })
 }
 
+#[derive(Clone, Copy)]
+enum RepositoryManagementState {
+    Unavailable,
+    Busy,
+    Ready,
+}
+
 fn render_manage_dialog(
     repositories: Option<GitHubSkillRepositories>,
     scans: Vec<GitHubSkillScan>,
-    busy: bool,
-    enabled: bool,
+    state: RepositoryManagementState,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
+    let enabled = !matches!(state, RepositoryManagementState::Unavailable);
+    let busy = !matches!(state, RepositoryManagementState::Ready);
     let sources = repositories.map_or_else(Vec::new, |repositories| repositories.sources);
     let no_sources = sources.is_empty();
     let theme = cx.hull_theme();
@@ -453,9 +462,9 @@ fn render_manage_dialog(
         .title("Manage repositories")
         .width(px(crate::components::DIALOG_WIDTH))
         .content(move |content, _, cx| {
-            let rows = sources.iter().cloned().map(|source| {
-                render_repository_row(source, &scans, weak.clone(), busy, theme)
-            });
+            let rows = sources
+                .iter()
+                .map(|source| render_repository_row(source, &scans, weak.clone(), busy, theme));
             let text_theme = cx.hull_theme();
             content.child(
                 div()
@@ -481,7 +490,7 @@ fn render_manage_dialog(
 }
 
 fn render_repository_row(
-    repository: GitHubSkillRepository,
+    repository: &GitHubSkillRepository,
     scans: &[GitHubSkillScan],
     weak: WeakEntity<DiscoverSkillsView>,
     busy: bool,

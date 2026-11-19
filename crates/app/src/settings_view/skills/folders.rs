@@ -14,6 +14,14 @@ use gpui_component::{
 use hull_runtime::SkillSourceView;
 use std::path::Path;
 
+#[derive(Clone)]
+struct FolderDialogState {
+    sources: Vec<SkillSourceView>,
+    project: Option<hull_core::ProjectId>,
+    busy: bool,
+    weak: WeakEntity<SkillsView>,
+}
+
 pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
     let sources = view.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
         snapshot
@@ -23,9 +31,12 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
             .cloned()
             .collect()
     });
-    let project = view.project;
-    let busy = view.busy;
-    let weak = cx.weak_entity();
+    let state = FolderDialogState {
+        sources,
+        project: view.project,
+        busy: view.busy,
+        weak: cx.weak_entity(),
+    };
     gpui_component::dialog::Dialog::new(cx)
         .trigger(
             Button::new("manage-skill-folders")
@@ -35,23 +46,24 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
         )
         .title("Skill folders")
         .width(px(crate::components::DIALOG_WIDTH))
-        .content(move |content, _, cx| {
-            folder_dialog_content(content, sources.clone(), project, busy, weak.clone(), cx)
-        })
+        .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
         .into_any_element()
 }
 
 fn folder_dialog_content(
     content: gpui_component::dialog::DialogContent,
-    sources: Vec<SkillSourceView>,
-    project: Option<hull_core::ProjectId>,
-    busy: bool,
-    weak: WeakEntity<SkillsView>,
+    state: FolderDialogState,
     cx: &mut App,
 ) -> gpui_component::dialog::DialogContent {
+    let FolderDialogState {
+        sources,
+        project,
+        busy,
+        weak,
+    } = state;
     let add = add_folder_button(weak.clone(), project, busy);
     let rows = sources
-        .into_iter()
+        .iter()
         .map(|source| render_folder_row(source, weak.clone(), busy, cx));
     let theme = cx.hull_theme();
     content
@@ -120,13 +132,13 @@ fn add_folder_button(
 }
 
 fn render_folder_row(
-    source: SkillSourceView,
+    source: &SkillSourceView,
     weak: WeakEntity<SkillsView>,
     busy: bool,
     cx: &App,
 ) -> AnyElement {
     let source_id = source.id.clone();
-    let remove_source = source.clone();
+    let remove_source = (*source).clone();
     let remove_weak = weak;
     let scope = match source.scope {
         Some(SkillSourceScope::User) => "User",

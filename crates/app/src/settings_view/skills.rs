@@ -8,6 +8,7 @@ use hull_runtime::{
 };
 use std::fmt::Display;
 
+#[derive(Clone)]
 struct SkillDetail {
     identity: SkillDefinitionIdentity,
     revision: Option<hull_core::ContentHash>,
@@ -16,6 +17,14 @@ struct SkillDetail {
     body: String,
     status: SkillDefinitionStatus,
     can_delete: bool,
+    mode: SkillDetailMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SkillDetailMode {
+    Summary,
+    Expanded,
+    ConfirmDelete,
 }
 
 pub(super) struct SkillsView {
@@ -28,8 +37,6 @@ pub(super) struct SkillsView {
     loading: bool,
     refresh_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
-    definition_expanded: bool,
-    confirm_delete: bool,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
 }
 
@@ -57,8 +64,6 @@ impl SkillsView {
             loading: false,
             refresh_task: None,
             detail: None,
-            definition_expanded: false,
-            confirm_delete: false,
             discover: None,
         };
         view.refresh(cx);
@@ -81,8 +86,6 @@ impl SkillsView {
             self.snapshot = None;
             self.error = None;
             self.detail = None;
-            self.confirm_delete = false;
-            self.definition_expanded = false;
         }
         if let Some(discover) = &self.discover {
             discover.update(cx, |view, cx| view.set_context(data, project, cx));
@@ -97,8 +100,6 @@ impl SkillsView {
             self.snapshot = None;
             self.error = None;
             self.detail = None;
-            self.confirm_delete = false;
-            self.definition_expanded = false;
             if let Some(discover) = &self.discover {
                 discover.update(cx, |view, cx| {
                     view.set_context(self.data.clone(), project, cx)
@@ -188,16 +189,7 @@ impl SkillsView {
         .detach();
     }
 
-    fn read_definition(
-        &mut self,
-        identity: SkillDefinitionIdentity,
-        revision: Option<hull_core::ContentHash>,
-        name: String,
-        description: String,
-        status: SkillDefinitionStatus,
-        can_delete: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn read_definition(&mut self, mut detail: SkillDetail, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -206,7 +198,8 @@ impl SkillsView {
         };
         self.busy = true;
         let project = self.project;
-        let detail_identity = identity.clone();
+        let identity = detail.identity.clone();
+        let revision = detail.revision.clone();
         cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -219,17 +212,10 @@ impl SkillsView {
                 view.busy = false;
                 match result {
                     Ok(skill) => {
-                        view.detail = Some(SkillDetail {
-                            identity: detail_identity,
-                            revision: skill.metadata.definition_hash,
-                            name,
-                            description,
-                            body: skill.body,
-                            status,
-                            can_delete,
-                        });
-                        view.definition_expanded = false;
-                        view.confirm_delete = false;
+                        detail.revision = skill.metadata.definition_hash;
+                        detail.body = skill.body;
+                        detail.mode = SkillDetailMode::Summary;
+                        view.detail = Some(detail);
                         view.error = None;
                     }
                     Err(error) => view.error = Some(error.to_string()),
@@ -278,8 +264,10 @@ impl SkillsView {
         if self.busy || !detail.can_delete {
             return;
         }
-        if !self.confirm_delete {
-            self.confirm_delete = true;
+        if detail.mode != SkillDetailMode::ConfirmDelete {
+            if let Some(detail) = &mut self.detail {
+                detail.mode = SkillDetailMode::ConfirmDelete;
+            }
             cx.notify();
             return;
         }
@@ -307,7 +295,9 @@ impl SkillsView {
                     }
                     Err(error) => view.error = Some(error.to_string()),
                 }
-                view.confirm_delete = false;
+                if let Some(detail) = &mut view.detail {
+                    detail.mode = SkillDetailMode::Summary;
+                }
                 view.refresh(cx);
                 cx.notify();
             })

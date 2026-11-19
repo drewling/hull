@@ -19,20 +19,26 @@ struct InstallDialogDisplay {
     sources: Vec<SkillSourceView>,
     selected: Option<SkillSourceView>,
     busy: bool,
-    checking: bool,
-    ready: bool,
-    installing: bool,
-    installed: bool,
+    status: InstallDialogStatus,
     target: Option<String>,
     message: String,
 }
 
+#[derive(Clone, Copy)]
+enum InstallDialogStatus {
+    Idle,
+    Checking,
+    Ready,
+    Installing,
+    Installed,
+}
+
 pub(super) fn render_candidate_install_dialog(
     view: &DiscoverSkillsView,
-    candidate: GitHubSkillCandidate,
+    candidate: &GitHubSkillCandidate,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> AnyElement {
-    let display = install_dialog_display(view, &candidate);
+    let display = install_dialog_display(view, candidate);
     let candidate_key = format!(
         "{}-{}-{}-{}",
         candidate.repository.owner,
@@ -49,10 +55,10 @@ pub(super) fn render_candidate_install_dialog(
     let weak = cx.weak_entity();
     let content_weak = weak.clone();
     let action_weak = weak;
-    let content_candidate = candidate.clone();
-    let action_candidate = candidate.clone();
+    let content_candidate = (*candidate).clone();
+    let action_candidate = (*candidate).clone();
     let action_destination = display.selected.clone();
-    let ready = display.ready;
+    let ready = matches!(display.status, InstallDialogStatus::Ready);
     let trigger = render_install_trigger(&display, &candidate_key);
     let footer = render_install_footer(&display, &candidate_key);
     Dialog::new(cx)
@@ -62,8 +68,8 @@ pub(super) fn render_candidate_install_dialog(
         .content(move |content, _, cx| {
             render_install_content(
                 content,
-                display.clone(),
-                content_candidate.clone(),
+                &display,
+                &content_candidate,
                 content_weak.clone(),
                 cx,
             )
@@ -100,10 +106,13 @@ fn install_dialog_display(
     let selected = matching
         .map(|install| install.destination.clone())
         .or_else(|| sources.first().cloned());
-    let checking = matches!(state, Some(CandidateInstallState::Previewing));
-    let ready = matches!(state, Some(CandidateInstallState::Ready { .. }));
-    let installing = matches!(state, Some(CandidateInstallState::Installing(_)));
-    let installed = matches!(state, Some(CandidateInstallState::Installed(_)));
+    let status = match state {
+        Some(CandidateInstallState::Previewing) => InstallDialogStatus::Checking,
+        Some(CandidateInstallState::Ready { .. }) => InstallDialogStatus::Ready,
+        Some(CandidateInstallState::Installing(_)) => InstallDialogStatus::Installing,
+        Some(CandidateInstallState::Installed(_)) => InstallDialogStatus::Installed,
+        _ => InstallDialogStatus::Idle,
+    };
     let target = state.and_then(|state| match state {
         CandidateInstallState::Ready { target_path, .. }
         | CandidateInstallState::Conflict(target_path)
@@ -120,40 +129,38 @@ fn install_dialog_display(
         sources,
         selected,
         busy: view.busy,
-        checking,
-        ready,
-        installing,
-        installed,
+        status,
         target,
         message,
     }
 }
 
 fn render_install_trigger(display: &InstallDialogDisplay, candidate_key: &str) -> Button {
-    let label = if display.ready {
-        "Review add"
-    } else if display.installing {
-        "Adding…"
-    } else if display.installed {
-        "Added"
-    } else if display.checking {
-        "Checking…"
-    } else if display.busy {
-        "Working…"
-    } else {
-        "Add"
+    let label = match display.status {
+        InstallDialogStatus::Ready => "Review add",
+        InstallDialogStatus::Installing => "Adding…",
+        InstallDialogStatus::Installed => "Added",
+        InstallDialogStatus::Checking => "Checking…",
+        InstallDialogStatus::Idle if display.busy => "Working…",
+        InstallDialogStatus::Idle => "Add",
     };
     Button::new(format!("add-github-skill-{candidate_key}"))
         .label(label)
         .outline()
         .small()
-        .disabled(display.busy || display.installing || display.installed)
+        .disabled(
+            display.busy
+                || matches!(
+                    display.status,
+                    InstallDialogStatus::Installing | InstallDialogStatus::Installed
+                ),
+        )
 }
 
 fn render_install_content(
     content: DialogContent,
-    display: InstallDialogDisplay,
-    candidate: GitHubSkillCandidate,
+    display: &InstallDialogDisplay,
+    candidate: &GitHubSkillCandidate,
     weak: WeakEntity<DiscoverSkillsView>,
     cx: &mut gpui::App,
 ) -> DialogContent {
@@ -170,17 +177,17 @@ fn render_install_content(
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(safe_text(&candidate.name)),
             )
-            .child(render_candidate_metadata(&candidate, 12, theme, true))
+            .child(render_candidate_metadata(candidate, 12, theme, true))
             .child(div().h(px(1.)).bg(theme.border))
             .child(div().child("Add to"))
             .child(render_destination_picker(
                 display.sources.clone(),
-                display.selected.as_ref().map(|source| source.id.clone()),
+                display.selected.as_ref().map(|source| &source.id),
                 candidate.clone(),
                 weak,
                 display.busy,
             ))
-            .when_some(display.target, |content, path| {
+            .when_some(display.target.clone(), |content, path| {
                 content.child(
                     div()
                         .text_size(px(META_SIZE))
@@ -195,7 +202,7 @@ fn render_install_content(
                         .child("No User or current project Skills folders are registered. Add a folder in Skills settings first."),
                 )
             })
-            .child(div().text_color(theme.text_muted).child(display.message)),
+            .child(div().text_color(theme.text_muted).child(display.message.clone())),
     )
 }
 
@@ -299,13 +306,17 @@ fn safe_source_segment(segment: &str) -> bool {
 }
 
 fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) -> DialogFooter {
-    let action_label = if display.ready {
+    let action_label = if matches!(display.status, InstallDialogStatus::Ready) {
         "Add skill"
     } else {
         "Check destination"
     };
-    let action_enabled =
-        !display.busy && !display.installing && !display.installed && !display.sources.is_empty();
+    let action_enabled = !display.busy
+        && !matches!(
+            display.status,
+            InstallDialogStatus::Installing | InstallDialogStatus::Installed
+        )
+        && !display.sources.is_empty();
     DialogFooter::new()
         .child(DialogClose::new().trigger(|button| button.label("Cancel")))
         .child(
@@ -319,14 +330,14 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
 
 fn render_destination_picker(
     sources: Vec<SkillSourceView>,
-    selected_id: Option<hull_runtime::skills::SkillSourceId>,
+    selected_id: Option<&hull_runtime::skills::SkillSourceId>,
     candidate: GitHubSkillCandidate,
     weak: WeakEntity<DiscoverSkillsView>,
     busy: bool,
 ) -> AnyElement {
     let selected = sources
         .iter()
-        .find(|source| Some(&source.id) == selected_id.as_ref());
+        .find(|source| Some(&source.id) == selected_id);
     let label = selected.map_or_else(|| "No destination".to_owned(), destination_label);
     Button::new("github-skill-destination")
         .label(label)

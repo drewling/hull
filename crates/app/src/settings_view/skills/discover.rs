@@ -442,33 +442,38 @@ impl DiscoverSkillsView {
                         .await
                 })
                 .await;
-            this.update(cx, |view, cx| {
-                view.busy = false;
-                view.task = None;
-                match result {
-                    Ok(GitHubSkillInstallPreviewOutcome::Ready(preview)) => {
-                        let target_path = preview.target_path().to_path_buf();
-                        view.set_install_state(CandidateInstallState::Ready {
-                            preview,
-                            target_path,
-                        });
-                    }
-                    Ok(GitHubSkillInstallPreviewOutcome::Conflict { target_path, .. }) => {
-                        view.set_install_state(CandidateInstallState::Conflict(target_path));
-                    }
-                    Ok(GitHubSkillInstallPreviewOutcome::Rejected(issue)) => {
-                        view.set_install_state(CandidateInstallState::PreviewRejected(issue));
-                    }
-                    Err(_error) => view.set_install_state(CandidateInstallState::Failed(
-                        "Could not check the destination. Retry the preview before adding."
-                            .to_owned(),
-                    )),
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |view, cx| view.complete_preview(result, cx))
+                .ok();
         });
         self.task = Some(task);
+        cx.notify();
+    }
+
+    fn complete_preview<E>(
+        &mut self,
+        result: Result<GitHubSkillInstallPreviewOutcome, E>,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = false;
+        self.task = None;
+        match result {
+            Ok(GitHubSkillInstallPreviewOutcome::Ready(preview)) => {
+                let target_path = preview.target_path().to_path_buf();
+                self.set_install_state(CandidateInstallState::Ready {
+                    preview,
+                    target_path,
+                });
+            }
+            Ok(GitHubSkillInstallPreviewOutcome::Conflict { target_path, .. }) => {
+                self.set_install_state(CandidateInstallState::Conflict(target_path));
+            }
+            Ok(GitHubSkillInstallPreviewOutcome::Rejected(issue)) => {
+                self.set_install_state(CandidateInstallState::PreviewRejected(issue));
+            }
+            Err(_error) => self.set_install_state(CandidateInstallState::Failed(
+                "Could not check the destination. Retry the preview before adding.".to_owned(),
+            )),
+        }
         cx.notify();
     }
 
