@@ -219,11 +219,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Keep: authorization, no-replay, live-run ownership and refusal checks.
 - Accept: each deleted counter has no reader left; tests that pinned it are deleted in the same PR.
 
-**P2-56 Collapse wake retry and skip layers**, high, simplify, M
-- Evidence: `crates/runtime/src/wake_runtime.rs` has about 31 guard terms; the parked-owner policy has 16 skip reasons (`parked-owner-consumer.ts`).
-- How: one wake per held row. Remove skip reasons that have no safety role (grace windows, quota bookkeeping that only defers a wake). Retries wrap a single call only when the call is idempotent.
-- Keep: refusal-held rows never get a resume wake; no retry of unknown-outcome calls.
-- Accept: a refusal-held row receives no resume-style wake; a held row with a new blocker still wakes once.
+**P2-56 Hull wake retries: remove retries that wrap one call with no safety role**, medium, simplify, M
+- Evidence: `crates/runtime/src/wake_runtime.rs` has about 31 guard terms. Count alone does not show which are unsafe; each retry must be checked against its call.
+- How: keep a retry only where the call is idempotent and its outcome is known. Remove wrappers around a single call that already reports its result.
+- Keep: no retry of unknown-outcome calls; refusal-held rows get no resume-style wake.
+- Accept: every removed retry has its call and its reason written in the PR, and the same tests pass.
 
 **P2-57 Provider settings: remove fallback and pending layers that repeat state**, medium, simplify, M
 - Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry states.
@@ -249,11 +249,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Keep: failed-send restore; newer unsent text is never wiped.
 - Accept: a sent message clears the composer; a failed send restores it; typed-after text survives.
 
-**P2-61 Watchdogs: one wake per held row, retire reminders that never fire**, high, delete, S
-- Evidence: 18 active watchdog reminders on the team's rigs; six on dev-runtime have never fired (`lastFireAt` empty); one resume wake reached a refusal-held row.
-- How: a reminder tied to a row is retired when the row closes or is refused. Reminders that never fired after their first interval are removed with the row's registration.
-- Keep: parked-owner backstop for real open obligations.
-- Accept: the active reminder count matches the open rows that need one.
+**P2-61 OpenRig watch fan-out: report to the daemon owner, do not delete by age**, medium, investigate, S
+- Scope: OpenRig daemon watchdogs, not Hull repo code. Hull's own change is limited to not registering reminders for rows that are already closed or refused.
+- Evidence: 18 active watchdog reminders on the team's rigs; six on dev-runtime have never fired (`lastFireAt` empty); a resume-style wake reached a refusal-held row before it was stopped.
+- How: list each reminder against its row. Reminders for closed rows are reported to the daemon owner for removal. Reminders that have never fired are kept until the owner confirms they are not a valid future wake.
+- Keep: the parked-owner backstop for real open obligations; refusal-held rows never receive a resume-style wake.
+- Accept: each reminder is either tied to an open row or reported to the owner; no reminder is removed by age alone.
 
 **P2-51 One seat kind and one common tool set**, high, simplify, M
 - Evidence: lead-only schemas are filtered in [generation_inner/setup.rs:95-160](../crates/runtime/src/generation_inner/setup.rs#L95-L160) and denied again in [tool_dispatch.rs:127-140](../crates/runtime/src/tool_dispatch.rs#L127-L140). Store repeats designation checks in [team_composition.rs:352-371](../crates/store/src/team_composition.rs#L352-L371), [work_for_run_owner.rs:13-38](../crates/store/src/work_for_run_owner.rs#L13-L38), [work_creation.rs:67-79](../crates/store/src/work_creation.rs#L67-L79), [routine.rs:178-203](../crates/store/src/routine.rs#L178-L203), [todo.rs:59-83](../crates/store/src/todo.rs#L59-L83) and [run_queries.rs:120-139](../crates/store/src/seat_view/run_queries.rs#L120-L139). Hull tools have a separate catalog and dispatcher in [tools/host.rs:22-90](../crates/runtime/src/tools/host.rs#L22-L90); Away answers are Hull-only in [away_decision.rs:21-31](../crates/runtime/src/tools/away_decision.rs#L21-L31). Profile context is lead-filtered in [provider_dispatch.rs:39-69](../crates/runtime/src/provider_dispatch.rs#L39-L69). Project file, shell and MCP dispatch resolve project context in [tool_dispatch.rs:190-229](../crates/runtime/src/tool_dispatch.rs#L190-L229).
