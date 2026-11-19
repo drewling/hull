@@ -35,6 +35,27 @@ pub(super) struct SyntaxPalette {
 }
 
 impl SyntaxPalette {
+    /// The palette's colour bits. A block's cached spans are valid only for the palette they were
+    /// built with, so a theme change never reuses them.
+    pub(super) fn identity(&self) -> [u32; 20] {
+        let mut bits = [0; 20];
+        for (slot, colour) in bits.chunks_mut(4).zip([
+            self.keyword,
+            self.string,
+            self.comment,
+            self.number,
+            self.function,
+        ]) {
+            for (bit, value) in slot
+                .iter_mut()
+                .zip([colour.h, colour.s, colour.l, colour.a])
+            {
+                *bit = value.to_bits();
+            }
+        }
+        bits
+    }
+
     pub(super) fn from_theme(theme: &Theme) -> Self {
         Self {
             keyword: theme.accent.into(),
@@ -156,6 +177,12 @@ pub(super) fn merge_spans(
 }
 
 /// One number per line, right-aligned by the caller, so the gutter shares the code's line heights.
+/// The gutter for a block, or `None` above `MAX_HIGHLIGHT_BYTES`. Building one number per line for an
+/// unbounded block on every render costs UI-thread allocation; an oversized block shows no gutter.
+pub(super) fn gutter_numbers(code: &str) -> Option<String> {
+    (code.len() <= MAX_HIGHLIGHT_BYTES).then(|| line_numbers(code))
+}
+
 pub(super) fn line_numbers(code: &str) -> String {
     let lines = code.split('\n').count().max(1);
     (1..=lines)

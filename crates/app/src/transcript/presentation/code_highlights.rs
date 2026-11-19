@@ -22,11 +22,20 @@ const MAX_CODE_HIGHLIGHTS: usize = 24;
 /// A transcript message and the position of one of its code blocks.
 pub(in crate::transcript) type CodeBlockKey = (TranscriptMessageKey, usize);
 
-#[derive(Clone)]
+/// Everything that decides a block's colours. Cached spans are reused only for an identical block,
+/// so a changed language or theme never shows the old colours.
+#[derive(Clone, PartialEq)]
 pub(in crate::transcript) struct CodeBlock {
     key: CodeBlockKey,
     code: String,
     grammar: &'static str,
+    palette: [u32; 20],
+}
+
+impl CodeBlock {
+    fn matches(&self, code: &str, grammar: &str, palette: &[u32; 20]) -> bool {
+        self.code == code && self.grammar == grammar && &self.palette == palette
+    }
 }
 
 /// Highlight state for the visible code blocks. The view owns it; render reads it.
@@ -36,7 +45,7 @@ pub(in crate::transcript) struct CodeHighlights {
 }
 
 struct Entry {
-    code: String,
+    block: CodeBlock,
     state: EntryState,
 }
 
@@ -46,50 +55,60 @@ enum EntryState {
 }
 
 impl CodeHighlights {
-    /// Colour spans for a block, only when its job has finished for exactly this text.
-    pub(in crate::transcript) fn spans_for(&self, key: CodeBlockKey, code: &str) -> Option<&Spans> {
+    /// Colour spans for exactly this block, once its job has finished.
+    pub(in crate::transcript) fn spans_for(
+        &self,
+        key: CodeBlockKey,
+        code: &str,
+        grammar: &str,
+        palette: &[u32; 20],
+    ) -> Option<&Spans> {
         let entry = self.entries.get(&key)?;
         match &entry.state {
-            EntryState::Ready(spans) if entry.code == code => Some(spans),
+            EntryState::Ready(spans) if entry.block.matches(code, grammar, palette) => Some(spans),
             _ => None,
         }
     }
 
-    /// Keeps the entries of blocks that are still visible with unchanged text, drops the rest (which
+    /// Keeps the entries of blocks that are still visible and identical, drops the rest (which
     /// cancels their queued jobs), and returns the visible blocks that still need a job.
     fn plan(&mut self, visible: &[CodeBlock]) -> Vec<CodeBlock> {
         let visible = visible
             .get(..visible.len().min(MAX_CODE_HIGHLIGHTS))
             .unwrap_or(visible);
-        self.entries.retain(|key, entry| {
-            visible
-                .iter()
-                .any(|block| block.key == *key && block.code == entry.code)
-        });
+        self.entries
+            .retain(|_, entry| visible.contains(&entry.block));
         visible
             .iter()
-            .filter(|block| !self.entries.contains_key(&block.key))
+            .filter(|block| {
+                !self
+                    .entries
+                    .get(&block.key)
+                    .is_some_and(|e| e.block == **block)
+            })
             .cloned()
             .collect()
     }
 
-    fn insert_pending(&mut self, key: CodeBlockKey, code: String, task: Task<()>) {
+    fn insert_pending(&mut self, block: CodeBlock, task: Task<()>) {
+        let key = block.key;
         self.entries.insert(
             key,
             Entry {
-                code,
+                block,
                 state: EntryState::Pending(task),
             },
         );
     }
 
-    /// Stores a finished job's spans when the block still awaits a job for exactly this text. A
-    /// stale result returns `false` and changes nothing.
-    fn complete(&mut self, key: CodeBlockKey, code: &str, spans: Spans) -> bool {
-        let Some(entry) = self.entries.get_mut(&key) else {
+    /// Stores a finished job's spans when the block still awaits a job for exactly this block. A
+    /// result for a replaced block returns `false` and changes nothing. A job that started for an
+    /// identical block produces identical spans, so it is harmless and needs no job counter.
+    fn complete(&mut self, block: &CodeBlock, spans: Spans) -> bool {
+        let Some(entry) = self.entries.get_mut(&block.key) else {
             return false;
         };
-        if entry.code != code || !matches!(entry.state, EntryState::Pending(_)) {
+        if entry.block != *block || !matches!(entry.state, EntryState::Pending(_)) {
             return false;
         }
         // The job's own task is still running this completion, so detach it rather than drop it.
@@ -102,26 +121,34 @@ impl CodeHighlights {
     }
 }
 
-/// The highlightable code blocks in one row, numbered as render numbers them.
-fn code_blocks_of_row(row: &TranscriptRow) -> Vec<CodeBlock> {
-    let Some((_, body)) = transcript_display_message(row.message()) else {
-        return Vec::new();
-    };
-    let run = row.run;
-    let message = match &row.kind {
+fn row_key(row: &TranscriptRow) -> TranscriptMessageKey {
+    match &row.kind {
         TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
-            run,
+            run: row.run,
             task: *task,
             index: *index,
         },
         TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
-            run,
+            run: row.run,
             sequence: block.sequence,
         },
-    };
+    }
+}
+
+/// The first `limit` highlightable code blocks of one message body, numbered as render numbers them.
+/// Enumeration stops at the limit, so a message with many fences costs no more than the window.
+fn code_blocks_in(
+    message: TranscriptMessageKey,
+    body: &str,
+    palette: [u32; 20],
+    limit: usize,
+) -> Vec<CodeBlock> {
     let mut blocks = Vec::new();
     let mut code_index = 0;
-    for segment in transcript_segments(&body) {
+    for segment in transcript_segments(body) {
+        if blocks.len() >= limit {
+            break;
+        }
         let TranscriptSegment::Code { text, language } = segment else {
             continue;
         };
@@ -130,12 +157,12 @@ fn code_blocks_of_row(row: &TranscriptRow) -> Vec<CodeBlock> {
         if text.len() > MAX_HIGHLIGHT_BYTES {
             continue;
         }
-        let grammar = language.as_deref().and_then(code_syntax::grammar_name);
-        if let Some(grammar) = grammar {
+        if let Some(grammar) = language.as_deref().and_then(code_syntax::grammar_name) {
             blocks.push(CodeBlock {
                 key: (message, index),
                 code: text,
                 grammar,
+                palette,
             });
         }
     }
@@ -143,10 +170,12 @@ fn code_blocks_of_row(row: &TranscriptRow) -> Vec<CodeBlock> {
 }
 
 impl TranscriptView {
-    /// Admits the code blocks in the visible rows, starts their jobs and drops the other entries.
-    /// The walk starts at the list's scroll top and stops at the first row not visible, so work is
-    /// bounded by the viewport rather than by the loaded history.
+    /// Admits the code blocks of the visible rows, starts their jobs and drops the other entries.
+    /// The walk starts at the list's scroll top and stops at the first row not visible, so the work
+    /// is bounded by the viewport rather than by the loaded history.
     pub(super) fn update_code_highlights(&mut self, cx: &mut Context<Self>) {
+        let theme = cx.hull_theme();
+        let palette = SyntaxPalette::from_theme(&theme).identity();
         let mut visible = Vec::new();
         let mut index = self.list.logical_scroll_top().item_ix;
         while visible.len() < MAX_CODE_HIGHLIGHTS {
@@ -156,28 +185,30 @@ impl TranscriptView {
             let Some(row) = self.rows.get(index) else {
                 break;
             };
-            visible.extend(code_blocks_of_row(row));
+            if let Some((_, body)) = transcript_display_message(row.message()) {
+                let remaining = MAX_CODE_HIGHLIGHTS.saturating_sub(visible.len());
+                visible.extend(code_blocks_in(row_key(row), &body, palette, remaining));
+            }
             index += 1;
         }
         let jobs = self.code_highlights.borrow_mut().plan(&visible);
-        let theme = cx.hull_theme();
         for block in jobs {
-            let palette = SyntaxPalette::from_theme(&theme);
+            let job_palette = SyntaxPalette::from_theme(&theme);
             let job_code = block.code.clone();
-            let check_code = block.code.clone();
-            let (key, grammar) = (block.key, block.grammar);
+            let grammar = block.grammar;
+            let completed = block.clone();
             let task = cx.spawn(async move |this, cx| {
-                let spans = cx
-                    .background_executor()
-                    .spawn(
-                        async move { code_syntax::highlight_block(grammar, &job_code, &palette) },
-                    )
-                    .await;
+                let spans =
+                    cx.background_executor()
+                        .spawn(async move {
+                            code_syntax::highlight_block(grammar, &job_code, &job_palette)
+                        })
+                        .await;
                 this.update(cx, |view, cx| {
-                    let stored =
-                        view.code_highlights
-                            .borrow_mut()
-                            .complete(key, &check_code, spans);
+                    let stored = view
+                        .code_highlights
+                        .borrow_mut()
+                        .complete(&completed, spans);
                     if stored {
                         cx.notify();
                     }
@@ -186,7 +217,7 @@ impl TranscriptView {
             });
             self.code_highlights
                 .borrow_mut()
-                .insert_pending(block.key, block.code, task);
+                .insert_pending(block, task);
         }
     }
 }

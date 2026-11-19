@@ -352,6 +352,8 @@ fn run_metadata_with_authored_message(
     }
 }
 
+const SELECTION_MISMATCH_ERROR: &str = "Selected seat data does not match this transcript.";
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum TranscriptMessageKey {
     Prompt {
@@ -487,8 +489,7 @@ impl TranscriptView {
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
             navigator: navigator::NavigatorState::new(cx),
             load_task: None,
-            error: (!selection_matches)
-                .then_some("Selected seat data does not match this transcript."),
+            error: (!selection_matches).then_some(SELECTION_MISMATCH_ERROR),
             copied_target: None,
             copy_task: None,
             code_scroll_controls: HashMap::new(),

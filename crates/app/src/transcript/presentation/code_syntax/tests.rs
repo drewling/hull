@@ -1,6 +1,9 @@
 use gpui::{HighlightStyle, WindowAppearance};
 
-use super::{SyntaxPalette, grammar_name, highlight_block, line_numbers, merge_spans};
+use super::{
+    MAX_HIGHLIGHT_BYTES, SyntaxPalette, grammar_name, gutter_numbers, highlight_block,
+    line_numbers, merge_spans,
+};
 use crate::theme::Theme;
 
 fn palette() -> SyntaxPalette {
@@ -88,5 +91,16 @@ fn many_token_spans_merge_without_losing_any_colour() {
         merged
             .iter()
             .any(|(range, s)| *range == (1000..1002) && *s == style(2))
+    );
+}
+
+#[test]
+fn a_block_over_the_byte_cap_shows_no_gutter() {
+    let small = "a\nb";
+    let large = "x\n".repeat(MAX_HIGHLIGHT_BYTES);
+    assert_eq!(gutter_numbers(small).as_deref(), Some("1\n2"));
+    assert!(
+        gutter_numbers(&large).is_none(),
+        "an oversized block builds no per-line gutter"
     );
 }

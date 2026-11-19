@@ -238,7 +238,15 @@ fn render_code_block(
     };
     let copy_action = render_code_copy(key, code_index, role, code.clone(), context);
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
+    let code_view = render_code_viewport(
+        key,
+        code_index,
+        role,
+        code,
+        language.as_deref(),
+        scroll,
+        context,
+    );
 
     div()
         .w_full()
@@ -276,15 +284,31 @@ fn code_region_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Code block {} from {role}", code_index + 1)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The code block needs its key, index, role, text, fence language, scroll state and render context together."
-)]
+/// The line-number gutter (omitted above the byte cap) beside the highlighted code text.
+fn code_body(code: String, highlights: code_syntax::Spans, gutter_colour: gpui::Rgba) -> gpui::Div {
+    let numbers = code_syntax::gutter_numbers(&code);
+    let text = gpui::StyledText::new(code).with_highlights(highlights);
+    div()
+        .flex()
+        .items_start()
+        .when_some(numbers, |body, numbers| {
+            body.child(
+                div()
+                    .flex_none()
+                    .pr(px(crate::theme::spacing::SM))
+                    .text_color(gutter_colour)
+                    .child(gpui::StyledText::new(numbers)),
+            )
+        })
+        .child(text)
+}
+
 fn render_code_viewport(
     key: TranscriptMessageKey,
     code_index: usize,
     role: &str,
     code: String,
+    language: Option<&str>,
     control: Option<&TranscriptCodeScrollControl>,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
@@ -292,22 +316,18 @@ fn render_code_viewport(
     let theme = context.cx.hull_theme();
     // Plain text until the background job for this exact text has finished; render never parses.
     let no_syntax = Vec::new();
+    let grammar = code_syntax::grammar_name(language.unwrap_or_default()).unwrap_or_default();
+    let palette = code_syntax::SyntaxPalette::from_theme(&theme).identity();
     let syntax = context
         .code_highlights
-        .spans_for((key, code_index), &code)
+        .spans_for((key, code_index), &code, grammar, &palette)
         .unwrap_or(&no_syntax);
     let search = context.find.map_or_else(Vec::new, |find| {
         find.code_ranges(key, code_index, context.cx)
     });
     let highlights = code_syntax::merge_spans(syntax, &search);
-    let numbers = gpui::StyledText::new(code_syntax::line_numbers(&code));
-    let gutter = div()
-        .flex_none()
-        .pr(px(crate::theme::spacing::SM))
-        .text_color(theme.text_faint)
-        .child(numbers);
-    let code = gpui::StyledText::new(code).with_highlights(highlights);
-    let body = div().flex().items_start().child(gutter).child(code);
+    // An oversized block shows no gutter, so its render cost stays with the body text.
+    let body = code_body(code, highlights, theme.text_faint);
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .w_full()
