@@ -101,6 +101,14 @@ shot|recording)
     DATA=$(make_scratch hull-shot.)
     HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
+    if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 ]]; then
+      if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
+        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE:-} != none ]]; then
+        echo "code block capture cannot be combined with Empty Hull or Away fixtures" >&2
+        exit 2
+      fi
+      SEED_ARGS=(--code-block-fixture)
+    fi
     if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
       if [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
         echo "empty Hull capture cannot use an Away fixture" >&2
