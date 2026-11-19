@@ -40,7 +40,7 @@ Open **Routines**, choose **New routine**, then set a name, frequency, time, tim
 
 ## See what Hull has learned about you
 
-Open **Settings > What Hull has learned** to see the global profile and its evidence, pause learning, or forget evidence.
+Open **Settings > Learned** to see the global profile and its evidence, pause learning, or forget evidence.
 
 ## Review file changes
 Use the local Git client or editor workspace diff for workspace-wide review, not per-tool Hull attribution. It may combine your and other agents' changes; non-Git folders may have no diff, and untracked or omitted files may be absent. Hull retains no snapshots, stages nothing, and uploads no file contents for this review.
