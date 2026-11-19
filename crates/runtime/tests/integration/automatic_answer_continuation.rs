@@ -1,6 +1,6 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, BlockedWorkContext,
+    Actor, AnswerOrigin, ArtifactRef, AttemptId, AwayIntervalId, AwayTriage, BlockedWorkContext,
     BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
@@ -10,7 +10,8 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, WakeDispatchInput, WakeDispatchOutcome,
+    DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings,
+    ProviderRegistration, Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome,
     WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
@@ -1224,6 +1225,148 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();
+}
+
+async fn set_presence_mode(runtime: &Runtime, mode: PresenceMode) {
+    let policy = runtime.away_policy().await.unwrap();
+    let interval = match &mode {
+        PresenceMode::Away => Some(AwayIntervalId::new()),
+        PresenceMode::Present => policy.active_interval,
+    };
+    runtime
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode,
+            interval,
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise public Away routing and repeated claims across the host lifecycle."
+)]
+async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_question() {
+    let root = tempfile::tempdir().unwrap();
+    let route = RouteId::from("automatic-answer-continuation-route");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask",
+            "project.ask_user",
+            serde_json::json!({"question":"Which direction?", "options":["North", "South"]}),
+        ),
+        text_turn("Reviewing one question"),
+    ]));
+    let (runtime, _store) = build_runtime(root.path(), &route, &provider);
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            configured_routes: vec![route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    let delivery = runtime
+        .send_to_seat(DeliverSeatMessageInput {
+            command_id: CommandId::new(),
+            seat: runtime.hull_seat_id(),
+            message: Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Help me choose".into(),
+                }],
+            ),
+            execution: SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: route.clone(),
+                max_output_tokens: None,
+            },
+        })
+        .await
+        .unwrap();
+    delivery.wait_for_completion().await.unwrap();
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "Away off must leave the question waiting"
+    );
+
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(page.decisions.len(), 1);
+    let decision = page.decisions[0].request.id;
+    assert_eq!(page.decisions[0].away_triage, Some(AwayTriage::Ready));
+
+    let mut changes = runtime.subscribe_changes();
+    set_presence_mode(&runtime, PresenceMode::Away).await;
+    let hull = runtime.hull_seat_id();
+    let triage_run = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if provider.request_count() >= 2
+                && let Some(run) = runtime.latest_run_for_seat(None, hull).await.unwrap()
+            {
+                let state = runtime.run_record(None, run).await.unwrap().unwrap().state;
+                match state {
+                    RunState::Completed => break run,
+                    RunState::Running => {}
+                    state => panic!("Away triage ended unexpectedly: {state:?}"),
+                }
+            }
+            changes.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("one automatic triage run completes");
+    assert_eq!(provider.request_count(), 2);
+    let first_claim = runtime
+        .get_decision(&context, None, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        first_claim.snapshot.away_triage,
+        Some(AwayTriage::Claimed { .. })
+    ));
+    assert_eq!(first_claim.snapshot.request.state, DecisionState::Open);
+
+    set_presence_mode(&runtime, PresenceMode::Present).await;
+    set_presence_mode(&runtime, PresenceMode::Away).await;
+    let repeated = runtime
+        .get_decision(&context, None, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        repeated.snapshot.away_triage,
+        first_claim.snapshot.away_triage
+    );
+    assert_eq!(repeated.snapshot.request.state, DecisionState::Open);
+    assert_eq!(
+        runtime
+            .run_record(None, triage_run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        runtime.shutdown(hull_runtime::ShutdownMode::Drain),
+    )
+    .await
+    .expect("Away deliveries drain")
+    .unwrap();
+    assert_eq!(provider.request_count(), 2);
 }
 
 fn write_artifact(root: &Path, artifact: &ArtifactRef, bytes: &[u8]) {
