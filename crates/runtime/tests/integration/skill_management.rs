@@ -275,6 +275,55 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
 }
 
 #[tokio::test]
+async fn orphaned_install_staging_directory_is_excluded_from_skill_discovery() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("custom-skills");
+
+    let orphan_file = write_skill(
+        &source,
+        "interrupted",
+        "Interrupted install",
+        "partial body",
+    );
+    let orphan_directory = source.join(".hull-skill-install-orphan");
+    fs::rename(orphan_file.parent().unwrap(), &orphan_directory).unwrap();
+    let orphan_file = orphan_directory.join("SKILL.md");
+    let hidden_file = write_skill(&source, "hidden", "Hidden user skill", "body");
+    fs::rename(hidden_file.parent().unwrap(), source.join(".custom-skill")).unwrap();
+    write_skill(&source, "visible", "Visible user skill", "body");
+    runtime
+        .register_skill_source(SkillSourceScope::User, &source)
+        .await
+        .unwrap();
+
+    let snapshot = runtime.skill_management_snapshot(None).await.unwrap();
+    assert!(
+        snapshot
+            .definitions
+            .iter()
+            .any(|definition| definition.description == "Visible user skill")
+    );
+    assert!(
+        snapshot
+            .definitions
+            .iter()
+            .any(|definition| definition.description == "Hidden user skill")
+    );
+    assert!(
+        !snapshot
+            .definitions
+            .iter()
+            .any(|definition| definition.description == "Interrupted install")
+    );
+    assert_eq!(
+        fs::read_to_string(&orphan_file).unwrap(),
+        "---\nname: interrupted\ndescription: Interrupted install\n---\npartial body"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
     let scratch = TempDir::new().unwrap();
     let runtime = runtime(scratch.path());
