@@ -7,7 +7,6 @@ use super::{
 use hull_core::UsageTotals;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     fs::{self, File},
     future::Future,
     io,
@@ -237,7 +236,6 @@ pub(super) async fn process_foreground_tick(
     runtime: &Runtime,
     project: ProjectId,
     host_routes: &hull_runtime::HostProviderRoutes,
-    wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<bool, CliError> {
     let now = hull_core::Timestamp::now();
     let mut after = None;
@@ -247,8 +245,7 @@ pub(super) async fn process_foreground_tick(
             .pending_wakes_due_page(project, now, after, hull_runtime::MAX_DUE_WAKE_PAGE_SIZE)
             .await?;
         had_foreground_activity |= !page.wakes.is_empty();
-        dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes, wake_retry_after)
-            .await?;
+        dispatch_due_foreground_wakes(runtime, project, host_routes, page.wakes).await?;
         after = page.next_cursor;
         if after.is_none() {
             break;
@@ -262,20 +259,8 @@ async fn dispatch_due_foreground_wakes(
     project: ProjectId,
     host_routes: &hull_runtime::HostProviderRoutes,
     due_wakes: Vec<hull_runtime::WakeIntent>,
-    wake_retry_after: &mut HashMap<hull_core::WakeId, tokio::time::Instant>,
 ) -> Result<(), CliError> {
-    let retry_check = tokio::time::Instant::now();
-    wake_retry_after.retain(|_, retry_after| *retry_after > retry_check);
     for wake in due_wakes {
-        let wake_id = wake.id;
-        let retry_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        if wake_retry_after
-            .get(&wake_id)
-            .is_some_and(|retry_after| *retry_after > tokio::time::Instant::now())
-        {
-            continue;
-        }
-        wake_retry_after.remove(&wake_id);
         if let Err(error) = runtime
             .dispatch_wake(hull_runtime::WakeDispatchInput {
                 project: Some(project),
@@ -295,10 +280,9 @@ async fn dispatch_due_foreground_wakes(
                     )
                 )
             {
-                // A concurrent admission may have consumed the wake, or the target may still
-                // have an active owner. Cool down only this wake while servicing other work.
+                // Another admission may have consumed the wake, or the target may still have
+                // an active owner. Leave it pending for the next foreground scan.
                 tracing::debug!(%error, "wake dispatch raced with a concurrent admission");
-                wake_retry_after.insert(wake_id, retry_deadline);
                 continue;
             }
             return Err(error.into());
@@ -320,7 +304,6 @@ pub async fn run_foreground(
 ) -> Result<(), CliError> {
     let host_routes = super::load_host_routes(data_dir).await?;
     runtime.start_routine_scheduler()?;
-    let mut wake_retry_after = HashMap::new();
     let idle_timeout = idle_after_seconds
         .filter(|seconds| *seconds > 0)
         .map(Duration::from_secs);
@@ -340,7 +323,7 @@ pub async fn run_foreground(
             Ok(false) => break Ok(()),
             Err(error) => break Err(error),
         }
-        match process_foreground_tick(runtime, project, &host_routes, &mut wake_retry_after).await {
+        match process_foreground_tick(runtime, project, &host_routes).await {
             Ok(true) => idle_since = tokio::time::Instant::now(),
             Ok(false) => {}
             Err(error) => break Err(error),
