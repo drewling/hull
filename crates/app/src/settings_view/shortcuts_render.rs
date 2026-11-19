@@ -15,7 +15,6 @@ use crate::{
 };
 use gpui_kit::TestSupportExt as _;
 
-/// The hint line every shortcut row reserves under its text (one `META_SIZE` line).
 /// The label's line, which the row's controls are centred on.
 const LABEL_LINE_HEIGHT: f32 = 20.0;
 
