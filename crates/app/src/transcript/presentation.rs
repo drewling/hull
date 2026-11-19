@@ -3,6 +3,7 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
+mod code_syntax;
 mod credential_redaction;
 mod message_content;
 mod research;

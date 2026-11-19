@@ -1,3 +1,4 @@
+use super::code_syntax;
 use super::{
     Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget, TranscriptMessageKey,
     TranscriptToolPairs, TranscriptView, Window, div, point, px,
@@ -197,7 +198,7 @@ fn render_code_block(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let (code, language) = code;
-    let language = language.unwrap_or_else(|| "Code".to_owned());
+    let label = language.clone().unwrap_or_else(|| "Code".to_owned());
     let suffix = key.suffix();
     let target = TranscriptCopyTarget::Code {
         message: key,
@@ -221,7 +222,15 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
+    let code_view = render_code_viewport(
+        key,
+        code_index,
+        role,
+        code,
+        language.as_deref(),
+        scroll,
+        context,
+    );
 
     div()
         .w_full()
@@ -243,11 +252,11 @@ fn render_code_block(
                     div()
                         .id(format!("transcript-code-language-{suffix}-{code_index}"))
                         .role(gpui::Role::Label)
-                        .aria_label(language.clone())
+                        .aria_label(label.clone())
                         .text_size(px(crate::theme::META_SIZE))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(context.cx.hull_theme().text_muted)
-                        .child(language)
+                        .child(label)
                         .test_support(),
                 )
                 .child(copy_action),
@@ -259,19 +268,38 @@ fn code_region_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Code block {} from {role}", code_index + 1)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The code block needs its key, index, role, text, fence language, scroll state and render context together."
+)]
 fn render_code_viewport(
     key: TranscriptMessageKey,
     code_index: usize,
     role: &str,
     code: String,
+    language: Option<&str>,
     control: Option<&TranscriptCodeScrollControl>,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let suffix = key.suffix();
-    let code =
-        gpui::StyledText::new(code).with_highlights(context.find.map_or_else(Vec::new, |find| {
-            find.code_ranges(key, code_index, context.cx)
-        }));
+    let theme = context.cx.hull_theme();
+    let syntax = code_syntax::syntax_spans(
+        code_syntax::grammar_name(language.unwrap_or_default()),
+        &code,
+        &code_syntax::SyntaxPalette::from_theme(&theme),
+    );
+    let search = context.find.map_or_else(Vec::new, |find| {
+        find.code_ranges(key, code_index, context.cx)
+    });
+    let highlights = code_syntax::merge_spans(&syntax, &search);
+    let numbers = gpui::StyledText::new(code_syntax::line_numbers(&code));
+    let gutter = div()
+        .flex_none()
+        .pr(px(crate::theme::spacing::SM))
+        .text_color(theme.text_faint)
+        .child(numbers);
+    let code = gpui::StyledText::new(code).with_highlights(highlights);
+    let body = div().flex().items_start().child(gutter).child(code);
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .w_full()
@@ -304,10 +332,10 @@ fn render_code_viewport(
             .on_key_down(move |event, window, cx| {
                 scroll_code_viewport(event, &scroll_handle, window, cx);
             })
-            .child(code)
+            .child(body)
             .into_any_element()
     } else {
-        viewport.child(code).into_any_element()
+        viewport.child(body).into_any_element()
     };
     div().w_full().child(viewport)
 }
