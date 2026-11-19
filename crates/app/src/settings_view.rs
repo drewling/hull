@@ -863,7 +863,9 @@ mod accessibility_tests {
     }
 
     #[gpui::test]
-    async fn starting_to_record_does_not_move_the_rows_below(test_cx: &mut gpui::TestAppContext) {
+    async fn recording_grows_only_the_recording_row_and_the_rows_below_reflow(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
         let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
         test_cx.update(|cx| {
             crate::theme::init_test_app(cx);
@@ -889,14 +891,29 @@ mod accessibility_tests {
                 Box::leak(format!("shortcut-chip-{}", id.key()).into_boxed_str());
             window.debug_bounds(name).expect("chip is laid out").top()
         };
-        let resting = chip_top(window, second);
+        let resting_second = chip_top(window, second);
+        let resting_first = chip_top(window, first);
         window.update(|window, cx| {
             settings.update(cx, |view, cx| view.start_recording(first, window, cx));
         });
-        let recording = chip_top(window, second);
+        let recording_second = chip_top(window, second);
+        assert!(
+            recording_second > resting_second,
+            "the recording row gains its hint line, so the row below moves down"
+        );
+        // The recording row's controls may shift by at most one pixel, measured as 1px at this size.
+        let first_recording = chip_top(window, first);
+        assert!(
+            (first_recording - resting_first).abs() <= gpui::px(1.),
+            "the recording row's own controls stay level with its label, within one pixel"
+        );
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| view.cancel_recording_for_pointer_down(cx));
+        });
         assert_eq!(
-            recording, resting,
-            "the hint line is reserved, so the row below does not move when recording starts"
+            chip_top(window, second),
+            resting_second,
+            "ending recording removes the hint line, so the rows return to their resting pitch"
         );
     }
 
