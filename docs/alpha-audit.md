@@ -364,6 +364,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
 - How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
 
+**P4-04 Remove overmachinery that pulls the team off course**, medium, delete, S
+- Remove: the docs_md_lines and proxy-count ratchet (AGENTS.md "counts only go down"; DECISIONS.md quality gates) in favour of focused tests; the per-row ledger wording in landing-policy.md; and recurring re-remind watches only where a queue-driven continuation replaces them. Keep the active 20-minute alpha watch until the audit is closed. Keep fmt, clippy, tests, CI, independent review, no-replay and refusal rules.
+
 ## 4. What to keep
 
 **Architecture and runtime**
