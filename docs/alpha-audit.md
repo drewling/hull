@@ -189,7 +189,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, obsolete reservations and `fallback_shutdown_regression.rs`; preserve public-operation admission and per-project single-flight wherever behavior tests require shutdown or duplicate-child safety. Remove test hooks only when their behavior remains deterministically covered. About -800 LOC.
 - Boundary: delivered are `ActiveRun { cancellation, owner, project, done }`, a `cancel()` that cancels and awaits `done`, one `TaskTracker` holding admitted public operations and detached turns that shutdown closes and waits on, and one `CancellationToken` that stops the scheduler and its profile rewrite. RunReservation, CancelWaiterGuard, the admission gate, StoreWorkerPool and `fallback_shutdown_regression.rs` are gone. Open: the 86 per-method admissions (removing them would let new reads run during Drain instead of being rejected, a product decision). Project-context registrations keep per-project single-flight to prevent duplicate MCP children; a Notify reservation with RAII release avoids holding an async mutex across Store and MCP awaits.
 - Depends on: none.
-- Also (from P2-56): keep a retry only where the call is idempotent and its outcome is known; no retry of unknown-outcome calls; refusal-held rows get no resume-style wake.
+- Also: keep retries that protect durable delivery; remove retries that only wrap one call with no durable effect. No retry of unknown-outcome calls. A refusal-held Hull row is not resumed or retried.
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
 - Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
@@ -214,8 +214,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Depends on: none.
 - Also (from P2-59): one web search path with a clear error; provider refusal stays a refusal, not a fallback.
 **P2-57 Provider settings: one source of provider state, no fallback copies**, medium, simplify, M
-- Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry copies of state the store already holds.
-- How: render provider state from one source. Remove fallback copies. Keep credential handling and refusal messages.
+- Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry states. The view keeps its own async state; whether any of it mirrors Store state is not yet verified.
+- How: first verify which states are view-local and which mirror Store. Remove only copies that are proven to mirror Store. Keep credential handling and refusal messages.
 - Accept: provider screens show live state from one source, with no silent fallback to a static list.
 
 **P2-51 One seat kind and one common tool set**, high, simplify, M
@@ -279,7 +279,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: 43 `*_generation` or `*_epoch` u64 fields next to 33 `Option<Task>`. For example `transcript.rs:532-533` bumps the counter and then drops the task. There are 45 `.detach()` calls.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
-- Also (from P2-55): delete generation and epoch counters that only re-check state the same caller just read; keep those that stop a stale write or cross-seat mix-up. Keep authorization, no-replay and refusal checks.
+- Also: delete generation and epoch counters that only re-check a value the same caller just read. Stale-write and cross-owner protection stays with the cancellation and ownership rules in P2-17, not with counters. Keep authorization, no-replay and refusal checks.
 ### Phase 3: the UX core loop
 
 **Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
