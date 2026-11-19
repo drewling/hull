@@ -296,6 +296,186 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Race one public Away claim and follow its single continuation through Runtime."
+)]
+async fn competing_automatic_claims_for_one_question_produce_one_continuation() {
+    let root = tempfile::tempdir().unwrap();
+    let question = ask_while_present(root.path()).await;
+    assert_eq!(question.away_triage, Some(hull_core::AwayTriage::Ready));
+    let decision = question.request.id;
+    let option = question.request.response_options[0].id;
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let policy = store.away_policy().unwrap();
+    store
+        .set_presence(SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .unwrap();
+    let hull = store.hull_seat_id();
+    let message = |text: &str| hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: hull,
+        work: None,
+        from_seat: hull,
+        text: text.into(),
+        display_text: None,
+        created_at: Timestamp::now(),
+    };
+    let first_message = message("first competing Away claim");
+    let second_message = message("second competing Away claim");
+    let first_id = first_message.id;
+    let second_id = second_message.id;
+    let claim = |message| hull_store::AwayTriageClaim {
+        project: None,
+        decision,
+        message,
+        mode: hull_store::AwayTriageClaimMode::Automatic {
+            expected_revision: question.request.revision,
+        },
+    };
+    let first_claim = claim(first_message);
+    let second_claim = claim(second_message);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+    let first_barrier = barrier.clone();
+    let first_store = store.clone();
+    let first = tokio::task::spawn_blocking(move || {
+        first_barrier.wait();
+        first_store.claim_away_triage(first_claim)
+    });
+    let second_barrier = barrier.clone();
+    let second_store = store.clone();
+    let second = tokio::task::spawn_blocking(move || {
+        second_barrier.wait();
+        second_store.claim_away_triage(second_claim)
+    });
+    barrier.wait();
+    let first = first.await.unwrap().unwrap();
+    let second = second.await.unwrap().unwrap();
+    let winner = match (first, second) {
+        (Some(id), None) | (None, Some(id)) => id,
+        _ => panic!("exactly one automatic claim must win"),
+    };
+    assert!(winner == first_id || winner == second_id);
+    assert_eq!(store.pending_messages(None).unwrap().len(), 1);
+    assert_eq!(
+        store.next_pending_away_triage().unwrap().unwrap().id,
+        winner
+    );
+    drop(store);
+
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "answer",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": null, "decision_id": decision, "option_id": option,
+                "answer": "North", "basis": "User preference"
+            }),
+        ),
+        text_turn("Triage complete"),
+        text_turn("Continued once"),
+    ]));
+    let runtime = configured(root.path(), provider.clone());
+    let mut changes = runtime.subscribe_changes();
+    wait_for_automatic_answer(&runtime, decision, &mut changes).await;
+    let triage_run = runtime
+        .latest_run_for_seat(None, hull)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let state = runtime
+                .run_record(None, triage_run)
+                .await
+                .unwrap()
+                .unwrap()
+                .state;
+            match state {
+                hull_core::RunState::Completed => break,
+                hull_core::RunState::Running => {
+                    changes.recv().await.unwrap();
+                }
+                state => panic!("Away triage ended unexpectedly: {state:?}"),
+            }
+        }
+    })
+    .await
+    .expect("Away triage run completes");
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    let outcome = runtime
+        .dispatch_wake(WakeDispatchInput {
+            project: None,
+            wake: wakes[0].clone(),
+            route: Some(RouteId::from("host-away")),
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { .. }));
+    let continuation = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let latest = runtime
+                .latest_run_for_seat(None, hull)
+                .await
+                .unwrap()
+                .unwrap();
+            if latest != triage_run {
+                let state = runtime
+                    .run_record(None, latest)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .state;
+                match state {
+                    hull_core::RunState::Completed => break latest,
+                    hull_core::RunState::Running => {
+                        changes.recv().await.unwrap();
+                    }
+                    state => panic!("continuation ended unexpectedly: {state:?}"),
+                }
+            } else {
+                changes.recv().await.unwrap();
+            }
+        }
+    })
+    .await
+    .expect("one continuation completes");
+    let transcript = runtime
+        .transcript_content_page(None, continuation, None, 100, 65_536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|row| {
+        row.message
+            .content()
+            .iter()
+            .any(|block| matches!(block, ContentBlock::Text { text } if text == "Continued once"))
+    }));
+    assert_eq!(provider.request_count(), 3);
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn set_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
