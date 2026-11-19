@@ -359,7 +359,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: reuse the existing Codex login; no new credential seam without the owner's OK. Accept: fresh isolated sign-in works with one path.
 
 **P3-28 Providers screen lists every configured provider**, medium, fix, S
-- Evidence: OpenRouter and chat-completions are supported but unlisted. Accept: a configured OpenRouter route appears, or the two-provider view is recorded in DECISIONS.md.
+- Evidence: OpenRouter and chat-completions are supported but unlisted. How: list from a provider registry, as pi-rust does (`registry.rs`). Accept: a configured OpenRouter route appears, or the two-provider view is recorded in DECISIONS.md.
 
 ## 4. What to keep
 
