@@ -69,7 +69,7 @@ async fn missing_host_route_keeps_work_unstarted() {
     )
     .expect("construct test Runtime");
 
-    let route = super::configured_work_route(directory.path())
+    let route = super::configured_work_route(directory.path(), None)
         .await
         .expect("missing provider route is valid");
     assert!(route.is_none(), "work should remain queued without a route");

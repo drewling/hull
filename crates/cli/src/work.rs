@@ -4,8 +4,7 @@ use hull_core::{
     SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
-use hull_runtime::ProviderEffort;
-use hull_runtime::Runtime;
+use hull_runtime::{ProviderEffort, RouteId, Runtime, SeatModelRouteStatus};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -29,10 +28,28 @@ pub(super) async fn work_create(
     let data_dir = artifact_root
         .parent()
         .ok_or_else(|| CliError("artifact directory has no data directory".into()))?;
-    let start_route = configured_work_route(data_dir).await?;
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
+    let start_route = if let Some(seat) = requested_seat {
+        let selection = runtime.seat_model_selection(project, seat).await?;
+        let route_status =
+            if selection.selection.pending.is_some() && !selection.selection.pending_failed {
+                selection.pending_route.as_ref()
+            } else {
+                Some(&selection.current_route)
+            };
+        let selected_route = match route_status {
+            Some(SeatModelRouteStatus::Configured { route_id, .. }) => Some(route_id.clone()),
+            Some(SeatModelRouteStatus::Unavailable { .. }) | None => None,
+        };
+        match selected_route {
+            Some(route) => configured_work_route(data_dir, Some(route)).await?,
+            None => None,
+        }
+    } else {
+        configured_work_route(data_dir, None).await?
+    };
     let seat = if start_route.is_some() {
         runtime
             .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
@@ -71,6 +88,7 @@ pub(super) async fn work_create(
                 },
                 prompt,
                 route,
+                requested_seat.is_some(),
             ))
             .await?,
         )
@@ -241,6 +259,7 @@ async fn start_created_work(
     work: CreatedWorkContext,
     prompt: &str,
     route: CliWorkRoute,
+    use_seat_model_selection: bool,
 ) -> Result<(RunId, &'static str, &'static str), CliError> {
     let CreatedWorkContext {
         project,
@@ -262,19 +281,34 @@ async fn start_created_work(
         .set_work_execution_input(project, task, 0, input)
         .await?;
     let run = RunId::new();
-    runtime
-        .generate(
-            seat,
-            hull_runtime::SeatMessageExecution {
+    let generation = if use_seat_model_selection {
+        runtime
+            .generate_with_seat_model_selection(
                 run,
-                work: Some((scope, task)),
-                route: route.route,
-                max_output_tokens: route.max_output_tokens,
-            },
-            vec![message],
-            route.effort,
-        )
-        .await
+                task,
+                scope,
+                seat,
+                vec![message],
+                route.max_output_tokens,
+                route.effort,
+            )
+            .await
+    } else {
+        runtime
+            .generate(
+                seat,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route: route.route,
+                    max_output_tokens: route.max_output_tokens,
+                },
+                vec![message],
+                route.effort,
+            )
+            .await
+    };
+    generation
         .map_err(|error| {
             CliError(format!(
                 "Could not confirm whether work {task} started (run {run}). Check `hull work status {task}` before trying again: {error}"
@@ -362,9 +396,12 @@ struct CliWorkRoute {
     max_output_tokens: Option<u32>,
 }
 
-async fn configured_work_route(data_dir: &Path) -> Result<Option<CliWorkRoute>, CliError> {
+async fn configured_work_route(
+    data_dir: &Path,
+    selected_route: Option<RouteId>,
+) -> Result<Option<CliWorkRoute>, CliError> {
     let config = super::load_host_routes(data_dir).await?;
-    let Some(route) = config.default_route else {
+    let Some(route) = selected_route.or(config.default_route) else {
         return Ok(None);
     };
     let Some(summary) = config

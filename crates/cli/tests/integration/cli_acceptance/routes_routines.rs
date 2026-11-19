@@ -237,6 +237,71 @@ async fn explicit_cli_route_survives_default_change_and_process_restart() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_create_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let home = root.path().join("home");
+    let project_root = root.path().join("project");
+    let mut provider = local_provider().await;
+    let (project, seat) = seed_workspace(&data, &home, &project_root).await;
+    pin_route_b_then_change_default(&data, &home, seat, &provider);
+    let project_id = project.to_string();
+    let seat_id = seat.to_string();
+    let arguments = [
+        "work",
+        "create",
+        "--project",
+        &project_id,
+        "--seat",
+        &seat_id,
+        "Continue with the selected route",
+        "--json",
+    ];
+    let output = cli_command(&data, &home, &arguments);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let request = tokio::time::timeout(std::time::Duration::from_secs(5), provider.requests.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(request["model"], "model-b");
+
+    fs::write(
+        data.join("provider-routes.json"),
+        serde_json::json!({
+            "default_route": "route-a",
+            "routes": [{
+                "id": "route-a", "provider_id": "route-a", "provider": "chat_completions",
+                "endpoint": provider.endpoint.clone(), "api_key_env": API_KEY_ENV, "model": "model-a"
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let queued = cli_command(&data, &home, &arguments);
+    assert!(
+        queued.status.success(),
+        "{}",
+        String::from_utf8_lossy(&queued.stderr)
+    );
+    let queued: serde_json::Value = serde_json::from_slice(&queued.stdout).unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert!(
+        queued["start_reason"]
+            .as_str()
+            .unwrap()
+            .contains("no configured provider route")
+    );
+    assert!(matches!(
+        provider.requests.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}
+
 fn assert_pipe_user_message(request: &serde_json::Value, expected: &str) {
     assert!(
         request["messages"]
@@ -255,8 +320,8 @@ async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
     let home = root.path().join("home");
     let project_root = root.path().join("project");
     let mut provider = local_provider().await;
-    seed_workspace(&data, &home, &project_root).await;
-    write_routes(&data, Some("route-a"), &provider.endpoint);
+    let (_, seat) = seed_workspace(&data, &home, &project_root).await;
+    pin_route_b_then_change_default(&data, &home, seat, &provider);
 
     let direct = hull_command(&data, &home)
         .current_dir(&project_root)
@@ -273,6 +338,7 @@ async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
             .await
             .unwrap()
             .unwrap();
+    assert_eq!(direct_request["model"], "model-b");
     assert_pipe_user_message(&direct_request, "Review this diff");
 
     let mut command = hull_command(&data, &home);
@@ -300,6 +366,7 @@ async fn pipe_prompt_combines_explicit_prompt_and_piped_context() {
             .await
             .unwrap()
             .unwrap();
+    assert_eq!(piped_request["model"], "model-b");
     assert_pipe_user_message(
         &piped_request,
         "Context from stdin:\npatch from stdin\n\nReview this diff",
