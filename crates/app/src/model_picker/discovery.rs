@@ -1,4 +1,7 @@
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use gpui::{AsyncApp, Context, WeakEntity};
 use hull_core::SeatId;
@@ -7,6 +10,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{MODEL_DISCOVERY_CHECKING, ModelPicker};
 use crate::runtime_data::RuntimeModelData;
+
+#[cfg(test)]
+mod tests;
+
+/// Overall budget for listing every connected route before the picker reports a timeout.
+const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct ReloadRequest {
     data: RuntimeModelData,
@@ -105,17 +114,11 @@ async fn run_reload(
         .ok()
         .flatten();
     if !request.discovery_routes.is_empty() && observation_target.is_some() {
-        let result = discover_models(&request, cx).await;
+        let (models, result) = discover_models(&request, cx).await;
         if request.discovery_cancellation.is_cancelled() {
             return;
         }
-        let (models, status) = match result {
-            Ok((models, failed)) => (models, discovery_status(Ok(failed))),
-            Err(()) => {
-                request.request_cancellation.cancel();
-                (Vec::new(), discovery_status(Err(())))
-            }
-        };
+        let status = discovery_status(result);
         this.update(cx, |this, cx| {
             update_discovered_models(this, &request, models, status, cx);
         })
@@ -204,37 +207,63 @@ fn update_selection(
     observation_target
 }
 
+/// Lists each route's models in turn, with each wait bounded by `budget`. Models from routes that
+/// finished before the budget ran out are kept, so a timeout reports incomplete discovery instead
+/// of discarding what already succeeded. The result is `Ok(failed)` when every route finished, or
+/// `Err(())` when the budget ended the listing early.
+async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
+    routes: &[RouteId],
+    mut list_route: L,
+    mut budget: Budget,
+    cancelled: Cancelled,
+) -> (Vec<(RouteId, String)>, Result<bool, ()>)
+where
+    L: FnMut(RouteId) -> LFut,
+    LFut: Future<Output = Result<Vec<String>, String>>,
+    Budget: FnMut() -> BudgetFut,
+    BudgetFut: Future<Output = ()>,
+    Cancelled: Fn() -> bool,
+{
+    let mut discovered = Vec::new();
+    let mut failed = false;
+    for route in routes {
+        if cancelled() {
+            return (discovered, Ok(failed));
+        }
+        match complete_before_timeout(list_route(route.clone()), budget()).await {
+            Ok(Ok(models)) => {
+                discovered.extend(models.into_iter().map(|model| (route.clone(), model)));
+            }
+            Ok(Err(_)) => failed = true,
+            Err(()) => return (discovered, Err(())),
+        }
+    }
+    (discovered, Ok(failed))
+}
+
 async fn discover_models(
     request: &ReloadRequest,
     cx: &mut AsyncApp,
-) -> Result<(Vec<(RouteId, String)>, bool), ()> {
-    complete_before_timeout(
-        async {
-            let mut discovered = Vec::new();
-            let mut failed = false;
-            for route in &request.discovery_routes {
-                if request.discovery_cancellation.is_cancelled() {
-                    return (discovered, failed);
-                }
-                match request
-                    .data
-                    .discover_route_models(
-                        route.clone(),
-                        request.request_cancellation.child_token(),
-                    )
-                    .await
-                {
-                    Ok(models) => {
-                        discovered.extend(models.into_iter().map(|model| (route.clone(), model)));
-                    }
-                    Err(_) => failed = true,
-                }
-            }
-            (discovered, failed)
+) -> (Vec<(RouteId, String)>, Result<bool, ()>) {
+    let deadline = Instant::now() + DISCOVERY_TIMEOUT;
+    let listed = list_routes_until(
+        &request.discovery_routes,
+        |route| {
+            request
+                .data
+                .discover_route_models(route, request.request_cancellation.child_token())
         },
-        cx.background_executor().timer(Duration::from_secs(30)),
+        || {
+            cx.background_executor()
+                .timer(deadline.saturating_duration_since(Instant::now()))
+        },
+        || request.discovery_cancellation.is_cancelled(),
     )
-    .await
+    .await;
+    if listed.1.is_err() {
+        request.request_cancellation.cancel();
+    }
+    listed
 }
 
 fn update_discovered_models(

@@ -12,6 +12,7 @@ mod host_hooks;
 mod hull_lead_acceptance;
 mod idle_restart;
 mod login_environment;
+mod mcp_cleanup_unknown;
 mod mcp_stdio_acceptance;
 mod model_restart;
 mod process_tool_acceptance;

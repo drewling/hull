@@ -5,7 +5,7 @@ use super::{
 };
 use hull_core::{CommandId, ProjectId};
 use hull_providers::ProviderEffort;
-use std::{fs, time::Duration};
+use std::{fs, future::Future, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 mod openrouter_tool_dispatch;
@@ -181,25 +181,28 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
 
     let second_runtime = runtime.clone();
     let second_data_dir = data_dir.clone();
-    let mut second = tokio::spawn(async move {
-        second_runtime
-            .register_host_project_context(&second_data_dir, project)
-            .await
+    let (second_poll_tx, second_poll_rx) = tokio::sync::oneshot::channel();
+    let second = tokio::spawn(async move {
+        let registration = second_runtime.register_host_project_context(&second_data_dir, project);
+        tokio::pin!(registration);
+        let mut second_poll_tx = Some(second_poll_tx);
+        std::future::poll_fn(|context| {
+            let result = registration.as_mut().poll(context);
+            if let Some(sender) = second_poll_tx.take() {
+                assert!(sender.send(result.is_pending()).is_ok());
+            }
+            result
+        })
+        .await
     });
-    let second_finished_before_gate = tokio::select! {
-        result = &mut second => Some(result),
-        () = async {
-            tokio::time::timeout(Duration::from_secs(60), async {
-                while !registration_gate
-                    .contention_observed
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
-                    tokio::task::yield_now().await;
-                }
-            }).await.expect("the second registration must reach the gate");
-        } => None,
-    };
-    let second_reached_gate = second_finished_before_gate.is_none();
+    let second_was_pending = tokio::time::timeout(Duration::from_secs(60), second_poll_rx)
+        .await
+        .expect("the second registration must be polled")
+        .unwrap_or(false);
+    let second_reached_gate = second_was_pending
+        && registration_gate
+            .contention_observed
+            .load(std::sync::atomic::Ordering::Acquire);
     let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
         .unwrap_or_default()
         .lines()
@@ -208,11 +211,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     gate.write_all(b"1").await.unwrap();
     drop(gate);
     let first_result = first.await.ok().and_then(Result::ok);
-    let second_result = if let Some(result) = second_finished_before_gate {
-        result.ok().and_then(Result::ok)
-    } else {
-        second.await.ok().and_then(Result::ok)
-    };
+    let second_result = second.await.ok().and_then(Result::ok);
     let installed_context = runtime
         .inner
         .project_host_contexts
