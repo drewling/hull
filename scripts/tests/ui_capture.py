@@ -194,6 +194,8 @@ elif sys.argv[1] == "remove":
     seeded = json.loads((root / "seed-observed").read_text())
     assert seeded[0] == "--code-block-fixture"
     assert (Path(seeded[-1]) / "seeded").is_file()
+    observed = json.loads((root / "observed").read_text())
+    assert "HULL_CAPTURE_CODE_BLOCK" not in observed, "driver-only fixture selector reached the App"
     for name, overrides in [
         ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
         ("away", {"HULL_AWAY_CAPTURE": "rows"}),
@@ -202,7 +204,8 @@ elif sys.argv[1] == "remove":
                      {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1", **overrides})
         assert result.returncode == 2 and "cannot be combined" in result.stderr
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
-                 "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner)}
+                 "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
+                 "HULL_CAPTURE_CODE_BLOCK": "1"}
     capture_data = scratch / "hull-shot.direct-capture"
     capture_data.mkdir()
     (capture_data / "seeded").touch()
