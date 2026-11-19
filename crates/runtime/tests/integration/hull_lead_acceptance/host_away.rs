@@ -415,6 +415,22 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         .unwrap()
         .wakes;
     assert_eq!(wakes.len(), 1);
+    let wake_id = wakes[0].id;
+
+    // The persisted completion can precede the detached turn's ActiveRunGuard drop.
+    // Drain joins that turn; reopening keeps the pending wake available for one dispatch.
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(changes);
+    drop(runtime);
+    let runtime = configured(root.path(), provider.clone());
+    let mut changes = runtime.subscribe_changes();
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].id, wake_id);
     let outcome = runtime
         .dispatch_wake(WakeDispatchInput {
             project: None,
