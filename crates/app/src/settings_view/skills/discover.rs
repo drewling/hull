@@ -114,10 +114,7 @@ impl DiscoverSkillsView {
         project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
-        let install_in_flight = self
-            .install
-            .as_ref()
-            .is_some_and(|install| matches!(install.state, CandidateInstallState::Installing(_)));
+        let install_in_flight = self.install_in_flight();
         if !install_in_flight {
             self.task.take();
             self.busy = false;
@@ -125,6 +122,7 @@ impl DiscoverSkillsView {
         if self.project != project {
             self.scans.clear();
             self.destinations.clear();
+            self.error = None;
             if !install_in_flight {
                 self.install = None;
             }
@@ -136,14 +134,26 @@ impl DiscoverSkillsView {
             self.repositories = None;
             self.scans.clear();
             self.destinations.clear();
-            self.install = None;
+            if !install_in_flight {
+                self.install = None;
+            }
             self.loading = false;
         } else {
             self.refresh(cx);
         }
+        cx.notify();
+    }
+
+    fn install_in_flight(&self) -> bool {
+        self.install
+            .as_ref()
+            .is_some_and(|install| matches!(install.state, CandidateInstallState::Installing(_)))
     }
 
     fn back_to_skills(&mut self, cx: &mut Context<Self>) {
+        if self.install_in_flight() {
+            return;
+        }
         self.parent
             .update(cx, |view, cx| {
                 view.discover = None;
@@ -173,6 +183,8 @@ impl DiscoverSkillsView {
                     runtime.skill_management_snapshot(project).await
                 })
                 .await;
+            let repositories_succeeded = repositories.is_ok();
+            let destinations_succeeded = destinations.is_ok();
             this.update(cx, |view, cx| {
                 view.loading = false;
                 view.task = None;
@@ -193,7 +205,7 @@ impl DiscoverSkillsView {
                     Ok(snapshot) => view.set_destinations(snapshot),
                     Err(error) => view.error = Some(error.to_string()),
                 }
-                if view.repositories.is_some() && !view.destinations.is_empty() {
+                if repositories_succeeded && destinations_succeeded {
                     view.error = None;
                 }
                 if view.repositories.is_some() && view.destinations.is_empty() {

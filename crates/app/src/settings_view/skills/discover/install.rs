@@ -6,8 +6,8 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Sizable, WindowExt,
-    button::Button,
+    Disableable, Icon, IconName, Sizable, WindowExt,
+    button::{Button, ButtonVariants},
     dialog::{Dialog, DialogAction, DialogClose, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -170,18 +170,7 @@ fn render_install_content(
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(safe_text(&candidate.name)),
             )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(format!(
-                        "{}/{} · {} · {}",
-                        safe_text(&candidate.repository.owner),
-                        safe_text(&candidate.repository.repo),
-                        safe_text(&candidate.skill_path),
-                        candidate.commit_sha.chars().take(12).collect::<String>()
-                    )),
-            )
+            .child(render_candidate_metadata(&candidate, 12, theme, true))
             .child(div().h(px(1.)).bg(theme.border))
             .child(div().child("Add to"))
             .child(render_destination_picker(
@@ -208,6 +197,105 @@ fn render_install_content(
             })
             .child(div().text_color(theme.text_muted).child(display.message)),
     )
+}
+
+pub(super) fn render_candidate_metadata(
+    candidate: &GitHubSkillCandidate,
+    commit_characters: usize,
+    theme: crate::theme::Theme,
+    show_source_link: bool,
+) -> AnyElement {
+    let commit = candidate
+        .commit_sha
+        .chars()
+        .take(commit_characters)
+        .collect::<String>();
+    let metadata = format!(
+        "{}/{} · {} · {commit}",
+        safe_text(&candidate.repository.owner),
+        safe_text(&candidate.repository.repo),
+        safe_text(&candidate.skill_path),
+    );
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::SM))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(metadata),
+        )
+        .when(show_source_link, |row| {
+            row.when_some(candidate_source_url(candidate), |row, url| {
+                row.child(
+                    Button::new("github-skill-source")
+                        .label("View source")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::ExternalLink))
+                        .accessibility_label("View source on GitHub")
+                        .tooltip("Open the skill source on GitHub")
+                        .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                )
+            })
+        })
+        .into_any_element()
+}
+
+pub(super) fn candidate_source_url(candidate: &GitHubSkillCandidate) -> Option<url::Url> {
+    let path_parts = candidate.skill_path.split('/').collect::<Vec<_>>();
+    if !safe_source_segment(&candidate.repository.owner)
+        || !safe_source_segment(&candidate.repository.repo)
+        || candidate.commit_sha.len() != 40
+        || !candidate
+            .commit_sha
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+        || candidate.skill_path.len() > 1024
+        || path_parts.len() > 32
+        || path_parts.iter().any(|part| !safe_source_segment(part))
+    {
+        return None;
+    }
+    let mut url = url::Url::parse("https://github.com/").ok()?;
+    let mut segments = url.path_segments_mut().ok()?;
+    segments
+        .pop_if_empty()
+        .push(&candidate.repository.owner)
+        .push(&candidate.repository.repo)
+        .push("tree")
+        .push(&candidate.commit_sha);
+    for part in path_parts {
+        segments.push(part);
+    }
+    drop(segments);
+    Some(url)
+}
+
+fn safe_source_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 1024
+        && segment != "."
+        && segment != ".."
+        && !segment.contains('/')
+        && !segment.contains('\\')
+        && !segment.contains(':')
+        && !segment.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200b}'..='\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2060}'..='\u{2069}'
+                        | '\u{feff}'
+                )
+        })
 }
 
 fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) -> DialogFooter {

@@ -32,7 +32,7 @@ impl Render for DiscoverSkillsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(render_heading(cx))
+            .child(render_heading(self, cx))
             .child(render_toolbar(self, cx))
             .when_some(self.error.clone(), |page, error| {
                 page.child(div().text_color(theme.status_error).child(error))
@@ -58,7 +58,10 @@ impl Render for DiscoverSkillsView {
     }
 }
 
-fn render_heading(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
+fn render_heading(
+    view: &DiscoverSkillsView,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
     let theme = cx.hull_theme();
     let weak = cx.weak_entity();
     div()
@@ -89,6 +92,7 @@ fn render_heading(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
             Button::new("back-to-skills")
                 .label("Back to skills")
                 .outline()
+                .disabled(view.install_in_flight())
                 .on_click(move |_, _, cx| {
                     weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
                 }),
@@ -318,7 +322,6 @@ fn render_candidate(
     theme: crate::theme::Theme,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> AnyElement {
-    let commit = candidate.commit_sha.chars().take(8).collect::<String>();
     h_flex()
         .w_full()
         .items_center()
@@ -358,18 +361,9 @@ fn render_candidate(
                         .text_color(theme.text_muted)
                         .child(safe_text(&candidate.description)),
                 )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "{}/{} · {} · {}",
-                            safe_text(&candidate.repository.owner),
-                            safe_text(&candidate.repository.repo),
-                            safe_text(&candidate.skill_path),
-                            commit,
-                        )),
-                ),
+                .child(super::install::render_candidate_metadata(
+                    &candidate, 8, theme, false,
+                )),
         )
         .child(super::install::render_candidate_install_dialog(
             view, candidate, cx,

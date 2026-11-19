@@ -3,7 +3,9 @@ use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::ProjectId;
 use hull_runtime::skills::SkillDefinitionIdentity;
-use hull_runtime::{SkillDefinitionStatus, SkillManagementSnapshot, SkillSourceScope};
+use hull_runtime::{
+    SkillDefinitionStatus, SkillManagementSnapshot, SkillSourceScope, SkillSourceView,
+};
 use std::fmt::Display;
 
 struct SkillDetail {
@@ -69,9 +71,15 @@ impl SkillsView {
         project: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) {
+        let project_changed = self.project != project;
+        let disconnected = data.is_none();
         self.data = data.clone();
-        if self.project != project {
+        if project_changed {
             self.project = project;
+        }
+        if project_changed || disconnected {
+            self.snapshot = None;
+            self.error = None;
             self.detail = None;
             self.confirm_delete = false;
             self.definition_expanded = false;
@@ -80,11 +88,14 @@ impl SkillsView {
             discover.update(cx, |view, cx| view.set_context(data, project, cx));
         }
         self.refresh(cx);
+        cx.notify();
     }
 
     pub(super) fn set_project(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         if self.project != project {
             self.project = project;
+            self.snapshot = None;
+            self.error = None;
             self.detail = None;
             self.confirm_delete = false;
             self.definition_expanded = false;
@@ -94,6 +105,7 @@ impl SkillsView {
                 });
             }
             self.refresh(cx);
+            cx.notify();
         }
     }
 
@@ -356,12 +368,20 @@ impl SkillsView {
         cx.notify();
     }
 
-    fn unregister_folder(
-        &mut self,
-        source: hull_runtime::skills::SkillSourceId,
-        cx: &mut Context<Self>,
-    ) {
-        if self.busy {
+    fn unregister_folder(&mut self, source: SkillSourceView, cx: &mut Context<Self>) {
+        let source_is_current = self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.sources.iter().any(|registered| {
+                registered.id == source.id
+                    && registered.scope == source.scope
+                    && registered.can_unregister
+            })
+        });
+        let scope_is_current = match source.scope {
+            Some(SkillSourceScope::User) => true,
+            Some(SkillSourceScope::Project(project)) => self.project == Some(project),
+            None => false,
+        };
+        if self.busy || !source.can_unregister || !source_is_current || !scope_is_current {
             return;
         }
         let Some(data) = self.data.clone() else {
@@ -371,7 +391,7 @@ impl SkillsView {
         cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
-                    runtime.unregister_skill_source(source).await
+                    runtime.unregister_skill_source(source.id).await
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -403,3 +423,5 @@ where
 mod discover;
 mod folders;
 mod render;
+#[cfg(test)]
+mod tests;

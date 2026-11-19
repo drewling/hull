@@ -126,6 +126,7 @@ fn render_folder_row(
     cx: &App,
 ) -> AnyElement {
     let source_id = source.id.clone();
+    let remove_source = source.clone();
     let remove_weak = weak;
     let scope = match source.scope {
         Some(SkillSourceScope::User) => "User",
@@ -166,9 +167,9 @@ fn render_folder_row(
                     .tooltip(format!("Remove {scope} skill folder"))
                     .disabled(busy)
                     .on_click(move |_, _, app| {
-                        let source_id = source_id.clone();
+                        let source = remove_source.clone();
                         remove_weak
-                            .update(app, |view, cx| view.unregister_folder(source_id, cx))
+                            .update(app, |view, cx| view.unregister_folder(source, cx))
                             .ok();
                     }),
             )
