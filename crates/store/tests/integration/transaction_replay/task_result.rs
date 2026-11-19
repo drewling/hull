@@ -1,5 +1,6 @@
 use super::*;
 use hull_core::{ContentBlock, Message, MessageId, Role};
+use std::os::unix::fs::PermissionsExt;
 
 struct Fixture {
     directory: TempDir,
@@ -61,18 +62,56 @@ impl Fixture {
             .unwrap();
     }
 
-    fn read(&self) -> Result<Option<String>, StoreError> {
+    fn append_assistant_result(&self, text: String) {
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text { text }],
+        )
+        .with_covered_up_to(self.first);
         self.store
-            .latest_task_result_for_owner(
-                self.caller_run,
-                self.caller,
-                self.project,
-                self.target_task,
-            )
-            .unwrap()
-            .unwrap()
-            .1
-            .map(|result| result.map(|(_, text)| text))
+            .append_transcript(self.target_run, AttemptId::FIRST, &message)
+            .unwrap();
+    }
+
+    fn read(&self) -> Result<Option<String>, StoreError> {
+        let mut request = hull_store::TaskResultPageRequest::Start;
+        let mut text = String::new();
+        let mut previous_scan = None;
+        loop {
+            let page = self
+                .store
+                .latest_task_result_page_for_owner(
+                    self.caller_run,
+                    self.caller,
+                    self.project,
+                    self.target_task,
+                    request,
+                )?
+                .ok_or(StoreError::MalformedRecord)?;
+            match page {
+                hull_store::TaskResultPage::Scanning { cursor, .. } => {
+                    if previous_scan.as_ref() == Some(&cursor) {
+                        return Err(StoreError::InvalidTranscriptCursor);
+                    }
+                    previous_scan = Some(cursor.clone());
+                    request = hull_store::TaskResultPageRequest::Continue(cursor);
+                }
+                hull_store::TaskResultPage::NoResult { .. } => return Ok(None),
+                hull_store::TaskResultPage::Text {
+                    text: page_text,
+                    next_cursor,
+                    ..
+                } => {
+                    text.push_str(&page_text);
+                    if let Some(cursor) = next_cursor {
+                        request = hull_store::TaskResultPageRequest::Continue(cursor);
+                    } else {
+                        return Ok(Some(text));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -87,18 +126,104 @@ fn task_result_skips_valid_compaction_summary_after_the_final_reply() {
 }
 
 #[test]
-fn task_result_rejects_an_oversized_newer_message_without_exposing_it() {
+fn task_result_skips_an_oversized_newer_user_message_without_exposing_it() {
     let fixture = Fixture::new();
     fixture.append_summary("sensitive".repeat(150_000));
-    assert!(matches!(fixture.read(), Err(StoreError::LimitExceeded)));
+    assert_eq!(
+        fixture.read().unwrap().as_deref(),
+        Some("Actual worker result")
+    );
 }
 
 #[test]
-fn task_result_enforces_a_cumulative_byte_limit() {
+fn task_result_resumes_after_the_raw_json_byte_budget() {
     let fixture = Fixture::new();
-    fixture.append_summary("a".repeat(550_000));
-    fixture.append_summary("b".repeat(550_000));
-    assert!(matches!(fixture.read(), Err(StoreError::LimitExceeded)));
+    for _ in 0..5 {
+        fixture.append_summary("x".repeat(250_000));
+    }
+    assert_eq!(
+        fixture.read().unwrap().as_deref(),
+        Some("Actual worker result")
+    );
+}
+
+#[test]
+fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
+    let fixture = Fixture::new();
+    let expected = format!("{}🧵{}", "a".repeat(8_191), "b".repeat(1_100_000));
+    fixture.append_assistant_result(expected.clone());
+    let first = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let hull_store::TaskResultPage::Text {
+        text: first_text,
+        next_cursor: Some(cursor),
+        ..
+    } = first
+    else {
+        panic!("oversized assistant result should return a bounded first page");
+    };
+    assert_eq!(first_text.len(), 8_191);
+    let mut cursor_json = serde_json::to_value(&cursor).unwrap();
+    assert_eq!(cursor_json["text_offset"].as_u64(), Some(8_191));
+    cursor_json["text_offset"] = serde_json::json!(8_192);
+    let forged: hull_store::TaskResultCursor = serde_json::from_value(cursor_json.clone()).unwrap();
+    assert!(matches!(
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Continue(forged),
+        ),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+    cursor_json
+        .as_object_mut()
+        .unwrap()
+        .insert("extra".into(), serde_json::json!(true));
+    assert!(serde_json::from_value::<hull_store::TaskResultCursor>(cursor_json).is_err());
+
+    let mut text = first_text;
+    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
+    loop {
+        let page = fixture
+            .store
+            .latest_task_result_page_for_owner(
+                fixture.caller_run,
+                fixture.caller,
+                fixture.project,
+                fixture.target_task,
+                request,
+            )
+            .unwrap()
+            .unwrap();
+        let hull_store::TaskResultPage::Text {
+            text: page_text,
+            next_cursor,
+            ..
+        } = page
+        else {
+            panic!("text continuation should return another validated text page");
+        };
+        assert!(!page_text.is_empty());
+        assert!(page_text.len() <= 8192);
+        text.push_str(&page_text);
+        if let Some(cursor) = next_cursor {
+            request = hull_store::TaskResultPageRequest::Continue(cursor);
+        } else {
+            break;
+        }
+    }
+    assert_eq!(text, expected);
 }
 
 #[test]
@@ -149,13 +274,57 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
         .store
         .finish_run(run.id, RunState::Completed, run.seat, None)
         .unwrap();
-    let (record, result) = fixture
+    let page = fixture
         .store
-        .latest_task_result_for_owner(fixture.caller_run, fixture.caller, fixture.project, task)
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            task,
+            hull_store::TaskResultPageRequest::Start,
+        )
         .unwrap()
         .unwrap();
-    assert_eq!(record.context.run, run.id);
-    assert_eq!(result.unwrap(), None);
+    assert!(matches!(
+        page,
+        hull_store::TaskResultPage::NoResult { run: record } if record.context.run == run.id
+    ));
+}
+
+#[test]
+fn task_result_compatibility_read_rejects_text_over_its_memory_bound() {
+    let fixture = Fixture::new();
+    fixture.append_assistant_result("x".repeat(1_048_577));
+    let result = fixture
+        .store
+        .latest_task_result_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result.1, Err(StoreError::LimitExceeded)));
+}
+
+#[test]
+fn task_result_compatibility_read_keeps_its_scan_bound() {
+    let fixture = Fixture::new();
+    for _ in 0..100 {
+        fixture.append_summary("summary".into());
+    }
+    let result = fixture
+        .store
+        .latest_task_result_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(matches!(result.1, Err(StoreError::LimitExceeded)));
 }
 
 #[test]
@@ -175,12 +344,114 @@ fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
 }
 
 #[test]
-fn task_result_fails_closed_when_reverse_scan_is_exhausted() {
+fn task_result_resumes_after_the_record_scan_budget() {
     let fixture = Fixture::new();
     for _ in 0..100 {
         fixture.append_summary("x".repeat(9_000));
     }
-    assert!(matches!(fixture.read(), Err(StoreError::LimitExceeded)));
+    let first = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let hull_store::TaskResultPage::Scanning { cursor, .. } = first else {
+        panic!("the scan should stop at its record budget");
+    };
+    let second = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Continue(cursor),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(matches!(second, hull_store::TaskResultPage::Text { .. }));
+}
+
+#[test]
+fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
+    let fixture = Fixture::new();
+    for _ in 0..50 {
+        fixture.append_summary("summary".into());
+    }
+    fixture.append_assistant_result("Newer answer".into());
+    for _ in 0..150 {
+        fixture.append_summary("summary".into());
+    }
+    let page = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let hull_store::TaskResultPage::Scanning { cursor, .. } = page else {
+        panic!("the bounded scan should return a continuation");
+    };
+    let mut encoded = serde_json::to_value(&cursor).unwrap();
+    assert_eq!(encoded["phase"], "scan");
+    assert!(encoded["candidate"].is_null());
+    assert!(encoded["next_sequence"].as_u64().unwrap() > 1);
+    encoded["next_sequence"] = serde_json::json!(1);
+    let forged = serde_json::from_value(encoded).unwrap();
+
+    assert!(matches!(
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Continue(forged),
+        ),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+}
+
+#[test]
+fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
+    let fixture = Fixture::new();
+    for _ in 0..101 {
+        fixture.append_summary("summary".into());
+    }
+    let database = fixture.directory.path().join("hull.sqlite3");
+    let key_path = fixture
+        .directory
+        .path()
+        .join("hull.sqlite3.task-result-cursor-key");
+    let hull_seat = fixture.store.hull_seat_id();
+    let original = b"preserve the malformed key";
+    std::fs::write(&key_path, original).unwrap();
+    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert!(matches!(
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        ),
+        Err(StoreError::CursorSigningUnavailable)
+    ));
+    assert_eq!(std::fs::read(&key_path).unwrap(), original);
+    drop(fixture.store);
+
+    let reopened = Store::open(database).unwrap();
+    assert_eq!(reopened.hull_seat_id(), hull_seat);
+    assert_eq!(std::fs::read(key_path).unwrap(), original);
 }
 
 #[test]

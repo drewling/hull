@@ -17,6 +17,7 @@ use thiserror::Error;
 
 mod away;
 mod briefing;
+mod cursor_signing;
 mod decision;
 mod generation_admission;
 mod pending_messages;
@@ -82,7 +83,10 @@ pub(crate) use runs::{
 };
 pub use seat_model::SeatModelAdmission;
 pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
-pub use seat_view::{EnsureNativeSeatInput, SeatTranscriptRunSource};
+pub use seat_view::{
+    EnsureNativeSeatInput, SeatTranscriptRunSource, TaskResultCursor, TaskResultPage,
+    TaskResultPageRequest, TaskResultScanCandidate,
+};
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
 pub use todo::ReplaceSeatTodoPlanInput;
@@ -212,6 +216,8 @@ pub enum StoreError {
     WorkIncomplete,
     #[error("transcript cursor is not valid for this project and run")]
     InvalidTranscriptCursor,
+    #[error("task-result cursor signing is unavailable")]
+    CursorSigningUnavailable,
     #[error("transcript sequence contains a gap within the requested snapshot")]
     TranscriptGap,
     #[error("task does not exist")]
@@ -323,6 +329,7 @@ pub struct Store {
 
 struct StoreInner {
     hull_seat: SeatId,
+    cursor_key_file: Option<cursor_signing::CursorKeyFile>,
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
     _coordinator_lock: File,

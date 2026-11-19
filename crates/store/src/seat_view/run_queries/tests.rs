@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, CommandId, NewRun};
-use hull_core::RunTarget;
+use hull_core::{ContentBlock, Message, RunTarget};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{sync::mpsc, time::Duration};
 
