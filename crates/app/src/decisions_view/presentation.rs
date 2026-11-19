@@ -56,6 +56,29 @@ impl DecisionsView {
             .child(page_title("Inbox"))
     }
 
+    fn select_filter(
+        &mut self,
+        filter: DecisionInboxFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.filter == filter || self.state.answer_in_flight {
+            return;
+        }
+        let selected = self.state.selected;
+        self.state.change_filter(filter);
+        if self.state.selected != selected {
+            self.cancel_answer_recording(cx);
+            self.editor_decision = None;
+            self.editor.update(cx, |editor, cx| {
+                editor.set_value(String::new(), window, cx);
+            });
+        }
+        self.close_detail(window, cx);
+        self.confirmation = None;
+        self.reload(false, cx);
+    }
+
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let tabs = div()
@@ -97,21 +120,7 @@ impl DecisionsView {
                 })
                 .disabled(self.state.answer_in_flight)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.state.filter == filter || this.state.answer_in_flight {
-                        return;
-                    }
-                    let selected = this.state.selected;
-                    this.state.change_filter(filter);
-                    if this.state.selected != selected {
-                        this.cancel_answer_recording(cx);
-                        this.editor_decision = None;
-                        this.editor.update(cx, |editor, cx| {
-                            editor.set_value(String::new(), window, cx);
-                        });
-                    }
-                    this.close_detail(window, cx);
-                    this.confirmation = None;
-                    this.reload(false, cx);
+                    this.select_filter(filter, window, cx);
                 }));
             if selected {
                 button = button.bg(theme.raised);

@@ -436,59 +436,62 @@ impl DecisionsView {
                     .child("Or answer yourself"),
             );
         }
-        content = content.child(
-            div()
-                .w_full()
-                .rounded(px(SURFACE_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.raised)
-                .px(px(spacing::SM))
-                .pt(px(spacing::XS))
-                .pb(px(spacing::XXS))
-                .child(
-                    div()
-                        .id("inbox-answer-editor-events")
-                        .debug_selector(|| "inbox-answer-editor".to_owned())
-                        .w_full()
-                        .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
-                            window.focus_next(cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
-                            window.focus_prev(cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .capture_key_down(cx.listener(|this, event, window, cx| {
-                            if this.handle_inbox_editor_key(event, window, cx) {
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .child(
-                            Textarea::new(&self.editor)
-                                .appearance(true)
-                                .bordered(true)
-                                .bg(gpui::transparent_black())
-                                .border_color(gpui::transparent_black())
-                                .w_full()
-                                .aria_label("Your answer")
-                                .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .mt(px(spacing::XXS))
-                        .h(px(CONTROL_HEIGHT_SM))
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .child(self.render_answer_voice_controls(window, cx)),
-                ),
-        );
+        content = content.child(self.render_custom_answer_field(window, cx));
         content
+    }
+
+    fn render_custom_answer_field(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
+        div()
+            .w_full()
+            .rounded(px(SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .px(px(spacing::SM))
+            .pt(px(spacing::XS))
+            .pb(px(spacing::XXS))
+            .child(
+                div()
+                    .id("inbox-answer-editor-events")
+                    .debug_selector(|| "inbox-answer-editor".to_owned())
+                    .w_full()
+                    .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
+                        window.focus_next(cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
+                        window.focus_prev(cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .capture_key_down(cx.listener(|this, event, window, cx| {
+                        if this.handle_inbox_editor_key(event, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(
+                        Textarea::new(&self.editor)
+                            .appearance(true)
+                            .bordered(true)
+                            .bg(gpui::transparent_black())
+                            .border_color(gpui::transparent_black())
+                            .w_full()
+                            .aria_label("Your answer")
+                            .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .mt(px(spacing::XXS))
+                    .h(px(CONTROL_HEIGHT_SM))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .child(self.render_answer_voice_controls(window, cx)),
+            )
     }
 
     fn render_answer_choices(
