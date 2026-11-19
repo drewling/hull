@@ -87,8 +87,9 @@ pub(super) fn merge_spans(
     edges.sort_unstable();
     edges.dedup();
     let mut merged: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    for pair in edges.windows(2) {
-        let piece = pair[0]..pair[1];
+    for bounds in edges.windows(2) {
+        let &[start, end] = bounds else { continue };
+        let piece = start..end;
         let style = search
             .iter()
             .find(|(range, _)| range.start <= piece.start && piece.end <= range.end)

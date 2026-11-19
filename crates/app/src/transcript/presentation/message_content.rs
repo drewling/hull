@@ -190,6 +190,37 @@ pub(super) fn render_message_content(
     message_content
 }
 
+/// The copy button in a code block's header. It names the block by its transcript position.
+fn render_code_copy(
+    key: TranscriptMessageKey,
+    code_index: usize,
+    role: &str,
+    code: String,
+    context: &TranscriptRenderContext<'_>,
+) -> impl IntoElement {
+    let target = TranscriptCopyTarget::Code {
+        message: key,
+        index: code_index,
+    };
+    let copied = context.copied_target == Some(target);
+    let id = format!("transcript-code-copy-{}-{code_index}", key.suffix());
+    crate::components::copy_button(
+        id,
+        code_copy_accessibility_label(role, code_index),
+        code,
+        copied,
+        {
+            let weak = context.weak.clone();
+            move |_, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.show_copied(target, cx))
+                    .ok();
+            }
+        },
+        context.cx,
+    )
+}
+
 fn render_code_block(
     key: TranscriptMessageKey,
     code_index: usize,
@@ -204,23 +235,7 @@ fn render_code_block(
         message: key,
         index: code_index,
     };
-    let copied = context.copied_target == Some(target);
-    let id = format!("transcript-code-copy-{suffix}-{code_index}");
-    let copy_action = crate::components::copy_button(
-        id,
-        code_copy_accessibility_label(role, code_index),
-        code.clone(),
-        copied,
-        {
-            let weak = context.weak.clone();
-            move |_, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |this, cx| this.show_copied(target, cx))
-                    .ok();
-            }
-        },
-        context.cx,
-    );
+    let copy_action = render_code_copy(key, code_index, role, code.clone(), context);
     let scroll = context.code_scroll_controls.get(&target);
     let code_view = render_code_viewport(
         key,
