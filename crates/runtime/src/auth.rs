@@ -331,7 +331,7 @@ pub async fn login(
             let attempt = sessions
                 .begin_sign_in(existing.clone())
                 .await
-                .map_err(|error| provider_auth_failure("begin", &error))?;
+                .map_err(|_| AuthError::Provider)?;
             open_browser(attempt.authorization_url().as_str()).await?;
             sessions.complete_sign_in(attempt).await.map_err(|error| {
                 if error.is_user_cancelled() {
