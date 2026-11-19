@@ -14,7 +14,7 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | State | What shows |
 |---|---|
 | Default | Groups with chips; unbound actions show a muted "Add shortcut" chip. Chip tooltip "Change shortcut for {action}". |
-| Recording | Chip reads "Type shortcut" with "Press Escape to cancel. Backspace or Delete clears." in a reserved hint line; focus ring, no inverted fill; bound actions do not fire. Escape or leaving the row cancels; Backspace/Delete saves unbound. |
+| Recording | Chip reads "Type shortcut" with "Press Escape to cancel. Backspace or Delete clears." in the recording row only (the row grows and the rows below reflow; rows at rest reserve no hint line); focus ring, no inverted fill; bound actions do not fire. Escape or leaving the row cancels; Backspace/Delete saves unbound. |
 | Conflict | Chord refused; row says "Already used by {action}"; old binding stays. Shown in that row only. A rebound key's old binding no longer fires. |
 | Conflict from file | Both rows show "Conflict"; tooltip and detail name the other action and the winner, which dispatch follows. |
 | Customized | Ghost "Reset" before the chip; "Restore defaults" in footer, applies at once, no confirm. |
