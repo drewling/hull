@@ -146,6 +146,8 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
         "---\nname: review\ndescription: Review the work\n---\nOriginal review instructions\n",
     )
     .unwrap();
+    // TempDir may use macOS's /var alias while Runtime returns the canonical path.
+    let canonical_skill = skill.canonicalize().unwrap();
     let (runtime, provider) = setup(root.path());
     let registry = runtime
         .host_command_registry(Some(root.path()))
@@ -157,7 +159,7 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
         .find(|entry| entry.name == "review")
         .unwrap();
     assert_eq!(entry.description, "Review the work");
-    assert_eq!(entry.source.as_deref(), Some(skill.as_path()));
+    assert_eq!(entry.source.as_deref(), Some(canonical_skill.as_path()));
     assert_eq!(provider.request_count(), 0);
     let run = RunId::new();
     runtime
@@ -187,7 +189,7 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("Original review instructions"));
-    assert!(text.contains(skill.to_str().unwrap()));
+    assert!(text.contains(canonical_skill.to_str().unwrap()));
     assert!(!text.contains("Changed content"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
