@@ -316,6 +316,7 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
+pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 /// Status chip pills.
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
@@ -332,6 +333,7 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }
 pub const ICON_SIZE: f32 = 16.0;
+pub const INLINE_ICON_SIZE: f32 = 14.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;

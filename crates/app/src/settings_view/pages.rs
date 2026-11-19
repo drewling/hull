@@ -20,18 +20,25 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, spacing};
 pub(crate) enum SettingsPage {
     Providers,
     Learned,
+    Skills,
     Shortcuts,
     Voice,
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 4] =
-        [Self::Providers, Self::Learned, Self::Shortcuts, Self::Voice];
+    pub(super) const ALL: [Self; 5] = [
+        Self::Providers,
+        Self::Learned,
+        Self::Shortcuts,
+        Self::Voice,
+        Self::Skills,
+    ];
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Providers => "Providers",
             Self::Learned => "Learned",
+            Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
             Self::Voice => "Voice",
         }
@@ -41,6 +48,7 @@ impl SettingsPage {
         match self {
             Self::Providers => Icon::new(gpui_kit::assets::IconName::Plug),
             Self::Learned => Icon::new(gpui_kit::assets::IconName::Brain),
+            Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
         }

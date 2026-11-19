@@ -30,6 +30,7 @@ mod routine_work_acceptance;
 mod seat_view_facade;
 mod shared_todo;
 mod shell_output;
+mod skill_management;
 mod task_result_pages;
 mod user_profile;
 mod user_profile_limits;

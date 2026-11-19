@@ -4,18 +4,21 @@
 //! the selected skill is explicitly loaded. Call [`SkillRegistry::discover`] again to refresh the
 //! filesystem snapshot; the registry does not retain file contents.
 
+pub mod discovery;
 mod index;
+pub(crate) mod management;
+mod metadata;
 
-use serde::Deserialize;
+use hull_core::ContentHash;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
 
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
+const RESERVED_STAGING_DIRECTORY_PREFIX: &str = ".hull-skill-install-";
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
@@ -36,6 +39,36 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+pub(crate) fn builtin_skill_body(key: &str) -> Option<&'static str> {
+    BUILTIN_SKILLS
+        .iter()
+        .find(|(name, _, _)| *name == key)
+        .map(|(_, _, body)| *body)
+}
+
+pub(crate) fn parse_skill_body(
+    content: &str,
+    expected_name: &str,
+) -> Result<String, SkillLoadError> {
+    metadata::parse_skill_body(content, expected_name).map(str::to_owned)
+}
+
+#[derive(
+    Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize,
+)]
+pub struct SkillSourceId(pub String);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum SkillDefinitionIdentity {
+    File {
+        source_id: SkillSourceId,
+        canonical_path: PathBuf,
+    },
+    BuiltIn {
+        key: String,
+    },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SkillScope {
     BuiltIn,
@@ -49,10 +82,27 @@ pub struct SkillMetadata {
     pub description: String,
     pub source: PathBuf,
     pub scope: SkillScope,
+    pub source_id: SkillSourceId,
+    pub definition_hash: Option<ContentHash>,
     /// `true` skills remain explicitly loadable but are excluded from model invocation indexes.
     pub disable_model_invocation: bool,
     /// Lower-priority definitions with the same name, retained for visible collision diagnostics.
     pub shadowed_sources: Vec<PathBuf>,
+}
+
+impl SkillMetadata {
+    pub(crate) fn identity(&self) -> SkillDefinitionIdentity {
+        if self.scope == SkillScope::BuiltIn {
+            SkillDefinitionIdentity::BuiltIn {
+                key: self.name.clone(),
+            }
+        } else {
+            SkillDefinitionIdentity::File {
+                source_id: self.source_id.clone(),
+                canonical_path: self.source.clone(),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,6 +136,7 @@ pub struct SkillListPage {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SkillRegistry {
     entries: Vec<SkillMetadata>,
+    definitions: Vec<SkillMetadata>,
     diagnostics: Vec<SkillDiagnostic>,
     invalid_definition_names: Vec<String>,
 }
@@ -110,29 +161,33 @@ pub enum SkillLoadError {
     Read(#[source] std::io::Error),
 }
 
-#[derive(Debug)]
-enum MetadataReadError {
-    Io(std::io::Error),
-    MissingFrontmatter,
-    TooLarge,
-    Invalid {
-        name: Option<String>,
-        line: Option<usize>,
-    },
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Frontmatter {
-    name: Option<String>,
-    description: Option<String>,
-    #[serde(rename = "disable-model-invocation")]
-    disable_model_invocation: bool,
-}
-
 struct Candidate {
     metadata: SkillMetadata,
     priority: usize,
+}
+
+struct DiscoverySource<'a> {
+    id: &'a SkillSourceId,
+    scope: SkillScope,
+    priority: usize,
+}
+
+enum SkillDirectoryScanEntry {
+    ReservedStaging,
+    Directory(PathBuf),
+    Other,
+    Unreadable {
+        path: PathBuf,
+        error: std::io::Error,
+        context: &'static str,
+    },
+}
+
+#[derive(Default)]
+struct DiscoveryState {
+    candidates: Vec<Candidate>,
+    diagnostics: Vec<SkillDiagnostic>,
+    invalid_definition_names: Vec<String>,
 }
 
 impl SkillRegistry {
@@ -148,90 +203,58 @@ impl SkillRegistry {
         user_root: Option<&Path>,
         directory_limit: usize,
     ) -> Self {
-        let mut candidates = Vec::new();
-        let mut diagnostics = Vec::new();
-        let mut invalid_definition_names = Vec::new();
-        let mut priority = 0;
+        let discovery = DiscoveryState::fixed_roots(project_root, user_root, directory_limit);
+        Self::from_candidates(
+            discovery.candidates,
+            &[],
+            discovery.diagnostics,
+            discovery.invalid_definition_names,
+        )
+    }
 
-        'roots: for (scope, root) in [
-            (SkillScope::Project, project_root),
-            (SkillScope::User, user_root),
-        ] {
-            let Some(root) = root else {
-                continue;
-            };
-            if scope == SkillScope::Project && hull_store::validate_project_root(root).is_err() {
-                diagnostics.push(SkillDiagnostic {
-                    source: root.to_path_buf(),
-                    message: "Project folder changed or is unavailable.".into(),
-                    kind: SkillDiagnosticKind::IncompleteDiscovery,
-                });
-                break 'roots;
-            }
-            for folder in [".agents/skills", ".claude/skills"] {
-                let skills_root = root.join(folder);
-                if scope == SkillScope::Project
-                    && fs::canonicalize(&skills_root)
-                        .is_ok_and(|resolved| !resolved.starts_with(root))
-                {
-                    diagnostics.push(SkillDiagnostic {
-                        source: skills_root,
-                        message: "Skill folder resolves outside the registered project.".into(),
-                        kind: SkillDiagnosticKind::IncompleteDiscovery,
-                    });
-                    break 'roots;
-                }
-                let candidate_start = candidates.len();
-                let diagnostic_start = diagnostics.len();
-                discover_from_root(
-                    &skills_root,
-                    scope,
-                    priority,
-                    directory_limit,
-                    &mut candidates,
-                    &mut diagnostics,
-                    &mut invalid_definition_names,
-                );
-                if diagnostics[diagnostic_start..]
-                    .iter()
-                    .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-                {
-                    // An unseen definition in this source could shadow any lower-priority skill.
-                    // Discard this incomplete source and stop before admitting those candidates.
-                    candidates.truncate(candidate_start);
-                    break 'roots;
-                }
-                priority += 1;
-            }
-        }
+    #[must_use]
+    pub fn entries(&self) -> &[SkillMetadata] {
+        &self.entries
+    }
 
-        if !diagnostics
+    #[must_use]
+    pub fn diagnostics(&self) -> &[SkillDiagnostic] {
+        &self.diagnostics
+    }
+
+    #[must_use]
+    pub(crate) fn definitions(&self) -> &[SkillMetadata] {
+        &self.definitions
+    }
+
+    pub(crate) fn discover_managed(
+        roots: &[management::SkillSourceRoot],
+        disabled: &[SkillDefinitionIdentity],
+        directory_limit: usize,
+    ) -> Self {
+        management::discover(roots, disabled, directory_limit)
+    }
+
+    fn from_candidates(
+        candidates: Vec<Candidate>,
+        disabled: &[SkillDefinitionIdentity],
+        mut diagnostics: Vec<SkillDiagnostic>,
+        invalid_definition_names: Vec<String>,
+    ) -> Self {
+        let definitions = candidates
             .iter()
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-        {
-            candidates.extend(
-                BUILTIN_SKILLS
-                    .iter()
-                    .map(|(name, description, _)| Candidate {
-                        metadata: SkillMetadata {
-                            name: (*name).to_owned(),
-                            description: (*description).to_owned(),
-                            source: PathBuf::from(format!("hull:skill/{name}")),
-                            scope: SkillScope::BuiltIn,
-                            disable_model_invocation: false,
-                            shadowed_sources: Vec::new(),
-                        },
-                        priority,
-                    }),
-            );
-        }
+            .map(|candidate| candidate.metadata.clone())
+            .collect();
+        let mut candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| !disabled.contains(&candidate.metadata.identity()))
+            .collect();
         candidates.sort_by(|left, right| {
             left.priority
                 .cmp(&right.priority)
                 .then_with(|| left.metadata.name.cmp(&right.metadata.name))
                 .then_with(|| left.metadata.source.cmp(&right.metadata.source))
         });
-
         let mut chosen = BTreeMap::<String, SkillMetadata>::new();
         for candidate in candidates {
             let name = candidate.metadata.name.clone();
@@ -250,22 +273,12 @@ impl SkillRegistry {
                 chosen.insert(name, candidate.metadata);
             }
         }
-
         Self {
             entries: chosen.into_values().collect(),
+            definitions,
             diagnostics,
             invalid_definition_names,
         }
-    }
-
-    #[must_use]
-    pub fn entries(&self) -> &[SkillMetadata] {
-        &self.entries
-    }
-
-    #[must_use]
-    pub fn diagnostics(&self) -> &[SkillDiagnostic] {
-        &self.diagnostics
     }
 
     /// Loads the chosen skill body from disk. Re-discover first when the filesystem may have
@@ -294,7 +307,7 @@ impl SkillRegistry {
             .parent()
             .and_then(Path::parent)
             .ok_or(SkillLoadError::Changed)?;
-        let body = read_skill_body(&metadata.source, skills_root, name)?;
+        let body = metadata::read_skill_body(&metadata.source, skills_root, name)?;
         Ok(LoadedSkill { metadata, body })
     }
 
@@ -320,303 +333,331 @@ impl SkillRegistry {
     }
 }
 
-fn discover_from_root(
-    skills_root: &Path,
-    scope: SkillScope,
-    priority: usize,
-    directory_limit: usize,
-    candidates: &mut Vec<Candidate>,
-    diagnostics: &mut Vec<SkillDiagnostic>,
-    invalid_definition_names: &mut Vec<String>,
-) {
-    match fs::symlink_metadata(skills_root) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => return,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(error) => {
-            diagnostics.push(SkillDiagnostic {
-                source: skills_root.to_path_buf(),
-                message: format!("skills directory could not be inspected: {error}"),
-                kind: SkillDiagnosticKind::IncompleteDiscovery,
-            });
-            return;
+impl DiscoveryState {
+    fn fixed_roots(
+        project_root: Option<&Path>,
+        user_root: Option<&Path>,
+        directory_limit: usize,
+    ) -> Self {
+        let mut discovery = Self::default();
+        let mut priority = 0;
+
+        'roots: for (scope, root) in [
+            (SkillScope::Project, project_root),
+            (SkillScope::User, user_root),
+        ] {
+            let Some(root) = root else {
+                continue;
+            };
+            if scope == SkillScope::Project && hull_store::validate_project_root(root).is_err() {
+                discovery.push_incomplete(root, "Project folder changed or is unavailable.");
+                break 'roots;
+            }
+            for folder in [".agents/skills", ".claude/skills"] {
+                let skills_root = root.join(folder);
+                if scope == SkillScope::Project
+                    && fs::canonicalize(&skills_root)
+                        .is_ok_and(|resolved| !resolved.starts_with(root))
+                {
+                    discovery.push_incomplete(
+                        &skills_root,
+                        "Skill folder resolves outside the registered project.",
+                    );
+                    break 'roots;
+                }
+                let source_id = SkillSourceId(format!("fixed:{}", skills_root.display()));
+                let source = DiscoverySource {
+                    id: &source_id,
+                    scope,
+                    priority,
+                };
+                let candidate_start = discovery.candidates.len();
+                let diagnostic_start = discovery.diagnostics.len();
+                discovery.discover_root(&skills_root, &source, directory_limit);
+                if discovery.has_incomplete_since(diagnostic_start) {
+                    // An unseen definition in this source could shadow any lower-priority skill.
+                    // Discard this incomplete source and stop before admitting those candidates.
+                    discovery.candidates.truncate(candidate_start);
+                    break 'roots;
+                }
+                priority += 1;
+            }
         }
+
+        if !discovery.is_incomplete() {
+            discovery.append_builtins(priority);
+        }
+        discovery
     }
 
-    let entries = match fs::read_dir(skills_root) {
-        Ok(entries) => entries,
-        Err(error) => {
-            diagnostics.push(SkillDiagnostic {
-                source: skills_root.to_path_buf(),
-                message: format!("skills directory could not be read: {error}"),
-                kind: SkillDiagnosticKind::IncompleteDiscovery,
-            });
-            return;
-        }
-    };
-    let mut directories = Vec::new();
-    let mut entries = entries;
-    for entry in entries.by_ref().take(directory_limit) {
-        match entry {
-            Ok(entry) => match entry.file_type() {
-                Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
-                    directories.push(entry.path());
-                }
-                Ok(_) => {}
-                Err(error) => diagnostics.push(SkillDiagnostic {
-                    source: entry.path(),
-                    message: format!("skill directory could not be inspected: {error}"),
-                    kind: SkillDiagnosticKind::IncompleteDiscovery,
-                }),
-            },
-            Err(error) => diagnostics.push(SkillDiagnostic {
-                source: skills_root.to_path_buf(),
-                message: format!("skill directory entry could not be read: {error}"),
-                kind: SkillDiagnosticKind::IncompleteDiscovery,
-            }),
-        }
+    fn has_incomplete_since(&self, start: usize) -> bool {
+        self.diagnostics
+            .iter()
+            .skip(start)
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
     }
-    if entries.next().is_some() {
-        diagnostics.push(SkillDiagnostic {
-            source: skills_root.to_path_buf(),
-            message: "skill directory entry scan limit reached; additional skills may be missing"
-                .to_owned(),
+
+    fn is_incomplete(&self) -> bool {
+        self.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
+    }
+
+    fn append_builtins(&mut self, priority: usize) {
+        self.candidates.extend(
+            BUILTIN_SKILLS
+                .iter()
+                .map(|(name, description, _)| Candidate {
+                    metadata: SkillMetadata {
+                        name: (*name).to_owned(),
+                        description: (*description).to_owned(),
+                        source: PathBuf::from(format!("hull:skill/{name}")),
+                        scope: SkillScope::BuiltIn,
+                        source_id: SkillSourceId("builtin".to_owned()),
+                        definition_hash: None,
+                        disable_model_invocation: false,
+                        shadowed_sources: Vec::new(),
+                    },
+                    priority,
+                }),
+        );
+    }
+
+    fn push_incomplete(&mut self, source: &Path, message: impl Into<String>) {
+        self.diagnostics.push(SkillDiagnostic {
+            source: source.to_path_buf(),
+            message: message.into(),
             kind: SkillDiagnosticKind::IncompleteDiscovery,
         });
     }
-    directories.sort();
 
-    for directory in directories {
-        discover_skill(
-            &directory,
-            scope,
-            priority,
-            candidates,
-            diagnostics,
-            invalid_definition_names,
-        );
+    fn discover_root(
+        &mut self,
+        skills_root: &Path,
+        source: &DiscoverySource<'_>,
+        directory_limit: usize,
+    ) {
+        let Some(directories) = self.skill_directories(skills_root, directory_limit) else {
+            return;
+        };
+        for directory in directories {
+            self.discover_skill(&directory, source);
+        }
     }
-}
 
-fn discover_skill(
-    directory: &Path,
-    scope: SkillScope,
-    priority: usize,
-    candidates: &mut Vec<Candidate>,
-    diagnostics: &mut Vec<SkillDiagnostic>,
-    invalid_definition_names: &mut Vec<String>,
-) {
-    let source = directory.join("SKILL.md");
-    match fs::symlink_metadata(&source) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-        Ok(metadata) => {
-            let message = if metadata.file_type().is_symlink() {
-                "skill metadata file is a symlink and was ignored"
-            } else {
-                "skill metadata path is not a regular file"
-            };
-            diagnostics.push(SkillDiagnostic {
-                source,
-                message: message.into(),
+    fn skill_directories(
+        &mut self,
+        skills_root: &Path,
+        directory_limit: usize,
+    ) -> Option<Vec<PathBuf>> {
+        let entries = self.open_skill_directory(skills_root)?;
+        Some(self.scan_skill_directory_entries(skills_root, entries, directory_limit))
+    }
+
+    fn scan_skill_directory_entries(
+        &mut self,
+        skills_root: &Path,
+        mut raw_entries: fs::ReadDir,
+        directory_limit: usize,
+    ) -> Vec<PathBuf> {
+        // Cap raw reads at the slot limit plus one staging entry and one overflow probe.
+        let raw_entry_limit = directory_limit
+            .saturating_add(1)
+            .min(MAX_DISCOVERED_DIRECTORIES + 1);
+        let mut eligible_entries = 0;
+        let mut directories = Vec::new();
+        for entry in raw_entries.by_ref().take(raw_entry_limit) {
+            match Self::classify_skill_directory_entry(entry, skills_root) {
+                SkillDirectoryScanEntry::ReservedStaging => continue,
+                SkillDirectoryScanEntry::Directory(path) => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                    directories.push(path);
+                }
+                SkillDirectoryScanEntry::Other => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                }
+                SkillDirectoryScanEntry::Unreadable {
+                    path,
+                    error,
+                    context,
+                } => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                    self.push_incomplete(&path, format!("{context}: {error}"));
+                }
+            }
+        }
+        if eligible_entries > directory_limit {
+            self.push_incomplete(
+                skills_root,
+                "skill directory entry scan limit reached; additional skills may be missing",
+            );
+        } else if raw_entries.next().is_some() {
+            self.push_incomplete(
+                skills_root,
+                "skill directory raw-entry scan limit reached; additional skills may be missing",
+            );
+        }
+        directories.sort();
+        directories
+    }
+
+    fn classify_skill_directory_entry(
+        entry: std::io::Result<fs::DirEntry>,
+        skills_root: &Path,
+    ) -> SkillDirectoryScanEntry {
+        match entry {
+            Ok(entry) => match entry.file_type() {
+                Ok(file_type)
+                    if file_type.is_dir()
+                        && !file_type.is_symlink()
+                        && entry.file_name().to_str().is_some_and(|name| {
+                            name.starts_with(RESERVED_STAGING_DIRECTORY_PREFIX)
+                        }) =>
+                {
+                    SkillDirectoryScanEntry::ReservedStaging
+                }
+                Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
+                    SkillDirectoryScanEntry::Directory(entry.path())
+                }
+                Ok(_) => SkillDirectoryScanEntry::Other,
+                Err(error) => SkillDirectoryScanEntry::Unreadable {
+                    path: entry.path(),
+                    error,
+                    context: "skill directory could not be inspected",
+                },
+            },
+            Err(error) => SkillDirectoryScanEntry::Unreadable {
+                path: skills_root.to_path_buf(),
+                error,
+                context: "skill directory entry could not be read",
+            },
+        }
+    }
+
+    fn open_skill_directory(&mut self, skills_root: &Path) -> Option<fs::ReadDir> {
+        let metadata = match fs::symlink_metadata(skills_root) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                self.push_incomplete(
+                    skills_root,
+                    format!("skills directory could not be inspected: {error}"),
+                );
+                return None;
+            }
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return None;
+        }
+        match fs::read_dir(skills_root) {
+            Ok(entries) => Some(entries),
+            Err(error) => {
+                self.push_incomplete(
+                    skills_root,
+                    format!("skills directory could not be read: {error}"),
+                );
+                None
+            }
+        }
+    }
+
+    fn discover_skill(&mut self, directory: &Path, source: &DiscoverySource<'_>) {
+        let path = directory.join("SKILL.md");
+        let Some((frontmatter, definition_hash)) = self.read_frontmatter(&path) else {
+            return;
+        };
+        let Some(name) = frontmatter.name else {
+            self.diagnostics.push(SkillDiagnostic {
+                source: path,
+                message: "skill metadata requires non-empty `name` and `description`".into(),
+                kind: SkillDiagnosticKind::Definition,
+            });
+            return;
+        };
+        let Some(description) = frontmatter.description else {
+            self.invalid_definition_names.push(name);
+            self.diagnostics.push(SkillDiagnostic {
+                source: path,
+                message: "skill metadata requires non-empty `name` and `description`".into(),
+                kind: SkillDiagnosticKind::Definition,
+            });
+            return;
+        };
+        if !metadata::valid_name(&name) || description.trim().is_empty() {
+            if metadata::valid_name(&name) {
+                self.invalid_definition_names.push(name);
+            }
+            self.diagnostics.push(SkillDiagnostic {
+                source: path,
+                message: "skill metadata has an invalid name or empty description".into(),
                 kind: SkillDiagnosticKind::Definition,
             });
             return;
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(error) => {
-            diagnostics.push(SkillDiagnostic {
-                source,
-                message: format!("skill metadata could not be inspected: {error}"),
-                kind: SkillDiagnosticKind::IncompleteDiscovery,
-            });
-            return;
-        }
-    }
-    match read_frontmatter(&source) {
-        Ok(frontmatter) => {
-            let Some(name) = frontmatter.name else {
-                diagnostics.push(SkillDiagnostic {
-                    source,
-                    message: "skill metadata requires non-empty `name` and `description`".into(),
-                    kind: SkillDiagnosticKind::Definition,
-                });
-                return;
-            };
-            let Some(description) = frontmatter.description else {
-                invalid_definition_names.push(name);
-                diagnostics.push(SkillDiagnostic {
-                    source,
-                    message: "skill metadata requires non-empty `name` and `description`".into(),
-                    kind: SkillDiagnosticKind::Definition,
-                });
-                return;
-            };
-            if !valid_name(&name) || description.trim().is_empty() {
-                if valid_name(&name) {
-                    invalid_definition_names.push(name.clone());
-                }
-                diagnostics.push(SkillDiagnostic {
-                    source,
-                    message: "skill metadata has an invalid name or empty description".into(),
-                    kind: SkillDiagnosticKind::Definition,
-                });
-                return;
-            }
-            candidates.push(Candidate {
-                metadata: SkillMetadata {
-                    name,
-                    description: description.trim().to_owned(),
-                    source,
-                    scope,
-                    disable_model_invocation: frontmatter.disable_model_invocation,
-                    shadowed_sources: Vec::new(),
-                },
-                priority,
-            });
-        }
-        Err(error) => {
-            let (message, kind) = metadata_read_diagnostic(error, invalid_definition_names);
-            diagnostics.push(SkillDiagnostic {
-                source,
-                message,
-                kind,
-            });
-        }
-    }
-}
-
-fn metadata_read_diagnostic(
-    error: MetadataReadError,
-    invalid_definition_names: &mut Vec<String>,
-) -> (String, SkillDiagnosticKind) {
-    let kind = match &error {
-        MetadataReadError::Io(_) | MetadataReadError::TooLarge => {
-            SkillDiagnosticKind::IncompleteDiscovery
-        }
-        MetadataReadError::MissingFrontmatter | MetadataReadError::Invalid { .. } => {
-            SkillDiagnosticKind::Definition
-        }
-    };
-    let message = match error {
-        MetadataReadError::Io(error) => format!("skill metadata could not be read: {error}"),
-        MetadataReadError::MissingFrontmatter => "skill must start with YAML frontmatter".into(),
-        MetadataReadError::TooLarge => "skill file is larger than the project file limit".into(),
-        MetadataReadError::Invalid { name, line } => {
-            if let Some(name) = name {
-                invalid_definition_names.push(name);
-            }
-            line.map_or_else(
-                || "skill frontmatter is invalid YAML".into(),
-                |line| format!("skill frontmatter is invalid YAML at line {line}"),
-            )
-        }
-    };
-    (message, kind)
-}
-
-fn read_frontmatter(path: &Path) -> Result<Frontmatter, MetadataReadError> {
-    let content = read_bounded_text(path)
-        .map_err(|error| match error.kind() {
-            std::io::ErrorKind::InvalidData => MetadataReadError::Invalid {
-                name: None,
-                line: None,
+        self.candidates.push(Candidate {
+            metadata: SkillMetadata {
+                name,
+                description: description.trim().to_owned(),
+                source: path,
+                scope: source.scope,
+                source_id: source.id.clone(),
+                definition_hash: Some(definition_hash),
+                disable_model_invocation: frontmatter.disable_model_invocation,
+                shadowed_sources: Vec::new(),
             },
-            _ => MetadataReadError::Io(error),
-        })?
-        .ok_or(MetadataReadError::TooLarge)?;
-    let Some((yaml, _body)) = split_frontmatter(&content) else {
-        return Err(MetadataReadError::MissingFrontmatter);
-    };
-    serde_yaml_ng::from_str(yaml).map_err(|error| MetadataReadError::Invalid {
-        name: recover_name(yaml),
-        // The YAML starts just after the opening `---` line in the skill file.
-        line: error
-            .location()
-            .map(|location| location.line().saturating_add(1)),
-    })
-}
+            priority: source.priority,
+        });
+    }
 
-fn recover_name(yaml: &str) -> Option<String> {
-    let name = yaml.lines().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        (key.trim() == "name").then(|| value.trim().trim_matches(['"', '\'']))
-    })?;
-    valid_name(name).then(|| name.to_owned())
-}
-
-fn read_skill_body(
-    path: &Path,
-    skills_root: &Path,
-    expected_name: &str,
-) -> Result<String, SkillLoadError> {
-    let canonical_root = fs::canonicalize(skills_root).map_err(SkillLoadError::Read)?;
-    let skill_dir = path.parent().ok_or(SkillLoadError::Changed)?;
-    let canonical_skill_dir = fs::canonicalize(skill_dir).map_err(SkillLoadError::Read)?;
-    let canonical_source = fs::canonicalize(path).map_err(SkillLoadError::Read)?;
-    if !canonical_skill_dir.starts_with(&canonical_root)
-        || !canonical_source.starts_with(&canonical_skill_dir)
-    {
-        return Err(SkillLoadError::Changed);
-    }
-    let metadata = fs::metadata(&canonical_source).map_err(SkillLoadError::Read)?;
-    if !metadata.is_file() {
-        return Err(SkillLoadError::Changed);
-    }
-    let content = read_bounded_text(&canonical_source)
-        .map_err(SkillLoadError::Read)?
-        .ok_or(SkillLoadError::Changed)?;
-    let (frontmatter, body) = split_frontmatter(&content).ok_or(SkillLoadError::Changed)?;
-    let metadata: Frontmatter =
-        serde_yaml_ng::from_str(frontmatter).map_err(|_| SkillLoadError::Changed)?;
-    if metadata.name.as_deref() != Some(expected_name)
-        || metadata.description.as_deref().is_none_or(str::is_empty)
-    {
-        return Err(SkillLoadError::Changed);
-    }
-    Ok(body.to_owned())
-}
-
-fn read_bounded_text(path: &Path) -> std::io::Result<Option<String>> {
-    let max_bytes = crate::MAX_PROJECT_FILE_BYTES as u64;
-    let file = File::open(path)?;
-    let mut content = String::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_string(&mut content)?;
-    if content.len() as u64 > max_bytes {
-        Ok(None)
-    } else {
-        Ok(Some(content))
-    }
-}
-
-fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
-    let first_line_end = content.find('\n')? + 1;
-    if content[..first_line_end].trim_end_matches(['\r', '\n']) != "---" {
-        return None;
-    }
-    let rest = &content[first_line_end..];
-    let mut offset = 0;
-    for line in rest.split_inclusive('\n') {
-        let next_offset = offset + line.len();
-        if line.trim_end_matches(['\r', '\n']) == "---" {
-            return Some((&rest[..offset], &rest[next_offset..]));
+    fn read_frontmatter(&mut self, source: &Path) -> Option<(metadata::Frontmatter, ContentHash)> {
+        match fs::symlink_metadata(source) {
+            Ok(file_metadata)
+                if file_metadata.is_file() && !file_metadata.file_type().is_symlink() => {}
+            Ok(file_metadata) => {
+                let message = if file_metadata.file_type().is_symlink() {
+                    "skill metadata file is a symlink and was ignored"
+                } else {
+                    "skill metadata path is not a regular file"
+                };
+                self.diagnostics.push(SkillDiagnostic {
+                    source: source.to_path_buf(),
+                    message: message.into(),
+                    kind: SkillDiagnosticKind::Definition,
+                });
+                return None;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                self.push_incomplete(
+                    source,
+                    format!("skill metadata could not be inspected: {error}"),
+                );
+                return None;
+            }
         }
-        offset = next_offset;
+        match metadata::read_frontmatter(source) {
+            Ok(metadata) => Some(metadata),
+            Err(error) => {
+                let (message, kind) =
+                    metadata::metadata_read_diagnostic(error, &mut self.invalid_definition_names);
+                self.diagnostics.push(SkillDiagnostic {
+                    source: source.to_path_buf(),
+                    message,
+                    kind,
+                });
+                None
+            }
+        }
     }
-    if rest[offset..].trim_end_matches(['\r', '\n']) == "---" {
-        return Some((&rest[..offset], ""));
-    }
-    None
-}
-
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
 }
 
 #[cfg(test)]
@@ -672,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn project_skill_wins_and_bad_metadata_does_not_hide_valid_entries() {
+    fn project_skill_wins_and_shadowed_definitions_are_reported() {
         let temp = tempfile::tempdir().unwrap();
         let project = temp.path().join("project");
         let user = temp.path().join("user");
@@ -683,20 +724,57 @@ mod tests {
             "Review the project changes.",
             "project body",
         );
-        write_skill(
+        let lower_project_skill = write_skill(
             &project,
             ".claude/skills/review-diff/SKILL.md",
             "review-diff",
             "Lower-priority project duplicate.",
             "duplicate body",
         );
-        write_skill(
+        let user_skill = write_skill(
             &user,
             ".agents/skills/review-diff/SKILL.md",
             "review-diff",
             "User duplicate.",
             "user body",
         );
+
+        let registry = SkillRegistry::discover(Some(&project), Some(&user));
+        let skill = registry
+            .entries()
+            .iter()
+            .find(|entry| entry.name == "review-diff")
+            .unwrap();
+        assert_eq!(skill.source, project_skill);
+        assert_eq!(skill.scope, SkillScope::Project);
+        assert_eq!(skill.shadowed_sources.len(), 2);
+        assert_eq!(registry.diagnostics().len(), 2);
+        assert!(
+            registry
+                .diagnostics()
+                .iter()
+                .any(|item| item.source == lower_project_skill)
+        );
+        assert!(
+            registry
+                .diagnostics()
+                .iter()
+                .any(|item| item.source == user_skill)
+        );
+        let model_index = registry.model_index();
+        assert!(model_index.contains("review-diff"));
+        assert!(model_index.contains(&format!(
+            "Skill definition at {}: duplicate skill `review-diff` is shadowed by a higher-priority source",
+            lower_project_skill.display()
+        )));
+        assert!(!model_index.contains("duplicate body"));
+        assert_eq!(registry.load("review-diff").unwrap().body, "project body");
+    }
+
+    #[test]
+    fn malformed_and_manual_only_skills_remain_hidden_from_model_index() {
+        let temp = tempfile::tempdir().unwrap();
+        let user = temp.path().join("user");
         let malformed = user.join(".claude/skills/incomplete/SKILL.md");
         fs::create_dir_all(malformed.parent().unwrap()).unwrap();
         fs::write(&malformed, "---\nname: incomplete\n---\nbody").unwrap();
@@ -714,34 +792,20 @@ mod tests {
         )
         .unwrap();
 
-        let registry = SkillRegistry::discover(Some(&project), Some(&user));
-        let skill = registry
-            .entries()
-            .iter()
-            .find(|entry| entry.name == "review-diff")
-            .unwrap();
-        assert_eq!(skill.source, project_skill);
-        assert_eq!(skill.scope, SkillScope::Project);
-        assert_eq!(skill.shadowed_sources.len(), 2);
-        assert_eq!(registry.diagnostics().len(), 3);
+        let registry = SkillRegistry::discover(None, Some(&user));
+        assert_eq!(registry.diagnostics().len(), 1);
         assert!(
             registry
                 .diagnostics()
                 .iter()
-                .any(|diagnostic| diagnostic.source == malformed)
+                .any(|item| item.source == malformed)
         );
         let model_index = registry.model_index();
-        assert!(model_index.contains("review-diff"));
         assert!(!model_index.contains("manual-only"));
-        assert!(model_index.contains(&format!(
-            "Skill definition at {}: duplicate skill `review-diff` is shadowed by a higher-priority source",
-            project.join(".claude/skills/review-diff/SKILL.md").display()
-        )));
         assert!(model_index.contains(&format!(
             "Skill definition at {}: skill metadata requires non-empty `name` and `description`",
             malformed.display()
         )));
-        assert!(!model_index.contains("duplicate body"));
         assert!(!model_index.contains("private procedure"));
         assert!(matches!(
             registry.load_for_model("manual-only"),
@@ -751,7 +815,6 @@ mod tests {
             registry.load_for_model("incomplete"),
             Err(SkillLoadError::InvalidDefinition)
         ));
-        assert_eq!(registry.load("review-diff").unwrap().body, "project body");
     }
 
     #[test]

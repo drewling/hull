@@ -1,7 +1,8 @@
 //! Skill preparation keeps filesystem traversal off async executor threads.
 
-use crate::{Runtime, ToolBackend, ToolRegistration, skills::SkillRegistry};
+use crate::{Runtime, ToolBackend, ToolRegistration};
 use hull_core::ProjectId;
+use std::sync::Arc;
 
 impl Runtime {
     pub(super) async fn project_skill_registration(
@@ -74,13 +75,21 @@ impl Runtime {
             .ok()?
             .project
             .root;
+        let config_path = crate::skill_management::configuration_path(&self.inner.artifact_root);
+        let config_lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             hull_store::validate_project_root(&project_root).map_err(|_| crate::RuntimeError::InvalidProjectRoot)?;
-            let mut index =
-                SkillRegistry::discover(Some(&project_root), user_root.as_deref()).model_index();
+            let _guard = config_lock.lock().map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+            let registry = crate::skill_management::configured_registry(
+                &config_path,
+                Some(project),
+                Some(&project_root),
+                user_root.as_deref(),
+            )?;
+            let mut index = registry.model_index();
             if user_root.is_none() {
                 index.push_str(
-                    "\nUser-level skills are unavailable because HOME is not set. Set HOME to enable them.\n",
+                    "\nFixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n",
                 );
             }
             Ok(index)

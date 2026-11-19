@@ -15,7 +15,10 @@ use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_core::{McpCall, Timestamp};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
@@ -503,6 +506,9 @@ impl Runtime {
                 .filter(|(registered_project, _)| *registered_project == project)
                 .map_or(roster.project.root, |(_, root)| root.clone());
             let user_root = user_root.clone();
+            let config_path =
+                crate::skill_management::configuration_path(&self.inner.artifact_root);
+            let config_lock = Arc::clone(&self.inner.skill_config_lock);
             let arguments = call
                 .arguments()
                 .as_object()
@@ -519,9 +525,18 @@ impl Runtime {
             skill_tool::dispatch(
                 cancellation,
                 self.blocking_call(move || {
-                    Ok(skill_tool::invoke(
+                    let _guard = config_lock
+                        .lock()
+                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                    let registry = crate::skill_management::configured_registry(
+                        &config_path,
+                        Some(project),
                         Some(&project_root),
                         user_root.as_deref(),
+                    )?;
+                    Ok(skill_tool::invoke_registry(
+                        &registry,
+                        user_root.is_none(),
                         name.as_deref(),
                     ))
                 }),

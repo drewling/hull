@@ -380,6 +380,9 @@ async fn execute(
                 return tool_error("unknown_tool", "skill is unavailable");
             };
             let user_root = user_root.clone();
+            let config_path =
+                crate::skill_management::configuration_path(&runtime.inner.artifact_root);
+            let config_lock = std::sync::Arc::clone(&runtime.inner.skill_config_lock);
             let name = call
                 .arguments()
                 .get("name")
@@ -388,9 +391,18 @@ async fn execute(
             crate::skill_tool::dispatch(
                 cancellation,
                 runtime.blocking_call(move || {
-                    Ok(crate::skill_tool::invoke(
+                    let _guard = config_lock
+                        .lock()
+                        .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+                    let registry = crate::skill_management::configured_registry(
+                        &config_path,
+                        None,
                         None,
                         user_root.as_deref(),
+                    )?;
+                    Ok(crate::skill_tool::invoke_registry(
+                        &registry,
+                        user_root.is_none(),
                         name.as_deref(),
                     ))
                 }),

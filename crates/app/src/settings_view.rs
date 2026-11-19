@@ -21,6 +21,7 @@ mod pages;
 mod providers;
 mod shortcuts_input;
 mod shortcuts_render;
+mod skills;
 #[cfg(feature = "voice")]
 mod voice_install;
 
@@ -53,6 +54,8 @@ pub(crate) struct SettingsView {
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
+    skills: Option<gpui::Entity<skills::SkillsView>>,
+    selected_project: Option<hull_core::ProjectId>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
@@ -102,6 +105,8 @@ impl SettingsView {
             window_handle,
             runtime_starting: false,
             learned: None,
+            skills: Some(cx.new(|cx| skills::SkillsView::new(None, None, window, cx))),
+            selected_project: None,
             #[cfg(feature = "voice")]
             voice_install: None,
             scroll,
@@ -128,6 +133,19 @@ impl SettingsView {
             let (root, executor) = (dir.join("artifacts"), data.executor());
             self.voice_install =
                 Some(cx.new(|cx| voice_install::VoiceInstall::new(root, executor, cx)));
+        }
+        if let Some(data) = data.clone() {
+            if let Some(view) = &self.skills {
+                view.update(cx, |view, cx| {
+                    view.set_context(Some(data.clone()), self.selected_project, cx)
+                });
+            }
+        } else {
+            if let Some(view) = &self.skills {
+                view.update(cx, |view, cx| {
+                    view.set_context(None, self.selected_project, cx)
+                });
+            }
         }
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
@@ -161,6 +179,19 @@ impl SettingsView {
 
     pub(super) fn retry_runtime(&mut self, cx: &mut Context<Self>) {
         cx.emit(SettingsEvent::RetryRuntime);
+    }
+
+    pub(crate) fn set_project_context(
+        &mut self,
+        project: Option<hull_core::ProjectId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_project != project {
+            self.selected_project = project;
+            if let Some(skills) = &self.skills {
+                skills.update(cx, |skills, cx| skills.set_project(project, cx));
+            }
+        }
     }
 }
 
@@ -198,6 +229,14 @@ impl Render for SettingsView {
                 .render(self.runtime_starting, cx)
                 .into_any_element(),
             SettingsPage::Learned => self.render_learned(cx),
+            SettingsPage::Skills => self.skills.as_ref().map_or_else(
+                || {
+                    div()
+                        .child("Connect Hull to manage skills.")
+                        .into_any_element()
+                },
+                |skills| skills.clone().into_any_element(),
+            ),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::Voice => div()
                 .w_full()

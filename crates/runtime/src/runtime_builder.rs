@@ -282,6 +282,7 @@ impl Runtime {
                     host_settings: None,
                 }),
                 provider_config_writes: Mutex::new(()),
+                skill_config_lock: Arc::new(Mutex::new(())),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
                 project_host_contexts: RwLock::new(HashMap::new()),

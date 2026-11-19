@@ -4,7 +4,7 @@ Primary action: click a shortcut (or focus the row and press Enter), then press 
 
 ## Layout
 ```text
-Settings sidebar (replaces the app sidebar at 960px and wider): Back to Hull, "Settings", then Providers, Learned, Shortcuts, Voice as 28px rows whose hover and selected fill is an inset (8px) rounded (6px) highlight, like the app sidebar
+Settings sidebar (replaces the app sidebar at 960px and wider): Back to Hull, "Settings", then Providers, Learned, Shortcuts, Voice, Skills as 28px rows whose hover and selected fill is an inset (8px) rounded (6px) highlight, like the app sidebar
 Shortcuts page: Shortcuts [Open keymap file] / Select a shortcut, then press the new keys. / [ Filter by action or key ]
   General / Work / Inbox / Navigation (muted labels); rows "Action name (+ muted scope)  [Reset] [key chip]"; [Restore defaults] only when customized
 ```
