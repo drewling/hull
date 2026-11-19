@@ -7,6 +7,14 @@ use hull_runtime::{
 };
 
 pub(super) fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+    configured_with_default(root, provider, "host-away")
+}
+
+fn configured_with_default(
+    root: &std::path::Path,
+    provider: Arc<ScriptedProvider>,
+    default_route: &str,
+) -> Runtime {
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
     alternate.id = RouteId::from("host-away-alternate");
@@ -23,7 +31,7 @@ pub(super) fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(RouteId::from("host-away")),
+            default_route: Some(RouteId::from(default_route)),
             configured_routes: vec![
                 RouteId::from("host-away"),
                 RouteId::from("host-away-alternate"),
@@ -294,6 +302,98 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     assert_eq!(item.detail.as_deref(), Some("North"));
     assert_eq!(item.reason.as_deref(), Some("Matches the user's choice"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise route pinning across Away answer, continuation, default change, and Runtime reopen."
+)]
+async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let question = ask_while_present(root.path()).await;
+    let decision = question.request.id;
+    let option = question.request.response_options[0].id;
+    let answering = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "answer-after-restart",
+            "answer_decision",
+            serde_json::json!({
+                "project_id": null, "decision_id": decision, "option_id": option,
+                "answer": "North", "basis": "Preserves the selected direction"
+            }),
+        ),
+        text_turn("The answer is saved."),
+    ]));
+    let runtime = configured(root.path(), answering);
+    let seat = runtime.hull_seat_id();
+    assert_eq!(
+        runtime
+            .seat_model_selection(None, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("host-away").unwrap())
+    );
+    let mut changes = runtime.subscribe_changes();
+    set_away(&runtime).await;
+    wait_for_automatic_answer(&runtime, decision, &mut changes).await;
+    let wakes = runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap()
+        .wakes;
+    assert_eq!(wakes.len(), 1, "the answer leaves one pending continuation");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let continuation = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "Continued on the saved route.",
+    )]));
+    let reopened =
+        configured_with_default(root.path(), continuation.clone(), "host-away-alternate");
+    assert_eq!(
+        reopened
+            .seat_model_selection(None, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("host-away").unwrap())
+    );
+    dispatch_once(
+        &reopened,
+        WakeDispatchInput {
+            project: None,
+            wake: wakes[0].clone(),
+            route: Some(RouteId::from("host-away-alternate")),
+            effort: None,
+            max_output_tokens: None,
+        },
+    )
+    .await;
+    let runs = reopened.seat_transcript_runs(None, seat).await.unwrap();
+    let continuation_run = runs.last().unwrap();
+    assert_eq!(
+        reopened
+            .run_record(None, continuation_run.run)
+            .await
+            .unwrap()
+            .unwrap()
+            .route_id,
+        "host-away"
+    );
+    assert_eq!(continuation.request_count(), 1);
+    assert!(
+        reopened
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
