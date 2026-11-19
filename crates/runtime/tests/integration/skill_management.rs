@@ -267,7 +267,8 @@ async fn fixed_root_reveal_requires_the_current_definition_revision() {
         )
         .await
         .unwrap();
-    assert_eq!(revealed, file);
+    // TempDir may use macOS's /var alias while Runtime returns the canonical path.
+    assert_eq!(revealed, file.canonicalize().unwrap());
 
     write_skill(&fixed_root, "review", "Fixed review", "changed body");
     let stale = runtime
@@ -671,6 +672,8 @@ async fn install_preview_reports_existing_target_without_changing_it() {
     fs::create_dir(&target).unwrap();
     let sentinel = target.join("keep.txt");
     fs::write(&sentinel, b"preserve").unwrap();
+    // TempDir may use macOS's /var alias while registered roots are canonical.
+    let expected_target = target.canonicalize().unwrap();
 
     let outcome = runtime
         .preview_discovered_github_skill_install(github_candidate(), destination)
@@ -679,7 +682,7 @@ async fn install_preview_reports_existing_target_without_changing_it() {
     assert!(matches!(
         outcome,
         GitHubSkillInstallPreviewOutcome::Conflict { target_path, .. }
-            if target_path == target
+            if target_path == expected_target
     ));
     assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
