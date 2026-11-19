@@ -26,6 +26,7 @@ use std::{fs, path::PathBuf, process::ExitCode};
 enum CaptureFixture {
     Standard,
     EmptyHull,
+    CodeBlock,
     InboxHandling,
     ProjectHome,
     BusySeatSend,
@@ -66,6 +67,56 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 ];
 
 const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
+
+const CODE_BLOCK_MESSAGE: &str = r#"```rust
+fn main() {
+    let status = "ready";
+    let count = 3;
+    for item in 0..count {
+        println!("{status}: {item}");
+    }
+}
+```
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+status="ready"
+count=3
+for item in 1 2 3; do
+  printf '%s: %s\n' "$status" "$item"
+done
+```
+
+```json
+{
+  "status": "ready",
+  "items": [
+    "first",
+    "second",
+    "third"
+  ],
+  "enabled": true
+}
+```
+
+```
+plain sample line one
+plain sample line two
+plain sample line three
+plain sample line four
+plain sample line five
+plain sample line six
+```
+
+```text
+plain text sample line one
+plain text sample line two
+plain text sample line three
+plain text sample line four
+plain text sample line five
+plain text sample line six
+```"#;
 
 /// Questions waiting on the user: (asking seat, question, options).
 const QUESTIONS: &[(&str, &str, &[&str])] = &[
@@ -166,6 +217,10 @@ fn parse_args(
             CaptureFixture::EmptyHull,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
+        Some("--code-block-fixture") => (
+            CaptureFixture::CodeBlock,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
         Some("--inbox-handling-fixture") => (
             CaptureFixture::InboxHandling,
             args.next().map(PathBuf::from).ok_or(())?,
@@ -217,7 +272,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -280,7 +335,11 @@ async fn seed(
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
-    let questions = if todo_fixture || fixture == CaptureFixture::AwayEmpty {
+    let questions = if todo_fixture
+        || matches!(
+            fixture,
+            CaptureFixture::AwayEmpty | CaptureFixture::CodeBlock
+        ) {
         Vec::new()
     } else {
         seed_questions(&store, project, &seat_ids)?
@@ -361,19 +420,26 @@ fn format_seed_summary(
     fixture: CaptureFixture,
     question_count: usize,
 ) -> String {
-    format!(
-        "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
-        root.display(),
-        SEATS.len(),
+    let transcript_count = if fixture == CaptureFixture::CodeBlock {
+        1
+    } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
             ))
-            + usize::from(fixture == CaptureFixture::Standard),
+            + usize::from(fixture == CaptureFixture::Standard)
+    };
+    format!(
+        "seeded {} with project {project}, {} seats, {} transcript messages, {} open questions{}",
+        root.display(),
+        SEATS.len(),
+        transcript_count,
         question_count.saturating_add(usize::from(fixture == CaptureFixture::InboxHandling)),
-        if matches!(fixture, CaptureFixture::ProjectHome) {
+        if fixture == CaptureFixture::CodeBlock {
+            ", transcript code-block capture data"
+        } else if matches!(fixture, CaptureFixture::ProjectHome) {
             ", synthetic Project Home capture data"
         } else if matches!(fixture, CaptureFixture::AskUserResult) {
             ", simulated ask_user result"
@@ -554,10 +620,18 @@ fn seed_transcript(
         Ok(())
     };
     let mut last_message = None;
-    let transcript = TRANSCRIPT.iter().copied().chain(
-        matches!(fixture, CaptureFixture::BusySeatSend)
-            .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
-    );
+    let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::CodeBlock {
+        vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
+    } else {
+        TRANSCRIPT
+            .iter()
+            .copied()
+            .chain(
+                matches!(fixture, CaptureFixture::BusySeatSend)
+                    .then_some((Role::User, BUSY_SEAT_SEND_MESSAGE)),
+            )
+            .collect()
+    };
     for (role, text) in transcript {
         let id = MessageId::new();
         let message = Message::new(id, role, vec![ContentBlock::Text { text: text.into() }]);
