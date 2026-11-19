@@ -6,7 +6,11 @@
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{HighlightStyle, Hsla};
 use gpui_component::{Rope, highlighter::SyntaxHighlighter, input::HighlightStyleResolver};
@@ -58,19 +62,139 @@ impl HighlightStyleResolver for SyntaxPalette {
     }
 }
 
-/// Parses `code` with `grammar` and returns colour spans. Unknown or disabled grammars return
-/// nothing, which leaves the text plain.
+/// Largest block the highlighter parses. Bigger blocks stay plain text, so a long paste never
+/// costs a full parse on every render.
+const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
+/// How long one parse may run on the render path. A parse that overruns keeps the block plain.
+const PARSE_BUDGET: Duration = Duration::from_millis(8);
+
+/// Spans are cached per grammar, code and palette, so a render that repeats the same block does no
+/// parse or colouring work. The cache is cleared when it is full.
+const MAX_CACHED_BLOCKS: usize = 64;
+
+type SpanCacheKey = (&'static str, String, [u32; 20]);
+type Spans = Vec<(Range<usize>, HighlightStyle)>;
+
+thread_local! {
+    /// One highlighter per grammar on the UI thread. Building a grammar costs tens of milliseconds.
+    static HIGHLIGHTERS: RefCell<HashMap<&'static str, SyntaxHighlighter>> =
+        RefCell::new(HashMap::new());
+    static SPANS: RefCell<HashMap<SpanCacheKey, Spans>> =
+        RefCell::new(HashMap::new());
+}
+
+impl SyntaxPalette {
+    /// The palette's colour bits, so a theme change misses the span cache.
+    fn cache_bits(&self) -> [u32; 20] {
+        let mut bits = [0; 20];
+        for (slot, colour) in bits.chunks_mut(4).zip([
+            self.keyword,
+            self.string,
+            self.comment,
+            self.number,
+            self.function,
+        ]) {
+            for (bit, value) in slot
+                .iter_mut()
+                .zip([colour.h, colour.s, colour.l, colour.a])
+            {
+                *bit = value.to_bits();
+            }
+        }
+        bits
+    }
+}
+
+/// Parses `code` with `grammar` and returns colour spans. Unknown grammars, blocks over the size
+/// cap and parses that overrun the budget return nothing, which leaves the text plain.
 pub(super) fn syntax_spans(
-    grammar: Option<&str>,
+    grammar: Option<&'static str>,
     code: &str,
     palette: &SyntaxPalette,
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let Some(grammar) = grammar else {
         return Vec::new();
     };
-    let mut highlighter = SyntaxHighlighter::new(grammar);
-    highlighter.update(None, &Rope::from(code), None);
-    highlighter.styles(&(0..code.len()), palette)
+    if code.len() > MAX_HIGHLIGHT_BYTES {
+        return Vec::new();
+    }
+    let key: SpanCacheKey = (grammar, code.to_owned(), palette.cache_bits());
+    if let Some(spans) = SPANS.with(|cache| cache.borrow().get(&key).cloned()) {
+        return spans;
+    }
+    let spans = highlight(grammar, code, palette);
+    SPANS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= MAX_CACHED_BLOCKS {
+            cache.clear();
+        }
+        cache.insert(key, spans.clone());
+    });
+    spans
+}
+
+fn highlight(
+    grammar: &'static str,
+    code: &str,
+    palette: &SyntaxPalette,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let rope = Rope::from(code);
+    HIGHLIGHTERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let highlighter = cache
+            .entry(grammar)
+            .or_insert_with(|| SyntaxHighlighter::new(grammar));
+        if !highlighter.update(None, &rope, Some(PARSE_BUDGET)) {
+            return Vec::new();
+        }
+        highlighter.styles(&(0..code.len()), palette)
+    })
+}
+
+/// Finds, for each piece in ascending order, the first range in list order that contains it.
+/// Ranges are added by start and removed once they end, so each piece costs O(log n) amortised.
+struct Covering<'a> {
+    by_start: Vec<usize>,
+    next: usize,
+    active: BinaryHeap<Reverse<(usize, usize)>>,
+    ranges: &'a [(Range<usize>, HighlightStyle)],
+}
+
+impl<'a> Covering<'a> {
+    fn new(ranges: &'a [(Range<usize>, HighlightStyle)]) -> Self {
+        let mut by_start: Vec<usize> = (0..ranges.len()).collect();
+        by_start.sort_by_key(|&index| ranges.get(index).map(|(range, _)| range.start));
+        Self {
+            by_start,
+            next: 0,
+            active: BinaryHeap::new(),
+            ranges,
+        }
+    }
+
+    /// Boundaries are edges of every range, so a range that has not ended before `piece.start`
+    /// contains the whole piece.
+    fn first_containing(&mut self, piece: &Range<usize>) -> Option<&'a HighlightStyle> {
+        while let Some(&index) = self.by_start.get(self.next) {
+            let Some((range, _)) = self.ranges.get(index) else {
+                break;
+            };
+            if range.start > piece.start {
+                break;
+            }
+            self.active.push(Reverse((index, range.end)));
+            self.next += 1;
+        }
+        while let Some(Reverse((_, end))) = self.active.peek() {
+            if *end > piece.start {
+                break;
+            }
+            self.active.pop();
+        }
+        let Reverse((index, _)) = self.active.peek()?;
+        self.ranges.get(*index).map(|(_, style)| style)
+    }
 }
 
 /// Lays colour spans and search spans over one text run. Where they overlap, the search span wins.
@@ -86,19 +210,16 @@ pub(super) fn merge_spans(
         .collect();
     edges.sort_unstable();
     edges.dedup();
+    let mut search_cover = Covering::new(search);
+    let mut syntax_cover = Covering::new(syntax);
     let mut merged: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
     for bounds in edges.windows(2) {
         let &[start, end] = bounds else { continue };
         let piece = start..end;
-        let style = search
-            .iter()
-            .find(|(range, _)| range.start <= piece.start && piece.end <= range.end)
-            .or_else(|| {
-                syntax
-                    .iter()
-                    .find(|(range, _)| range.start <= piece.start && piece.end <= range.end)
-            })
-            .map(|(_, style)| *style);
+        let style = search_cover
+            .first_containing(&piece)
+            .or_else(|| syntax_cover.first_containing(&piece))
+            .copied();
         let Some(style) = style else { continue };
         match merged.last_mut() {
             Some((last, last_style)) if last.end == piece.start && *last_style == style => {

@@ -73,3 +73,31 @@ fn adjacent_equal_spans_coalesce() {
     let syntax = [(0..2, style(1)), (2..4, style(1))];
     assert_eq!(merge_spans(&syntax, &[]), vec![(0..4, style(1))]);
 }
+
+#[test]
+fn the_earlier_of_two_overlapping_search_spans_wins_each_piece() {
+    let search = [(0..6, style(2)), (2..8, style(3))];
+    assert_eq!(
+        merge_spans(&[], &search),
+        vec![(0..6, style(2)), (6..8, style(3))]
+    );
+}
+
+#[test]
+fn many_token_spans_merge_without_losing_any_colour() {
+    let syntax: Vec<_> = (0..4000).map(|i| (i * 2..i * 2 + 1, style(1))).collect();
+    let search = [(1000..1002, style(2))];
+    let merged = merge_spans(&syntax, &search);
+    assert_eq!(merged.len(), 4000 + 1 - 1);
+    assert!(
+        merged
+            .iter()
+            .any(|(range, s)| *range == (1000..1002) && *s == style(2))
+    );
+}
+
+#[test]
+fn a_block_over_the_size_cap_stays_plain() {
+    let long = "let x = 1;\n".repeat(2000);
+    assert!(syntax_spans(Some("rust"), &long, &palette()).is_empty());
+}
