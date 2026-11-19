@@ -143,7 +143,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
 - Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
 - Depends on: P2-04.
-
+- Also (from P2-58): one draft per decision, cleared on accepted answer; no pending mirror copy. Keep the unsent-answer protection; never replay an answer after an unknown outcome.
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
 - Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
@@ -182,14 +182,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: P2-04.
-
+- Also (from P2-60): composer clears on accepted send; a failed send restores the text; text typed after the send started is never wiped.
 **P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
 - Merges: RT-06, RT-16, ARCH-13.
 - Evidence: `begin_public_operation` has 80 call sites in `crates/runtime/src`. `project_context_registration_gates` is a Weak map of per-project single-flight gates, and its test-only contention hook (`host_config/project_context.rs`) makes the duplicate-MCP-child test deterministic. `QueuedSeatMessages` keeps a per-seat worker flag.
 - How: `ActiveRun { token, owner, project, done }`. `cancel` calls `token.cancel()` and awaits `done`, and the loop persists the terminal state once. Wrap only generate, the seat-message worker and the scheduler in a `tokio_util` TaskTracker, then on shutdown close it, wait, and drop the last `Arc<Store>`. Store calls become `spawn_blocking`. Keep a per-seat busy set. Delete StoreWorkerPool, obsolete reservations and `fallback_shutdown_regression.rs`; preserve public-operation admission and per-project single-flight wherever behavior tests require shutdown or duplicate-child safety. Remove test hooks only when their behavior remains deterministically covered. About -800 LOC.
 - Boundary: delivered are `ActiveRun { cancellation, owner, project, done }`, a `cancel()` that cancels and awaits `done`, one `TaskTracker` holding admitted public operations and detached turns that shutdown closes and waits on, and one `CancellationToken` that stops the scheduler and its profile rewrite. RunReservation, CancelWaiterGuard, the admission gate, StoreWorkerPool and `fallback_shutdown_regression.rs` are gone. Open: the 86 per-method admissions (removing them would let new reads run during Drain instead of being rejected, a product decision). Project-context registrations keep per-project single-flight to prevent duplicate MCP children; a Notify reservation with RAII release avoids holding an async mutex across Store and MCP awaits.
 - Depends on: none.
-
+- Also (from P2-56): keep a retry only where the call is idempotent and its outcome is known; no retry of unknown-outcome calls; refusal-held rows get no resume-style wake.
 **P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
 - Merges: STORE-16, RT-M05.
 - Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
@@ -212,49 +212,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: `RuntimeTool { name, schema, execute(ctx, args) }`, with one file per tool family under `tools/`. Invocation context supplies project, root and target data; it never authorizes by caller role. Dispatch runs pre-hooks, executes, runs post-hooks and appends the result, in at most 150 LOC. MCP resolves its configured server from the selected project. Read-before-edit becomes `HashMap<(SeatId, PathBuf), ContentHash>` set on read (a paged read records the whole-file hash) and on write. An edit fails with "file changed since you read it" when the hash differs. Edit reads the whole file under the cap, does an exact unique match with one normalized fallback, applies the dominant line ending, and writes atomically (about 250 LOC). All tools together come to about 5K LOC. Add an AGENTS rule: "a tool is one file plus one registration line".
 - Boundary: the dispatcher remains about 712 lines with live authorization, hook and effect checks; paged reads authorize only seen pages, so revisit the rewrite with P2-14.
 - Depends on: none.
-
-**P2-55 Remove generation counters that guard nothing**, high, delete, M
-- Evidence: 147 generation-related sites in app and runtime; `crates/runtime/src/generation_inner.rs` has about 55 guard terms.
-- How: delete counters and checks that only re-validate state the same caller just read. Keep generation checks that stop a stale write or a cross-seat mix-up.
-- Keep: authorization, no-replay, live-run ownership and refusal checks.
-- Accept: each deleted counter has no reader left; tests that pinned it are deleted in the same PR.
-
-**P2-56 Hull wake retries: remove retries that wrap one call with no safety role**, medium, simplify, M
-- Evidence: `crates/runtime/src/wake_runtime.rs` has about 31 guard terms. Count alone does not show which are unsafe; each retry must be checked against its call.
-- How: keep a retry only where the call is idempotent and its outcome is known. Remove wrappers around a single call that already reports its result.
-- Keep: no retry of unknown-outcome calls; refusal-held rows get no resume-style wake.
-- Accept: every removed retry has its call and its reason written in the PR, and the same tests pass.
-
-**P2-57 Provider settings: remove fallback and pending layers that repeat state**, medium, simplify, M
-- Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry states.
-- How: one source of provider state, rendered directly. Remove fallback copies of state the store already holds.
-- Keep: credential handling and refusal messages.
-- Accept: provider screens show live state from one source; no silent fallback to a static list.
-
-**P2-58 Decisions: one draft state, no pending mirror**, medium, simplify, M
-- Evidence: `crates/app/src/decisions.rs` (about 25 guard terms) and `decisions_view/detail.rs` (about 21) keep draft and pending copies of the same answer.
-- How: one draft per decision, cleared on accepted answer. Keep the unsent-answer protection.
-- Keep: answers are never replayed after an unknown outcome.
-- Accept: an answer is never lost on a failed send, and no duplicate pending copy exists.
-
-**P2-59 Web search: one path, no alternate fallbacks**, medium, simplify, S-M
-- Evidence: `crates/runtime/src/web_search.rs` has about 23 fallback and retry terms.
-- How: one search path with a clear error. Remove fallbacks that only hide a failure.
-- Keep: provider refusal stays a refusal, not a fallback.
-- Accept: a failed search reports the failure once.
-
-**P2-60 Composer: clear on accepted send, keep unsent text**, high, simplify, S
-- Evidence: `crates/app/src/seat_view.rs` keeps pending and failed sent-draft lists; `seat_view/send.rs` clears only when generation, target, text and dictation all match.
-- How: clear the composer when a send is accepted. Keep the text only for restore when the send fails. Keep the check that stops a send wiping text typed after it started.
-- Keep: failed-send restore; newer unsent text is never wiped.
-- Accept: a sent message clears the composer; a failed send restores it; typed-after text survives.
-
-**P2-61 OpenRig watch fan-out: report to the daemon owner, do not delete by age**, medium, investigate, S
-- Scope: OpenRig daemon watchdogs, not Hull repo code. Hull's own change is limited to not registering reminders for rows that are already closed or refused.
-- Evidence: 18 active watchdog reminders on the team's rigs; six on dev-runtime have never fired (`lastFireAt` empty); a resume-style wake reached a refusal-held row before it was stopped.
-- How: list each reminder against its row. Reminders for closed rows are reported to the daemon owner for removal. Reminders that have never fired are kept until the owner confirms they are not a valid future wake.
-- Keep: the parked-owner backstop for real open obligations; refusal-held rows never receive a resume-style wake.
-- Accept: each reminder is either tied to an open row or reported to the owner; no reminder is removed by age alone.
+- Also (from P2-59): one web search path with a clear error; provider refusal stays a refusal, not a fallback.
+**P2-57 Provider settings: one source of provider state, no fallback copies**, medium, simplify, M
+- Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry copies of state the store already holds.
+- How: render provider state from one source. Remove fallback copies. Keep credential handling and refusal messages.
+- Accept: provider screens show live state from one source, with no silent fallback to a static list.
 
 **P2-51 One seat kind and one common tool set**, high, simplify, M
 - Evidence: lead-only schemas are filtered in [generation_inner/setup.rs:95-160](../crates/runtime/src/generation_inner/setup.rs#L95-L160) and denied again in [tool_dispatch.rs:127-140](../crates/runtime/src/tool_dispatch.rs#L127-L140). Store repeats designation checks in [team_composition.rs:352-371](../crates/store/src/team_composition.rs#L352-L371), [work_for_run_owner.rs:13-38](../crates/store/src/work_for_run_owner.rs#L13-L38), [work_creation.rs:67-79](../crates/store/src/work_creation.rs#L67-L79), [routine.rs:178-203](../crates/store/src/routine.rs#L178-L203), [todo.rs:59-83](../crates/store/src/todo.rs#L59-L83) and [run_queries.rs:120-139](../crates/store/src/seat_view/run_queries.rs#L120-L139). Hull tools have a separate catalog and dispatcher in [tools/host.rs:22-90](../crates/runtime/src/tools/host.rs#L22-L90); Away answers are Hull-only in [away_decision.rs:21-31](../crates/runtime/src/tools/away_decision.rs#L21-L31). Profile context is lead-filtered in [provider_dispatch.rs:39-69](../crates/runtime/src/provider_dispatch.rs#L39-L69). Project file, shell and MCP dispatch resolve project context in [tool_dispatch.rs:190-229](../crates/runtime/src/tool_dispatch.rs#L190-L229).
@@ -317,7 +279,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: 43 `*_generation` or `*_epoch` u64 fields next to 33 `Option<Task>`. For example `transcript.rs:532-533` bumps the counter and then drops the task. There are 45 `.detach()` calls.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
-
+- Also (from P2-55): delete generation and epoch counters that only re-check state the same caller just read; keep those that stop a stale write or cross-seat mix-up. Keep authorization, no-replay and refusal checks.
 ### Phase 3: the UX core loop
 
 **Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
