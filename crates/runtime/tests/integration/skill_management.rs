@@ -394,15 +394,17 @@ async fn excessive_staging_directories_mark_discovery_incomplete_at_raw_scan_cap
         let staging_directory = source.join(format!(".hull-skill-install-{index:03}"));
         fs::rename(orphan_file.parent().unwrap(), staging_directory).unwrap();
     }
-    runtime
+    let registered_source = runtime
         .register_skill_source(SkillSourceScope::User, &source)
         .await
+        .unwrap()
+        .path
         .unwrap();
 
     let snapshot = runtime.skill_management_snapshot(None).await.unwrap();
     assert!(!snapshot.discovery_complete);
     assert!(snapshot.diagnostics.iter().any(|diagnostic| {
-        diagnostic.source == source
+        diagnostic.source == registered_source
             && diagnostic.message
                 == "skill directory raw-entry scan limit reached; additional skills may be missing"
     }));
