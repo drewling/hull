@@ -348,6 +348,7 @@ fn render_skill_primary(
                 .accessibility_label(format!("View {name} skill details"))
                 .ghost()
                 .w_full()
+                .px_0()
                 .child(
                     h_flex()
                         .w_full()
