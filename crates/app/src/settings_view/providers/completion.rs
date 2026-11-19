@@ -32,6 +32,9 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider connection couldn't be completed. Check your provider account and try again."
             }
+            ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed) => {
+                "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+            }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
                 | AuthError::InvalidMetadataJson(_)
@@ -86,5 +89,28 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_metadata_binding_failure_reports_partial_success() {
+        let error = ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed);
+        let completion = sign_in_error_completion(&error);
+        let Some(feedback) = completion.feedback else {
+            panic!("metadata binding failure should show feedback");
+        };
+
+        assert_eq!(
+            feedback.message,
+            "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+        );
+        assert!(feedback.is_error);
+        assert!(!feedback.retry_route_refresh);
+        assert!(!completion.return_to_context);
+        assert!(completion.observe_status);
     }
 }
