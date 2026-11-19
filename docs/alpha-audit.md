@@ -355,14 +355,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ---
 
-**P3-27 Provider sign-in: assess reusing the existing login, then simplify**, high, simplify, M
-- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: assess reusing the existing Codex login first, without assuming feasibility; then ChatGPT/Codex, then Anthropic. API-key consistency is secondary and non-blocking. No credential access or new seam without the user's OK. Accept: fresh isolated sign-in works on one simple path.
+**P3-27 Provider sign-in: simplify OAuth, learning from pi-rust and jcode**, high, simplify, M
+- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: learn the provider auth shape from pi-rust's openai_codex/openai_chatgpt and jcode, reuse the existing Codex login where it works, ChatGPT/Codex then Anthropic; API-key providers follow the same simple path (secondary). Accept: fresh isolated sign-in works on one simple path, and the diff removes more code.
 
 **P3-28 Providers screen lists every configured provider from a registry**, medium, fix, S
 - Evidence: OpenRouter and chat-completions are supported but unlisted. How: list from a provider registry, as pi-rust does (`registry.rs`). Accept: every configured provider appears, including a configured OpenRouter route.
 
-**P3-29 Base agent tools and tool/MCP/code-mode calls, compared with pi-rust and jcode**, medium, investigate, M
-- How: compare Hull's base tool registry and tool/MCP/code-mode call paths with pi-rust and jcode, architecture only, no copied code. Adopt only what removes code. Keep Hull authorization and no-replay. Accept: a written comparison, and any adopted change deletes more code than it adds.
+**P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
+- How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
 
 ## 4. What to keep
 
