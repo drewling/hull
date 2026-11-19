@@ -312,6 +312,105 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
     assert_eq!(applied.pending, None);
 }
 
+#[test]
+fn pinning_reopened_host_default_current_route_is_durable() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("host-default-current.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Host default current",
+            directory.path(),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let host_default = store
+        .request_seat_model_change(project, seat, 0, SeatModelTarget::HostDefault)
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&database).unwrap();
+    assert_eq!(
+        store.seat_model_selection(project, seat).unwrap(),
+        host_default
+    );
+    let pinned = store
+        .pin_default_seat_model(project, seat, &route("first"))
+        .unwrap();
+    assert_eq!(pinned.current, SeatModelTarget::Explicit(route("first")));
+    drop(store);
+
+    assert_eq!(
+        Store::open(&database)
+            .unwrap()
+            .seat_model_selection(project, seat)
+            .unwrap(),
+        pinned
+    );
+}
+
+#[test]
+fn pinning_reopened_host_default_pending_route_preserves_current() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("host-default-pending.sqlite3");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project(
+            CommandId::new(),
+            project,
+            "Host default pending",
+            directory.path(),
+        )
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let current = store
+        .request_seat_model_change(project, seat, 0, SeatModelTarget::Explicit(route("first")))
+        .unwrap();
+    create_running_test_run(&store, project, seat);
+    let host_default_pending = store
+        .request_seat_model_change(
+            project,
+            seat,
+            current.revision,
+            SeatModelTarget::HostDefault,
+        )
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&database).unwrap();
+    assert_eq!(
+        store.seat_model_selection(project, seat).unwrap(),
+        host_default_pending
+    );
+    let pinned = store
+        .pin_default_seat_model(project, seat, &route("second"))
+        .unwrap();
+    assert_eq!(pinned.current, SeatModelTarget::Explicit(route("first")));
+    assert_eq!(
+        pinned.pending,
+        Some(SeatModelTarget::Explicit(route("second")))
+    );
+    drop(store);
+
+    assert_eq!(
+        Store::open(&database)
+            .unwrap()
+            .seat_model_selection(project, seat)
+            .unwrap(),
+        pinned
+    );
+}
+
 fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> hull_core::RunId {
     let task = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
