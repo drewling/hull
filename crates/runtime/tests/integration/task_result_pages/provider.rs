@@ -96,11 +96,11 @@ impl TaskResultPageProvider {
         if call_number == 0 {
             return initial_turn(self.task, self.initial_cursor.clone());
         }
-        if call_number == 1 {
-            if let Some((started, release)) = &self.gate {
-                started.notify_one();
-                release.notified().await;
-            }
+        if call_number == 1
+            && let Some((started, release)) = &self.gate
+        {
+            started.notify_one();
+            release.notified().await;
         }
         if let Some(cursor) = next_cursor.clone() {
             let tamper = matches!(
