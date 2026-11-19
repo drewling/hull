@@ -355,8 +355,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ---
 
-**P3-27 Provider sign-in: assess reusing the existing login, then simplify**, high, simplify, M
-- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: assess reusing the existing Codex login first, without assuming feasibility; then ChatGPT/Codex, then Anthropic. API-key consistency is secondary and non-blocking. No credential access or new seam without the user's OK. Accept: fresh isolated sign-in works on one simple path.
+**P3-27 Provider sign-in: one simple path, implemented**, high, simplify, M
+- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: first assess reusing the existing Codex login, then implement the simplest path that works for ChatGPT/Codex, then Anthropic; API-key consistency is secondary and non-blocking. Accept: fresh isolated sign-in works on one simple path, with the diff removing more code than it adds.
 
 **P3-28 Providers screen lists every configured provider from a registry**, medium, fix, S
 - Evidence: OpenRouter and chat-completions are supported but unlisted. How: list from a provider registry, as pi-rust does (`registry.rs`). Accept: every configured provider appears, including a configured OpenRouter route.
