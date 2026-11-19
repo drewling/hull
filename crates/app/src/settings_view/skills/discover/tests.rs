@@ -119,8 +119,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let long_parent = std::iter::repeat("nested")
-        .take(80)
+    let long_parent = std::iter::repeat_n("nested", 80)
         .collect::<Vec<_>>()
         .join("/");
     let destination_root = root.path().join(long_parent).join("skills");
