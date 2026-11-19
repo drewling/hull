@@ -11,6 +11,9 @@ if (($# < 4)); then
   exit 2
 fi
 
+TMPDIR=${TMPDIR:-/tmp}
+export TMPDIR
+KEYCHAIN_SUFFIX=${HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX:-capture-$$}
 OUT=$1 THEME=$2 SIZE=$3 SCEN=$4
 shift 4
 ENV_ARGS=()
@@ -60,12 +63,20 @@ if [[ $HAS_ENV_ARGS == 1 ]]; then
         echo "capture.sh: HULL_KEYCHAIN_SERVICE_SUFFIX is fixed for capture runs" >&2
         exit 2
         ;;
+      TMPDIR=*)
+        echo "capture.sh: TMPDIR is fixed for capture runs" >&2
+        exit 2
+        ;;
+      HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX=*)
+        echo "capture.sh: the capture Keychain suffix is internal" >&2
+        exit 2
+        ;;
     esac
   done
 fi
 
 # Any validly signed com.hull.desktop.app build may be captured, including an ad-hoc candidate build: the
-# scratch data dir and the fixed capture-<pid> Keychain suffix keep the run away from real data and logins.
+# per-run scratch TMPDIR and Keychain suffix keep the run away from real data and logins.
 # Read codesign's whole output before matching: grep -q would close the pipe early and pipefail would
 # then fail a correct signature.
 SIGNATURE_DETAILS=$(codesign -dv "$BIN" 2>&1 || true)
@@ -84,8 +95,9 @@ SCEN=$(cd "$OUT" && pwd)/scenario.scn
 APP_ENV_ARGS=(-u HULL_DATA_DIR -u HULL_CAPTURE_CODE_BLOCK -u HULL_CAPTURE_PROJECT_HOME_STATE -u HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE
   -u HULL_AWAY_CAPTURE -u HULL_USER_MODEL_CAPTURE_ERROR -u HULL_USER_MODEL_CAPTURE_UPDATE_ERROR -u HULL_INBOX_CAPTURE_STALE
   -u HULL_VOICE_CAPTURE -u HULL_VOICE_CAPTURE_ELAPSED_SECONDS -u HULL_INCREASE_CONTRAST
+  -u HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX -u TMPDIR
   "HULL_APPEARANCE=$THEME" "HULL_OFFSCREEN_SCENARIO=$SCEN" "HULL_OFFSCREEN_OUT=$OUT"
-  "HULL_OFFSCREEN_SIZE=$SIZE" "HULL_KEYCHAIN_SERVICE_SUFFIX=capture-$$")
+  "HULL_OFFSCREEN_SIZE=$SIZE" "TMPDIR=$TMPDIR" "HULL_KEYCHAIN_SERVICE_SUFFIX=$KEYCHAIN_SUFFIX")
 if [[ $HAS_ENV_ARGS == 1 ]]; then
   APP_ENV_ARGS+=("${ENV_ARGS[@]}")
 fi
