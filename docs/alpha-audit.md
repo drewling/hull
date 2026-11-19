@@ -192,13 +192,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Boundary: delivered are `ActiveRun { cancellation, owner, project, done }`, a `cancel()` that cancels and awaits `done`, one `TaskTracker` holding admitted public operations and detached turns that shutdown closes and waits on, and one `CancellationToken` that stops the scheduler and its profile rewrite. RunReservation, CancelWaiterGuard, the admission gate, StoreWorkerPool and `fallback_shutdown_regression.rs` are gone. Open: the 86 per-method admissions (removing them would let new reads run during Drain instead of being rejected, a product decision). Project-context registrations keep per-project single-flight to prevent duplicate MCP children; a Notify reservation with RAII release avoids holding an async mutex across Store and MCP awaits.
 - Depends on: none.
 - Also: keep retries that protect durable delivery; remove retries that only wrap one call with no durable effect. No automatic retry of unknown-outcome calls; an explicit, warned, user-chosen retry is a separate invocation and is not implied for every tool call. A refusal-held Hull row is not resumed or retried.
-**P2-19 Portable project definitions without a hash-CAS mirror**, medium, simplify, M
-- Merges: STORE-16, RT-M05.
-- Evidence: Runtime validates manifest format and references with one file cap; Store validates the graph once and relies on SQLite primary keys for insertion conflicts. Per-entity source pins remain without a manifest-hash mirror. Seat instructions use a seat-scoped lookup; mission and slice pins are retained and compared on reimport but have no identified Runtime reader.
-- How: remove source metadata that has no product use without losing authored project data or changing the meaning of existing imports. Keep the import atomic and report conflicting local graph changes.
-- Boundary: source-hash comparison and transactional graph/root checks remain; preserve seat instruction pins and data-integrity behavior.
-- Depends on: none.
-
 **P2-20 StoreError down to about 12 variants**, medium, simplify, M
 - Merges: STORE-20.
 - Evidence: `lib.rs:163-410` has 106 variants with slice jargon ("W2a work intent", "owner fence is stale"). The runtime matches individual variants (`ask_user.rs:414`, `team_composition/reads.rs:185,304`).
