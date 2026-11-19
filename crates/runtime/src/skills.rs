@@ -467,6 +467,14 @@ impl DiscoveryState {
             match entry {
                 Ok(entry) => match entry.file_type() {
                     Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
+                        // Interrupted installs can leave valid SKILL.md files before atomic rename.
+                        if entry
+                            .file_name()
+                            .to_str()
+                            .is_some_and(|name| name.starts_with(".hull-skill-install-"))
+                        {
+                            continue;
+                        }
                         directories.push(entry.path());
                     }
                     Ok(_) => {}
