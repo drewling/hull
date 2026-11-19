@@ -1,0 +1,506 @@
+use super::*;
+use crate::theme::ActiveHullTheme as _;
+use crate::theme::{BODY_SIZE, META_SIZE, spacing};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_component::{
+    Disableable, Icon, IconName,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::Input,
+    switch::Switch,
+};
+use hull_runtime::SkillDefinitionView;
+
+impl Render for SkillsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(discover) = &self.discover {
+            discover.clone().into_any_element()
+        } else if self.detail.is_some() {
+            self.render_detail(cx)
+        } else {
+            self.render_list(cx)
+        }
+    }
+}
+
+impl SkillsView {
+    fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = &self.detail else {
+            return div().into_any_element();
+        };
+        let theme = cx.hull_theme();
+        let source = detail_source_label(&detail.identity);
+        let status = skill_status_text(detail.status);
+        let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(
+                div()
+                    .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(detail.name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .child(detail.description.clone()),
+            )
+            .child(h_flex().justify_between().child("Status").child(status))
+            .child(h_flex().justify_between().child("Source").child(source))
+            .child(self.render_detail_actions(reveal_enabled, cx))
+            .when(self.definition_expanded, |page| {
+                page.child(
+                    div()
+                        .w_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(crate::theme::CONTROL_RADIUS))
+                        .p(px(spacing::MD))
+                        .child(detail.body.clone()),
+                )
+            })
+            .when(detail.can_delete && !self.confirm_delete, |page| {
+                page.child(
+                    Button::new("delete-skill-definition")
+                        .label("Delete definition…")
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                )
+            })
+            .when(self.confirm_delete, |page| {
+                page.child(render_delete_confirmation(self.busy, cx))
+            })
+            .child(
+                Button::new("skills-detail-back")
+                    .label("Done")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.detail = None;
+                        this.confirm_delete = false;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_detail_actions(
+        &self,
+        reveal_enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .gap(px(spacing::XS))
+            .child(
+                Button::new("view-skill-definition")
+                    .label("View definition")
+                    .outline()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.definition_expanded = true;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("reveal-skill-definition")
+                    .label("Reveal in Finder")
+                    .outline()
+                    .disabled(!reveal_enabled || self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(detail) = &this.detail {
+                            this.reveal_definition(
+                                detail.identity.clone(),
+                                detail.revision.clone(),
+                                cx,
+                            );
+                        }
+                    })),
+            )
+    }
+
+    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.filter.read(cx).value().to_lowercase();
+        let rows = self.matching_skills(&query);
+        let has_rows = !rows.is_empty();
+        let count = self
+            .snapshot
+            .as_ref()
+            .map_or(0, |snapshot| snapshot.definitions.len());
+        let complete = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.discovery_complete);
+        let list = self.render_skill_list(rows, cx);
+        let theme = cx.hull_theme();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(render_page_heading(cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(div().flex_1().child(Input::new(&self.filter)))
+                    .child(
+                        Button::new("discover-skills")
+                            .label("Discover skills")
+                            .outline()
+                            .disabled(self.data.is_none())
+                            .tooltip("Browse skills from public GitHub repositories you add")
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.open_discover(window, cx);
+                            })),
+                    ),
+            )
+            .child(render_skill_count(count, cx))
+            .when_some(self.error.clone(), |page, error| {
+                page.child(div().text_color(theme.status_error).child(error))
+            })
+            .when(self.loading && self.snapshot.is_none(), |page| {
+                page.child("Loading skills…")
+            })
+            .when(!self.loading && self.snapshot.is_none(), |page| {
+                page.child("Connect Hull to manage skills.")
+            })
+            .when(!complete && self.snapshot.is_some(), |page| {
+                page.child(
+                    div().text_color(theme.status_error).child(
+                        "Some skill folders could not be scanned. Results may be incomplete.",
+                    ),
+                )
+            })
+            .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
+                let message = match (query.is_empty(), complete) {
+                    (true, true) => "No skills found. Add a folder to make its skills available.",
+                    (true, false) => {
+                        "No skills found in scanned folders. Results may be incomplete."
+                    }
+                    (false, true) => "No skills match your search.",
+                    (false, false) => "No matches in scanned folders. Results may be incomplete.",
+                };
+                page.child(message)
+            })
+            .when(has_rows, |page| page.child(list))
+            .child(super::folders::render_folder_dialog(self, cx))
+            .into_any_element()
+    }
+
+    fn matching_skills(&self, query: &str) -> Vec<SkillDefinitionView> {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| {
+                snapshot
+                    .definitions
+                    .iter()
+                    .filter(|definition| {
+                        query.is_empty()
+                            || definition.name.to_lowercase().contains(query)
+                            || definition.description.to_lowercase().contains(query)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn render_skill_list(
+        &self,
+        definitions: Vec<SkillDefinitionView>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.hull_theme();
+        div()
+            .w_full()
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .children(
+                definitions
+                    .into_iter()
+                    .map(|definition| render_skill_row(self, definition, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+fn render_page_heading(cx: &gpui::App) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Skills"),
+        )
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child("Give your agents reusable instructions and workflows."),
+        )
+}
+
+fn render_skill_count(count: usize, cx: &gpui::App) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("Your skills"),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(format!("{count} skills")),
+        )
+}
+
+fn render_skill_row(
+    view: &SkillsView,
+    definition: SkillDefinitionView,
+    cx: &mut Context<SkillsView>,
+) -> AnyElement {
+    let theme = cx.hull_theme();
+    let enabled = definition.status != SkillDefinitionStatus::Disabled;
+    let can_toggle = definition.can_disable
+        && definition.status != SkillDefinitionStatus::Indeterminate
+        && !view.busy;
+    let source_id = definition.source_id.clone();
+    let identity = definition.identity.clone();
+    let revision = definition.revision.clone();
+    let name = definition.name.clone();
+    let scope = skill_source_scope(view, &definition);
+    let status_label = skill_definition_status(view, &definition);
+    let primary = render_skill_primary(
+        definition,
+        identity.clone(),
+        revision.clone(),
+        scope,
+        status_label,
+        theme,
+        cx.weak_entity(),
+    );
+    let toggle = render_skill_toggle(
+        source_id.0.clone(),
+        name,
+        identity,
+        revision,
+        enabled,
+        can_toggle,
+        cx.weak_entity(),
+    );
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(spacing::MD))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(skill_icon(theme))
+        .child(primary)
+        .child(toggle)
+        .into_any_element()
+}
+
+fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
+    div()
+        .size(px(crate::theme::CONTROL_HEIGHT + spacing::SM))
+        .flex_shrink_0()
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .bg(theme.surface)
+        .items_center()
+        .justify_center()
+        .child(Icon::new(gpui_kit::assets::IconName::Sparkles).size(px(crate::theme::ICON_SIZE)))
+}
+
+fn render_skill_primary(
+    definition: SkillDefinitionView,
+    identity: SkillDefinitionIdentity,
+    revision: Option<hull_core::ContentHash>,
+    scope: String,
+    status_label: String,
+    theme: crate::theme::Theme,
+    weak: WeakEntity<SkillsView>,
+) -> impl IntoElement {
+    let name = definition.name;
+    let description = definition.description;
+    let status = definition.status;
+    let can_delete = definition.can_delete;
+    let (click_identity, click_revision) = (identity, revision);
+    let click_name = name.clone();
+    let click_description = description.clone();
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
+                .label(name.clone())
+                .accessibility_label(format!("View {name} skill details"))
+                .ghost()
+                .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+                .on_click(move |_, _, cx| {
+                    let identity = click_identity.clone();
+                    let revision = click_revision.clone();
+                    let name = click_name.clone();
+                    let description = click_description.clone();
+                    weak.update(cx, |view, cx| {
+                        view.read_definition(
+                            identity,
+                            revision,
+                            name,
+                            description,
+                            status,
+                            can_delete,
+                            cx,
+                        )
+                    })
+                    .ok();
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(description),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(format!("{scope} · {status_label}")),
+        )
+}
+
+fn render_skill_toggle(
+    source_id: String,
+    name: String,
+    identity: SkillDefinitionIdentity,
+    revision: Option<hull_core::ContentHash>,
+    enabled: bool,
+    can_toggle: bool,
+    weak: WeakEntity<SkillsView>,
+) -> impl IntoElement {
+    Switch::new(format!("skill-enabled-{source_id}-{name}"))
+        .checked(enabled)
+        .disabled(!can_toggle)
+        .accessibility_label(format!(
+            "{} {name}",
+            if enabled { "Disable" } else { "Enable" }
+        ))
+        .on_change(move |_, _, cx| {
+            let identity = identity.clone();
+            let revision = revision.clone();
+            weak.update(cx, |view, cx| {
+                view.set_enabled(identity, revision, !enabled, cx)
+            })
+            .ok();
+        })
+}
+
+fn skill_source_scope(view: &SkillsView, definition: &SkillDefinitionView) -> String {
+    view.snapshot
+        .as_ref()
+        .and_then(|snapshot| {
+            snapshot
+                .sources
+                .iter()
+                .find(|source| source.id == definition.source_id)
+        })
+        .and_then(|source| source.scope)
+        .map_or_else(
+            || "Built in".to_owned(),
+            |scope| match scope {
+                SkillSourceScope::User => "User".to_owned(),
+                SkillSourceScope::Project(_) => "Project".to_owned(),
+            },
+        )
+}
+
+fn skill_definition_status(view: &SkillsView, definition: &SkillDefinitionView) -> String {
+    match definition.status {
+        SkillDefinitionStatus::Active => "Enabled · Active".to_owned(),
+        SkillDefinitionStatus::Shadowed => {
+            let scope = definition
+                .shadowed_by
+                .as_ref()
+                .and_then(|source_id| {
+                    view.snapshot
+                        .as_ref()?
+                        .sources
+                        .iter()
+                        .find(|source| &source.id == source_id)
+                })
+                .and_then(|source| source.scope)
+                .map_or("another folder", |scope| match scope {
+                    SkillSourceScope::User => "user folder",
+                    SkillSourceScope::Project(_) => "project",
+                });
+            format!("Enabled · Shadowed by {scope}")
+        }
+        SkillDefinitionStatus::Disabled => "Disabled".to_owned(),
+        SkillDefinitionStatus::Indeterminate => "Status unknown".to_owned(),
+    }
+}
+
+fn skill_status_text(status: SkillDefinitionStatus) -> &'static str {
+    match status {
+        SkillDefinitionStatus::Active => "Active",
+        SkillDefinitionStatus::Shadowed => "Shadowed",
+        SkillDefinitionStatus::Disabled => "Disabled",
+        SkillDefinitionStatus::Indeterminate => "Status unknown",
+    }
+}
+
+fn detail_source_label(identity: &SkillDefinitionIdentity) -> String {
+    match identity {
+        SkillDefinitionIdentity::File { canonical_path, .. } => {
+            canonical_path.display().to_string()
+        }
+        SkillDefinitionIdentity::BuiltIn { key } => format!("Built in · {key}"),
+    }
+}
+
+fn render_delete_confirmation(busy: bool, cx: &mut Context<SkillsView>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(
+            "Delete only this SKILL.md definition? Other files in the folder will stay in place.",
+        )
+        .child(
+            h_flex()
+                .gap(px(spacing::XS))
+                .child(
+                    Button::new("confirm-delete-skill")
+                        .label("Delete definition")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                )
+                .child(
+                    Button::new("cancel-delete-skill")
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_delete = false;
+                            cx.notify();
+                        })),
+                ),
+        )
+}

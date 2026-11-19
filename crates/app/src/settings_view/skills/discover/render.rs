@@ -1,0 +1,589 @@
+use super::*;
+use crate::theme::ActiveHullTheme as _;
+use crate::theme::{BODY_SIZE, META_SIZE, spacing};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_component::{
+    Disableable,
+    button::Button,
+    dialog::{Dialog, DialogAction, DialogClose, DialogFooter},
+    h_flex,
+    input::Input,
+};
+use hull_runtime::skills::discovery::{
+    GitHubSkillCandidate, GitHubSkillRepositories, GitHubSkillRepository, GitHubSkillRepositoryId,
+    GitHubSkillScan, GitHubSkillScanIssue, GitHubSkillScanStatus,
+};
+
+impl Render for DiscoverSkillsView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let query = self.filter.read(cx).value().to_string();
+        let candidates = self.filtered_candidates(&query);
+        let no_sources = self
+            .repositories
+            .as_ref()
+            .is_some_and(|repositories| repositories.sources.is_empty());
+        let has_scans = !self.scans.is_empty();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(render_heading(cx))
+            .child(render_toolbar(self, cx))
+            .when_some(self.error.clone(), |page, error| {
+                page.child(div().text_color(theme.status_error).child(error))
+            })
+            .when(self.loading && self.repositories.is_none(), |page| {
+                page.child("Loading repositories…")
+            })
+            .when(!self.loading && self.repositories.is_none(), |page| {
+                page.child("Connect Hull to discover skills.")
+            })
+            .when(no_sources, |page| {
+                page.child(render_empty_repositories(self, cx))
+            })
+            .when(
+                self.repositories.is_some() && !no_sources && !has_scans,
+                |page| page.child(render_no_scans(cx)),
+            )
+            .when(has_scans, |page| {
+                page.child(render_scan_statuses(&self.scans, cx))
+                    .child(render_candidates(self, candidates, &self.scans, cx))
+            })
+            .into_any_element()
+    }
+}
+
+fn render_heading(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    let weak = cx.weak_entity();
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Discover skills"),
+                )
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Browse skills from the GitHub repositories you add."),
+                ),
+        )
+        .child(
+            Button::new("back-to-skills")
+                .label("Back to skills")
+                .outline()
+                .on_click(move |_, _, cx| {
+                    weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
+                }),
+        )
+}
+
+fn render_toolbar(
+    view: &DiscoverSkillsView,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let repositories = view.repositories.clone();
+    let scans = view.scans.clone();
+    let busy = view.busy;
+    let can_manage = view.data.is_some() && !view.loading && repositories.is_some();
+    let can_add = can_manage && !busy;
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(spacing::SM))
+        .child(div().flex_1().child(Input::new(&view.filter)))
+        .child(render_manage_dialog(
+            repositories,
+            scans,
+            busy,
+            can_manage,
+            cx,
+        ))
+        .child(render_add_dialog(view, can_add, cx))
+}
+
+fn render_empty_repositories(
+    view: &DiscoverSkillsView,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    let suggestions = view
+        .repositories
+        .as_ref()
+        .map_or_else(Vec::new, |repositories| repositories.suggestions.clone());
+    let can_add = view.data.is_some() && !view.busy;
+    let has_suggestions = !suggestions.is_empty();
+    let rows = suggestions.into_iter().map(|suggestion| {
+        render_suggestion(
+            suggestion.id,
+            suggestion.description,
+            cx.weak_entity(),
+            can_add,
+            theme,
+        )
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("No repositories added"),
+        )
+        .child(
+            div()
+                .text_color(theme.text_muted)
+                .child("Add a public GitHub repository to find skills."),
+        )
+        .when(has_suggestions, |empty| {
+            empty
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Suggested repositories"),
+                )
+                .child(render_suggestion_list(rows, theme))
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Suggestions are added only when you choose Add and scan."),
+                )
+        })
+        .into_any_element()
+}
+
+fn render_suggestion(
+    id: GitHubSkillRepositoryId,
+    description: String,
+    weak: WeakEntity<DiscoverSkillsView>,
+    enabled: bool,
+    theme: crate::theme::Theme,
+) -> AnyElement {
+    let label = format!("{}/{}", id.owner, id.repo);
+    let click_id = id.clone();
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(spacing::MD))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(div().child(label))
+                .child(div().text_size(px(META_SIZE)).child(description)),
+        )
+        .child(
+            Button::new(format!("add-suggested-repository-{}-{}", id.owner, id.repo))
+                .label("Add and scan")
+                .outline()
+                .disabled(!enabled)
+                .on_click(move |_, _, cx| {
+                    weak.update(cx, |view, cx| view.add_suggestion(&click_id, cx))
+                        .ok();
+                }),
+        )
+        .into_any_element()
+}
+
+fn render_suggestion_list(
+    rows: impl Iterator<Item = AnyElement>,
+    theme: crate::theme::Theme,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .children(rows)
+}
+
+fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child("No scans yet"),
+        )
+        .child(
+            div()
+                .text_color(theme.text_muted)
+                .child("Use Manage repositories to scan a repository when you are ready."),
+        )
+}
+
+fn render_scan_statuses(
+    scans: &[GitHubSkillScan],
+    cx: &Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    let incomplete = scans
+        .iter()
+        .filter_map(|scan| match scan.status {
+            GitHubSkillScanStatus::Complete => None,
+            GitHubSkillScanStatus::Incomplete(issue) => Some((scan, issue)),
+        })
+        .collect::<Vec<_>>();
+    if incomplete.is_empty() {
+        return div().into_any_element();
+    }
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .children(incomplete.into_iter().map(|(scan, issue)| {
+            div().text_color(theme.status_waiting).child(format!(
+                "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
+                repository_label(&scan.repository),
+                scan_issue_text(issue),
+            ))
+        }))
+        .into_any_element()
+}
+
+fn render_candidates(
+    view: &DiscoverSkillsView,
+    candidates: Vec<GitHubSkillCandidate>,
+    scans: &[GitHubSkillScan],
+    cx: &mut Context<DiscoverSkillsView>,
+) -> AnyElement {
+    let theme = cx.hull_theme();
+    if candidates.is_empty() {
+        let complete = scans
+            .iter()
+            .all(|scan| scan.status == GitHubSkillScanStatus::Complete);
+        let message = if complete {
+            "No skills found in scanned repositories."
+        } else {
+            "No candidates were returned. Results may be incomplete."
+        };
+        return div()
+            .w_full()
+            .text_color(theme.text_muted)
+            .child(message)
+            .into_any_element();
+    }
+    div()
+        .w_full()
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .children(
+            candidates
+                .into_iter()
+                .map(|candidate| render_candidate(view, candidate, theme, cx)),
+        )
+        .into_any_element()
+}
+
+fn render_candidate(
+    view: &DiscoverSkillsView,
+    candidate: GitHubSkillCandidate,
+    theme: crate::theme::Theme,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> AnyElement {
+    let commit = candidate.commit_sha.chars().take(8).collect::<String>();
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(spacing::MD))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .size(px(crate::theme::CONTROL_HEIGHT + spacing::SM))
+                .flex_shrink_0()
+                .rounded(px(crate::theme::CONTROL_RADIUS))
+                .bg(theme.surface)
+                .items_center()
+                .justify_center()
+                .child(gpui_component::Icon::new(
+                    gpui_kit::assets::IconName::Sparkles,
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(safe_text(&candidate.name)),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(safe_text(&candidate.description)),
+                )
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "{}/{} · {} · {}",
+                            safe_text(&candidate.repository.owner),
+                            safe_text(&candidate.repository.repo),
+                            safe_text(&candidate.skill_path),
+                            commit,
+                        )),
+                ),
+        )
+        .child(super::install::render_candidate_install_dialog(
+            view, candidate, cx,
+        ))
+        .into_any_element()
+}
+
+fn render_add_dialog(
+    view: &DiscoverSkillsView,
+    enabled: bool,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let input = view.repository_input.clone();
+    let button_input = input.clone();
+    let weak = cx.weak_entity();
+    Dialog::new(cx)
+        .trigger(
+            Button::new("add-github-repository")
+                .label("Add repository")
+                .outline()
+                .disabled(!enabled),
+        )
+        .title("Add repository")
+        .width(px(crate::components::DIALOG_WIDTH))
+        .content(move |content, _, cx| {
+            content.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::MD))
+                    .child(
+                        div()
+                            .text_color(cx.hull_theme().text_muted)
+                            .child("Add a public GitHub repository to scan for skills."),
+                    )
+                    .child(div().text_size(px(BODY_SIZE)).child("Repository"))
+                    .child(Input::new(&input).w_full())
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().text_muted)
+                            .child("For example, anthropics/skills"),
+                    ),
+            )
+        })
+        .footer(
+            DialogFooter::new()
+                .child(DialogClose::new().trigger(|button| button.label("Cancel")))
+                .child(
+                    DialogAction::new().child(
+                        Button::new("confirm-add-github-repository")
+                            .label("Add and scan")
+                            .disabled(!enabled || button_input.read(cx).value().trim().is_empty()),
+                    ),
+                ),
+        )
+        .on_ok(move |_, _, cx| {
+            let repository = button_input.read(cx).value().trim().to_owned();
+            if repository.is_empty() || !enabled {
+                return false;
+            }
+            weak.update(cx, |view, cx| view.add_and_scan(repository, cx))
+                .ok();
+            true
+        })
+}
+
+fn render_manage_dialog(
+    repositories: Option<GitHubSkillRepositories>,
+    scans: Vec<GitHubSkillScan>,
+    busy: bool,
+    enabled: bool,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
+    let sources = repositories.map_or_else(Vec::new, |repositories| repositories.sources);
+    let no_sources = sources.is_empty();
+    let theme = cx.hull_theme();
+    let weak = cx.weak_entity();
+    Dialog::new(cx)
+        .trigger(
+            Button::new("manage-github-repositories")
+                .label("Manage repositories")
+                .outline()
+                .disabled(!enabled),
+        )
+        .title("Manage repositories")
+        .width(px(crate::components::DIALOG_WIDTH))
+        .content(move |content, _, cx| {
+            let rows = sources.iter().cloned().map(|source| {
+                render_repository_row(source, &scans, weak.clone(), busy, theme)
+            });
+            let text_theme = cx.hull_theme();
+            content.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::MD))
+                    .when(no_sources, |content| {
+                        content.child("No repositories added yet.")
+                    })
+                    .children(rows)
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(text_theme.text_muted)
+                            .child("Removing a repository stops discovery; installed folders are not changed."),
+                    ),
+            )
+        })
+        .footer(DialogFooter::new().child(
+            DialogClose::new().trigger(|button| button.label("Done")),
+        ))
+}
+
+fn render_repository_row(
+    repository: GitHubSkillRepository,
+    scans: &[GitHubSkillScan],
+    weak: WeakEntity<DiscoverSkillsView>,
+    busy: bool,
+    theme: crate::theme::Theme,
+) -> AnyElement {
+    let id = repository.id.clone();
+    let remove_id = id.clone();
+    let scan_status = scans
+        .iter()
+        .find(|scan| scan.repository.id == id)
+        .map(scan_status_text)
+        .unwrap_or_else(|| "Not scanned".to_owned());
+    let scan_weak = weak.clone();
+    let remove_weak = weak;
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(spacing::SM))
+        .px(px(spacing::SM))
+        .py(px(spacing::SM))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(format!("{}/{}", id.owner, id.repo))
+                .child(div().text_size(px(META_SIZE)).child(scan_status)),
+        )
+        .child(
+            Button::new(format!("scan-github-repository-{}-{}", id.owner, id.repo))
+                .label("Scan")
+                .outline()
+                .disabled(busy)
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    scan_weak
+                        .update(cx, |view, cx| view.scan_repository(id, cx))
+                        .ok();
+                }),
+        )
+        .child(
+            Button::new(format!(
+                "remove-github-repository-{}-{}",
+                remove_id.owner, remove_id.repo
+            ))
+            .label("Remove")
+            .disabled(busy)
+            .on_click(move |_, _, cx| {
+                let id = remove_id.clone();
+                remove_weak
+                    .update(cx, |view, cx| view.remove_repository(id, cx))
+                    .ok();
+            }),
+        )
+        .into_any_element()
+}
+
+fn repository_label(repository: &GitHubSkillRepository) -> String {
+    format!("{}/{}", repository.id.owner, repository.id.repo)
+}
+
+fn scan_status_text(scan: &GitHubSkillScan) -> String {
+    match scan.status {
+        GitHubSkillScanStatus::Complete => format!("Complete · {} skills", scan.candidates.len()),
+        GitHubSkillScanStatus::Incomplete(issue) => format!(
+            "Incomplete · {} returned · {}",
+            scan.candidates.len(),
+            scan_issue_text(issue)
+        ),
+    }
+}
+
+fn scan_issue_text(issue: GitHubSkillScanIssue) -> &'static str {
+    match issue {
+        GitHubSkillScanIssue::SourceNotAdded => "repository is no longer registered.",
+        GitHubSkillScanIssue::NotFoundOrUnavailable => {
+            "repository was not found or is unavailable."
+        }
+        GitHubSkillScanIssue::AccessDenied => "GitHub denied access.",
+        GitHubSkillScanIssue::RateLimited => "GitHub rate-limited the request; try again later.",
+        GitHubSkillScanIssue::ServiceUnavailable => "GitHub is temporarily unavailable.",
+        GitHubSkillScanIssue::NetworkUnavailable => "the network is unavailable.",
+        GitHubSkillScanIssue::RequestTimedOut => "the GitHub request timed out.",
+        GitHubSkillScanIssue::InvalidResponse => "GitHub returned an invalid response.",
+        GitHubSkillScanIssue::ResponseTooLarge => "the response exceeded the scan limit.",
+        GitHubSkillScanIssue::TreeTruncated => "the repository file tree was truncated.",
+        GitHubSkillScanIssue::SkillEntryLimitExceeded => "the skill entry limit was reached.",
+        GitHubSkillScanIssue::MetadataLimitExceeded => "the metadata size limit was reached.",
+        GitHubSkillScanIssue::UnsafeRepositoryPath => "an unsafe repository path was found.",
+        GitHubSkillScanIssue::SkillDefinitionInvalid => "a skill definition was invalid.",
+        GitHubSkillScanIssue::UnsafePackage => "a candidate package contains unsafe paths.",
+        GitHubSkillScanIssue::PackageLimitExceeded => "a candidate package exceeded size limits.",
+        GitHubSkillScanIssue::BlobMismatch => "a candidate changed during scanning.",
+    }
+}
