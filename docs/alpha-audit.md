@@ -361,6 +361,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-28 Providers screen lists every configured provider from a registry**, medium, fix, S
 - Evidence: OpenRouter and chat-completions are supported but unlisted. How: list from a provider registry, as pi-rust does (`registry.rs`). Accept: every configured provider appears, including a configured OpenRouter route.
 
+**P3-29 Base agent tools and tool/MCP/code-mode calls, compared with pi-rust and jcode**, medium, investigate, M
+- How: compare Hull's base tool registry and tool/MCP/code-mode call paths with pi-rust and jcode, architecture only, no copied code. Adopt only what removes code. Keep Hull authorization and no-replay. Accept: a written comparison, and any adopted change deletes more code than it adds.
+
 ## 4. What to keep
 
 **Architecture and runtime**
