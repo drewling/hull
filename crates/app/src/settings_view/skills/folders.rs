@@ -42,7 +42,9 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
             Button::new("manage-skill-folders")
                 .label("Manage skill folders…")
                 .outline()
-                .small(),
+                .small()
+                .w(px(crate::theme::SKILL_FOLDER_BUTTON_WIDTH))
+                .h(px(crate::theme::CONTROL_HEIGHT)),
         )
         .title("Skill folders")
         .width(px(crate::components::DIALOG_WIDTH))

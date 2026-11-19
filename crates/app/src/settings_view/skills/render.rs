@@ -149,7 +149,15 @@ impl SkillsView {
                     .w_full()
                     .items_center()
                     .gap(px(spacing::SM))
-                    .child(div().flex_1().child(Input::new(&self.filter)))
+                    .child(
+                        div().flex_1().child(
+                            Input::new(&self.filter).prefix(
+                                Icon::new(IconName::Search)
+                                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                                    .text_color(theme.text_muted),
+                            ),
+                        ),
+                    )
                     .child(
                         Button::new("discover-skills")
                             .label("Discover skills")
@@ -305,6 +313,7 @@ fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
         .flex_shrink_0()
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
+        .flex()
         .items_center()
         .justify_center()
         .child(Icon::new(gpui_kit::assets::IconName::Sparkles).size(px(crate::theme::ICON_SIZE)))
@@ -336,10 +345,19 @@ fn render_skill_primary(
         .flex_col()
         .child(
             Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
-                .label(name.clone())
                 .accessibility_label(format!("View {name} skill details"))
                 .ghost()
-                .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+                .w_full()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                        .child(
+                            Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)),
+                        ),
+                )
                 .on_click(move |_, _, cx| {
                     weak.update(cx, |view, cx| view.read_definition(request.clone(), cx))
                         .ok();
