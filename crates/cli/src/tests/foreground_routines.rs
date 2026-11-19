@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 
 use hull_core::{
     CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
@@ -170,15 +170,23 @@ async fn routine_wakes_idle_seat() {
     .await;
     admit_routine(&fixture.runtime, fixture.project, routine, now).await;
 
-    let mut retry_after = HashMap::new();
     super::super::pipe::process_foreground_tick(
         &fixture.runtime,
         fixture.project,
         &fixture.host_routes,
-        &mut retry_after,
     )
     .await
     .expect("dispatch routine wake through foreground tick");
+    assert!(
+        !super::super::pipe::process_foreground_tick(
+            &fixture.runtime,
+            fixture.project,
+            &fixture.host_routes,
+        )
+        .await
+        .expect("rescan after wake admission"),
+        "consumed wake must not be admitted again"
+    );
 
     assert_eq!(fixture.provider.request_count(), 1);
     assert_eq!(
@@ -200,7 +208,6 @@ async fn routine_wakes_idle_seat() {
 async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
     let directory = tempfile::tempdir().expect("temporary foreground data directory");
     let fixture = foreground_fixture(directory.path()).await;
-    let mut retry_after = HashMap::new();
 
     let scheduled_at = Timestamp::now();
     let before_due =
@@ -226,7 +233,6 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            &mut retry_after,
         )
         .await
         .expect("complete tick before routine admission")
@@ -239,7 +245,6 @@ async fn foreground_tick_dispatches_routine_admitted_after_an_empty_tick() {
             &fixture.runtime,
             fixture.project,
             &fixture.host_routes,
-            &mut retry_after,
         )
         .await
         .expect("dispatch newly admitted routine through foreground tick")
@@ -267,10 +272,7 @@ async fn foreground_shutdown_signal_stops_the_wait_loop() {
         super::super::pipe::wait_for_foreground_tick_or_shutdown(std::future::ready(Ok(())))
             .await
             .expect("shutdown signal is handled");
-    assert!(
-        !keep_running,
-        "shutdown wins without waiting for wake cooldown"
-    );
+    assert!(!keep_running, "shutdown wins over the next foreground tick");
 }
 
 #[tokio::test]
