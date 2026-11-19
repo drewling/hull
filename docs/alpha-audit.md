@@ -355,6 +355,15 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ---
 
+**P3-27 Provider sign-in: assess reusing the existing login, then simplify**, high, simplify, M
+- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: assess reusing the existing Codex login first, without assuming feasibility; then ChatGPT/Codex, then Anthropic. API-key consistency is secondary and non-blocking. No credential access or new seam without the user's OK. Accept: fresh isolated sign-in works on one simple path.
+
+**P3-28 Providers screen lists every configured provider from a registry**, medium, fix, S
+- Evidence: OpenRouter and chat-completions are supported but unlisted. How: list from a provider registry, as pi-rust does (`registry.rs`). Accept: every configured provider appears, including a configured OpenRouter route.
+
+**P3-29 Base agent tools and tool/MCP/code-mode calls, compared with pi-rust and jcode**, medium, investigate, M
+- How: compare Hull's base tool registry and tool/MCP/code-mode call paths with pi-rust and jcode, architecture only, no copied code. Adopt only what removes code. Keep Hull authorization and no-replay. Accept: a written comparison, and any adopted change deletes more code than it adds.
+
 ## 4. What to keep
 
 **Architecture and runtime**
