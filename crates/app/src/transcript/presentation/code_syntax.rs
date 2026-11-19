@@ -10,7 +10,6 @@ use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 use std::ops::Range;
-use std::time::Duration;
 
 use gpui::{HighlightStyle, Hsla};
 use gpui_component::{Rope, highlighter::SyntaxHighlighter, input::HighlightStyleResolver};
@@ -62,26 +61,22 @@ impl HighlightStyleResolver for SyntaxPalette {
     }
 }
 
-/// Largest block the highlighter parses. Bigger blocks stay plain text, so a long paste never
-/// costs a full parse on every render.
-const HIGHLIGHT_BYTE_LIMIT: usize = 16 * 1024;
-
-/// How long one parse may run on the render path. A parse that overruns keeps the block plain.
-const PARSE_BUDGET: Duration = Duration::from_millis(8);
-
-/// Spans are cached per grammar, code and palette, so a render that repeats the same block does no
-/// parse or colouring work. The cache is cleared when it is full.
-const CACHED_BLOCK_LIMIT: usize = 64;
+// why: each render re-parses a block whose spans are not cached, and an unbounded parse stalled the
+// UI thread (review of #3622 at 3fa169915). Above this size the block shows plain text; the full text
+// still renders and copies.
+const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
 
 type SpanCacheKey = (&'static str, String, [u32; 20]);
 type Spans = Vec<(Range<usize>, HighlightStyle)>;
 
 thread_local! {
-    /// One highlighter per grammar on the UI thread. Building a grammar costs tens of milliseconds.
+    /// One highlighter per grammar on the UI thread. Building a grammar costs tens of milliseconds
+    /// the first time, on the render path.
     static HIGHLIGHTERS: RefCell<HashMap<&'static str, SyntaxHighlighter>> =
         RefCell::new(HashMap::new());
-    static SPANS: RefCell<HashMap<SpanCacheKey, Spans>> =
-        RefCell::new(HashMap::new());
+    /// The most recent block's spans. One entry keeps memory bounded by one block, and a repeated
+    /// render of the same block costs a comparison instead of a parse. Alternating blocks recompute.
+    static LAST_SPANS: RefCell<Option<(SpanCacheKey, Spans)>> = const { RefCell::new(None) };
 }
 
 impl SyntaxPalette {
@@ -106,48 +101,41 @@ impl SyntaxPalette {
     }
 }
 
-/// Parses `code` with `grammar` and returns colour spans. Unknown grammars, blocks over the size
-/// cap and parses that overrun the budget return nothing, which leaves the text plain.
+/// Parses `code` with `grammar` and returns colour spans. Unknown grammars and blocks over
+/// `MAX_HIGHLIGHT_BYTES` return nothing, which leaves the text plain.
 pub(super) fn syntax_spans(
     grammar: Option<&'static str>,
     code: &str,
     palette: &SyntaxPalette,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+) -> Spans {
     let Some(grammar) = grammar else {
         return Vec::new();
     };
-    if code.len() > HIGHLIGHT_BYTE_LIMIT {
+    if code.len() > MAX_HIGHLIGHT_BYTES {
         return Vec::new();
     }
     let key: SpanCacheKey = (grammar, code.to_owned(), palette.cache_bits());
-    if let Some(spans) = SPANS.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(spans) = LAST_SPANS.with(|last| {
+        last.borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == key)
+            .map(|(_, spans)| spans.clone())
+    }) {
         return spans;
     }
     let spans = highlight(grammar, code, palette);
-    SPANS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHED_BLOCK_LIMIT {
-            cache.clear();
-        }
-        cache.insert(key, spans.clone());
-    });
+    LAST_SPANS.with(|last| *last.borrow_mut() = Some((key, spans.clone())));
     spans
 }
 
-fn highlight(
-    grammar: &'static str,
-    code: &str,
-    palette: &SyntaxPalette,
-) -> Vec<(Range<usize>, HighlightStyle)> {
+fn highlight(grammar: &'static str, code: &str, palette: &SyntaxPalette) -> Spans {
     let rope = Rope::from(code);
     HIGHLIGHTERS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let highlighter = cache
             .entry(grammar)
             .or_insert_with(|| SyntaxHighlighter::new(grammar));
-        if !highlighter.update(None, &rope, Some(PARSE_BUDGET)) {
-            return Vec::new();
-        }
+        highlighter.update(None, &rope, None);
         highlighter.styles(&(0..code.len()), palette)
     })
 }
