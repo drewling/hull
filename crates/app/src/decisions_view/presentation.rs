@@ -58,15 +58,23 @@ impl DecisionsView {
 
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let mut tabs = div()
+        let tabs = div()
             .h(px(LIST_ROW_HEIGHT + spacing::XS))
-            .pt(px(spacing::XS))
+            .px_3()
             .flex()
             .items_center()
-            .gap_1()
-            .px_3()
             .border_b_1()
             .border_color(theme.border);
+        let mut segments = div()
+            .h(px(CONTROL_HEIGHT_SM + spacing::XXS * 2.))
+            .p(px(spacing::XXS))
+            .flex()
+            .items_center()
+            .gap(px(spacing::XXS))
+            .rounded(px(SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface);
         let waiting_label = waiting_tab_label(&self.state);
         for (index, label, filter) in [
             (
@@ -77,50 +85,40 @@ impl DecisionsView {
             (1, INBOX_FILTER_ORDER[1], DecisionInboxFilter::Answered),
         ] {
             let selected = self.state.filter == filter;
-            tabs = tabs.child(
-                div()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .child(inbox_button_tooltip(
-                        Button::new(("inbox-tab", index))
-                            .label(label)
-                            .small()
-                            .ghost()
-                            .text_color(if selected {
-                                theme.accent
-                            } else {
-                                theme.text_muted
-                            })
-                            .disabled(self.state.answer_in_flight)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.state.filter == filter || this.state.answer_in_flight {
-                                    return;
-                                }
-                                let selected = this.state.selected;
-                                this.state.change_filter(filter);
-                                if this.state.selected != selected {
-                                    this.cancel_answer_recording(cx);
-                                    this.editor_decision = None;
-                                    this.editor.update(cx, |editor, cx| {
-                                        editor.set_value(String::new(), window, cx);
-                                    });
-                                }
-                                this.close_detail(window, cx);
-                                this.confirmation = None;
-                                this.reload(false, cx);
-                            })),
-                        "Switch tabs · ←/→".to_owned(),
-                    ))
-                    .child(div().h(px(spacing::XXXS)).w_full().bg(if selected {
-                        theme.accent
-                    } else {
-                        theme.bg
-                    })),
-            );
+            let mut button = Button::new(("inbox-tab", index))
+                .label(label)
+                .small()
+                .ghost()
+                .rounded(px(CONTROL_RADIUS))
+                .text_color(if selected {
+                    theme.text
+                } else {
+                    theme.text_muted
+                })
+                .disabled(self.state.answer_in_flight)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.state.filter == filter || this.state.answer_in_flight {
+                        return;
+                    }
+                    let selected = this.state.selected;
+                    this.state.change_filter(filter);
+                    if this.state.selected != selected {
+                        this.cancel_answer_recording(cx);
+                        this.editor_decision = None;
+                        this.editor.update(cx, |editor, cx| {
+                            editor.set_value(String::new(), window, cx);
+                        });
+                    }
+                    this.close_detail(window, cx);
+                    this.confirmation = None;
+                    this.reload(false, cx);
+                }));
+            if selected {
+                button = button.bg(theme.raised);
+            }
+            segments = segments.child(inbox_button_tooltip(button, "Switch tabs · ←/→".to_owned()));
         }
-        tabs
+        tabs.child(segments)
     }
 
     pub(super) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
@@ -159,13 +157,13 @@ fn waiting_tab_label(state: &InboxState) -> String {
     match state.inbox_count {
         crate::decisions::InboxCountState::Ready(count) => {
             if count == 0 {
-                "Waiting on you".to_owned()
+                "Needs you".to_owned()
             } else {
-                format!("Waiting on you  {count}")
+                format!("Needs you  {count}")
             }
         }
         crate::decisions::InboxCountState::Loading | crate::decisions::InboxCountState::Failed => {
-            "Waiting on you".to_owned()
+            "Needs you".to_owned()
         }
     }
 }

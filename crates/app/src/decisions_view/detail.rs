@@ -46,7 +46,7 @@ impl DecisionsView {
             content = content.child(loading_state("Loading question…", cx));
         }
         if self.state.can_answer() {
-            content = content.child(self.render_answer_footer(window, cx));
+            content = content.child(self.render_answer_footer(cx));
         }
         content = self.render_detail_status(content, cx);
         div()
@@ -156,7 +156,7 @@ impl DecisionsView {
             .child(body);
         if self.state.can_answer() {
             detail
-                .child(self.render_answer_footer(window, cx))
+                .child(self.render_answer_footer(cx))
                 .children(self.render_triage_retry(cx))
         } else {
             detail
@@ -438,29 +438,54 @@ impl DecisionsView {
         }
         content = content.child(
             div()
-                .id("inbox-answer-editor-events")
-                .debug_selector(|| "inbox-answer-editor".to_owned())
                 .w_full()
-                .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
-                    window.focus_next(cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
-                    window.focus_prev(cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-                .capture_key_down(cx.listener(|this, event, window, cx| {
-                    if this.handle_inbox_editor_key(event, window, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
+                .rounded(px(SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
+                .px(px(spacing::SM))
+                .pt(px(spacing::XS))
+                .pb(px(spacing::XXS))
                 .child(
-                    Textarea::new(&self.editor)
+                    div()
+                        .id("inbox-answer-editor-events")
+                        .debug_selector(|| "inbox-answer-editor".to_owned())
                         .w_full()
-                        .aria_label("Your answer")
-                        .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
+                        .capture_action(|_: &gpui_component::input::IndentInline, window, cx| {
+                            window.focus_next(cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .capture_action(|_: &gpui_component::input::OutdentInline, window, cx| {
+                            window.focus_prev(cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .capture_key_down(cx.listener(|this, event, window, cx| {
+                            if this.handle_inbox_editor_key(event, window, cx) {
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(
+                            Textarea::new(&self.editor)
+                                .appearance(true)
+                                .bordered(true)
+                                .bg(gpui::transparent_black())
+                                .border_color(gpui::transparent_black())
+                                .w_full()
+                                .aria_label("Your answer")
+                                .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .mt(px(spacing::XXS))
+                        .h(px(CONTROL_HEIGHT_SM))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(self.render_answer_voice_controls(window, cx)),
                 ),
         );
         content
@@ -484,7 +509,6 @@ impl DecisionsView {
             .choice_focus
             .filter(|(id, _)| *id == decision_id)
             .map_or(0, |(_, index)| index.min(choices.len() - 1));
-        let choice_count = choices.len();
         let rows = choices
             .into_iter()
             .enumerate()
@@ -493,6 +517,14 @@ impl DecisionsView {
                 let keyboard_focused = active && focus_index == index;
                 let row = HullRow::new(("answer-choice", index))
                     .selected(checked)
+                    .rounded(px(SURFACE_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(if checked {
+                        theme.selected
+                    } else {
+                        theme.raised
+                    })
                     .radio(checked)
                     .keyboard_focused(keyboard_focused)
                     .accessibility_label(label.clone())
@@ -502,9 +534,6 @@ impl DecisionsView {
                     .flex()
                     .items_start()
                     .gap(px(spacing::SM))
-                    .when(index + 1 < choice_count, |row| {
-                        row.border_b_1().border_color(theme.border)
-                    })
                     .child(
                         div()
                             .size(px(ICON_SIZE))
@@ -558,11 +587,7 @@ impl DecisionsView {
                     .tab_stop(true)
                     .flex()
                     .flex_col()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(px(SURFACE_RADIUS))
-                    .bg(theme.raised)
-                    .overflow_hidden()
+                    .gap(px(spacing::XS))
                     .children(rows),
             )
     }
@@ -593,7 +618,7 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn render_answer_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_answer_footer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
         let can_answer = self.state.selected().is_some_and(|snapshot| {
@@ -611,24 +636,17 @@ impl DecisionsView {
             .justify_end()
             .gap_3()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(self.state.can_answer(), |actions| {
-                        actions.child(self.render_answer_voice_controls(window, cx))
-                    })
-                    .child(
-                        Button::new("answer-decision-footer")
-                            .debug_selector(|| "answer-decision-footer".to_owned())
-                            .label("Answer")
-                            .small()
-                            .primary()
-                            .disabled(answer_disabled)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
-                            ),
-                    ),
+                div().flex().items_center().gap_2().child(
+                    Button::new("answer-decision-footer")
+                        .debug_selector(|| "answer-decision-footer".to_owned())
+                        .label("Answer")
+                        .small()
+                        .primary()
+                        .disabled(answer_disabled)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
+                        ),
+                ),
             );
         div()
             .w_full()
