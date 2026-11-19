@@ -1,10 +1,11 @@
 """Exercise capture script boundaries without launchd, credentials or a microphone."""
 import json
 import os
-from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 repository = Path(__file__).resolve().parents[2]
 scripts = repository / "scripts/ui-capture"
@@ -21,10 +22,22 @@ with tempfile.TemporaryDirectory() as temporary:
     binary.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-Path(os.environ["CAPTURE_OBSERVATION"]).write_text(json.dumps(dict(os.environ)))
+# Record only capture contract fields, never unrelated inherited credentials.
+observed_names = (
+    "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
+    "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
+    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE",
+    "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
+    "HULL_INBOX_CAPTURE_STALE", "HULL_VOICE_CAPTURE", "HULL_VOICE_CAPTURE_ELAPSED_SECONDS",
+    "HULL_INCREASE_CONTRAST", "HULL_DATA_DIR",
+)
+observed_environment = {name: os.environ[name] for name in observed_names if name in os.environ}
+Path(os.environ["CAPTURE_OBSERVATION"]).write_text(json.dumps(observed_environment))
 Path(os.environ["HULL_OFFSCREEN_OUT"], "state.png").touch()
 if "--data-dir" in sys.argv:
-    data = Path(sys.argv[sys.argv.index("--data-dir") + 1])
+    data = Path(sys.argv[sys.argv.index("--data-dir") + 1]).resolve(strict=True)
+    tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
+    assert tmpdir.is_dir() and tmpdir in data.parents
     assert (data / "seeded").is_file()
     if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
         assert Path(os.environ["HOME"]).parent == data.parent and Path(os.environ["HOME"]) != data
@@ -48,6 +61,10 @@ assert os.environ["HOME"] != sys.argv[-1]
 assert not any(Path(sys.argv[-1]).iterdir()), "fixture data must start empty"
 Path(sys.argv[-1], "seeded").touch()
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
+Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
+    "TMPDIR": os.environ.get("TMPDIR"),
+    "HULL_KEYCHAIN_SERVICE_SUFFIX": os.environ.get("HULL_KEYCHAIN_SERVICE_SUFFIX"),
+}))
 ''')
     seed.chmod(0o700)
     codesign = tools / "codesign"
@@ -94,6 +111,7 @@ elif sys.argv[1] == "remove":
         "HULL_DEV_TARGET": str(target), "HULL_APP_BIN": str(binary),
         "HULL_DEV_SIGN_IDENTITY": "",
         "CAPTURE_SEED_OBSERVATION": str(root / "seed-observed"),
+        "CAPTURE_SEED_ENV_OBSERVATION": str(root / "seed-env-observed"),
         "CAPTURE_SIGN_OBSERVATION": str(root / "sign-observed"),
         "CAPTURE_VERIFY_OBSERVATION": str(root / "verify-observed"),
         "CAPTURE_SHARED_SEED": str(seed),
@@ -142,13 +160,30 @@ elif sys.argv[1] == "remove":
         env = {**environment, "TMPDIR": str(scratch), "CAPTURE_REQUIRE_SCRATCH_HOME": "1",
                "CAPTURE_JOB": str(root / f"parallel-job-{index}"),
                "CAPTURE_OBSERVATION": str(root / f"parallel-observed-{index}"),
-               "CAPTURE_SEED_OBSERVATION": str(root / f"parallel-seed-{index}")}
+               "CAPTURE_SEED_OBSERVATION": str(root / f"parallel-seed-{index}"),
+               "CAPTURE_SEED_ENV_OBSERVATION": str(root / f"parallel-seed-env-{index}")}
         concurrent.append(subprocess.Popen(["bash", str(scripts / "dev.sh"), "shot",
                                             str(root / f"parallel-out-{index}"), str(scenario)],
                                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
     for process in concurrent:
         stdout, stderr = process.communicate(timeout=30)
         assert process.returncode == 0, stdout + stderr
+    parallel_tmpdirs = []
+    parallel_suffixes = []
+    for index in range(2):
+        app_environment = json.loads((root / f"parallel-observed-{index}").read_text())
+        seed_environment = json.loads((root / f"parallel-seed-env-{index}").read_text())
+        assert app_environment["TMPDIR"] == seed_environment["TMPDIR"]
+        assert (
+            app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"]
+            == seed_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"]
+        )
+        assert "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX" not in app_environment
+        assert Path(app_environment["TMPDIR"]).parent == scratch.resolve()
+        assert re.fullmatch(r"capture-[0-9a-f]{32}", app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"])
+        parallel_tmpdirs.append(app_environment["TMPDIR"])
+        parallel_suffixes.append(app_environment["HULL_KEYCHAIN_SERVICE_SUFFIX"])
+    assert len(set(parallel_tmpdirs)) == 2 and len(set(parallel_suffixes)) == 2
     signed = (root / "sign-observed").read_text().splitlines()
     assert len(signed) == 2 and len(set(signed)) == 2 and all(path != str(seed) for path in signed)
     verified = (root / "verify-observed").read_text().splitlines()
@@ -236,4 +271,8 @@ elif sys.argv[1] == "remove":
                                 "HULL_KEYCHAIN_SERVICE_SUFFIX=mine", "--", "--data-dir", capture_data],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
     assert result.returncode == 2 and "SUFFIX is fixed" in result.stderr
+    result = run("capture.sh", [root / "own-tmpdir", "light", "1280x800", scenario,
+                                f"TMPDIR={scratch}", "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
+    assert result.returncode == 2 and "TMPDIR is fixed" in result.stderr
 print("PASS capture scripts: scratch boundaries, explicit arguments, isolated scenarios")

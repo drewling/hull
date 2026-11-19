@@ -34,6 +34,17 @@ print(scratch)
 PYTHON
 }
 
+begin_capture_scratch() {
+  local run_id
+  run_id=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+  CAPTURE_TMPDIR=$(make_scratch "hull-tmp-$run_id.")
+  CAPTURE_RUN_KEYCHAIN_SUFFIX="capture-$run_id"
+  # Children receive these values explicitly; do not leak the driver variables.
+  export -n CAPTURE_TMPDIR CAPTURE_RUN_KEYCHAIN_SUFFIX
+  TMPDIR=$CAPTURE_TMPDIR
+  export TMPDIR
+}
+
 run_capture_seed() {
   local identity requirement
   identity=$(security find-identity -v -p codesigning | python3 -c '
@@ -53,7 +64,8 @@ for line in sys.stdin.read().splitlines():
   HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
   codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
   shasum -a 256 "$SEED_DIR/capture_seed"
-  HOME="$HOME_DIR" "$SEED_DIR/capture_seed" "$@" "$DATA"
+  HOME="$HOME_DIR" TMPDIR="$TMPDIR" HULL_KEYCHAIN_SERVICE_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
+    "$SEED_DIR/capture_seed" "$@" "$DATA"
 }
 
 case "${1:-}" in
@@ -98,6 +110,7 @@ shot|recording)
           ;;
       esac
     done
+    begin_capture_scratch
     DATA=$(make_scratch hull-shot.)
     HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
@@ -130,6 +143,7 @@ shot|recording)
       echo "recording creates its own seeded scratch; app arguments are unsupported" >&2
       exit 2
     fi
+    begin_capture_scratch
     DATA=$(make_scratch hull-recording.)
     HOME_DIR=$(make_scratch hull-home.)
     run_capture_seed
@@ -148,6 +162,7 @@ shot|recording)
     echo "recording needs Runtime-backed data; use dev.sh recording or seed --data-dir explicitly" >&2
     exit 2
   elif [ $# -eq 0 ]; then
+    begin_capture_scratch
     DATA=$(make_scratch hull-shot.)
     HOME_DIR=$(make_scratch hull-home.)
     SEED_ARGS=()
@@ -170,7 +185,9 @@ shot|recording)
       ENV_ARGS+=("$name=${!name}")
     fi
   done
-  HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
+  TMPDIR="$TMPDIR" HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
+    HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" \
+    "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
   ls "$OUT"/*.png
   ;;
 *)
