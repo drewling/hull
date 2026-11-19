@@ -5,14 +5,15 @@
 //! finishes. Dropping an entry's task cancels a job that has not started; a job already running
 //! finishes, and its result is discarded if the block's text has changed.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use gpui::{Context, Task};
+use gpui::{Bounds, Context, Pixels, Task};
 
-use super::code_syntax::{self, MAX_HIGHLIGHT_BYTES, Spans, SyntaxPalette};
-use super::{TranscriptSegment, transcript_display_message, transcript_segments};
+use super::code_syntax::{self, Spans, SyntaxPalette};
 use crate::theme::ActiveHullTheme as _;
-use crate::transcript::{TranscriptMessageKey, TranscriptRow, TranscriptRowKind, TranscriptView};
+use crate::transcript::{TranscriptMessageKey, TranscriptView};
 
 /// The most code blocks that may hold a job or a result at once.
 // why: the viewport shows about this many blocks. Admitting every loaded block would queue one job
@@ -26,13 +27,27 @@ pub(in crate::transcript) type CodeBlockKey = (TranscriptMessageKey, usize);
 /// so a changed language or theme never shows the old colours.
 #[derive(Clone, PartialEq)]
 pub(in crate::transcript) struct CodeBlock {
-    key: CodeBlockKey,
-    code: String,
-    grammar: &'static str,
-    palette: [u32; 20],
+    pub(super) key: CodeBlockKey,
+    pub(super) code: String,
+    pub(super) grammar: &'static str,
+    pub(super) palette: [u32; 20],
 }
 
 impl CodeBlock {
+    pub(in crate::transcript) fn new(
+        key: CodeBlockKey,
+        code: String,
+        grammar: &'static str,
+        palette: [u32; 20],
+    ) -> Self {
+        Self {
+            key,
+            code,
+            grammar,
+            palette,
+        }
+    }
+
     fn matches(&self, code: &str, grammar: &str, palette: &[u32; 20]) -> bool {
         self.code == code && self.grammar == grammar && &self.palette == palette
     }
@@ -121,77 +136,35 @@ impl CodeHighlights {
     }
 }
 
-fn row_key(row: &TranscriptRow) -> TranscriptMessageKey {
-    match &row.kind {
-        TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
-            run: row.run,
-            task: *task,
-            index: *index,
-        },
-        TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
-            run: row.run,
-            sequence: block.sequence,
-        },
-    }
-}
+/// Blocks painted by the list in this frame, with their bounds. Filled during paint, drained after
+/// prepaint, so it never holds a frame's worth of blocks past the next prepaint.
+pub(in crate::transcript) type CodeBounds = Rc<RefCell<Vec<(CodeBlock, Bounds<Pixels>)>>>;
 
-/// The first `limit` highlightable code blocks of one message body, numbered as render numbers them.
-/// Enumeration stops at the limit, so a message with many fences costs no more than the window.
-fn code_blocks_in(
-    message: TranscriptMessageKey,
-    body: &str,
-    palette: [u32; 20],
-    limit: usize,
+/// The blocks painted in the viewport, in list order, at most the window. A block counts when any of
+/// it is on screen, so admission follows the scroll position inside a tall message as well.
+fn visible_blocks(
+    recorded: &[(CodeBlock, Bounds<Pixels>)],
+    viewport: Bounds<Pixels>,
 ) -> Vec<CodeBlock> {
-    let mut blocks = Vec::new();
-    let mut code_index = 0;
-    for segment in transcript_segments(body) {
-        if blocks.len() >= limit {
-            break;
-        }
-        let TranscriptSegment::Code { text, language } = segment else {
-            continue;
-        };
-        let index = code_index;
-        code_index += 1;
-        if text.len() > MAX_HIGHLIGHT_BYTES {
-            continue;
-        }
-        if let Some(grammar) = language.as_deref().and_then(code_syntax::grammar_name) {
-            blocks.push(CodeBlock {
-                key: (message, index),
-                code: text,
-                grammar,
-                palette,
-            });
-        }
-    }
-    blocks
+    recorded
+        .iter()
+        .filter(|(_, bounds)| bounds.intersects(&viewport))
+        .take(MAX_CODE_HIGHLIGHTS)
+        .map(|(block, _)| block.clone())
+        .collect()
 }
 
 impl TranscriptView {
-    /// Admits the code blocks of the visible rows, starts their jobs and drops the other entries.
-    /// The walk starts at the list's scroll top and stops at the first row not visible, so the work
-    /// is bounded by the viewport rather than by the loaded history.
+    /// Admits the code blocks painted in the viewport, starts their jobs and drops the other entries.
+    /// Blocks record their own bounds while painting; nothing rescans row text here.
     pub(super) fn update_code_highlights(&mut self, cx: &mut Context<Self>) {
-        let theme = cx.hull_theme();
-        let palette = SyntaxPalette::from_theme(&theme).identity();
-        let mut visible = Vec::new();
-        let mut index = self.list.logical_scroll_top().item_ix;
-        while visible.len() < MAX_CODE_HIGHLIGHTS {
-            if self.list.item_is_below_viewport(index) != Some(false) {
-                break;
-            }
-            let Some(row) = self.rows.get(index) else {
-                break;
-            };
-            if let Some((_, body)) = transcript_display_message(row.message()) {
-                let remaining = MAX_CODE_HIGHLIGHTS.saturating_sub(visible.len());
-                visible.extend(code_blocks_in(row_key(row), &body, palette, remaining));
-            }
-            index += 1;
+        let recorded = std::mem::take(&mut *self.code_bounds.borrow_mut());
+        if recorded.is_empty() {
+            return;
         }
+        let visible = visible_blocks(&recorded, self.list.viewport_bounds());
         let jobs = self.code_highlights.borrow_mut().plan(&visible);
+        let theme = cx.hull_theme();
         for block in jobs {
             let job_palette = SyntaxPalette::from_theme(&theme);
             let job_code = block.code.clone();

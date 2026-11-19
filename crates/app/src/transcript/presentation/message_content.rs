@@ -1,3 +1,4 @@
+use super::CodeBlock;
 use super::code_syntax;
 use super::{
     Role, ToolCallId, TranscriptCodeScrollControl, TranscriptCopyTarget, TranscriptMessageKey,
@@ -118,6 +119,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
     pub(super) code_highlights: &'a super::CodeHighlights,
+    pub(super) code_bounds: &'a super::CodeBounds,
 }
 
 pub(super) fn render_message_content(
@@ -236,19 +238,27 @@ fn render_code_block(
         message: key,
         index: code_index,
     };
-    let copy_action = render_code_copy(key, code_index, role, code.clone(), context);
+    let grammar = code_syntax::grammar_name(language.as_deref().unwrap_or_default());
+    let palette = code_syntax::SyntaxPalette::from_theme(&context.cx.hull_theme()).identity();
+    let block = CodeBlock::new((key, code_index), code, grammar.unwrap_or(""), palette);
+    // Only a block that could be highlighted is recorded; the rest never enter admission.
+    let admissible = grammar.is_some() && block.code.len() <= code_syntax::MAX_HIGHLIGHT_BYTES;
+    let recorded = admissible.then(|| block.clone());
+    let copy_action = render_code_copy(key, code_index, role, block.code.clone(), context);
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(
-        key,
-        code_index,
-        role,
-        code,
-        language.as_deref(),
-        scroll,
-        context,
-    );
+    let code_view = render_code_viewport(block, role, scroll, context);
+    let bounds_recorder = context.code_bounds.clone();
+    let recorder = recorded.map(|block| {
+        gpui::canvas(
+            move |bounds, _, _| bounds_recorder.borrow_mut().push((block, bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    });
 
     div()
+        .relative()
         .w_full()
         .flex()
         .flex_col()
@@ -277,6 +287,7 @@ fn render_code_block(
                 )
                 .child(copy_action),
         )
+        .when_some(recorder, |card, recorder| card.child(recorder))
         .child(code_view)
 }
 
@@ -304,30 +315,26 @@ fn code_body(code: String, highlights: code_syntax::Spans, gutter_colour: gpui::
 }
 
 fn render_code_viewport(
-    key: TranscriptMessageKey,
-    code_index: usize,
+    block: CodeBlock,
     role: &str,
-    code: String,
-    language: Option<&str>,
     control: Option<&TranscriptCodeScrollControl>,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
+    let (key, code_index) = block.key;
     let suffix = key.suffix();
     let theme = context.cx.hull_theme();
-    // Plain text until the background job for this exact text has finished; render never parses.
+    // Plain text until the background job for this exact block has finished; render never parses.
     let no_syntax = Vec::new();
-    let grammar = code_syntax::grammar_name(language.unwrap_or_default()).unwrap_or_default();
-    let palette = code_syntax::SyntaxPalette::from_theme(&theme).identity();
     let syntax = context
         .code_highlights
-        .spans_for((key, code_index), &code, grammar, &palette)
+        .spans_for(block.key, &block.code, block.grammar, &block.palette)
         .unwrap_or(&no_syntax);
     let search = context.find.map_or_else(Vec::new, |find| {
         find.code_ranges(key, code_index, context.cx)
     });
     let highlights = code_syntax::merge_spans(syntax, &search);
     // An oversized block shows no gutter, so its render cost stays with the body text.
-    let body = code_body(code, highlights, theme.text_faint);
+    let body = code_body(block.code, highlights, theme.text_faint);
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
         .w_full()

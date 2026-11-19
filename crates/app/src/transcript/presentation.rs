@@ -10,7 +10,7 @@ mod message_content;
 mod research;
 mod tool_calls;
 
-pub(super) use code_highlights::CodeHighlights;
+pub(in crate::transcript) use code_highlights::{CodeBlock, CodeBounds, CodeHighlights};
 use message_content::{
     TranscriptRenderContext, message_copy_accessibility_label, render_message_content,
     render_provisional, role_label,
@@ -360,6 +360,7 @@ impl TranscriptView {
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
         let code_highlights = self.code_highlights.clone();
+        let code_bounds = self.code_bounds.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -400,6 +401,7 @@ impl TranscriptView {
                             let highlights_guard = code_highlights.try_borrow().ok();
                             let no_highlights = CodeHighlights::default();
                             let render_context = TranscriptRenderContext {
+                                code_bounds: &code_bounds,
                                 code_highlights: highlights_guard
                                     .as_deref()
                                     .unwrap_or(&no_highlights),

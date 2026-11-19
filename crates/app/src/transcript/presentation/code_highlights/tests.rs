@@ -1,7 +1,7 @@
-use gpui::Task;
+use gpui::{Bounds, Task, point, px, size};
 use hull_core::RunId;
 
-use super::{CodeBlock, CodeHighlights, code_blocks_in};
+use super::{CodeBlock, CodeHighlights, visible_blocks};
 use crate::transcript::TranscriptMessageKey;
 
 const PALETTE: [u32; 20] = [1; 20];
@@ -20,12 +20,19 @@ fn block(
     grammar: &'static str,
     palette: [u32; 20],
 ) -> CodeBlock {
-    CodeBlock {
-        key: (message, 0),
-        code: code.to_owned(),
-        grammar,
-        palette,
-    }
+    CodeBlock::new((message, 0), code.to_owned(), grammar, palette)
+}
+
+/// A block painted at vertical offset `top` with the given height.
+fn painted(block: CodeBlock, top: f32, height: f32) -> (CodeBlock, Bounds<gpui::Pixels>) {
+    (
+        block,
+        Bounds::new(point(px(0.), px(top)), size(px(400.), px(height))),
+    )
+}
+
+fn viewport(top: f32, height: f32) -> Bounds<gpui::Pixels> {
+    Bounds::new(point(px(0.), px(top)), size(px(400.), px(height)))
 }
 
 /// Plans the blocks and starts a pending entry for each job, as the view does.
@@ -165,42 +172,61 @@ fn spans_are_returned_only_for_the_finished_identical_block() {
 }
 
 #[test]
-fn admission_is_bounded_however_many_blocks_are_visible() {
-    let mut highlights = CodeHighlights::default();
-    let visible: Vec<_> = (0..100)
-        .map(|sequence| block(message(sequence), "let a = 1;", "rust", PALETTE))
+fn admission_follows_the_blocks_on_screen_as_the_viewport_moves() {
+    // Twenty tall blocks stacked in one message, each 100px high, at offsets 0..2000.
+    let recorded: Vec<_> = (0..20)
+        .map(|index| {
+            painted(
+                CodeBlock::new(
+                    (message(1), index),
+                    format!("fn f{index}() {{}}"),
+                    "rust",
+                    PALETTE,
+                ),
+                index as f32 * 100.0,
+                100.0,
+            )
+        })
         .collect();
 
+    let top: Vec<_> = visible_blocks(&recorded, viewport(0.0, 250.0))
+        .iter()
+        .map(|block| block.key.1)
+        .collect();
+    let bottom: Vec<_> = visible_blocks(&recorded, viewport(1500.0, 250.0))
+        .iter()
+        .map(|block| block.key.1)
+        .collect();
+
+    assert_eq!(
+        top,
+        vec![0, 1, 2],
+        "blocks 0 to 2 intersect the top of the viewport"
+    );
+    assert_eq!(
+        bottom,
+        vec![15, 16, 17],
+        "scrolling to the bottom admits the blocks there"
+    );
+}
+
+#[test]
+fn admission_is_bounded_however_many_blocks_are_on_screen() {
+    let mut highlights = CodeHighlights::default();
+    let recorded: Vec<_> = (0..100)
+        .map(|index| {
+            painted(
+                block(message(index), "let a = 1;", "rust", PALETTE),
+                0.0,
+                10.0,
+            )
+        })
+        .collect();
+
+    let visible = visible_blocks(&recorded, viewport(0.0, 500.0));
     let jobs = admit(&mut highlights, &visible);
 
-    assert_eq!(jobs.len(), 24, "admission stops at the window");
+    assert_eq!(visible.len(), 24, "the selection stops at the window");
+    assert_eq!(jobs.len(), 24);
     assert_eq!(highlights.entries.len(), 24);
-}
-
-#[test]
-fn one_message_with_many_fences_is_enumerated_only_to_the_window() {
-    let fence = "```rust\nfn a() {}\n```\n";
-    let body = fence.repeat(100);
-
-    let blocks = code_blocks_in(message(1), &body, PALETTE, 24);
-
-    assert_eq!(blocks.len(), 24, "enumeration stops at the window");
-    let indices: Vec<usize> = blocks.iter().map(|block| block.key.1).collect();
-    assert_eq!(
-        indices,
-        (0..24).collect::<Vec<_>>(),
-        "the window is the first fences, in order"
-    );
-}
-
-#[test]
-fn an_unknown_language_or_an_oversized_fence_is_never_admitted() {
-    let body = format!(
-        "```text\nplain\n```\n```rust\n{}\n```\n",
-        "x".repeat(20_000)
-    );
-
-    let blocks = code_blocks_in(message(1), &body, PALETTE, 24);
-
-    assert!(blocks.is_empty(), "plain and oversized fences stay plain");
 }

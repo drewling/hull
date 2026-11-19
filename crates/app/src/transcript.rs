@@ -90,6 +90,7 @@ pub(crate) struct TranscriptView {
     tool_activity_task: Option<Task<()>>,
     find: Option<find::FindState>,
     code_highlights: Rc<RefCell<presentation::CodeHighlights>>,
+    code_bounds: presentation::CodeBounds,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -505,6 +506,7 @@ impl TranscriptView {
             tool_activity_task: None,
             find: None,
             code_highlights: Rc::default(),
+            code_bounds: Rc::default(),
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
