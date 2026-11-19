@@ -1,9 +1,11 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
+    SeatModelRoute, SeatModelTarget, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
+    HostProviderRouteSettings, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
+    ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::Store;
@@ -1308,6 +1310,13 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     )
     .unwrap();
     runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            configured_routes: vec![route.clone()],
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+    runtime
         .create_project(
             CommandId::new(),
             project,
@@ -1357,7 +1366,19 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         })
         .unwrap();
     assert_eq!(helper.id, SeatId::from_uuid(call.as_uuid()));
+    let helper_id = helper.id;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let selection = Store::open(root.path().join("store.sqlite"))
+        .unwrap()
+        .seat_model_selection(project, helper_id)
+        .unwrap();
+    assert_eq!(
+        selection.current,
+        SeatModelTarget::Explicit(SeatModelRoute::new("seat-route").unwrap())
+    );
+    assert_eq!(selection.pending, None);
 }
 
 #[tokio::test]
