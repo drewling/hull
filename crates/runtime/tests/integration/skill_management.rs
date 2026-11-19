@@ -2,6 +2,10 @@ use hull_core::{CommandId, ProjectId};
 use hull_providers::Route;
 use hull_runtime::{
     Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
+    skills::discovery::{
+        GitHubSkillRepositoryAddOutcome, GitHubSkillRepositoryId,
+        GitHubSkillRepositoryRemoveOutcome, GitHubSkillScanIssue, GitHubSkillScanStatus,
+    },
 };
 use hull_store::Store;
 use std::{fs, path::Path};
@@ -564,4 +568,93 @@ async fn changed_definition_rejects_delete_without_changing_file_or_registration
             .any(|source| source.id == registered.id)
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn github_sources_are_explicit_persistent_and_removable_without_file_changes() {
+    let scratch = TempDir::new().unwrap();
+    let first = runtime(scratch.path());
+    let local_root = scratch.path().join("local-skills");
+    let installed_file = write_skill(&local_root, "local", "Local skill", "keep me");
+    first
+        .register_skill_source(SkillSourceScope::User, &local_root)
+        .await
+        .unwrap();
+
+    let initial = first.github_skill_repositories().await.unwrap();
+    assert!(initial.sources.is_empty());
+    assert_eq!(initial.suggestions.len(), 2);
+    let repository = GitHubSkillRepositoryId {
+        owner: "anthropics".into(),
+        repo: "skills".into(),
+    };
+    let unadded = first
+        .scan_github_skill_repository(repository.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        unadded.status,
+        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
+    );
+
+    let added = first
+        .add_github_skill_repository("https://github.com/Anthropics/Skills.git/".into())
+        .await
+        .unwrap();
+    assert!(matches!(
+        added,
+        GitHubSkillRepositoryAddOutcome::Added(source)
+            if source.id == repository
+                && source.canonical_url == "https://github.com/anthropics/skills"
+    ));
+    assert!(matches!(
+        first
+            .add_github_skill_repository("anthropics/skills".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::AlreadyAdded(_)
+    ));
+    assert_eq!(
+        first
+            .add_github_skill_repository("https://github.com.example/attacker/repo".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::InvalidInput
+    );
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
+
+    let second = runtime(scratch.path());
+    let persisted = second.github_skill_repositories().await.unwrap();
+    assert_eq!(persisted.sources.len(), 1);
+    assert_eq!(persisted.sources[0].id, repository);
+    assert_eq!(
+        second
+            .remove_github_skill_repository(repository.clone())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryRemoveOutcome::Removed
+    );
+    assert_eq!(
+        second
+            .remove_github_skill_repository(repository.clone())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryRemoveOutcome::NotAdded
+    );
+    let removed = second.github_skill_repositories().await.unwrap();
+    assert!(removed.sources.is_empty());
+    assert_eq!(
+        fs::read_to_string(&installed_file).unwrap(),
+        "---\nname: local\ndescription: Local skill\n---\nkeep me"
+    );
+    let still_unadded = second
+        .scan_github_skill_repository(repository)
+        .await
+        .unwrap();
+    assert_eq!(
+        still_unadded.status,
+        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
+    );
+    second.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -26,6 +26,14 @@ impl TargetScope {
         Ok(Self { class })
     }
 
+    pub(super) fn initial_global(addresses: &[SocketAddr]) -> Result<Self, TargetError> {
+        let scope = Self::initial(addresses)?;
+        if scope.class != AddressClass::Global {
+            return Err(TargetError::InvalidAddress);
+        }
+        Ok(scope)
+    }
+
     pub(super) fn validate_hop(&self, addresses: &[SocketAddr]) -> Result<(), TargetError> {
         let class = classify_set(addresses)?;
         if self.class == AddressClass::Global && class == AddressClass::Local {

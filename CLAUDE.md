@@ -12,7 +12,7 @@
 - Verify a queue item's exact ID from fresh rig output before updating it.
 - Setting CARGO_TARGET_DIR does not select the source tree; verify pwd is the assigned worktree before formatting or checking.
 - Keep capture launch-time environment scrubbing even after an input is retired, so inherited legacy variables cannot leak.
-- Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests; inventory every Runtime helper caller and trace its operation ownership before claiming exclusivity.
+- Inspect edited Rust separators, all app callers and child imports before deletion or test-gating, and Runtime argument and emitted hint scopes before scoped-invalidation tests; inventory every Runtime helper caller and trace its operation ownership before claiming exclusivity; annotate generalized configuration reads, keep helper visibility within scope and accessible to sibling tests, avoid unchecked fixture indexing, match fixture URLs to expected IDs, and build boundary fixtures from limit constants instead of asserting constant relationships.
 - Check TestSupport snapshots before accessibility assertions; wake-consumer tests must outlast production polling (TestAppContext::condition is 3s), and new CLAUDE lessons must fit the existing Markdown line budget; append within an existing bullet when it is full.
 - A focusable gpui-component Button does not itself guarantee Enter or Space activation; test and wire keyboard activation for new controls.
 - Build and run with scratch HOME, but use the owner's HOME only for the signing command so macOS can find the existing development keychain.

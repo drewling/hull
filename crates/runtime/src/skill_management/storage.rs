@@ -1,5 +1,6 @@
-use super::{RuntimeError, SkillConfiguration};
+use super::RuntimeError;
 use hull_core::ContentHash;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -92,11 +93,18 @@ pub(crate) fn configuration_path(artifact_root: &Path) -> PathBuf {
         .join(CONFIG_FILE)
 }
 
-pub(super) fn read_configuration(path: &Path) -> Result<SkillConfiguration, RuntimeError> {
+pub(super) fn github_repositories_configuration_path(artifact_root: &Path) -> PathBuf {
+    artifact_root
+        .parent()
+        .unwrap_or(artifact_root)
+        .join("github-skill-sources.json")
+}
+
+pub(super) fn read_configuration<T: DeserializeOwned + Default>(
+    path: &Path,
+) -> Result<T, RuntimeError> {
     match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(SkillConfiguration::default())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(RuntimeError::SkillConfigurationIo(error)),
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             Err(RuntimeError::SkillConfigurationInvalid)
@@ -122,9 +130,9 @@ pub(super) fn read_configuration(path: &Path) -> Result<SkillConfiguration, Runt
     }
 }
 
-pub(super) fn write_configuration(
+pub(super) fn write_configuration<T: Serialize>(
     path: &Path,
-    configuration: &SkillConfiguration,
+    configuration: &T,
 ) -> Result<(), RuntimeError> {
     let parent = path
         .parent()

@@ -99,3 +99,20 @@ fn mixed_addresses_are_ambiguous_but_local_redirects_can_change_address_class() 
         Err(TargetError::MixedAddresses)
     );
 }
+
+#[test]
+fn github_host_resolution_requires_only_global_addresses() {
+    let public_address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443);
+    assert!(TargetScope::initial_global(&[public_address]).is_ok());
+
+    let loopback_address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 443);
+    assert_eq!(
+        TargetScope::initial_global(&[loopback_address]),
+        Err(TargetError::InvalidAddress)
+    );
+    let mixed = [public_address, loopback_address];
+    assert_eq!(
+        TargetScope::initial_global(&mixed),
+        Err(TargetError::MixedAddresses)
+    );
+}

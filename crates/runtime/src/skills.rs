@@ -4,6 +4,7 @@
 //! the selected skill is explicitly loaded. Call [`SkillRegistry::discover`] again to refresh the
 //! filesystem snapshot; the registry does not retain file contents.
 
+pub mod discovery;
 mod index;
 pub(crate) mod management;
 mod metadata;

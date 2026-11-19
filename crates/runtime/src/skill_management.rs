@@ -1,6 +1,7 @@
 //! Persistent custom skill sources and exact-definition management.
 
 mod discovery;
+mod github;
 mod storage;
 
 use crate::{
@@ -241,7 +242,7 @@ impl Runtime {
             {
                 return Err(RuntimeError::ProjectRootChanged);
             }
-            let mut configuration = read_configuration(&config_path)?;
+            let mut configuration: SkillConfiguration = read_configuration(&config_path)?;
             if configuration
                 .sources
                 .iter()
@@ -278,7 +279,7 @@ impl Runtime {
         let lock = Arc::clone(&self.inner.skill_config_lock);
         self.blocking_call(move || {
             let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let mut configuration = read_configuration(&config_path)?;
+            let mut configuration: SkillConfiguration = read_configuration(&config_path)?;
             let index = configuration
                 .sources
                 .iter()
