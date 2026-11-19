@@ -18,6 +18,7 @@ use std::{
 use thiserror::Error;
 
 const MAX_DISCOVERED_DIRECTORIES: usize = 512;
+const RESERVED_STAGING_DIRECTORY_PREFIX: &str = ".hull-skill-install-";
 const MAX_SKILL_LIST_ENTRIES: usize = 50;
 const MAX_INDEX_BYTES: usize = 12 * 1024;
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[
@@ -169,6 +170,17 @@ struct DiscoverySource<'a> {
     id: &'a SkillSourceId,
     scope: SkillScope,
     priority: usize,
+}
+
+enum SkillDirectoryScanEntry {
+    ReservedStaging,
+    Directory(PathBuf),
+    Other,
+    Unreadable {
+        path: PathBuf,
+        error: std::io::Error,
+        context: &'static str,
+    },
 }
 
 #[derive(Default)]
@@ -438,9 +450,102 @@ impl DiscoveryState {
         skills_root: &Path,
         directory_limit: usize,
     ) -> Option<Vec<PathBuf>> {
-        match fs::symlink_metadata(skills_root) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => return None,
+        let entries = self.open_skill_directory(skills_root)?;
+        Some(self.scan_skill_directory_entries(skills_root, entries, directory_limit))
+    }
+
+    fn scan_skill_directory_entries(
+        &mut self,
+        skills_root: &Path,
+        mut raw_entries: fs::ReadDir,
+        directory_limit: usize,
+    ) -> Vec<PathBuf> {
+        // Cap raw reads at the slot limit plus one staging entry and one overflow probe.
+        let raw_entry_limit = directory_limit
+            .saturating_add(1)
+            .min(MAX_DISCOVERED_DIRECTORIES + 1);
+        let mut eligible_entries = 0;
+        let mut directories = Vec::new();
+        for entry in raw_entries.by_ref().take(raw_entry_limit) {
+            match Self::classify_skill_directory_entry(entry, skills_root) {
+                SkillDirectoryScanEntry::ReservedStaging => continue,
+                SkillDirectoryScanEntry::Directory(path) => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                    directories.push(path);
+                }
+                SkillDirectoryScanEntry::Other => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                }
+                SkillDirectoryScanEntry::Unreadable {
+                    path,
+                    error,
+                    context,
+                } => {
+                    eligible_entries += 1;
+                    if eligible_entries > directory_limit {
+                        break;
+                    }
+                    self.push_incomplete(&path, format!("{context}: {error}"));
+                }
+            }
+        }
+        if eligible_entries > directory_limit {
+            self.push_incomplete(
+                skills_root,
+                "skill directory entry scan limit reached; additional skills may be missing",
+            );
+        } else if raw_entries.next().is_some() {
+            self.push_incomplete(
+                skills_root,
+                "skill directory raw-entry scan limit reached; additional skills may be missing",
+            );
+        }
+        directories.sort();
+        directories
+    }
+
+    fn classify_skill_directory_entry(
+        entry: std::io::Result<fs::DirEntry>,
+        skills_root: &Path,
+    ) -> SkillDirectoryScanEntry {
+        match entry {
+            Ok(entry) => match entry.file_type() {
+                Ok(file_type)
+                    if file_type.is_dir()
+                        && !file_type.is_symlink()
+                        && entry.file_name().to_str().is_some_and(|name| {
+                            name.starts_with(RESERVED_STAGING_DIRECTORY_PREFIX)
+                        }) =>
+                {
+                    SkillDirectoryScanEntry::ReservedStaging
+                }
+                Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
+                    SkillDirectoryScanEntry::Directory(entry.path())
+                }
+                Ok(_) => SkillDirectoryScanEntry::Other,
+                Err(error) => SkillDirectoryScanEntry::Unreadable {
+                    path: entry.path(),
+                    error,
+                    context: "skill directory could not be inspected",
+                },
+            },
+            Err(error) => SkillDirectoryScanEntry::Unreadable {
+                path: skills_root.to_path_buf(),
+                error,
+                context: "skill directory entry could not be read",
+            },
+        }
+    }
+
+    fn open_skill_directory(&mut self, skills_root: &Path) -> Option<fs::ReadDir> {
+        let metadata = match fs::symlink_metadata(skills_root) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => {
                 self.push_incomplete(
@@ -449,54 +554,20 @@ impl DiscoveryState {
                 );
                 return None;
             }
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return None;
         }
-
-        let entries = match fs::read_dir(skills_root) {
-            Ok(entries) => entries,
+        match fs::read_dir(skills_root) {
+            Ok(entries) => Some(entries),
             Err(error) => {
                 self.push_incomplete(
                     skills_root,
                     format!("skills directory could not be read: {error}"),
                 );
-                return None;
-            }
-        };
-        let mut directories = Vec::new();
-        let mut entries = entries;
-        for entry in entries.by_ref().take(directory_limit) {
-            match entry {
-                Ok(entry) => match entry.file_type() {
-                    Ok(file_type) if file_type.is_dir() && !file_type.is_symlink() => {
-                        // Interrupted installs can leave valid SKILL.md files before atomic rename.
-                        if entry
-                            .file_name()
-                            .to_str()
-                            .is_some_and(|name| name.starts_with(".hull-skill-install-"))
-                        {
-                            continue;
-                        }
-                        directories.push(entry.path());
-                    }
-                    Ok(_) => {}
-                    Err(error) => self.push_incomplete(
-                        &entry.path(),
-                        format!("skill directory could not be inspected: {error}"),
-                    ),
-                },
-                Err(error) => self.push_incomplete(
-                    skills_root,
-                    format!("skill directory entry could not be read: {error}"),
-                ),
+                None
             }
         }
-        if entries.next().is_some() {
-            self.push_incomplete(
-                skills_root,
-                "skill directory entry scan limit reached; additional skills may be missing",
-            );
-        }
-        directories.sort();
-        Some(directories)
     }
 
     fn discover_skill(&mut self, directory: &Path, source: &DiscoverySource<'_>) {

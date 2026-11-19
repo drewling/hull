@@ -324,6 +324,92 @@ async fn orphaned_install_staging_directory_is_excluded_from_skill_discovery() {
 }
 
 #[tokio::test]
+async fn reserved_install_directory_does_not_consume_discovery_limit() {
+    // Match the Runtime's existing MAX_DISCOVERED_DIRECTORIES bound.
+    const DIRECTORY_LIMIT: usize = 512;
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("custom-skills");
+    for index in 0..DIRECTORY_LIMIT {
+        write_skill(
+            &source,
+            &format!("boundary-{index:03}"),
+            &format!("Boundary skill {index}"),
+            "body",
+        );
+    }
+    let orphan_file = write_skill(
+        &source,
+        "interrupted",
+        "Interrupted install",
+        "partial body",
+    );
+    let orphan_directory = source.join(".hull-skill-install-orphan");
+    fs::rename(orphan_file.parent().unwrap(), &orphan_directory).unwrap();
+    let orphan_file = orphan_directory.join("SKILL.md");
+    let registered = runtime
+        .register_skill_source(SkillSourceScope::User, &source)
+        .await
+        .unwrap();
+
+    let snapshot = runtime.skill_management_snapshot(None).await.unwrap();
+    let definitions: Vec<_> = snapshot
+        .definitions
+        .iter()
+        .filter(|definition| definition.source_id == registered.id)
+        .collect();
+    assert!(snapshot.discovery_complete);
+    assert_eq!(definitions.len(), DIRECTORY_LIMIT);
+    assert!(
+        definitions
+            .iter()
+            .any(|definition| definition.name == "boundary-511")
+    );
+    assert!(
+        !definitions
+            .iter()
+            .any(|definition| definition.description == "Interrupted install")
+    );
+    assert_eq!(
+        fs::read_to_string(&orphan_file).unwrap(),
+        "---\nname: interrupted\ndescription: Interrupted install\n---\npartial body"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn excessive_staging_directories_mark_discovery_incomplete_at_raw_scan_cap() {
+    // 512 skill slots, one staging allowance, then one overflow probe.
+    const STAGING_DIRECTORY_COUNT: usize = 514;
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("custom-skills");
+    for index in 0..STAGING_DIRECTORY_COUNT {
+        let orphan_file = write_skill(
+            &source,
+            &format!("interrupted-{index:03}"),
+            "Interrupted install",
+            "partial body",
+        );
+        let staging_directory = source.join(format!(".hull-skill-install-{index:03}"));
+        fs::rename(orphan_file.parent().unwrap(), staging_directory).unwrap();
+    }
+    runtime
+        .register_skill_source(SkillSourceScope::User, &source)
+        .await
+        .unwrap();
+
+    let snapshot = runtime.skill_management_snapshot(None).await.unwrap();
+    assert!(!snapshot.discovery_complete);
+    assert!(snapshot.diagnostics.iter().any(|diagnostic| {
+        diagnostic.source == source
+            && diagnostic.message
+                == "skill directory raw-entry scan limit reached; additional skills may be missing"
+    }));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
     let scratch = TempDir::new().unwrap();
     let runtime = runtime(scratch.path());
