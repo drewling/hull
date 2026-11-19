@@ -188,6 +188,19 @@ elif sys.argv[1] == "remove":
     result = run("dev.sh", ["shot", root / "conflicting-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "rows"})
     assert result.returncode == 2 and "cannot use an Away fixture" in result.stderr
+    result = run("dev.sh", ["shot", root / "code-block-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    seeded = json.loads((root / "seed-observed").read_text())
+    assert seeded[0] == "--code-block-fixture"
+    assert (Path(seeded[-1]) / "seeded").is_file()
+    for name, overrides in [
+        ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
+        ("away", {"HULL_AWAY_CAPTURE": "rows"}),
+    ]:
+        result = run("dev.sh", ["shot", root / f"code-block-conflict-{name}", scenario],
+                     {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1", **overrides})
+        assert result.returncode == 2 and "cannot be combined" in result.stderr
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner)}
     capture_data = scratch / "hull-shot.direct-capture"
