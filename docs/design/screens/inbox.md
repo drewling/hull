@@ -5,15 +5,15 @@ Primary action: Answer (Cmd-Return), one primary button, disabled until an answe
 ## Layout
 ```text
 Inbox   3 unanswered
-[Waiting on you 3] [Answered 12]
+[Needs you 3] [Answered 12]
 GROUP  count          | Question (wraps, never cut)
 o Question title  3h  | meta line, context, source
   project · Waiting.. | Review links (optional)
   ...  (rows 68 min)  | Choose an answer: radio rows
-  Hull is handling 1  | Or answer yourself: editor
+  Hull is handling 1  | Or add your own: Your answer…
                       |                        [Answer]
 ```
-Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
+Below the compact breakpoint the detail replaces the list with a back control; content is a centred column (720 max) holding question, choices, editor and footer, with the footer directly under the editor unless content is taller than the pane. Filter tabs use a bordered segmented control; waiting questions and answer choices use separate rounded surfaces. The Dictate control sits inside the custom-answer field; Answer stays in the footer. Changing tab always leaves detail and moves focus to the tab. Navigation, choice and Retry shortcuts appear in tooltips on their rows and controls, not in the footer.
 
 ## States
 | State | What shows |

@@ -19,7 +19,7 @@
 - When deleting a journal event, update count-based assertions as well as direct variant matches and keep the underlying behavior checks.
 - Stop a multi-command merge sequence on fetch failure; when a search is expected to find nothing, do not let its exit status skip a following check.
 - Refresh project-home projections without resetting the view model or cancelling an in-flight user navigation load.
-- Populate exact commit hashes from command output before sending coordination messages or PR bodies, and verify the published value; never send placeholder text.
+- Populate exact commit hashes and push refs from command output before sending or publishing; verify the published value and never use reconstructed or placeholder identifiers.
 - Before replacing similarly named Runtime host and project methods in tests, verify each fixture's concrete receiver and return type; mock provider responses must use the tool's actual wire name.
 - In mounted seat tests, do not equate the startup admission-check task with message submission; compare send state or persisted messages instead.
 - Route retry may recover only an absent or unusable host default; preserve a valid configured default and make concurrency fixtures exercise the intended stale-default case.
@@ -43,9 +43,9 @@
 - The user authorizes resetting Hull application data and Hull-stored credentials for alpha work and clean-install tests; do not add preservation, backup or compatibility ceremony for Hull state (Hull-scoped only, never disclose secrets, say what was reset).
 - When splitting GPUI render paths, normalize branches to a common element type and preserve existing asset icon namespaces; mounted bounds tests need InteractiveElement in scope for debug_selector and must query it from VisualTestContext outside Window::update, with helper mutability matched exactly; Button IDs alone are not found by debug_bounds, so add an explicit selector; check a view's actual traits before calling Focusable because DecisionsView exposes its own handle.
 - Collapsing the sidebar keeps the narrow icon rail; never remove navigation entirely (the user chose rail-on-collapse).
-- Check the actual pinned package before applying GPUI API assumptions; Hull uses `gpui-pre`, whose `Window::focus_next` takes `&mut App`.
+- Check the actual pinned package before applying GPUI API assumptions; Hull uses `gpui-pre`, whose `Window::focus_next` takes `&mut App`; GPUI `Div` focus styling uses `.focus(...)`, not a `.styles(...)` builder (`.style()` returns a refinement reference).
 - When a file has duplicate code blocks, anchor edits to the target function, re-read after failed edits, and inspect the diff before compiling; write new modules with their complete intended contents instead of leaving placeholders to repair; verify notice round trips through the mounted composer after the real action because internal status alone does not prove it renders or persists until a turn starts; keep `Option<String>` values owned and use `as_deref()` for borrowed comparisons.
-- GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields.
+- GPUI tracked focus handles are not tab stops by default; set `.tab_stop(true)` for keyboard traversal, and focusable `HullRow` clicks need explicit Enter/Space activation because `KeyUpEvent` lacks `KeyDownEvent` fields; do not track a Textarea focus handle on a second wrapper just for styling, as it can trap Shift-Tab traversal; keep its visible focus outline clear of adjacent voice controls.
 - After any merge that prints a conflict or lock error, run git status and search for conflict markers before committing; never commit with -a blindly.
 - Derive seat-arrow movement from the actually focused seat row, not a stale rail index or the whole roster focus group.
 - Keep project-root test fixtures under their TempDir; do not synthesize /project-id paths on the host.
