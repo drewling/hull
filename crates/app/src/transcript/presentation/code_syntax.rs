@@ -64,14 +64,14 @@ impl HighlightStyleResolver for SyntaxPalette {
 
 /// Largest block the highlighter parses. Bigger blocks stay plain text, so a long paste never
 /// costs a full parse on every render.
-const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
+const HIGHLIGHT_BYTE_LIMIT: usize = 16 * 1024;
 
 /// How long one parse may run on the render path. A parse that overruns keeps the block plain.
 const PARSE_BUDGET: Duration = Duration::from_millis(8);
 
 /// Spans are cached per grammar, code and palette, so a render that repeats the same block does no
 /// parse or colouring work. The cache is cleared when it is full.
-const MAX_CACHED_BLOCKS: usize = 64;
+const CACHED_BLOCK_LIMIT: usize = 64;
 
 type SpanCacheKey = (&'static str, String, [u32; 20]);
 type Spans = Vec<(Range<usize>, HighlightStyle)>;
@@ -116,7 +116,7 @@ pub(super) fn syntax_spans(
     let Some(grammar) = grammar else {
         return Vec::new();
     };
-    if code.len() > MAX_HIGHLIGHT_BYTES {
+    if code.len() > HIGHLIGHT_BYTE_LIMIT {
         return Vec::new();
     }
     let key: SpanCacheKey = (grammar, code.to_owned(), palette.cache_bits());
@@ -126,7 +126,7 @@ pub(super) fn syntax_spans(
     let spans = highlight(grammar, code, palette);
     SPANS.with(|cache| {
         let mut cache = cache.borrow_mut();
-        if cache.len() >= MAX_CACHED_BLOCKS {
+        if cache.len() >= CACHED_BLOCK_LIMIT {
             cache.clear();
         }
         cache.insert(key, spans.clone());
