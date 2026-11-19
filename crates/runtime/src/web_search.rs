@@ -81,8 +81,7 @@ struct SearchConfigEntry {
 
 struct SearchProvider {
     kind: ProviderKind,
-    key: Option<Arc<str>>,
-    endpoint: String,
+    key: Option<String>,
 }
 
 struct WebSearchTool {
@@ -386,27 +385,28 @@ impl WebSearchTool {
             .client
             .as_ref()
             .map_err(|_| SearchFailure::Unavailable)?;
-        let request = match provider.kind {
-            ProviderKind::Exa => client
-                .post(&provider.endpoint)
-                .header("x-api-key", key)
-                .json(&json!({
-                    "query": query,
-                    "type": "auto",
-                    "numResults": max_results,
-                    "contents": {"highlights": true}
-                })),
-            ProviderKind::Tavily => client
-                .post(&provider.endpoint)
-                .bearer_auth(key)
-                .json(&json!({
-                    "query": query,
-                    "search_depth": "basic",
-                    "max_results": max_results,
-                    "include_answer": false,
-                    "include_raw_content": false
-                })),
-        };
+        let request =
+            match provider.kind {
+                ProviderKind::Exa => client
+                    .post(provider.kind.endpoint())
+                    .header("x-api-key", key)
+                    .json(&json!({
+                        "query": query,
+                        "type": "auto",
+                        "numResults": max_results,
+                        "contents": {"highlights": true}
+                    })),
+                ProviderKind::Tavily => client
+                    .post(provider.kind.endpoint())
+                    .bearer_auth(key)
+                    .json(&json!({
+                        "query": query,
+                        "search_depth": "basic",
+                        "max_results": max_results,
+                        "include_answer": false,
+                        "include_raw_content": false
+                    })),
+            };
         let response = tokio::select! {
             () = cancellation.cancelled() => return Err(SearchFailure::Cancelled),
             result = request.send() => result.map_err(|_| SearchFailure::Unavailable)?,
@@ -660,12 +660,10 @@ fn providers_from_entries(entries: Vec<SearchConfigEntry>) -> Option<Vec<SearchP
         }
         let key = env::var(&entry.api_key_env)
             .ok()
-            .filter(|value| !value.trim().is_empty())
-            .map(Arc::<str>::from);
+            .filter(|value| !value.trim().is_empty());
         providers.push(SearchProvider {
             kind: entry.provider,
             key,
-            endpoint: entry.provider.endpoint().to_owned(),
         });
     }
     Some(providers)
