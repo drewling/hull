@@ -136,6 +136,10 @@ pub enum AuthError {
     MetadataIoCause(#[source] std::io::Error),
     #[error("could not update provider authentication metadata")]
     MetadataWorker(#[source] tokio::task::JoinError),
+    #[error(
+        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+    )]
+    SignInMetadataUnconfirmed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -286,6 +290,7 @@ async fn set_credential_async(
         set_credential(&data_dir, provider, &route_profile, &credential_ref)
     })
     .await
+    .map_err(|_| AuthError::SignInMetadataUnconfirmed)
 }
 
 // Keep diagnostics to fixed stage/class fields; never format OAuth causes or request data.

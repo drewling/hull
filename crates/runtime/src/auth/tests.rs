@@ -482,6 +482,34 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
 }
 
 #[tokio::test]
+async fn failed_sign_in_metadata_binding_reports_unconfirmed_details_without_rewriting_data() {
+    use std::error::Error as _;
+
+    let directory = tempfile::tempdir().unwrap();
+    let metadata = directory.path().join("provider-auth.json");
+    fs::write(&metadata, b"invalid metadata").unwrap();
+    let reference = CredentialRef::from("private-synthetic-reference");
+
+    let error = set_credential_async(
+        directory.path(),
+        AuthProvider::OpenAi,
+        "route-local",
+        &reference,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, AuthError::SignInMetadataUnconfirmed));
+    assert_eq!(
+        error.to_string(),
+        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+    );
+    assert!(!error.to_string().contains(reference.as_str()));
+    assert!(!format!("{error:?}").contains(reference.as_str()));
+    assert!(error.source().is_none());
+    assert_eq!(fs::read(metadata).unwrap(), b"invalid metadata");
+}
+
+#[tokio::test]
 async fn auth_worker_panic_retains_join_source_and_sanitized_text() {
     use std::error::Error as _;
 
