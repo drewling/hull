@@ -358,8 +358,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-27 Provider sign-in: simplify OAuth, learning from pi-rust and jcode**, high, simplify, M
 - Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: learn the provider auth shape from pi-rust's openai_codex/openai_chatgpt and jcode, reuse the existing Codex login where it works, ChatGPT/Codex then Anthropic; API-key providers follow the same simple path (secondary). Accept: fresh isolated sign-in works on one simple path, and the diff removes more code.
 
-**P3-28 Providers screen lists every model from Codex, Claude and OpenRouter**, medium, fix, S
-- Evidence: the Providers screen shows only subscription rows, and OpenRouter's models are not listed. How: list models from a provider registry, as pi-rust does (`registry.rs`). Accept: every model available from Codex (OpenAI), Claude (Anthropic) and OpenRouter appears once configured.
+**P3-28 Providers screen lists every model from Codex, Claude and any OpenAI-compatible provider**, medium, fix, S
+- Evidence: the Providers screen shows only subscription rows, and OpenAI-compatible APIs such as OpenRouter are not listed. How: one registry path for every OpenAI-compatible provider, as pi-rust does (`registry.rs`); OpenRouter is one instance of it. Accept: every model from Codex (OpenAI), Claude (Anthropic) and each configured OpenAI-compatible provider, including OpenRouter, appears.
 
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
 - How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
