@@ -109,7 +109,7 @@ impl PinnedGitHubClient {
             )
             .send()
             .await
-            .map_err(map_request_error)?;
+            .map_err(|error| map_request_error(&error))?;
         if !response.status().is_success() {
             return Err(map_status(&response));
         }
@@ -122,7 +122,7 @@ impl PinnedGitHubClient {
         let mut stream = response.bytes_stream();
         let mut body = Vec::new();
         while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(map_request_error)?;
+            let chunk = chunk.map_err(|error| map_request_error(&error))?;
             let Some(new_length) = body.len().checked_add(chunk.len()) else {
                 return Err(RequestFailure::ResponseTooLarge);
             };
@@ -279,7 +279,7 @@ fn map_address_failure(error: AddressResolutionError) -> RequestFailure {
     }
 }
 
-fn map_request_error(error: reqwest::Error) -> RequestFailure {
+fn map_request_error(error: &reqwest::Error) -> RequestFailure {
     if error.is_timeout() {
         RequestFailure::RequestTimedOut
     } else {

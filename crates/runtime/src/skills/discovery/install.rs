@@ -458,7 +458,7 @@ mod tests {
         let candidate = candidate();
         let original = b"---\nname: demo\ndescription: Demo\n---\noriginal";
         let installed_path = root.join("demo-skill");
-        let root_identity = root_identity(&root);
+        let root_identity = root_identity(&root)?;
 
         assert_eq!(
             install_package(&root, &candidate, package(original), root_identity),
@@ -488,7 +488,7 @@ mod tests {
         let root_path = scratch.path().join("skills");
         fs::create_dir(&root_path)?;
         let root = fs::canonicalize(root_path)?;
-        let root_identity = root_identity(&root);
+        let root_identity = root_identity(&root)?;
         let outside = scratch.path().join("outside");
         let mut invalid_package = package(b"skill");
         invalid_package.files.push(PackageFile {
@@ -513,7 +513,7 @@ mod tests {
         let root = scratch.path().join("skills");
         fs::create_dir(&root)?;
         let root = fs::canonicalize(root)?;
-        let root_identity = root_identity(&root);
+        let root_identity = root_identity(&root)?;
         let moved_root = scratch.path().join("moved-skills");
         fs::rename(&root, &moved_root)?;
         fs::create_dir(&root)?;
@@ -534,7 +534,7 @@ mod tests {
         let real_root = scratch.path().join("real-skills");
         fs::create_dir(&real_root)?;
         let real_root = fs::canonicalize(real_root)?;
-        let root_identity = root_identity(&real_root);
+        let root_identity = root_identity(&real_root)?;
         let linked_root = scratch.path().join("linked-skills");
         symlink(&real_root, &linked_root)?;
         assert_eq!(
@@ -558,11 +558,12 @@ mod tests {
         Ok(())
     }
 
-    fn root_identity(path: &Path) -> DirectoryIdentity {
-        match inspect_install_target(path, "demo-skill") {
-            Ok((identity, _)) => identity,
-            Err(error) => panic!("unexpected target inspection failure: {error:?}"),
-        }
+    fn root_identity(path: &Path) -> Result<DirectoryIdentity, std::io::Error> {
+        inspect_install_target(path, "demo-skill")
+            .map(|(identity, _)| identity)
+            .map_err(|error| {
+                std::io::Error::other(format!("fixture destination inspection failed: {error:?}"))
+            })
     }
 
     fn candidate() -> GitHubSkillCandidate {

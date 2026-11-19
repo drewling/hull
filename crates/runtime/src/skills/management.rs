@@ -1,6 +1,6 @@
 use super::{
-    BUILTIN_SKILLS, Candidate, SkillDefinitionIdentity, SkillDiagnostic, SkillDiagnosticKind,
-    SkillMetadata, SkillRegistry, SkillScope, SkillSourceId, discover_from_root,
+    DiscoverySource, DiscoveryState, SkillDefinitionIdentity, SkillDiagnostic, SkillDiagnosticKind,
+    SkillRegistry, SkillScope, SkillSourceId,
 };
 use std::{fs, path::PathBuf};
 
@@ -18,84 +18,65 @@ pub(super) fn discover(
     disabled: &[SkillDefinitionIdentity],
     directory_limit: usize,
 ) -> SkillRegistry {
-    let mut candidates = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut invalid_definition_names = Vec::new();
+    let mut discovery = DiscoveryState::default();
     let mut priority = 0;
 
     for source in roots {
-        if let Some(project_root) = &source.project_root
-            && hull_store::validate_project_root(project_root).is_err()
-        {
-            diagnostics.push(incomplete(
-                project_root,
-                "Project folder changed or is unavailable.",
-            ));
+        if let Some(diagnostic) = source_validation_issue(source) {
+            discovery.diagnostics.push(diagnostic);
             break;
         }
-        if source.fixed_project_root
-            && source.project_root.as_ref().is_some_and(|root| {
-                fs::canonicalize(&source.path).is_ok_and(|path| !path.starts_with(root))
-            })
-        {
-            diagnostics.push(incomplete(
-                &source.path,
-                "Skill folder resolves outside the registered project.",
-            ));
-            break;
-        }
-        if source.registered_custom
-            && let Err(message) = registered_root_is_unchanged(&source.path)
-        {
-            diagnostics.push(incomplete(&source.path, message));
-            break;
-        }
-
-        let candidate_start = candidates.len();
-        let diagnostic_start = diagnostics.len();
-        discover_from_root(
-            &source.path,
-            source.id.clone(),
-            source.scope,
+        let context = DiscoverySource {
+            id: &source.id,
+            scope: source.scope,
             priority,
-            directory_limit,
-            &mut candidates,
-            &mut diagnostics,
-            &mut invalid_definition_names,
-        );
-        if diagnostics[diagnostic_start..]
-            .iter()
-            .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-        {
-            candidates.truncate(candidate_start);
+        };
+        let candidate_start = discovery.candidates.len();
+        let diagnostic_start = discovery.diagnostics.len();
+        discovery.discover_root(&source.path, &context, directory_limit);
+        if discovery.has_incomplete_since(diagnostic_start) {
+            discovery.candidates.truncate(candidate_start);
             break;
         }
         priority += 1;
     }
 
-    if !diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.kind == SkillDiagnosticKind::IncompleteDiscovery)
-    {
-        candidates.extend(
-            BUILTIN_SKILLS
-                .iter()
-                .map(|(name, description, _)| Candidate {
-                    metadata: SkillMetadata {
-                        name: (*name).to_owned(),
-                        description: (*description).to_owned(),
-                        source: PathBuf::from(format!("hull:skill/{name}")),
-                        scope: SkillScope::BuiltIn,
-                        source_id: SkillSourceId("builtin".to_owned()),
-                        definition_hash: None,
-                        disable_model_invocation: false,
-                        shadowed_sources: Vec::new(),
-                    },
-                    priority,
-                }),
-        );
+    if !discovery.is_incomplete() {
+        discovery.append_builtins(priority);
     }
-    SkillRegistry::from_candidates(candidates, disabled, diagnostics, invalid_definition_names)
+    SkillRegistry::from_candidates(
+        discovery.candidates,
+        disabled,
+        discovery.diagnostics,
+        discovery.invalid_definition_names,
+    )
+}
+
+fn source_validation_issue(source: &SkillSourceRoot) -> Option<SkillDiagnostic> {
+    if let Some(project_root) = &source.project_root
+        && hull_store::validate_project_root(project_root).is_err()
+    {
+        return Some(incomplete(
+            project_root,
+            "Project folder changed or is unavailable.",
+        ));
+    }
+    if source.fixed_project_root
+        && source.project_root.as_ref().is_some_and(|root| {
+            fs::canonicalize(&source.path).is_ok_and(|path| !path.starts_with(root))
+        })
+    {
+        return Some(incomplete(
+            &source.path,
+            "Skill folder resolves outside the registered project.",
+        ));
+    }
+    if source.registered_custom
+        && let Err(message) = registered_root_is_unchanged(&source.path)
+    {
+        return Some(incomplete(&source.path, message));
+    }
+    None
 }
 
 fn registered_root_is_unchanged(path: &std::path::Path) -> Result<(), &'static str> {

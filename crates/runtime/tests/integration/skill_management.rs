@@ -50,11 +50,9 @@ async fn project(runtime: &Runtime, directory: &TempDir) -> ProjectId {
 }
 
 #[tokio::test]
-async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenable_restores_it() {
+async fn disabling_the_winning_definition_promotes_the_shadowed_skill() {
     let scratch = TempDir::new().unwrap();
     let runtime = runtime(scratch.path());
-    let project_root = scratch.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
     let project = project(&runtime, &scratch).await;
     let project_skills = scratch.path().join("project-source");
     let user_skills = scratch.path().join("user-source");
@@ -73,6 +71,192 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
         .skill_management_snapshot(Some(project))
         .await
         .unwrap();
+    let winner = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "Project review")
+        .unwrap();
+    assert_eq!(winner.status, SkillDefinitionStatus::Active);
+    let identity = winner.identity.clone();
+    let revision = winner.revision.clone();
+    runtime
+        .set_skill_definition_enabled(Some(project), identity.clone(), revision, false)
+        .await
+        .unwrap();
+    let disabled = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let disabled_winner = disabled
+        .definitions
+        .iter()
+        .find(|definition| definition.identity == identity)
+        .unwrap();
+    let promoted = disabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    assert_eq!(disabled_winner.status, SkillDefinitionStatus::Disabled);
+    assert!(disabled_winner.would_be_active);
+    assert_eq!(disabled_winner.shadowed_by_if_enabled, None);
+    assert_eq!(promoted.status, SkillDefinitionStatus::Active);
+    assert_eq!(
+        disabled_winner.effective_same_name,
+        Some(promoted.identity.clone())
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn reenabling_the_winner_restores_project_precedence() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let project_skills = scratch.path().join("project-source");
+    let user_skills = scratch.path().join("user-source");
+    write_skill(&project_skills, "review", "Project review", "project body");
+    write_skill(&user_skills, "review", "User review", "user body");
+    runtime
+        .register_skill_source(SkillSourceScope::Project(project), &project_skills)
+        .await
+        .unwrap();
+    runtime
+        .register_skill_source(SkillSourceScope::User, &user_skills)
+        .await
+        .unwrap();
+
+    let snapshot = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let winner = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "Project review")
+        .unwrap();
+    assert_eq!(winner.status, SkillDefinitionStatus::Active);
+    let identity = winner.identity.clone();
+    runtime
+        .set_skill_definition_enabled(
+            Some(project),
+            identity.clone(),
+            winner.revision.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+    let disabled = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let disabled_winner = disabled
+        .definitions
+        .iter()
+        .find(|definition| definition.identity == identity)
+        .unwrap();
+    runtime
+        .set_skill_definition_enabled(
+            Some(project),
+            identity,
+            disabled_winner.revision.clone(),
+            true,
+        )
+        .await
+        .unwrap();
+
+    let enabled = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let restored_winner = enabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "Project review")
+        .unwrap();
+    let shadowed = enabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    assert_eq!(restored_winner.status, SkillDefinitionStatus::Active);
+    assert_eq!(shadowed.status, SkillDefinitionStatus::Shadowed);
+    assert_eq!(
+        shadowed.shadowed_by,
+        Some(restored_winner.source_id.clone())
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn disabling_a_lower_priority_definition_reports_its_project_shadow() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let project_skills = scratch.path().join("project-source");
+    let user_skills = scratch.path().join("user-source");
+    write_skill(&project_skills, "review", "Project review", "project body");
+    write_skill(&user_skills, "review", "User review", "user body");
+    runtime
+        .register_skill_source(SkillSourceScope::Project(project), &project_skills)
+        .await
+        .unwrap();
+    runtime
+        .register_skill_source(SkillSourceScope::User, &user_skills)
+        .await
+        .unwrap();
+
+    let snapshot = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let winner = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "Project review")
+        .unwrap();
+    let lower_priority = snapshot
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    runtime
+        .set_skill_definition_enabled(
+            Some(project),
+            lower_priority.identity.clone(),
+            lower_priority.revision.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+
+    let disabled = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
+    let disabled_lower = disabled
+        .definitions
+        .iter()
+        .find(|definition| definition.description == "User review")
+        .unwrap();
+    assert_eq!(disabled_lower.status, SkillDefinitionStatus::Disabled);
+    assert_eq!(
+        disabled_lower.shadowed_by_if_enabled,
+        Some(winner.source_id.clone())
+    );
+    assert!(!disabled_lower.would_be_active);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn fixed_skill_roots_and_builtins_are_not_mutable() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let snapshot = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap();
     assert!(
         snapshot
             .sources
@@ -87,97 +271,6 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill_and_reenab
             .filter(|definition| definition.source_id.0 == "builtin")
             .all(|definition| !definition.can_delete)
     );
-    let winner = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "Project review")
-        .unwrap();
-    assert_eq!(winner.status, SkillDefinitionStatus::Active);
-    let winner_source = winner.source_id.clone();
-    let shadowed = snapshot
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "User review")
-        .unwrap();
-    assert_eq!(shadowed.status, SkillDefinitionStatus::Shadowed);
-    assert_eq!(shadowed.shadowed_by, Some(winner_source.clone()));
-    let identity = winner.identity.clone();
-    let revision = winner.revision.clone();
-    runtime
-        .set_skill_definition_enabled(Some(project), identity.clone(), revision.clone(), false)
-        .await
-        .unwrap();
-    let disabled = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    assert!(disabled.definitions.iter().any(|definition| {
-        definition.identity == identity && definition.status == SkillDefinitionStatus::Disabled
-    }));
-    assert!(disabled.definitions.iter().any(|definition| {
-        definition.description == "User review"
-            && definition.status == SkillDefinitionStatus::Active
-    }));
-
-    let disabled_definition = disabled
-        .definitions
-        .iter()
-        .find(|definition| definition.identity == identity)
-        .unwrap();
-    assert!(disabled_definition.would_be_active);
-    assert_eq!(disabled_definition.shadowed_by_if_enabled, None);
-    let current_winner = disabled
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "User review")
-        .unwrap();
-    assert_eq!(current_winner.status, SkillDefinitionStatus::Active);
-    assert_eq!(
-        disabled_definition.effective_same_name,
-        Some(current_winner.identity.clone())
-    );
-    runtime
-        .set_skill_definition_enabled(
-            Some(project),
-            identity,
-            disabled_definition.revision.clone(),
-            true,
-        )
-        .await
-        .unwrap();
-    let enabled = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    assert!(enabled.definitions.iter().any(|definition| {
-        definition.description == "Project review"
-            && definition.status == SkillDefinitionStatus::Active
-    }));
-    let user_definition = enabled
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "User review")
-        .unwrap();
-    runtime
-        .set_skill_definition_enabled(
-            Some(project),
-            user_definition.identity.clone(),
-            user_definition.revision.clone(),
-            false,
-        )
-        .await
-        .unwrap();
-    let disabled_lower = runtime
-        .skill_management_snapshot(Some(project))
-        .await
-        .unwrap();
-    let disabled_lower = disabled_lower
-        .definitions
-        .iter()
-        .find(|definition| definition.description == "User review")
-        .unwrap();
-    assert_eq!(disabled_lower.shadowed_by_if_enabled, Some(winner_source));
-    assert!(!disabled_lower.would_be_active);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -372,6 +465,50 @@ async fn duplicate_source_registration_is_a_no_change_conflict() {
 }
 
 #[tokio::test]
+async fn symlinked_skill_target_rejects_read_and_reveal() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let project = project(&runtime, &scratch).await;
+    let source = scratch.path().join("custom-skills");
+    let file = write_skill(&source, "review", "Review", "body");
+    runtime
+        .register_skill_source(SkillSourceScope::User, &source)
+        .await
+        .unwrap();
+    let skill = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap()
+        .definitions
+        .into_iter()
+        .find(|definition| definition.name == "review")
+        .unwrap();
+    let target = file.with_file_name("saved.md");
+    fs::rename(&file, &target).unwrap();
+    symlink("saved.md", &file).unwrap();
+
+    assert!(matches!(
+        runtime
+            .read_skill_definition(
+                Some(project),
+                skill.identity.clone(),
+                skill.revision.clone(),
+            )
+            .await,
+        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+    ));
+    assert!(matches!(
+        runtime
+            .skill_definition_reveal_path(Some(project), skill.identity, skill.revision,)
+            .await,
+        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
     use std::os::unix::fs::symlink;
 
@@ -396,34 +533,10 @@ async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
     fs::rename(&file, &target).unwrap();
     symlink("saved.md", &file).unwrap();
 
-    let read = runtime
-        .read_skill_definition(
-            Some(project),
-            skill.identity.clone(),
-            skill.revision.clone(),
-        )
-        .await;
     assert!(matches!(
-        read,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-    let reveal = runtime
-        .skill_definition_reveal_path(
-            Some(project),
-            skill.identity.clone(),
-            skill.revision.clone(),
-        )
-        .await;
-    assert!(matches!(
-        reveal,
-        Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
-    ));
-
-    let result = runtime
-        .delete_skill_definition(Some(project), skill.identity, skill.revision)
-        .await;
-    assert!(matches!(
-        result,
+        runtime
+            .delete_skill_definition(Some(project), skill.identity, skill.revision)
+            .await,
         Err(hull_runtime::RuntimeError::SkillDefinitionChanged(_))
     ));
     assert!(
@@ -574,7 +687,52 @@ async fn changed_definition_rejects_delete_without_changing_file_or_registration
 }
 
 #[tokio::test]
-async fn github_sources_are_explicit_persistent_and_removable_without_file_changes() {
+async fn github_repositories_must_be_explicitly_added_and_normalize_input() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let initial = runtime.github_skill_repositories().await.unwrap();
+    assert!(initial.sources.is_empty());
+    assert_eq!(initial.suggestions.len(), 2);
+    let repository = GitHubSkillRepositoryId {
+        owner: "anthropics".into(),
+        repo: "skills".into(),
+    };
+    let unadded = runtime
+        .scan_github_skill_repository(repository.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        unadded.status,
+        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
+    );
+    assert!(matches!(
+        runtime
+            .add_github_skill_repository("https://github.com/Anthropics/Skills.git/".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::Added(source)
+            if source.id == repository
+                && source.canonical_url == "https://github.com/anthropics/skills"
+    ));
+    assert!(matches!(
+        runtime
+            .add_github_skill_repository("anthropics/skills".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::AlreadyAdded(_)
+    ));
+    assert_eq!(
+        runtime
+            .add_github_skill_repository("https://github.com.example/attacker/repo".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::InvalidInput
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn removing_a_github_repository_persists_and_preserves_user_files() {
     let scratch = TempDir::new().unwrap();
     let first = runtime(scratch.path());
     let local_root = scratch.path().join("local-skills");
@@ -583,47 +741,17 @@ async fn github_sources_are_explicit_persistent_and_removable_without_file_chang
         .register_skill_source(SkillSourceScope::User, &local_root)
         .await
         .unwrap();
-
-    let initial = first.github_skill_repositories().await.unwrap();
-    assert!(initial.sources.is_empty());
-    assert_eq!(initial.suggestions.len(), 2);
     let repository = GitHubSkillRepositoryId {
         owner: "anthropics".into(),
         repo: "skills".into(),
     };
-    let unadded = first
-        .scan_github_skill_repository(repository.clone())
-        .await
-        .unwrap();
-    assert_eq!(
-        unadded.status,
-        GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
-    );
-
-    let added = first
-        .add_github_skill_repository("https://github.com/Anthropics/Skills.git/".into())
-        .await
-        .unwrap();
-    assert!(matches!(
-        added,
-        GitHubSkillRepositoryAddOutcome::Added(source)
-            if source.id == repository
-                && source.canonical_url == "https://github.com/anthropics/skills"
-    ));
     assert!(matches!(
         first
             .add_github_skill_repository("anthropics/skills".into())
             .await
             .unwrap(),
-        GitHubSkillRepositoryAddOutcome::AlreadyAdded(_)
+        GitHubSkillRepositoryAddOutcome::Added(_)
     ));
-    assert_eq!(
-        first
-            .add_github_skill_repository("https://github.com.example/attacker/repo".into())
-            .await
-            .unwrap(),
-        GitHubSkillRepositoryAddOutcome::InvalidInput
-    );
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
 
@@ -645,18 +773,24 @@ async fn github_sources_are_explicit_persistent_and_removable_without_file_chang
             .unwrap(),
         GitHubSkillRepositoryRemoveOutcome::NotAdded
     );
-    let removed = second.github_skill_repositories().await.unwrap();
-    assert!(removed.sources.is_empty());
+    assert!(
+        second
+            .github_skill_repositories()
+            .await
+            .unwrap()
+            .sources
+            .is_empty()
+    );
     assert_eq!(
         fs::read_to_string(&installed_file).unwrap(),
         "---\nname: local\ndescription: Local skill\n---\nkeep me"
     );
-    let still_unadded = second
+    let scan = second
         .scan_github_skill_repository(repository)
         .await
         .unwrap();
     assert_eq!(
-        still_unadded.status,
+        scan.status,
         GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
     );
     second.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -767,71 +901,69 @@ async fn selected_public_fixture_scans_and_installs_one_pinned_skill() {
         GitHubSkillRepositoryAddOutcome::Added(_)
     ));
     let source_root = scratch.path().join("selected-user-skills");
-    fs::create_dir_all(&source_root).unwrap();
-    let source = runtime
-        .register_skill_source(SkillSourceScope::User, &source_root)
-        .await
-        .unwrap();
-    let source_root = source.path.expect("registered source has a path");
-    let expected_source_id = source.id.clone();
-    let destination = GitHubSkillDestination {
-        scope: SkillSourceScope::User,
-        source_id: source.id,
-    };
+    let destination = register_github_install_source(&runtime, &source_root).await;
+    let expected_source_id = destination.source_id.clone();
+    let source_root = fs::canonicalize(source_root).unwrap();
     let scan = runtime
-        .scan_github_skill_repository(repository.clone())
+        .scan_github_skill_repository(repository)
         .await
         .unwrap();
-    let scan_status = scan.status;
     let candidate = scan
         .candidates
         .into_iter()
         .find(|candidate| candidate.skill_path == "skills/frontend-design")
-        .unwrap_or_else(|| panic!("selected fixture candidate absent; status={scan_status:?}"));
+        .expect("selected public fixture candidate absent");
     println!(
-        "public fixture status={scan_status:?} commit={} skill_path={}",
+        "public fixture commit={} skill_path={}",
         candidate.commit_sha, candidate.skill_path
     );
-    let preview = match runtime
+    let GitHubSkillInstallPreviewOutcome::Ready(preview) = runtime
         .preview_discovered_github_skill_install(candidate.clone(), destination)
         .await
         .unwrap()
-    {
-        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
-        other => panic!("unexpected fixture preview result: {other:?}"),
+    else {
+        panic!("unexpected fixture preview result");
     };
     let expected_target = source_root.join("frontend-design");
     assert_eq!(preview.target_path(), expected_target.as_path());
-    let outcome = runtime
+    let GitHubSkillInstallOutcome::Installed {
+        source_id,
+        path: installed_path,
+        commit_sha,
+        skill_path,
+    } = runtime
         .install_discovered_github_skill(preview)
         .await
-        .unwrap();
-    let installed_path = match outcome {
-        GitHubSkillInstallOutcome::Installed {
-            source_id,
-            path,
-            commit_sha,
-            skill_path,
-        } => {
-            assert_eq!(source_id, expected_source_id);
-            assert_eq!(commit_sha, candidate.commit_sha);
-            assert_eq!(skill_path, candidate.skill_path);
-            path
-        }
-        other => panic!("unexpected fixture install result: {other:?}"),
+        .unwrap()
+    else {
+        panic!("unexpected fixture install result");
     };
+    assert_eq!(source_id, expected_source_id);
+    assert_eq!(commit_sha, candidate.commit_sha);
+    assert_eq!(skill_path, candidate.skill_path);
     assert_eq!(installed_path, expected_target);
     assert!(installed_path.join("SKILL.md").is_file());
     println!("public fixture installed at {}", installed_path.display());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
+async fn register_github_install_source(
+    runtime: &Runtime,
+    source: &Path,
+) -> GitHubSkillDestination {
     fs::create_dir_all(source).unwrap();
     let registered = runtime
         .register_skill_source(SkillSourceScope::User, source)
         .await
         .unwrap();
+    GitHubSkillDestination {
+        scope: SkillSourceScope::User,
+        source_id: registered.id,
+    }
+}
+
+async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
+    let destination = register_github_install_source(runtime, source).await;
     assert!(matches!(
         runtime
             .add_github_skill_repository("example/skills".into())
@@ -839,10 +971,7 @@ async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubS
             .unwrap(),
         GitHubSkillRepositoryAddOutcome::Added(_)
     ));
-    GitHubSkillDestination {
-        scope: SkillSourceScope::User,
-        source_id: registered.id,
-    }
+    destination
 }
 
 fn github_candidate() -> GitHubSkillCandidate {

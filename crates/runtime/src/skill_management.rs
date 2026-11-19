@@ -67,6 +67,10 @@ pub enum SkillDefinitionStatus {
     Indeterminate,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "These snapshot flags represent independent permissions and promotion state."
+)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkillDefinitionView {
     pub identity: SkillDefinitionIdentity,
