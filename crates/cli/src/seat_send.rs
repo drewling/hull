@@ -93,11 +93,17 @@ pub(super) async fn send(
                 .and_then(|settings| settings.default_route.as_ref())
                 .is_none()
                 && matches!(&selection.selection.current, SeatModelTarget::HostDefault);
-            let selected_route = match selection.current_route {
-                hull_runtime::SeatModelRouteStatus::Configured { route_id, .. } => {
+            let route_status =
+                if selection.selection.pending.is_some() && !selection.selection.pending_failed {
+                    selection.pending_route.as_ref()
+                } else {
+                    Some(&selection.current_route)
+                };
+            let selected_route = match route_status {
+                Some(hull_runtime::SeatModelRouteStatus::Configured { route_id, .. }) => {
                     Some(route_id.as_str().to_owned())
                 }
-                hull_runtime::SeatModelRouteStatus::Unavailable { .. } => None,
+                Some(hull_runtime::SeatModelRouteStatus::Unavailable { .. }) | None => None,
             };
             let error = selected_route.is_none().then_some(if missing_host_default {
                 "compact needs a default route in provider-routes.json or --route ID"

@@ -5,6 +5,7 @@ use hull_runtime::{
     HostProviderRouteSettings,
     testing::{ScriptedProvider, text_turn},
 };
+use tokio::sync::Notify;
 
 fn compact_runtime(root: &Path, provider: &Arc<ScriptedProvider>) -> Runtime {
     write_compact_route_config(root);
@@ -183,8 +184,12 @@ fn two_route_compact_runtime(
 async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("hull-data");
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
     let default_provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("Conversation recorded.")]).with_input_tokens(1),
+        ScriptedProvider::new(vec![text_turn("Conversation recorded.")])
+            .with_input_tokens(1)
+            .with_gate(started.clone(), release.clone()),
     );
     let selected_provider = Arc::new(
         ScriptedProvider::new(vec![text_turn("Keep the selected route's summary.")])
@@ -213,27 +218,44 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
         .await
         .unwrap();
     let selection = runtime.seat_model_selection(project, seat).await.unwrap();
-    runtime
+    assert_eq!(
+        selection.selection.current,
+        hull_core::SeatModelTarget::Explicit(
+            hull_core::SeatModelRoute::new("cli-default-route").unwrap(),
+        )
+    );
+    let active_runtime = runtime.clone();
+    let active_data_dir = data_dir.clone();
+    let active = tokio::spawn(async move {
+        send(
+            &active_runtime,
+            project,
+            &active_data_dir,
+            seat,
+            "Record a conversation before compacting.",
+            None,
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let pending_target = hull_core::SeatModelTarget::Explicit(
+        hull_core::SeatModelRoute::new("cli-seat-route").unwrap(),
+    );
+    let pending = runtime
         .request_seat_model_change(
             project,
             seat,
             selection.selection.revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new("cli-seat-route").unwrap(),
-            ),
+            pending_target.clone(),
         )
         .await
         .unwrap();
-    send(
-        &runtime,
-        project,
-        &data_dir,
-        seat,
-        "Record a conversation before compacting.",
-        Some("cli-default-route"),
-    )
-    .await
-    .unwrap();
+    assert_eq!(pending.current, selection.selection.current);
+    assert_eq!(pending.pending, Some(pending_target.clone()));
+    release.notify_one();
+    active.await.unwrap().unwrap();
     assert_eq!(default_provider.request_count(), 1);
 
     send(
@@ -249,16 +271,34 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
 
     assert_eq!(default_provider.request_count(), 1);
     assert_eq!(selected_provider.request_count(), 1);
-    send(
-        &runtime,
-        project,
-        &data_dir,
-        seat,
-        "/compact Use the explicit route override.",
-        Some("cli-default-route"),
-    )
-    .await
-    .unwrap();
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .pending,
+        Some(pending_target.clone()),
+        "compaction does not consume a pending next-turn selection"
+    );
+    let override_runtime = runtime.clone();
+    let override_data_dir = data_dir.clone();
+    let override_compaction = tokio::spawn(async move {
+        send(
+            &override_runtime,
+            project,
+            &override_data_dir,
+            seat,
+            "/compact Use the explicit route override.",
+            Some("cli-default-route"),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    release.notify_one();
+    override_compaction.await.unwrap().unwrap();
     assert_eq!(default_provider.request_count(), 2);
     assert_eq!(selected_provider.request_count(), 1);
     fs::write(

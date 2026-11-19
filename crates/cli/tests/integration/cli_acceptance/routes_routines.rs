@@ -290,11 +290,9 @@ async fn work_create_uses_the_saved_route_and_does_not_fall_back_if_it_disappear
     );
     let queued: serde_json::Value = serde_json::from_slice(&queued.stdout).unwrap();
     assert_eq!(queued["status"], "queued");
-    assert!(
-        queued["start_reason"]
-            .as_str()
-            .unwrap()
-            .contains("no configured provider route")
+    assert_eq!(
+        queued["start_reason"],
+        "the selected seat route is unavailable; work remains queued without host-default fallback"
     );
     assert!(matches!(
         provider.requests.try_recv(),

@@ -4,7 +4,9 @@ use hull_core::{
     SeatViewSnapshot, TaskId,
 };
 use hull_core::{CreateWorkInput, TaskState};
-use hull_runtime::{ProviderEffort, RouteId, Runtime, SeatModelRouteStatus};
+use hull_runtime::{
+    ProviderEffort, RouteId, Runtime, SeatModelRouteStatus, SeatModelUnavailableReason,
+};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -31,7 +33,7 @@ pub(super) async fn work_create(
     let requested_seat = seat
         .map(|seat| parse_id::<SeatId>(seat, "seat"))
         .transpose()?;
-    let start_route = if let Some(seat) = requested_seat {
+    let (start_route, queued_reason) = if let Some(seat) = requested_seat {
         let selection = runtime.seat_model_selection(project, seat).await?;
         let route_status =
             if selection.selection.pending.is_some() && !selection.selection.pending_failed {
@@ -39,16 +41,32 @@ pub(super) async fn work_create(
             } else {
                 Some(&selection.current_route)
             };
+        let no_host_default = matches!(
+            route_status,
+            Some(SeatModelRouteStatus::Unavailable {
+                reason: SeatModelUnavailableReason::NoHostDefault
+            })
+        );
         let selected_route = match route_status {
             Some(SeatModelRouteStatus::Configured { route_id, .. }) => Some(route_id.clone()),
             Some(SeatModelRouteStatus::Unavailable { .. }) | None => None,
         };
-        match selected_route {
+        let route = match selected_route {
             Some(route) => configured_work_route(data_dir, Some(route)).await?,
             None => None,
-        }
+        };
+        let reason = route.is_none().then_some(if no_host_default {
+            "no configured provider route; work remains queued"
+        } else {
+            "the selected seat route is unavailable; work remains queued without host-default fallback"
+        });
+        (route, reason)
     } else {
-        configured_work_route(data_dir, None).await?
+        let route = configured_work_route(data_dir, None).await?;
+        let reason = route
+            .is_none()
+            .then_some("no configured provider route; work remains queued");
+        (route, reason)
     };
     let seat = if start_route.is_some() {
         runtime
@@ -95,6 +113,11 @@ pub(super) async fn work_create(
     } else {
         None
     };
+    let start_reason = if start_result.is_some() {
+        None
+    } else {
+        queued_reason
+    };
     Ok(json!({
         "project": project,
         "task": task,
@@ -103,7 +126,7 @@ pub(super) async fn work_create(
         "status": start_result.as_ref().map_or("queued", |(_, _, status)| *status),
         "run": start_result.as_ref().map(|(run, _, _)| run),
         "run_status": start_result.as_ref().map_or("not_started", |(_, state, _)| *state),
-        "start_reason": start_result.is_none().then_some("no configured provider route; work remains queued")
+        "start_reason": start_reason
     }))
 }
 
