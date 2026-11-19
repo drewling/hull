@@ -292,42 +292,6 @@ fn task_result_accepts_an_admitted_transcript_starting_at_sequence_one() {
 }
 
 #[test]
-fn task_result_compatibility_read_rejects_text_over_its_memory_bound() {
-    let fixture = Fixture::new();
-    fixture.append_assistant_result("x".repeat(1_048_577));
-    let result = fixture
-        .store
-        .latest_task_result_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-        )
-        .unwrap()
-        .unwrap();
-    assert!(matches!(result.1, Err(StoreError::LimitExceeded)));
-}
-
-#[test]
-fn task_result_compatibility_read_keeps_its_scan_bound() {
-    let fixture = Fixture::new();
-    for _ in 0..100 {
-        fixture.append_summary("summary".into());
-    }
-    let result = fixture
-        .store
-        .latest_task_result_for_owner(
-            fixture.caller_run,
-            fixture.caller,
-            fixture.project,
-            fixture.target_task,
-        )
-        .unwrap()
-        .unwrap();
-    assert!(matches!(result.1, Err(StoreError::LimitExceeded)));
-}
-
-#[test]
 fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
     let fixture = Fixture::new();
     fixture.append_summary("First summary".into());
@@ -458,11 +422,12 @@ fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
 fn task_result_requires_the_live_run_owner() {
     let fixture = Fixture::new();
     assert!(matches!(
-        fixture.store.latest_task_result_for_owner(
+        fixture.store.latest_task_result_page_for_owner(
             fixture.caller_run,
             fixture.target,
             fixture.project,
             fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
         ),
         Err(StoreError::WrongOwner)
     ));
@@ -476,11 +441,12 @@ fn task_result_requires_the_live_run_owner() {
         )
         .unwrap();
     assert!(matches!(
-        fixture.store.latest_task_result_for_owner(
+        fixture.store.latest_task_result_page_for_owner(
             fixture.caller_run,
             fixture.caller,
             fixture.project,
             fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
         ),
         Err(StoreError::InvalidTransition)
     ));
@@ -522,11 +488,12 @@ fn assert_moved_seat_is_rejected(state: &str) {
         )
         .unwrap();
     assert!(matches!(
-        fixture.store.latest_task_result_for_owner(
+        fixture.store.latest_task_result_page_for_owner(
             fixture.caller_run,
             fixture.caller,
             fixture.project,
             fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
         ),
         Err(StoreError::SeatNotFound)
     ));
@@ -548,11 +515,12 @@ fn task_result_rejects_cross_project_access() {
         )
         .unwrap();
     assert!(matches!(
-        fixture.store.latest_task_result_for_owner(
+        fixture.store.latest_task_result_page_for_owner(
             fixture.caller_run,
             fixture.caller,
             other_project,
             fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
         ),
         Err(StoreError::ProjectNotFound)
     ));
@@ -560,11 +528,12 @@ fn task_result_rejects_cross_project_access() {
     assert!(
         fixture
             .store
-            .latest_task_result_for_owner(
+            .latest_task_result_page_for_owner(
                 fixture.caller_run,
                 fixture.caller,
                 fixture.project,
                 foreign_task,
+                hull_store::TaskResultPageRequest::Start,
             )
             .unwrap()
             .is_none()

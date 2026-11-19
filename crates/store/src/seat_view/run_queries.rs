@@ -3,23 +3,21 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId};
+use hull_core::{ProjectId, Role, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
 
-type TaskRunResult = (RunRecord, Result<Option<(MessageId, String)>, StoreError>);
-
 mod task_result_pages;
-use task_result_pages::{
-    TASK_RESULT_MAX_BYTES, TaskResultIdentity, TaskResultScanCursor, TaskResultScope,
-    TaskResultTextSource, sign_page_cursor, task_high_water, task_message_metadata,
-    task_result_scan_page, task_result_text_page, task_transcript_row, validate_task_result_scope,
-};
 pub use task_result_pages::{
     TaskResultCursor, TaskResultPage, TaskResultPageRequest, TaskResultScanCandidate,
+};
+use task_result_pages::{
+    TaskResultIdentity, TaskResultScanCursor, TaskResultScope, TaskResultTextSource,
+    sign_page_cursor, task_high_water, task_message_metadata, task_result_scan_page,
+    task_result_text_page, task_transcript_row, validate_task_result_scope,
 };
 
 impl Store {
@@ -290,72 +288,6 @@ impl Store {
             transaction.commit()?;
             Ok(Some(page))
         })
-    }
-
-    /// Compatibility read for callers that still require the complete result within 1 MiB.
-    /// Runtime uses `latest_task_result_page_for_owner` for larger results.
-    pub fn latest_task_result_for_owner(
-        &self,
-        run: RunId,
-        owner: SeatId,
-        project: ProjectId,
-        task: TaskId,
-    ) -> Result<Option<TaskRunResult>, StoreError> {
-        let mut request = TaskResultPageRequest::Start;
-        let mut record = None;
-        let mut message = None;
-        let mut text = String::new();
-        loop {
-            let page =
-                match self.latest_task_result_page_for_owner(run, owner, project, task, request) {
-                    Ok(page) => page,
-                    Err(error) => {
-                        return match record {
-                            Some(record) => Ok(Some((record, Err(error)))),
-                            None => Err(error),
-                        };
-                    }
-                };
-            let Some(page) = page else {
-                return Ok(None);
-            };
-            match page {
-                TaskResultPage::Scanning { run, .. } => {
-                    return Ok(Some((run, Err(StoreError::LimitExceeded))));
-                }
-                TaskResultPage::NoResult { run } => return Ok(Some((run, Ok(None)))),
-                TaskResultPage::Text {
-                    run,
-                    message: current_message,
-                    text: page_text,
-                    next_cursor,
-                } => {
-                    if message.is_some_and(|previous| previous != current_message) {
-                        return Ok(Some((run, Err(StoreError::InvalidTranscriptCursor))));
-                    }
-                    if next_cursor.as_ref().is_some_and(|cursor| match cursor {
-                        TaskResultCursor::Text { text_length, .. } => {
-                            *text_length > TASK_RESULT_MAX_BYTES as u64
-                        }
-                        TaskResultCursor::Scan { .. } => false,
-                    }) || text
-                        .len()
-                        .checked_add(page_text.len())
-                        .is_none_or(|length| length > TASK_RESULT_MAX_BYTES)
-                    {
-                        return Ok(Some((run, Err(StoreError::LimitExceeded))));
-                    }
-                    message = Some(current_message);
-                    text.push_str(&page_text);
-                    if let Some(cursor) = next_cursor {
-                        record = Some(run);
-                        request = TaskResultPageRequest::Continue(cursor);
-                    } else {
-                        return Ok(Some((run, Ok(Some((current_message, text))))));
-                    }
-                }
-            }
-        }
     }
 
     /// Reads the newest run for each requested task without scanning run history into memory.

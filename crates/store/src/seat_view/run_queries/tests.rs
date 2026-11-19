@@ -1,6 +1,6 @@
 use super::*;
 use crate::{AttemptId, CommandId, NewRun};
-use hull_core::{ContentBlock, Message, RunTarget};
+use hull_core::{ContentBlock, Message, MessageId, RunTarget};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{sync::mpsc, time::Duration};
 
@@ -99,7 +99,7 @@ fn assistant_message(id: MessageId, text: &str) -> Message {
 }
 
 #[test]
-fn task_result_authorization_and_transcript_use_one_snapshot() {
+fn task_result_page_authorization_and_transcript_use_one_snapshot() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("store.sqlite");
     let store = Store::open(&path).unwrap();
@@ -129,8 +129,14 @@ fn task_result_authorization_and_transcript_use_one_snapshot() {
         newer_run,
         replacement,
     );
-    let (record, result) = store
-        .latest_task_result_for_owner(caller_run, caller, project, target_task)
+    let page = store
+        .latest_task_result_page_for_owner(
+            caller_run,
+            caller,
+            project,
+            target_task,
+            TaskResultPageRequest::Start,
+        )
         .unwrap()
         .unwrap();
     writer.join().unwrap();
@@ -140,11 +146,15 @@ fn task_result_authorization_and_transcript_use_one_snapshot() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(record.context.run, target_run);
-    assert_eq!(
-        result.unwrap().map(|(_, text)| text),
-        Some("Original result".into())
-    );
+    assert!(matches!(
+        page,
+        TaskResultPage::Text {
+            run,
+            message,
+            text,
+            next_cursor: None
+        } if run.context.run == target_run && message == id && text == "Original result"
+    ));
     assert_eq!(
         store
             .latest_run_for_task(project, target_task)
@@ -155,7 +165,13 @@ fn task_result_authorization_and_transcript_use_one_snapshot() {
         newer_run
     );
     assert!(matches!(
-        store.latest_task_result_for_owner(caller_run, caller, project, target_task),
+        store.latest_task_result_page_for_owner(
+            caller_run,
+            caller,
+            project,
+            target_task,
+            TaskResultPageRequest::Start,
+        ),
         Err(StoreError::InvalidTransition)
     ));
 }
