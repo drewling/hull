@@ -141,7 +141,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Waiting on you  1"))
+                .any(|item| item.label() == Some("Needs you  1"))
         );
     });
 
