@@ -55,6 +55,14 @@ impl DecisionsView {
         };
         let mut row = HullRow::new((row_kind, index))
             .selected(selected)
+            .rounded(px(SURFACE_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(if selected {
+                theme.selected
+            } else {
+                theme.raised
+            })
             .accessibility_label(request.question.clone())
             .tooltip(format!(
                 "{}\n{}",
@@ -116,6 +124,9 @@ impl DecisionsView {
         Some(
             div()
                 .id(format!("inbox-row-reveal-{id}"))
+                .w_full()
+                .px(px(spacing::XS))
+                .py(px(spacing::XXS))
                 .debug_selector(move || {
                     if handling {
                         "inbox-handling-row"
