@@ -433,7 +433,7 @@ impl DecisionsView {
                     .text_size(px(META_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text_muted)
-                    .child("Or answer yourself"),
+                    .child("Or add your own"),
             );
         }
         content = content.child(self.render_custom_answer_field(window, cx));

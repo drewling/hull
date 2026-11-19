@@ -323,7 +323,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write your answer"));
+        let editor = cx.new(|cx| TextareaState::new(window, cx).placeholder("Your answer…"));
         let editor_focus = editor.read(cx).focus_handle(cx);
         let weak_view = cx.entity().downgrade();
         // Textarea binds Tab before key-down listeners, so move focus and answer
