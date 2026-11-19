@@ -95,7 +95,7 @@ cargo build --release -p hull-cli
 
 `hull -p` runs one prompt through the CLI seat and saves its run and transcript in Hull's data. See [Using Hull](docs/usage.md#the-hull-cli) for the other commands and their effects.
 
-On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. Hull creates a seat for that task.
+On first launch, Hull has no project open. Choose a project folder, then press ⌘N, describe a first job, and send it. The project lead can add a seat when the work needs one.
 
 ## How it works
 
