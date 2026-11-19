@@ -8,7 +8,6 @@ use std::{fs, path::Path, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    process::Command,
 };
 
 const BLOCKED_DISCOVERY_SERVER: &str = r#"import json,os,socket,sys
@@ -137,37 +136,38 @@ async fn release_blocked_candidate(gate: &TcpListener, root: &Path) -> (bool, bo
         && ready == *b"r";
     let released = connection.write_all(b"1").await.is_ok();
     let exit = root.join("candidate-exit");
-    let marker = tokio::time::timeout(Duration::from_secs(10), async {
-        while !exit.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .is_ok();
+    let marker = if released {
+        super::eventually(
+            Duration::from_secs(10),
+            "candidate should write its exit marker",
+            || exit.exists(),
+        )
+        .await;
+        true
+    } else {
+        false
+    };
     let process_id = fs::read_to_string(root.join("candidate-start"))
         .ok()
         .and_then(|value| value.trim().parse::<u32>().ok());
     let process_exited = match process_id {
-        Some(process_id) => wait_for_process_exit(process_id).await,
-        None => false,
+        Some(process_id) if marker => {
+            super::eventually(
+                Duration::from_secs(10),
+                "blocked MCP child should exit after release",
+                || match std::process::Command::new("/bin/kill")
+                    .arg("-0")
+                    .arg(process_id.to_string())
+                    .status()
+                {
+                    Ok(status) => !status.success(),
+                    Err(_) => false,
+                },
+            )
+            .await;
+            true
+        }
+        _ => false,
     };
     (ready, released, marker, process_exited)
-}
-
-async fn wait_for_process_exit(process_id: u32) -> bool {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let status = Command::new("/bin/kill")
-                .arg("-0")
-                .arg(process_id.to_string())
-                .status()
-                .await;
-            if !status.is_ok_and(|status| status.success()) {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap_or(false)
 }
