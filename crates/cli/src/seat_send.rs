@@ -84,16 +84,59 @@ pub(super) async fn send(
         .as_ref()
         .and_then(|config| config.default_route.as_ref())
         .map(|route| route.as_str().to_owned());
+    let (selected_compaction_route, compaction_route_error) =
+        if compact.is_some() && !explicit_route_override {
+            let selection = runtime.seat_model_selection(project, seat_id).await?;
+            let missing_host_default = selection
+                .route_settings
+                .as_ref()
+                .and_then(|settings| settings.default_route.as_ref())
+                .is_none()
+                && matches!(&selection.selection.current, SeatModelTarget::HostDefault);
+            let route_status =
+                if selection.selection.pending.is_some() && !selection.selection.pending_failed {
+                    selection.pending_route.as_ref()
+                } else {
+                    Some(&selection.current_route)
+                };
+            let selected_route = match route_status {
+                Some(hull_runtime::SeatModelRouteStatus::Configured { route_id, .. }) => {
+                    Some(route_id.as_str().to_owned())
+                }
+                Some(hull_runtime::SeatModelRouteStatus::Unavailable { .. }) | None => None,
+            };
+            let error = selected_route.is_none().then_some(if missing_host_default {
+                "compact needs a default route in provider-routes.json or --route ID"
+            } else {
+                "the seat's selected route is unavailable; no compaction was started"
+            });
+            (selected_route, error)
+        } else {
+            (None, None)
+        };
     let route_id = route_id
         .map(str::to_owned)
-        .or(configured_default)
+        .or(selected_compaction_route)
+        .or_else(|| {
+            (compact.is_none() && !explicit_route_override)
+                .then(|| configured_default.clone())
+                .flatten()
+        })
         .or_else(|| {
             (compact.is_none() && !explicit_route_override).then_some("seat-model-selection".into())
         })
         .ok_or_else(|| {
-            CliError(format!(
-                "{operation_name} needs a default route in provider-routes.json or --route ID"
-            ))
+            CliError(if compact.is_some() {
+                compaction_route_error
+                    .unwrap_or(
+                        "the seat's selected route is unavailable; no compaction was started",
+                    )
+                    .into()
+            } else {
+                format!(
+                    "{operation_name} needs a default route in provider-routes.json or --route ID"
+                )
+            })
         })?;
     let route = hull_runtime::RouteId::from(route_id.as_str());
     let defaults = route_config
