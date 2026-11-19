@@ -6,16 +6,24 @@ use hull_providers::{
 use hull_runtime::testing::{text_turn, tool_calls_turn, tool_turn};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Copy)]
+pub(super) enum CursorTampering {
+    None,
+    Scan,
+    Text,
+}
 
 pub(super) struct TaskResultPageProvider {
     task: TaskId,
     other_task: TaskId,
     initial_cursor: Option<serde_json::Value>,
-    invalid_cursor_cases: bool,
+    cursor_tampering: CursorTampering,
+    tampering_sent: AtomicBool,
     gate: Option<(Arc<Notify>, Arc<Notify>)>,
     calls: AtomicUsize,
     requests: Arc<Mutex<Vec<Vec<Message>>>>,
@@ -27,14 +35,15 @@ impl TaskResultPageProvider {
         task: TaskId,
         other_task: TaskId,
         initial_cursor: Option<serde_json::Value>,
-        invalid_cursor_cases: bool,
+        cursor_tampering: CursorTampering,
         gate: Option<(Arc<Notify>, Arc<Notify>)>,
     ) -> Self {
         Self {
             task,
             other_task,
             initial_cursor,
-            invalid_cursor_cases,
+            cursor_tampering,
+            tampering_sent: AtomicBool::new(false),
             gate,
             calls: AtomicUsize::new(0),
             requests: Arc::new(Mutex::new(Vec::new())),
@@ -92,10 +101,14 @@ impl TaskResultPageProvider {
                 started.notify_one();
                 release.notified().await;
             }
-            if self.invalid_cursor_cases {
-                if let Some(cursor) = next_cursor.clone() {
-                    return invalid_cursor_turn(self.task, self.other_task, cursor);
-                }
+        }
+        if let Some(cursor) = next_cursor.clone() {
+            let tamper = matches!(
+                (self.cursor_tampering, cursor["phase"].as_str()),
+                (CursorTampering::Scan, Some("scan")) | (CursorTampering::Text, Some("text"))
+            );
+            if tamper && !self.tampering_sent.swap(true, Ordering::SeqCst) {
+                return invalid_cursor_turn(self.task, self.other_task, cursor);
             }
         }
         cursor_turn(self.task, call_number, next_cursor)

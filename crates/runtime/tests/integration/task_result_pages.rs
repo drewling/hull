@@ -13,7 +13,7 @@ use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 use tokio::sync::Notify;
 
 mod provider;
-use provider::{TaskResultPageProvider, changed_cursor};
+use provider::{CursorTampering, TaskResultPageProvider, changed_cursor};
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -281,7 +281,7 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
         target.task,
         lead_task,
         None,
-        false,
+        CursorTampering::None,
         Some((started.clone(), release.clone())),
     ));
     let runtime = runtime(root.path(), target.project, provider.clone());
@@ -333,13 +333,13 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
         target.task,
         lead_task,
         None,
-        true,
+        CursorTampering::Text,
         None,
     ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
-    runtime.pin_project_roots().await.unwrap();
+    let page_runtime = runtime(root.path(), target.project, provider.clone());
+    page_runtime.pin_project_roots().await.unwrap();
     send(
-        &runtime,
+        &page_runtime,
         target.project,
         (lead, lead_task, RunId::new()),
         "Read result",
@@ -347,7 +347,7 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
     .await;
     assert_pages(&provider, &result);
     let stale_cursor = provider.first_cursor().unwrap();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    page_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
     let worker_runtime = runtime(
         root.path(),
@@ -369,7 +369,7 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
         target.task,
         lead_task,
         Some(stale_cursor),
-        false,
+        CursorTampering::None,
         None,
     ));
     let stale_runtime = runtime(root.path(), target.project, stale_provider.clone());
@@ -381,10 +381,14 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
         "Read stale result",
     )
     .await;
-    assert!(matches!(
-        stale_provider.outcomes().first(),
-        Some(ToolOutcome::Error { code, .. }) if code == "invalid_cursor"
-    ));
+    let stale_outcomes = stale_provider.outcomes();
+    assert!(
+        matches!(
+            stale_outcomes.last(),
+            Some(ToolOutcome::Error { code, .. }) if code == "invalid_cursor"
+        ),
+        "expected final tool outcome to be invalid_cursor, got {stale_outcomes:?}"
+    );
     stale_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -398,7 +402,7 @@ async fn task_result_scan_continues_past_the_record_cap_to_find_assistant_text()
         target.task,
         lead_task,
         None,
-        false,
+        CursorTampering::None,
         None,
     ));
     let runtime = runtime(root.path(), target.project, provider.clone());
@@ -433,7 +437,7 @@ async fn task_result_scan_rejects_forged_later_checkpoint_without_claiming_no_re
         target.task,
         lead_task,
         None,
-        true,
+        CursorTampering::Scan,
         None,
     ));
     let runtime = runtime(root.path(), target.project, provider.clone());
@@ -468,7 +472,7 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
         target.task,
         lead_task,
         None,
-        false,
+        CursorTampering::None,
         Some((started.clone(), release.clone())),
     ));
     let runtime = runtime(root.path(), target.project, provider.clone());
@@ -535,7 +539,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
         target.task,
         lead_task,
         None,
-        false,
+        CursorTampering::None,
         None,
     ));
     let runtime = runtime(root.path(), target.project, provider.clone());
