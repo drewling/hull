@@ -17,6 +17,7 @@ use tokio::net::lookup_host;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+pub(crate) mod network;
 mod target;
 use target::{TargetError, TargetScope};
 
@@ -395,13 +396,7 @@ fn validate_html_nesting(source: &str) -> Result<(), FetchFailure> {
 
 fn request_client(url: &Url, addresses: &[SocketAddr]) -> Result<reqwest::Client, FetchFailure> {
     let host = url.host_str().ok_or_else(FetchFailure::invalid_url)?;
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .referer(false)
-        .no_proxy()
-        .resolve_to_addrs(host, addresses)
-        .build()
-        .map_err(|_| FetchFailure::client_failed())
+    network::pinned_https_client(host, addresses).map_err(|_| FetchFailure::client_failed())
 }
 
 fn parse_url(input: &str) -> Option<Url> {

@@ -149,6 +149,24 @@ pub enum RuntimeError {
     InvalidUserModelRewriteOutput,
     #[error("seat message must be a non-empty user text message")]
     InvalidSeatMessage,
+    #[error("Skills management configuration could not be read or written")]
+    SkillConfigurationIo(#[source] std::io::Error),
+    #[error("Skills management configuration is invalid or unsafe")]
+    SkillConfigurationInvalid,
+    #[error("Skills management configuration exceeded 1 MiB; no changes were made")]
+    SkillConfigurationTooLarge,
+    #[error("this skills folder is already registered in the selected scope: {0}")]
+    SkillSourceConflict(std::path::PathBuf),
+    #[error("the custom skill source is unavailable or unsafe")]
+    SkillSourceUnavailable,
+    #[error("the selected skill source is not registered")]
+    SkillSourceNotFound,
+    #[error("the skill definition is stale, moved, changed, or contains a symlink: {0}")]
+    SkillDefinitionChanged(std::path::PathBuf),
+    #[error("the requested skill definition cannot be changed")]
+    SkillDefinitionUnavailable,
+    #[error("the exact skill file could not be changed")]
+    SkillDefinitionIo(#[source] std::io::Error),
 }
 
 impl RuntimeError {

@@ -83,10 +83,10 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     `.claude/skills/`, loaded on demand; commands are Markdown in `.agents/commands/` and `.claude/commands/`
     with `$ARGUMENTS`, `$1` to `$n` and `@file`. Project beats user, `.agents` beats `.claude`, built-ins beat
     commands beat skill shortcuts, and bad or duplicate definitions show path and reason without hiding valid ones.
-    - A command with an argument and a file reference expands into a labelled layer, never hidden edits to the user's words. `@file` is project-root-checked; scripts run through ordinary tools, never implicit shell expansion in templates.
-    - The skill index targets about 2% of context and reports omissions. The transcript pins the skill source and content actually used, so later disk changes never rewrite a past turn.
+    - Commands expand arguments and `@file` as labelled layers without changing user words; `@file` is project-root-checked, scripts run through ordinary tools and never implicit template shell expansion, and the index targets about 2% of context, reports omissions, and pins loaded source and content in the transcript.
     - `/clear` starts fresh provider context and keeps durable work and transcript history; `/init` previews a change instead of silently replacing a file.
     - The palette and composer list commands and skills with source and description; selecting one never sends.
+    - The user explicitly adds or removes public GitHub skill sources and scans one on demand; suggestions stay unregistered until added, and removal never deletes installed files. Results pin commit, tree, and blob provenance and report incomplete or limit outcomes. Install verifies Git blobs and commits atomically without replacement only to a selected existing User or Project skill source. Limits are 1 MiB per file, 8 MiB and 256 files per package, 2 MiB per API response, and 50 entries plus 2 MiB metadata per source.
 16. **Hooks.** Hooks come from `hooks.json` and the hooks section of `.claude/settings.json`, and receive JSON on stdin.
 
     | Event | When |

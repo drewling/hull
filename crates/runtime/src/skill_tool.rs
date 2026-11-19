@@ -18,32 +18,52 @@ where
     }
 }
 
+#[cfg(test)]
 pub(super) fn load(
     project_root: Option<&std::path::Path>,
     user_root: Option<&std::path::Path>,
     name: &str,
 ) -> ToolOutcome {
     let registry = SkillRegistry::discover(project_root, user_root);
+    load_from_registry(&registry, user_root.is_none(), name)
+}
+
+#[cfg(test)]
+pub(super) fn invoke(
+    project_root: Option<&std::path::Path>,
+    user_root: Option<&std::path::Path>,
+    name: Option<&str>,
+) -> ToolOutcome {
+    let registry = SkillRegistry::discover(project_root, user_root);
+    invoke_registry(&registry, user_root.is_none(), name)
+}
+
+pub(super) fn invoke_registry(
+    registry: &SkillRegistry,
+    user_root_missing: bool,
+    name: Option<&str>,
+) -> ToolOutcome {
+    match name {
+        Some(name) => load_from_registry(registry, user_root_missing, name),
+        None => list_from_registry(registry, user_root_missing),
+    }
+}
+
+fn load_from_registry(
+    registry: &SkillRegistry,
+    user_root_missing: bool,
+    name: &str,
+) -> ToolOutcome {
     match registry.load_for_model(name) {
         Ok(skill) => ToolOutcome::Success {
             content: vec![ContentBlock::Text {
-                text: format!(
-                    "# {}\nSource: {}\n\n{}",
-                    skill.metadata.name,
-                    skill.metadata.source.display(),
-                    skill.body
-                ),
+                text: format!("# {}\nSource: {}\n\n{}", skill.metadata.name, skill.metadata.source.display(), skill.body),
             }],
         },
-        Err(SkillLoadError::Disabled) => {
-            unavailable_with_message("This skill is disabled for model invocation.")
-        }
-        Err(SkillLoadError::InvalidDefinition) => {
-            unavailable_with_message("This skill has an invalid definition and cannot be loaded.")
-        }
+        Err(SkillLoadError::Disabled) => unavailable_with_message("This skill is disabled for model invocation."),
+        Err(SkillLoadError::InvalidDefinition) => unavailable_with_message("This skill has an invalid definition and cannot be loaded."),
         Err(SkillLoadError::NotFound)
-            if user_root.is_none()
-                && !registry.entries().iter().any(|entry| entry.name == name) =>
+            if user_root_missing && !registry.entries().iter().any(|entry| entry.name == name) =>
         {
             ToolOutcome::Error {
                 code: "skill_unavailable".into(),
@@ -54,30 +74,14 @@ pub(super) fn load(
     }
 }
 
-pub(super) fn invoke(
-    project_root: Option<&std::path::Path>,
-    user_root: Option<&std::path::Path>,
-    name: Option<&str>,
-) -> ToolOutcome {
-    match name {
-        Some(name) => load(project_root, user_root, name),
-        None => list(project_root, user_root),
-    }
-}
-
-pub(super) fn list(
-    project_root: Option<&std::path::Path>,
-    user_root: Option<&std::path::Path>,
-) -> ToolOutcome {
-    let page = SkillRegistry::discover(project_root, user_root).list();
-
+fn list_from_registry(registry: &SkillRegistry, user_root_missing: bool) -> ToolOutcome {
+    let page = registry.list();
     let mut text = String::from(
         "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
     );
     if page.entries.is_empty() {
         text.push_str("No skills found.\n");
     }
-    // Formatting into a String cannot fail.
     for entry in page.entries {
         let scope = match entry.scope {
             SkillScope::BuiltIn => "Hull",
@@ -87,7 +91,6 @@ pub(super) fn list(
         let _format_result = writeln!(text, "- {} [{scope}]: {}", entry.name, entry.description);
     }
     if page.omitted > 0 {
-        // Formatting into a String cannot fail.
         let _format_result = writeln!(text, "[{} more skills omitted]", page.omitted);
     }
     if page.discovery_incomplete {
@@ -95,10 +98,9 @@ pub(super) fn list(
             "Discovery is incomplete. Some skill sources could not be fully inspected, so additional skills may be missing; treat this listing as partial.\n",
         );
     }
-    if user_root.is_none() {
-        text.push_str("User-level skills are unavailable because HOME is not set.\n");
+    if user_root_missing {
+        text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");
     }
-
     ToolOutcome::Success {
         content: vec![ContentBlock::Text { text }],
     }

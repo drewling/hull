@@ -319,7 +319,9 @@ impl AppShell {
         self.selected_index = None;
         self.seat_view_target = None;
         if let Some(view) = &self.settings_view {
+            let selected_project = self.runtime_data.as_ref().map(|data| data.project());
             view.update(cx, |view, cx| {
+                view.set_project_context(selected_project, cx);
                 view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
                 if opening {
                     view.focus_page_entry(window, cx);
