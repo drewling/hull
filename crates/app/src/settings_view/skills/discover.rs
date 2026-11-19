@@ -25,10 +25,11 @@ pub(super) fn safe_path_text(path: &Path) -> String {
 }
 
 fn is_safe_display_character(character: char) -> bool {
+    // Match the path validators so a registered root cannot visually hide unsafe components.
     !character.is_control()
         && !matches!(
             character as u32,
-            0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+            0x061c | 0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x2069 | 0xfeff
         )
 }
 

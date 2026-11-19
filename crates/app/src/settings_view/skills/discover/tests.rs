@@ -441,6 +441,15 @@ fn destination_preview_keeps_the_complete_long_target_component() {
     assert!(!visible.contains('\u{202e}'));
 }
 
+#[test]
+fn destination_preview_strips_invisible_path_characters_from_root() {
+    let invisible =
+        "\u{200b}\u{200c}\u{200d}\u{2060}\u{2061}\u{2062}\u{2063}\u{2064}\u{2065}\u{feff}";
+    let target = std::path::PathBuf::from(format!("/Skills{invisible}/Nested/skill"));
+
+    assert_eq!(super::safe_path_text(&target), "/Skills/Nested/skill");
+}
+
 fn preview_candidate(repository: GitHubSkillRepositoryId) -> GitHubSkillCandidate {
     GitHubSkillCandidate {
         repository,

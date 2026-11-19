@@ -308,17 +308,9 @@ fn safe_source_segment(segment: &str) -> bool {
         && !segment.contains('/')
         && !segment.contains('\\')
         && !segment.contains(':')
-        && !segment.chars().any(|character| {
-            character.is_control()
-                || matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200b}'..='\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2060}'..='\u{2069}'
-                        | '\u{feff}'
-                )
-        })
+        && !segment
+            .chars()
+            .any(|character| !super::is_safe_display_character(character))
 }
 
 fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) -> DialogFooter {
