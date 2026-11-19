@@ -355,15 +355,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 ---
 
-**P3-27 Provider sign-in: reuse the existing login, cut the extra steps**, high, simplify, M
-- Evidence: `openai_siwc.rs` is 795 lines plus diagnostics. pi-rust's `openai_codex.rs` is 317 lines. The seats already run on the existing ChatGPT login.
-- How: compare against pi-rust and reuse the existing Codex login where possible. Remove steps no path needs. No new credential seam without the owner's OK.
-- Accept: sign-in works on a fresh isolated profile, with one path and no unknown outcome left unexplained.
+**P3-27 Provider sign-in: reuse the existing login, cut extra steps**, high, simplify, M
+- Evidence: `openai_siwc.rs` 795 lines vs pi-rust `openai_codex.rs` 317. How: reuse the existing Codex login; no new credential seam without the owner's OK. Accept: fresh isolated sign-in works with one path.
 
 **P3-28 Providers screen lists every configured provider**, medium, fix, S
-- Evidence: the code supports OpenRouter and a generic chat-completions provider. The Providers screen only shows OpenAI and Anthropic.
-- How: list each configured provider. If the two-provider view is kept for alpha, record that in DECISIONS.md.
-- Accept: a configured OpenRouter route appears on the Providers screen.
+- Evidence: OpenRouter and chat-completions are supported but unlisted. Accept: a configured OpenRouter route appears, or the two-provider view is recorded in DECISIONS.md.
 
 ## 4. What to keep
 
