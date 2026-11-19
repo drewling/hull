@@ -304,6 +304,7 @@ fn render_skill_row(
         .child(skill_icon(theme))
         .child(primary)
         .child(toggle)
+        .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
         .into_any_element()
 }
 
@@ -350,14 +351,14 @@ fn render_skill_primary(
                 .w_full()
                 .px_0()
                 .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                        .child(
-                            Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)),
-                        ),
+                    h_flex().w_full().items_center().child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(name.clone()),
+                    ),
                 )
                 .on_click(move |_, _, cx| {
                     weak.update(cx, |view, cx| view.read_definition(request.clone(), cx))
