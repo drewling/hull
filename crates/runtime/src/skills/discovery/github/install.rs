@@ -37,7 +37,7 @@ async fn prepare_candidate_inner(
     Ok(VerifiedSkillPackage { files })
 }
 
-fn validate_install_candidate(
+pub(crate) fn validate_install_candidate(
     candidate: &GitHubSkillCandidate,
 ) -> Result<(), GitHubSkillInstallIssue> {
     if !valid_repository_id(&candidate.repository)

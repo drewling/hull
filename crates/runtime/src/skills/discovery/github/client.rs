@@ -288,18 +288,23 @@ fn map_request_error(error: reqwest::Error) -> RequestFailure {
 }
 
 fn map_status(response: &reqwest::Response) -> RequestFailure {
-    match response.status().as_u16() {
+    map_status_code(response.status().as_u16(), response.headers())
+}
+
+fn map_status_code(status: u16, headers: &reqwest::header::HeaderMap) -> RequestFailure {
+    match status {
         401 => RequestFailure::AccessDenied,
-        403 if response
-            .headers()
+        403 if headers
             .get("x-ratelimit-remaining")
             .and_then(|value| value.to_str().ok())
-            == Some("0") =>
+            == Some("0")
+            || headers.contains_key("retry-after") =>
         {
             RequestFailure::RateLimited
         }
         403 => RequestFailure::AccessDenied,
         404 | 410 => RequestFailure::NotFound,
+        408 => RequestFailure::RequestTimedOut,
         429 => RequestFailure::RateLimited,
         500..=599 => RequestFailure::ServiceUnavailable,
         _ => RequestFailure::InvalidResponse,
@@ -329,5 +334,42 @@ pub(super) fn install_issue(error: RequestFailure) -> GitHubSkillInstallIssue {
         RequestFailure::RequestTimedOut => GitHubSkillInstallIssue::RequestTimedOut,
         RequestFailure::InvalidResponse => GitHubSkillInstallIssue::InvalidResponse,
         RequestFailure::ResponseTooLarge => GitHubSkillInstallIssue::ResponseTooLarge,
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{RequestFailure, map_status_code};
+    use reqwest::header::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn secondary_rate_limit_403_with_retry_after_is_rate_limited() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-remaining", HeaderValue::from_static("17"));
+        headers.insert("retry-after", HeaderValue::from_static("30"));
+        assert_eq!(map_status_code(403, &headers), RequestFailure::RateLimited);
+    }
+
+    #[test]
+    fn exhausted_primary_rate_limit_403_is_rate_limited() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
+        assert_eq!(map_status_code(403, &headers), RequestFailure::RateLimited);
+    }
+
+    #[test]
+    fn ordinary_403_without_rate_limit_headers_is_access_denied() {
+        assert_eq!(
+            map_status_code(403, &HeaderMap::new()),
+            RequestFailure::AccessDenied
+        );
+    }
+
+    #[test]
+    fn http_408_is_a_request_timeout() {
+        assert_eq!(
+            map_status_code(408, &HeaderMap::new()),
+            RequestFailure::RequestTimedOut
+        );
     }
 }

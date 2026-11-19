@@ -6,7 +6,7 @@ pub(crate) mod install;
 use crate::{SkillSourceScope, skills::SkillSourceId};
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub struct GitHubSkillRepositoryId {
@@ -113,6 +113,37 @@ pub struct GitHubSkillDestination {
     pub source_id: SkillSourceId,
 }
 
+/// Runtime-minted binding between a displayed destination and the selected candidate.
+/// The private fields keep App-computed paths from becoming install authority.
+#[derive(Debug, Eq, PartialEq)]
+pub struct GitHubSkillInstallPreview {
+    pub(crate) candidate: Box<GitHubSkillCandidate>,
+    pub(crate) destination: GitHubSkillDestination,
+    pub(crate) source_root: PathBuf,
+    pub(crate) target_path: PathBuf,
+    pub(crate) root_identity: install::DirectoryIdentity,
+}
+
+impl GitHubSkillInstallPreview {
+    pub fn source_root(&self) -> &Path {
+        &self.source_root
+    }
+
+    pub fn target_path(&self) -> &Path {
+        &self.target_path
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum GitHubSkillInstallPreviewOutcome {
+    Ready(GitHubSkillInstallPreview),
+    Conflict {
+        source_root: PathBuf,
+        target_path: PathBuf,
+    },
+    Rejected(GitHubSkillInstallIssue),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitHubSkillInstallOutcome {
     Installed {
@@ -142,6 +173,7 @@ pub enum GitHubSkillInstallIssue {
     UnsafePackage,
     PackageLimitExceeded,
     DestinationUnavailable,
+    DestinationChanged,
     AtomicNoReplaceUnsupported,
     FilesystemFailure,
 }

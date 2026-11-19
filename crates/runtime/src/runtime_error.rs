@@ -153,6 +153,8 @@ pub enum RuntimeError {
     SkillConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]
     SkillConfigurationInvalid,
+    #[error("Skills management configuration exceeded 1 MiB; no changes were made")]
+    SkillConfigurationTooLarge,
     #[error("this skills folder is already registered in the selected scope: {0}")]
     SkillSourceConflict(std::path::PathBuf),
     #[error("the custom skill source is unavailable or unsafe")]

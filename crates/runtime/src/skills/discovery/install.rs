@@ -25,13 +25,30 @@ pub(crate) enum PackageInstallError {
     AtomicNoReplaceUnsupported,
     UnsafePackage,
     DestinationUnavailable,
+    DestinationChanged,
     FilesystemFailure,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DirectoryIdentity {
+    device: u64,
+    inode: u64,
+}
+
+impl DirectoryIdentity {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
 }
 
 pub(crate) fn install_package(
     destination_root: &Path,
     candidate: &GitHubSkillCandidate,
     package: VerifiedSkillPackage,
+    expected_root: DirectoryIdentity,
 ) -> Result<PathBuf, PackageInstallError> {
     let target_name = candidate
         .skill_path
@@ -42,10 +59,14 @@ pub(crate) fn install_package(
     let target_path = destination_root.join(target_name);
     let target_name =
         std::ffi::CString::new(target_name).map_err(|_| PackageInstallError::UnsafePackage)?;
-    let root = open_destination_root(destination_root)?;
+    let root = open_destination_root(destination_root)
+        .map_err(|_| PackageInstallError::DestinationChanged)?;
     let root_metadata = root
         .metadata()
-        .map_err(|_| PackageInstallError::DestinationUnavailable)?;
+        .map_err(|_| PackageInstallError::DestinationChanged)?;
+    if DirectoryIdentity::from_metadata(&root_metadata) != expected_root {
+        return Err(PackageInstallError::DestinationChanged);
+    }
     let stage_name = format!(".hull-skill-install-{}", uuid::Uuid::now_v7());
     let stage_name =
         std::ffi::CString::new(stage_name).map_err(|_| PackageInstallError::FilesystemFailure)?;
@@ -215,11 +236,60 @@ fn open_destination_root(path: &Path) -> Result<File, PackageInstallError> {
     if canonical != path || metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(PackageInstallError::DestinationUnavailable);
     }
-    OpenOptions::new()
+    let root = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(path)
-        .map_err(|_| PackageInstallError::DestinationUnavailable)
+        .map_err(|_| PackageInstallError::DestinationUnavailable)?;
+    let root_identity = DirectoryIdentity::from_metadata(
+        &root
+            .metadata()
+            .map_err(|_| PackageInstallError::DestinationUnavailable)?,
+    );
+    let current_path =
+        fs::canonicalize(path).map_err(|_| PackageInstallError::DestinationUnavailable)?;
+    let current_metadata =
+        fs::metadata(path).map_err(|_| PackageInstallError::DestinationUnavailable)?;
+    if current_path != path || DirectoryIdentity::from_metadata(&current_metadata) != root_identity
+    {
+        return Err(PackageInstallError::DestinationChanged);
+    }
+    Ok(root)
+}
+
+pub(crate) fn inspect_install_target(
+    destination_root: &Path,
+    target_name: &str,
+) -> Result<(DirectoryIdentity, bool), PackageInstallError> {
+    if !github::safe_git_path(target_name) || target_name.contains('/') {
+        return Err(PackageInstallError::UnsafePackage);
+    }
+    let target_name =
+        std::ffi::CString::new(target_name).map_err(|_| PackageInstallError::UnsafePackage)?;
+    let root = open_destination_root(destination_root)?;
+    let identity = DirectoryIdentity::from_metadata(
+        &root
+            .metadata()
+            .map_err(|_| PackageInstallError::DestinationUnavailable)?,
+    );
+    let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `root` is an owned directory descriptor and `target_name` is NUL-terminated.
+    let result = unsafe {
+        libc::fstatat(
+            root.as_raw_fd(),
+            target_name.as_ptr(),
+            status.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result == 0 {
+        return Ok((identity, true));
+    }
+    if io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+        Ok((identity, false))
+    } else {
+        Err(PackageInstallError::FilesystemFailure)
+    }
 }
 
 fn create_stage(
@@ -305,7 +375,8 @@ fn revalidate_destination(
     original_root: &File,
     original_metadata: &fs::Metadata,
 ) -> Result<(), PackageInstallError> {
-    let current = open_destination_root(path)?;
+    let current =
+        open_destination_root(path).map_err(|_| PackageInstallError::DestinationChanged)?;
     let current_metadata = current
         .metadata()
         .map_err(|_| PackageInstallError::DestinationUnavailable)?;
@@ -317,7 +388,7 @@ fn revalidate_destination(
         || original_fd_metadata.dev() != original_metadata.dev()
         || original_fd_metadata.ino() != original_metadata.ino()
     {
-        return Err(PackageInstallError::DestinationUnavailable);
+        return Err(PackageInstallError::DestinationChanged);
     }
     Ok(())
 }
@@ -370,9 +441,12 @@ fn rename_exclusive(
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
-    use super::{PackageFile, PackageInstallError, VerifiedSkillPackage, install_package};
+    use super::{
+        DirectoryIdentity, PackageFile, PackageInstallError, VerifiedSkillPackage,
+        inspect_install_target, install_package,
+    };
     use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
-    use std::{fs, os::unix::fs::symlink};
+    use std::{fs, os::unix::fs::symlink, path::Path};
 
     #[test]
     fn staged_install_is_atomic_and_existing_package_is_never_replaced()
@@ -384,9 +458,10 @@ mod tests {
         let candidate = candidate();
         let original = b"---\nname: demo\ndescription: Demo\n---\noriginal";
         let installed_path = root.join("demo-skill");
+        let root_identity = root_identity(&root);
 
         assert_eq!(
-            install_package(&root, &candidate, package(original)),
+            install_package(&root, &candidate, package(original), root_identity),
             Ok(installed_path.clone())
         );
         assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -398,7 +473,7 @@ mod tests {
 
         let replacement = b"---\nname: demo\ndescription: Demo\n---\nreplacement";
         assert_eq!(
-            install_package(&root, &candidate, package(replacement)),
+            install_package(&root, &candidate, package(replacement), root_identity),
             Err(PackageInstallError::Conflict)
         );
         assert_eq!(fs::read(installed_path.join("SKILL.md"))?, original);
@@ -413,6 +488,7 @@ mod tests {
         let root_path = scratch.path().join("skills");
         fs::create_dir(&root_path)?;
         let root = fs::canonicalize(root_path)?;
+        let root_identity = root_identity(&root);
         let outside = scratch.path().join("outside");
         let mut invalid_package = package(b"skill");
         invalid_package.files.push(PackageFile {
@@ -422,11 +498,32 @@ mod tests {
         });
 
         assert_eq!(
-            install_package(&root, &candidate(), invalid_package),
+            install_package(&root, &candidate(), invalid_package, root_identity),
             Err(PackageInstallError::UnsafePackage)
         );
         assert!(!outside.exists());
         assert_eq!(fs::read_dir(&root)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn replacing_the_previewed_root_is_rejected_before_staging()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("skills");
+        fs::create_dir(&root)?;
+        let root = fs::canonicalize(root)?;
+        let root_identity = root_identity(&root);
+        let moved_root = scratch.path().join("moved-skills");
+        fs::rename(&root, &moved_root)?;
+        fs::create_dir(&root)?;
+
+        assert_eq!(
+            install_package(&root, &candidate(), package(b"skill"), root_identity),
+            Err(PackageInstallError::DestinationChanged)
+        );
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+        assert_eq!(fs::read_dir(moved_root)?.count(), 0);
         Ok(())
     }
 
@@ -437,11 +534,12 @@ mod tests {
         let real_root = scratch.path().join("real-skills");
         fs::create_dir(&real_root)?;
         let real_root = fs::canonicalize(real_root)?;
+        let root_identity = root_identity(&real_root);
         let linked_root = scratch.path().join("linked-skills");
         symlink(&real_root, &linked_root)?;
         assert_eq!(
-            install_package(&linked_root, &candidate(), package(b"skill")),
-            Err(PackageInstallError::DestinationUnavailable)
+            install_package(&linked_root, &candidate(), package(b"skill"), root_identity),
+            Err(PackageInstallError::DestinationChanged)
         );
         assert_eq!(fs::read_dir(&real_root)?.count(), 0);
 
@@ -452,12 +550,19 @@ mod tests {
         let target = real_root.join("demo-skill");
         symlink(&outside, &target)?;
         assert_eq!(
-            install_package(&real_root, &candidate(), package(b"skill")),
+            install_package(&real_root, &candidate(), package(b"skill"), root_identity),
             Err(PackageInstallError::Conflict)
         );
         assert!(fs::symlink_metadata(&target)?.file_type().is_symlink());
         assert_eq!(fs::read(sentinel)?, b"preserve");
         Ok(())
+    }
+
+    fn root_identity(path: &Path) -> DirectoryIdentity {
+        match inspect_install_target(path, "demo-skill") {
+            Ok((identity, _)) => identity,
+            Err(error) => panic!("unexpected target inspection failure: {error:?}"),
+        }
     }
 
     fn candidate() -> GitHubSkillCandidate {

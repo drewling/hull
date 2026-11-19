@@ -3,6 +3,8 @@ use hull_providers::Route;
 use hull_runtime::{
     Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
     skills::discovery::{
+        GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallIssue,
+        GitHubSkillInstallOutcome, GitHubSkillInstallPreviewOutcome,
         GitHubSkillRepositoryAddOutcome, GitHubSkillRepositoryId,
         GitHubSkillRepositoryRemoveOutcome, GitHubSkillScanIssue, GitHubSkillScanStatus,
     },
@@ -657,4 +659,203 @@ async fn github_sources_are_explicit_persistent_and_removable_without_file_chang
         GitHubSkillScanStatus::Incomplete(GitHubSkillScanIssue::SourceNotAdded)
     );
     second.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn install_preview_reports_existing_target_without_changing_it() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("user-skills");
+    let destination = github_install_destination(&runtime, &source).await;
+    let target = source.join("demo-skill");
+    fs::create_dir(&target).unwrap();
+    let sentinel = target.join("keep.txt");
+    fs::write(&sentinel, b"preserve").unwrap();
+
+    let outcome = runtime
+        .preview_discovered_github_skill_install(github_candidate(), destination)
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        GitHubSkillInstallPreviewOutcome::Conflict { target_path, .. }
+            if target_path == target
+    ));
+    assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn install_rejects_a_target_that_appears_after_preview_without_overwriting_it() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("user-skills");
+    let destination = github_install_destination(&runtime, &source).await;
+    let preview = match runtime
+        .preview_discovered_github_skill_install(github_candidate(), destination)
+        .await
+        .unwrap()
+    {
+        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
+        other => panic!("unexpected preview result: {other:?}"),
+    };
+    let target = preview.target_path().to_path_buf();
+    fs::create_dir(&target).unwrap();
+    let sentinel = target.join("keep.txt");
+    fs::write(&sentinel, b"preserve").unwrap();
+
+    assert_eq!(
+        runtime
+            .install_discovered_github_skill(preview)
+            .await
+            .unwrap(),
+        GitHubSkillInstallOutcome::Conflict {
+            path: target.clone()
+        }
+    );
+    assert_eq!(fs::read(sentinel).unwrap(), b"preserve");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let source = scratch.path().join("user-skills");
+    let destination = github_install_destination(&runtime, &source).await;
+    let preview = match runtime
+        .preview_discovered_github_skill_install(github_candidate(), destination)
+        .await
+        .unwrap()
+    {
+        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
+        other => panic!("unexpected preview result: {other:?}"),
+    };
+    let moved_source = scratch.path().join("moved-user-skills");
+    fs::rename(&source, &moved_source).unwrap();
+    fs::create_dir(&source).unwrap();
+
+    assert_eq!(
+        runtime
+            .install_discovered_github_skill(preview)
+            .await
+            .unwrap(),
+        GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::DestinationChanged)
+    );
+    assert!(!source.join("demo-skill").exists());
+    assert!(!moved_source.join("demo-skill").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "one explicitly authorized unauthenticated public GitHub fixture run; destination is scratch-only"]
+async fn selected_public_fixture_scans_and_installs_one_pinned_skill() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = runtime(scratch.path());
+    let repository = GitHubSkillRepositoryId {
+        owner: "anthropics".into(),
+        repo: "skills".into(),
+    };
+    assert!(matches!(
+        runtime
+            .add_github_skill_repository("anthropics/skills".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::Added(_)
+    ));
+    let source_root = scratch.path().join("selected-user-skills");
+    fs::create_dir_all(&source_root).unwrap();
+    let source = runtime
+        .register_skill_source(SkillSourceScope::User, &source_root)
+        .await
+        .unwrap();
+    let source_root = source.path.expect("registered source has a path");
+    let expected_source_id = source.id.clone();
+    let destination = GitHubSkillDestination {
+        scope: SkillSourceScope::User,
+        source_id: source.id,
+    };
+    let scan = runtime
+        .scan_github_skill_repository(repository.clone())
+        .await
+        .unwrap();
+    let scan_status = scan.status;
+    let candidate = scan
+        .candidates
+        .into_iter()
+        .find(|candidate| candidate.skill_path == "skills/frontend-design")
+        .unwrap_or_else(|| panic!("selected fixture candidate absent; status={scan_status:?}"));
+    println!(
+        "public fixture status={scan_status:?} commit={} skill_path={}",
+        candidate.commit_sha, candidate.skill_path
+    );
+    let preview = match runtime
+        .preview_discovered_github_skill_install(candidate.clone(), destination)
+        .await
+        .unwrap()
+    {
+        GitHubSkillInstallPreviewOutcome::Ready(preview) => preview,
+        other => panic!("unexpected fixture preview result: {other:?}"),
+    };
+    let expected_target = source_root.join("frontend-design");
+    assert_eq!(preview.target_path(), expected_target.as_path());
+    let outcome = runtime
+        .install_discovered_github_skill(preview)
+        .await
+        .unwrap();
+    let installed_path = match outcome {
+        GitHubSkillInstallOutcome::Installed {
+            source_id,
+            path,
+            commit_sha,
+            skill_path,
+        } => {
+            assert_eq!(source_id, expected_source_id);
+            assert_eq!(commit_sha, candidate.commit_sha);
+            assert_eq!(skill_path, candidate.skill_path);
+            path
+        }
+        other => panic!("unexpected fixture install result: {other:?}"),
+    };
+    assert_eq!(installed_path, expected_target);
+    assert!(installed_path.join("SKILL.md").is_file());
+    println!("public fixture installed at {}", installed_path.display());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+async fn github_install_destination(runtime: &Runtime, source: &Path) -> GitHubSkillDestination {
+    fs::create_dir_all(source).unwrap();
+    let registered = runtime
+        .register_skill_source(SkillSourceScope::User, source)
+        .await
+        .unwrap();
+    assert!(matches!(
+        runtime
+            .add_github_skill_repository("example/skills".into())
+            .await
+            .unwrap(),
+        GitHubSkillRepositoryAddOutcome::Added(_)
+    ));
+    GitHubSkillDestination {
+        scope: SkillSourceScope::User,
+        source_id: registered.id,
+    }
+}
+
+fn github_candidate() -> GitHubSkillCandidate {
+    GitHubSkillCandidate {
+        repository: GitHubSkillRepositoryId {
+            owner: "example".into(),
+            repo: "skills".into(),
+        },
+        commit_sha: "0".repeat(40),
+        tree_sha: "1".repeat(40),
+        directory_tree_sha: "2".repeat(40),
+        skill_path: "collection/demo-skill".into(),
+        skill_blob_sha: "3".repeat(40),
+        name: "demo-skill".into(),
+        description: "Demo skill".into(),
+        file_count: 1,
+        total_bytes: 10,
+    }
 }

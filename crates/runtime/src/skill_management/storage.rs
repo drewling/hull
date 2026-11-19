@@ -9,7 +9,7 @@ use std::{
 };
 
 const CONFIG_FILE: &str = "skill-sources.json";
-const CONFIGURATION_BYTE_LIMIT: u64 = 1_048_576;
+pub(super) const CONFIGURATION_BYTE_LIMIT: u64 = 1_048_576;
 
 pub(super) fn current_definition_revision(path: &Path) -> Result<ContentHash, RuntimeError> {
     let file = OpenOptions::new()
@@ -140,6 +140,9 @@ pub(super) fn write_configuration<T: Serialize>(
     fs::create_dir_all(parent).map_err(RuntimeError::SkillConfigurationIo)?;
     let bytes = serde_json::to_vec_pretty(configuration)
         .map_err(|_| RuntimeError::SkillConfigurationInvalid)?;
+    if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
+        return Err(RuntimeError::SkillConfigurationTooLarge);
+    }
     let temporary = parent.join(format!(".skills-{}.tmp", uuid::Uuid::now_v7()));
     let result = (|| {
         let mut file = OpenOptions::new()

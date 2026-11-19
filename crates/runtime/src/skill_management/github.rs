@@ -11,8 +11,10 @@ use hull_core::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::Arc,
 };
+
+mod install;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct GitHubRepositoryConfiguration {
@@ -27,25 +29,6 @@ const SUGGESTED_REPOSITORIES: &[(&str, &str, &str)] = &[
         "Vercel-maintained agent skills.",
     ),
 ];
-
-enum InitialInstallDestination {
-    SourceNotAdded,
-    DestinationUnavailable,
-    Ready(PathBuf),
-}
-
-struct InstallCommit {
-    candidate: GitHubSkillCandidate,
-    destination: GitHubSkillDestination,
-    project: Option<ProjectId>,
-    project_root: Option<PathBuf>,
-    user_root: Option<PathBuf>,
-    expected_root: PathBuf,
-    repository_path: PathBuf,
-    source_path: PathBuf,
-    lock: Arc<Mutex<()>>,
-    package: discovery::github::VerifiedSkillPackage,
-}
 
 impl Runtime {
     /// Lists user-added public GitHub sources and unpersisted repository suggestions.
@@ -165,210 +148,6 @@ impl Runtime {
         }
         Ok(discovery::github::scan_repository(repository).await)
     }
-
-    /// Revalidates a pinned candidate and atomically installs it under an existing skill source.
-    pub async fn install_discovered_github_skill(
-        &self,
-        candidate: GitHubSkillCandidate,
-        destination: GitHubSkillDestination,
-    ) -> Result<GitHubSkillInstallOutcome, RuntimeError> {
-        if !discovery::github::valid_repository_id(&candidate.repository)
-            || candidate.repository.owner != candidate.repository.owner.to_ascii_lowercase()
-            || candidate.repository.repo != candidate.repository.repo.to_ascii_lowercase()
-            || !discovery::github::safe_git_path(&candidate.skill_path)
-        {
-            return Ok(GitHubSkillInstallOutcome::Rejected(
-                GitHubSkillInstallIssue::CandidateChanged,
-            ));
-        }
-        let expected_root = match self
-            .initial_install_destination(&candidate.repository, &destination)
-            .await?
-        {
-            InitialInstallDestination::SourceNotAdded => {
-                return Ok(GitHubSkillInstallOutcome::Rejected(
-                    GitHubSkillInstallIssue::SourceNotAdded,
-                ));
-            }
-            InitialInstallDestination::DestinationUnavailable => {
-                return Ok(GitHubSkillInstallOutcome::Rejected(
-                    GitHubSkillInstallIssue::DestinationUnavailable,
-                ));
-            }
-            InitialInstallDestination::Ready(root) => root,
-        };
-        let package = match discovery::github::prepare_candidate(candidate.clone()).await {
-            Ok(package) => package,
-            Err(issue) => return Ok(GitHubSkillInstallOutcome::Rejected(issue)),
-        };
-        self.commit_discovered_candidate(candidate, destination, expected_root, package)
-            .await
-    }
-
-    async fn initial_install_destination(
-        &self,
-        repository: &GitHubSkillRepositoryId,
-        destination: &GitHubSkillDestination,
-    ) -> Result<InitialInstallDestination, RuntimeError> {
-        let project = match destination.scope {
-            SkillSourceScope::User => None,
-            SkillSourceScope::Project(project) => Some(project),
-        };
-        let (project_root, user_root) = self.management_roots(project).await?;
-        let repository_path = github_repositories_configuration_path(&self.inner.artifact_root);
-        let source_path = super::configuration_path(&self.inner.artifact_root);
-        let lock = Arc::clone(&self.inner.skill_config_lock);
-        let repository = repository.clone();
-        let destination = destination.clone();
-        self.blocking_call(move || {
-            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            let repositories = read_repository_configuration(&repository_path)?;
-            if !repositories.repositories.contains(&repository) {
-                return Ok(InitialInstallDestination::SourceNotAdded);
-            }
-            let configuration: SkillConfiguration = read_configuration(&source_path)?;
-            match resolve_destination(
-                &destination,
-                project,
-                project_root.as_deref(),
-                user_root.as_deref(),
-                &configuration,
-            )? {
-                Some(root) => Ok(InitialInstallDestination::Ready(root)),
-                None => Ok(InitialInstallDestination::DestinationUnavailable),
-            }
-        })
-        .await
-    }
-
-    async fn commit_discovered_candidate(
-        &self,
-        candidate: GitHubSkillCandidate,
-        destination: GitHubSkillDestination,
-        expected_root: PathBuf,
-        package: discovery::github::VerifiedSkillPackage,
-    ) -> Result<GitHubSkillInstallOutcome, RuntimeError> {
-        let project = match destination.scope {
-            SkillSourceScope::User => None,
-            SkillSourceScope::Project(project) => Some(project),
-        };
-        let (project_root, user_root) = self.management_roots(project).await?;
-        let request = InstallCommit {
-            candidate,
-            destination,
-            project,
-            project_root,
-            user_root,
-            expected_root,
-            repository_path: github_repositories_configuration_path(&self.inner.artifact_root),
-            source_path: super::configuration_path(&self.inner.artifact_root),
-            lock: Arc::clone(&self.inner.skill_config_lock),
-            package,
-        };
-        self.blocking_call(move || commit_install(request)).await
-    }
-}
-
-enum InstallCommitValidation<'a> {
-    Rejected(GitHubSkillInstallIssue),
-    Ready {
-        root: PathBuf,
-        _guard: MutexGuard<'a, ()>,
-    },
-}
-
-fn validate_install_commit<'a>(
-    request: &InstallCommit,
-    lock: &'a Arc<Mutex<()>>,
-) -> Result<InstallCommitValidation<'a>, RuntimeError> {
-    let guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
-    let repositories = read_repository_configuration(&request.repository_path)?;
-    if !repositories
-        .repositories
-        .contains(&request.candidate.repository)
-    {
-        return Ok(InstallCommitValidation::Rejected(
-            GitHubSkillInstallIssue::SourceNotAdded,
-        ));
-    }
-    if request
-        .project_root
-        .as_deref()
-        .is_some_and(|root| hull_store::validate_project_root(root).is_err())
-    {
-        return Ok(InstallCommitValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationUnavailable,
-        ));
-    }
-    let configuration: SkillConfiguration = read_configuration(&request.source_path)?;
-    let Some(root) = resolve_destination(
-        &request.destination,
-        request.project,
-        request.project_root.as_deref(),
-        request.user_root.as_deref(),
-        &configuration,
-    )?
-    else {
-        return Ok(InstallCommitValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationUnavailable,
-        ));
-    };
-    if root != request.expected_root {
-        return Ok(InstallCommitValidation::Rejected(
-            GitHubSkillInstallIssue::DestinationUnavailable,
-        ));
-    }
-    Ok(InstallCommitValidation::Ready {
-        root,
-        _guard: guard,
-    })
-}
-
-fn commit_install(request: InstallCommit) -> Result<GitHubSkillInstallOutcome, RuntimeError> {
-    let lock = Arc::clone(&request.lock);
-    let (current_root, _guard) = match validate_install_commit(&request, &lock)? {
-        InstallCommitValidation::Rejected(issue) => {
-            return Ok(GitHubSkillInstallOutcome::Rejected(issue));
-        }
-        InstallCommitValidation::Ready { root, _guard } => (root, _guard),
-    };
-    let Some(target_name) = request
-        .candidate
-        .skill_path
-        .rsplit('/')
-        .next()
-        .filter(|name| discovery::github::safe_git_path(name))
-    else {
-        return Ok(GitHubSkillInstallOutcome::Rejected(
-            GitHubSkillInstallIssue::CandidateChanged,
-        ));
-    };
-    let target_path = current_root.join(target_name);
-    match discovery::install::install_package(&current_root, &request.candidate, request.package) {
-        Ok(path) => Ok(GitHubSkillInstallOutcome::Installed {
-            source_id: request.destination.source_id,
-            path,
-            commit_sha: request.candidate.commit_sha,
-            skill_path: request.candidate.skill_path,
-        }),
-        Err(discovery::install::PackageInstallError::Conflict) => {
-            Ok(GitHubSkillInstallOutcome::Conflict { path: target_path })
-        }
-        Err(discovery::install::PackageInstallError::AtomicNoReplaceUnsupported) => {
-            Ok(GitHubSkillInstallOutcome::Rejected(
-                GitHubSkillInstallIssue::AtomicNoReplaceUnsupported,
-            ))
-        }
-        Err(discovery::install::PackageInstallError::UnsafePackage) => Ok(
-            GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::UnsafePackage),
-        ),
-        Err(discovery::install::PackageInstallError::DestinationUnavailable) => Ok(
-            GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::DestinationUnavailable),
-        ),
-        Err(discovery::install::PackageInstallError::FilesystemFailure) => Ok(
-            GitHubSkillInstallOutcome::Rejected(GitHubSkillInstallIssue::FilesystemFailure),
-        ),
-    }
 }
 
 fn read_repository_configuration(
@@ -412,10 +191,103 @@ fn resolve_destination(
     if !root.path.is_dir() {
         return Ok(None);
     }
-    let canonical =
-        std::fs::canonicalize(&root.path).map_err(|_| RuntimeError::SkillSourceUnavailable)?;
+    let Ok(canonical) = std::fs::canonicalize(&root.path) else {
+        return Ok(None);
+    };
     if canonical != root.path {
         return Ok(None);
     }
     Ok(Some(canonical))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GitHubRepositoryConfiguration, Runtime, github_repositories_configuration_path};
+    use crate::{ShutdownMode, skills::discovery::GitHubSkillRepositoryId};
+    use hull_providers::Route;
+    use hull_store::Store;
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn repository_add_over_limit_preserves_the_last_readable_configuration() {
+        let scratch = TempDir::new().unwrap();
+        let runtime = Runtime::new(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let count = max_repository_count_under_limit();
+        let repositories = repository_ids(count);
+        let configuration = GitHubRepositoryConfiguration { repositories };
+        let bytes = serde_json::to_vec_pretty(&configuration).unwrap();
+        let next = repository_id(count);
+        let next_configuration = GitHubRepositoryConfiguration {
+            repositories: [configuration.repositories.clone(), vec![next.clone()]].concat(),
+        };
+        assert!(bytes.len() as u64 <= super::super::storage::CONFIGURATION_BYTE_LIMIT);
+        assert!(
+            serde_json::to_vec_pretty(&next_configuration)
+                .unwrap()
+                .len() as u64
+                > super::super::storage::CONFIGURATION_BYTE_LIMIT
+        );
+
+        let config_path = github_repositories_configuration_path(&scratch.path().join("artifacts"));
+        super::write_configuration(&config_path, &configuration).unwrap();
+        let result = runtime
+            .add_github_skill_repository(format!("{}/{}", next.owner, next.repo))
+            .await;
+        assert!(matches!(
+            result,
+            Err(crate::RuntimeError::SkillConfigurationTooLarge)
+        ));
+        assert_eq!(fs::read(&config_path).unwrap(), bytes);
+        assert_eq!(
+            runtime
+                .github_skill_repositories()
+                .await
+                .unwrap()
+                .sources
+                .len(),
+            count
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    fn max_repository_count_under_limit() -> usize {
+        let limit = super::super::storage::CONFIGURATION_BYTE_LIMIT as usize;
+        let mut low = 0;
+        let mut high = limit / 16;
+        while low < high {
+            let middle = low + (high - low).div_ceil(2);
+            if serialized_configuration_size(middle) <= limit {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        low
+    }
+
+    fn serialized_configuration_size(count: usize) -> usize {
+        serde_json::to_vec_pretty(&GitHubRepositoryConfiguration {
+            repositories: repository_ids(count),
+        })
+        .unwrap()
+        .len()
+    }
+
+    fn repository_ids(count: usize) -> Vec<GitHubSkillRepositoryId> {
+        (0..count).map(repository_id).collect()
+    }
+
+    fn repository_id(index: usize) -> GitHubSkillRepositoryId {
+        GitHubSkillRepositoryId {
+            owner: format!("u{index:038}"),
+            repo: "r".repeat(100),
+        }
+    }
 }
