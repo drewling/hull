@@ -1,8 +1,6 @@
 mod begin_diagnostics;
 
-use super::oauth_file_lock::{
-    OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
-};
+use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
     oauth_callback::wait_for_callback,
@@ -129,15 +127,6 @@ impl Endpoints {
 }
 
 impl OpenAiSiwcSessionManager {
-    /// Create the production manager backed by Hull's `OpenAI` SIWC Keychain service.
-    ///
-    /// # Errors
-    /// Returns an error when the Keychain store or HTTP client cannot be initialized.
-    pub fn new() -> Result<Self, OAuthError> {
-        let lock_root = default_lock_root().map_err(OAuthError::with_source)?;
-        Self::new_with_lock_root(lock_root)
-    }
-
     /// Create a production manager with refresh locks stored under `lock_root`.
     ///
     /// # Errors
