@@ -1,4 +1,5 @@
 #![cfg(test)]
+#![deny(clippy::disallowed_methods)]
 
 mod automatic_answer_continuation;
 mod away_bridge;
@@ -42,6 +43,10 @@ mod worker_journey;
 /// Waits for a condition owned by another process (a marker file, a log line) to become true.
 /// Subprocess readiness has no in-process event to await, so this is the one poll in this crate;
 /// the deadline turns a missing signal into a named failure instead of a hung test.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Subprocess readiness has no in-process signal; this is the single bounded polling helper."
+)]
 pub(crate) async fn eventually(
     timeout: std::time::Duration,
     what: &str,

@@ -1,3 +1,5 @@
+#![deny(clippy::disallowed_methods)]
+
 use super::{
     HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, configured_oauth_profiles,
     host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
