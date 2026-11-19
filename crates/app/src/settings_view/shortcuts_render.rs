@@ -15,8 +15,6 @@ use crate::{
 };
 use gpui_kit::TestSupportExt as _;
 
-/// The hint line every shortcut row reserves under its text (one `META_SIZE` line).
-const HINT_LINE_HEIGHT: f32 = 16.0;
 /// The label's line, which the row's controls are centred on.
 const LABEL_LINE_HEIGHT: f32 = 20.0;
 
@@ -358,21 +356,22 @@ fn render_row(
     } else {
         row
     };
-    // Every row reserves the hint line under its text, so starting to record fills it without moving the
-    // rows below; the cost is a taller row at rest.
-    let result = row.child(
-        render_row_description(binding, id, conflict, notice, cx).child(
+    // The hint line exists only while this row records, so rows at rest keep the shared pitch. Starting
+    // to record grows this row and the rows below it reflow; focus stays on the row.
+    let description = render_row_description(binding, id, conflict, notice, cx);
+    let description = if recording {
+        description.child(
             div()
-                .h(px(HINT_LINE_HEIGHT))
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .when(recording, |line| {
-                    line.child("Press Escape to cancel. Backspace or Delete clears.")
-                }),
-        ),
-    );
-    // The controls share the label's centre line: the hint line below the text is reserved space, so
-    // centring them on the whole row would leave the label sitting above them.
+                .child("Press Escape to cancel. Backspace or Delete clears."),
+        )
+    } else {
+        description
+    };
+    let result = row.child(description);
+    // The controls share the label's centre line, so they stay level with the label while the hint line
+    // appears under it.
     let mut controls = div()
         .flex()
         .items_center()
