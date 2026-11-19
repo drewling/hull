@@ -347,6 +347,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: requested by Tayo (FigCraft frame 64424527503, anchored 64424528388; thread 75529). Current main shows the seat header as the task title plus role, model and usage (`seat_view/presentation.rs` `render_header`), and the plan as a collapsible "Work plan" toggle with refresh and a 300px scroll (`seat_todo_view.rs`). The code has no breadcrumb, so the requested replacement is not built. P3-18 covers header alignment only and does not cover this replacement.
 - How: replace the old seat header with the approved breadcrumb and work-plan bar from the frame, using the existing plan data (`load_seat_todo_plan`) and no new plan state. Keep the model and usage visible where the frame shows them; do not add a second header.
 - Accept: the seat chat shows the approved breadcrumb and bar in light and dark at 1280 and 760, matching the exact frame states, with the plan loaded from the saved plan and no duplicate header. The design is not yet exported to this item; the frame state list must be confirmed before build.
+- Breadcrumb data: the middle segment is the seat's project-local pod. Resolve `SeatView.pod` (`core/src/seat_view.rs`) against `ProjectRoster.pods` (`PodRecord { id, name }`, `core/src/project.rs`) and show its name. Omit the segment and its separator when the seat has no pod, the ID is unresolved, or the roster lookup fails; never show a placeholder.
+- Work-plan button: tooltip and accessible name "Show work plan" when closed and "Hide work plan" when open.
 - Depends on: FigCraft export of the approved frame states; App agreement on the seat header lane.
 
 **P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
