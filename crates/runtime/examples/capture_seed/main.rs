@@ -68,7 +68,37 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 
 const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
 
-const CODE_BLOCK_MESSAGE: &str = r#"```rust
+const CODE_BLOCK_MESSAGE: &str = r#"```
+plain sample line one
+plain sample line two
+plain sample line three
+plain sample line four
+plain sample line five
+plain sample line six
+```
+
+```text
+plain text sample line one
+plain text sample line two
+plain text sample line three
+plain text sample line four
+plain text sample line five
+plain text sample line six
+```
+
+```json
+{
+  "status": "ready",
+  "items": [
+    "first",
+    "second",
+    "third"
+  ],
+  "enabled": true
+}
+```
+
+```rust
 fn main() {
     let status = "ready";
     let count = 3;
@@ -86,36 +116,6 @@ count=3
 for item in 1 2 3; do
   printf '%s: %s\n' "$status" "$item"
 done
-```
-
-```json
-{
-  "status": "ready",
-  "items": [
-    "first",
-    "second",
-    "third"
-  ],
-  "enabled": true
-}
-```
-
-```
-plain sample line one
-plain sample line two
-plain sample line three
-plain sample line four
-plain sample line five
-plain sample line six
-```
-
-```text
-plain text sample line one
-plain text sample line two
-plain text sample line three
-plain text sample line four
-plain text sample line five
-plain text sample line six
 ```"#;
 
 /// Questions waiting on the user: (asking seat, question, options).
