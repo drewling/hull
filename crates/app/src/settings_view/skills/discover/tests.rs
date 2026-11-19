@@ -119,8 +119,12 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let destination_root = root.path().join("skills");
-    std::fs::create_dir(&destination_root).unwrap();
+    let long_parent = std::iter::repeat("nested")
+        .take(80)
+        .collect::<Vec<_>>()
+        .join("/");
+    let destination_root = root.path().join(long_parent).join("skills");
+    std::fs::create_dir_all(&destination_root).unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
@@ -192,6 +196,8 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             panic!("the Runtime preview is ready");
         };
         assert_eq!(target_path.parent(), Some(registered_root.as_path()));
+        assert!(target_path.to_string_lossy().chars().count() > 512);
+        assert!(super::safe_path_text(target_path).ends_with("/example-skill"));
         assert!(!target_path.exists());
         *target_path_for_check.borrow_mut() = Some(target_path.clone());
     });
@@ -419,6 +425,21 @@ fn github_source_link_encodes_candidate_path_under_fixed_host() {
     );
     candidate.skill_path = "skills/../private".to_owned();
     assert!(super::install::candidate_source_url(&candidate).is_none());
+}
+
+#[test]
+fn destination_preview_keeps_the_complete_long_target_component() {
+    let target = std::path::PathBuf::from(format!(
+        "/skills/{}final-skill\u{202e}",
+        "nested/".repeat(80)
+    ));
+    let visible = super::safe_path_text(&target);
+    assert!(visible.chars().count() > 512);
+    assert!(
+        visible.ends_with("/final-skill"),
+        "the preview must retain the complete final target component: {visible}"
+    );
+    assert!(!visible.contains('\u{202e}'));
 }
 
 fn preview_candidate(repository: GitHubSkillRepositoryId) -> GitHubSkillCandidate {

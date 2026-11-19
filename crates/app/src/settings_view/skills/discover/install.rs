@@ -1,4 +1,4 @@
-use super::{CandidateInstallState, DiscoverSkillsView, safe_text};
+use super::{CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -117,9 +117,7 @@ fn install_dialog_display(
         CandidateInstallState::Ready { target_path, .. }
         | CandidateInstallState::Conflict(target_path)
         | CandidateInstallState::Installing(target_path)
-        | CandidateInstallState::Installed(target_path) => {
-            Some(safe_text(&target_path.to_string_lossy()))
-        }
+        | CandidateInstallState::Installed(target_path) => Some(safe_path_text(target_path)),
         _ => None,
     });
     let message = state.map(install_state_message).unwrap_or_else(|| {
@@ -190,9 +188,27 @@ fn render_install_content(
             .when_some(display.target.clone(), |content, path| {
                 content.child(
                     div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!("Destination: {path}")),
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XXS))
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Destination"),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text)
+                                .whitespace_nowrap()
+                                .text_ellipsis_start()
+                                .child(path),
+                        ),
                 )
             })
             .when(display.sources.is_empty(), |content| {

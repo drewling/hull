@@ -8,19 +8,28 @@ use hull_runtime::skills::discovery::{
     GitHubSkillRepositoryId, GitHubSkillRepositoryRemoveOutcome, GitHubSkillScan,
 };
 use hull_runtime::{SkillManagementSnapshot, SkillSourceScope, SkillSourceView};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) fn safe_text(text: &str) -> String {
     text.chars()
-        .filter(|character| {
-            !character.is_control()
-                && !matches!(
-                    *character as u32,
-                    0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
-                )
-        })
+        .filter(|character| is_safe_display_character(*character))
         .take(512)
         .collect()
+}
+
+pub(super) fn safe_path_text(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .filter(|character| is_safe_display_character(*character))
+        .collect()
+}
+
+fn is_safe_display_character(character: char) -> bool {
+    !character.is_control()
+        && !matches!(
+            character as u32,
+            0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+        )
 }
 
 struct CandidateInstall {
