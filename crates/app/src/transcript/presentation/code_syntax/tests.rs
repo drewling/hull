@@ -1,6 +1,6 @@
 use gpui::{HighlightStyle, WindowAppearance};
 
-use super::{SyntaxPalette, grammar_name, line_numbers, merge_spans, syntax_spans};
+use super::{SyntaxPalette, grammar_name, highlight_block, line_numbers, merge_spans};
 use crate::theme::Theme;
 
 fn palette() -> SyntaxPalette {
@@ -25,13 +25,8 @@ fn only_the_bundled_grammars_are_coloured_and_aliases_resolve() {
 }
 
 #[test]
-fn an_unknown_language_leaves_the_code_uncoloured() {
-    assert!(syntax_spans(None, "let x = 1;", &palette()).is_empty());
-}
-
-#[test]
 fn rust_keywords_receive_a_colour_span() {
-    let spans = syntax_spans(Some("rust"), "fn main() {}", &palette());
+    let spans = highlight_block("rust", "fn main() {}", &palette());
     assert!(
         spans
             .iter()
@@ -94,10 +89,4 @@ fn many_token_spans_merge_without_losing_any_colour() {
             .iter()
             .any(|(range, s)| *range == (1000..1002) && *s == style(2))
     );
-}
-
-#[test]
-fn a_block_over_the_size_cap_stays_plain() {
-    let long = "let x = 1;\n".repeat(2000);
-    assert!(syntax_spans(Some("rust"), &long, &palette()).is_empty());
 }

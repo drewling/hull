@@ -3,12 +3,14 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
+mod code_highlights;
 mod code_syntax;
 mod credential_redaction;
 mod message_content;
 mod research;
 mod tool_calls;
 
+pub(super) use code_highlights::CodeHighlights;
 use message_content::{
     TranscriptRenderContext, message_copy_accessibility_label, render_message_content,
     render_provisional, role_label,
@@ -357,6 +359,7 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
+        let code_highlights = self.code_highlights.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -384,13 +387,22 @@ impl TranscriptView {
                 .on_children_prepainted(move |_, _, cx| {
                     // The transcript may close before prepaint.
                     visibility_owner
-                        .update(cx, |this, cx| this.update_question_visibility(cx))
+                        .update(cx, |this, cx| {
+                            this.update_question_visibility(cx);
+                            this.update_code_highlights(cx);
+                        })
                         .ok();
                 })
                 .child(
                     chat_column().h_full().child(
                         list(self.list.clone(), move |index, window, cx| {
+                            // A borrow conflict shows plain text for this frame rather than panicking.
+                            let highlights_guard = code_highlights.try_borrow().ok();
+                            let no_highlights = CodeHighlights::default();
                             let render_context = TranscriptRenderContext {
+                                code_highlights: highlights_guard
+                                    .as_deref()
+                                    .unwrap_or(&no_highlights),
                                 cx,
                                 weak: &weak,
                                 copied_target,

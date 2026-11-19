@@ -6,9 +6,8 @@
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::ops::Range;
 
 use gpui::{HighlightStyle, Hsla};
@@ -61,83 +60,20 @@ impl HighlightStyleResolver for SyntaxPalette {
     }
 }
 
-// why: each render re-parses a block whose spans are not cached, and an unbounded parse stalled the
-// UI thread (review of #3622 at 3fa169915). Above this size the block shows plain text; the full text
-// still renders and copies.
-const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
+/// Largest block that is highlighted at all; bigger blocks stay plain text.
+// why: each admitted job and each retained entry holds the block's text, so the size is capped
+// (review of #3622: unbounded retained work).
+pub(super) const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
 
-type SpanCacheKey = (&'static str, String, [u32; 20]);
-type Spans = Vec<(Range<usize>, HighlightStyle)>;
+pub(super) type Spans = Vec<(Range<usize>, HighlightStyle)>;
 
-thread_local! {
-    /// One highlighter per grammar on the UI thread. Building a grammar costs tens of milliseconds
-    /// the first time, on the render path.
-    static HIGHLIGHTERS: RefCell<HashMap<&'static str, SyntaxHighlighter>> =
-        RefCell::new(HashMap::new());
-    /// The most recent block's spans. One entry keeps memory bounded by one block, and a repeated
-    /// render of the same block costs a comparison instead of a parse. Alternating blocks recompute.
-    static LAST_SPANS: RefCell<Option<(SpanCacheKey, Spans)>> = const { RefCell::new(None) };
-}
-
-impl SyntaxPalette {
-    /// The palette's colour bits, so a theme change misses the span cache.
-    fn cache_bits(&self) -> [u32; 20] {
-        let mut bits = [0; 20];
-        for (slot, colour) in bits.chunks_mut(4).zip([
-            self.keyword,
-            self.string,
-            self.comment,
-            self.number,
-            self.function,
-        ]) {
-            for (bit, value) in slot
-                .iter_mut()
-                .zip([colour.h, colour.s, colour.l, colour.a])
-            {
-                *bit = value.to_bits();
-            }
-        }
-        bits
-    }
-}
-
-/// Parses `code` with `grammar` and returns colour spans. Unknown grammars and blocks over
-/// `MAX_HIGHLIGHT_BYTES` return nothing, which leaves the text plain.
-pub(super) fn syntax_spans(
-    grammar: Option<&'static str>,
-    code: &str,
-    palette: &SyntaxPalette,
-) -> Spans {
-    let Some(grammar) = grammar else {
-        return Vec::new();
-    };
-    if code.len() > MAX_HIGHLIGHT_BYTES {
-        return Vec::new();
-    }
-    let key: SpanCacheKey = (grammar, code.to_owned(), palette.cache_bits());
-    if let Some(spans) = LAST_SPANS.with(|last| {
-        last.borrow()
-            .as_ref()
-            .filter(|(cached, _)| *cached == key)
-            .map(|(_, spans)| spans.clone())
-    }) {
-        return spans;
-    }
-    let spans = highlight(grammar, code, palette);
-    LAST_SPANS.with(|last| *last.borrow_mut() = Some((key, spans.clone())));
-    spans
-}
-
-fn highlight(grammar: &'static str, code: &str, palette: &SyntaxPalette) -> Spans {
+/// Parses `code` with `grammar` and returns colour spans. Runs on a background thread, so it builds
+/// its own highlighter; the UI thread never parses. `SyntaxPalette` holds only `Hsla`, which is `Send`.
+pub(super) fn highlight_block(grammar: &'static str, code: &str, palette: &SyntaxPalette) -> Spans {
     let rope = Rope::from(code);
-    HIGHLIGHTERS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let highlighter = cache
-            .entry(grammar)
-            .or_insert_with(|| SyntaxHighlighter::new(grammar));
-        highlighter.update(None, &rope, None);
-        highlighter.styles(&(0..code.len()), palette)
-    })
+    let mut highlighter = SyntaxHighlighter::new(grammar);
+    highlighter.update(None, &rope, None);
+    highlighter.styles(&(0..code.len()), palette)
 }
 
 /// Finds, for each piece in ascending order, the first range in list order that contains it.

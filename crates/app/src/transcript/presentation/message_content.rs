@@ -117,6 +117,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) hull_chat: bool,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
+    pub(super) code_highlights: &'a super::CodeHighlights,
 }
 
 pub(super) fn render_message_content(
@@ -237,15 +238,7 @@ fn render_code_block(
     };
     let copy_action = render_code_copy(key, code_index, role, code.clone(), context);
     let scroll = context.code_scroll_controls.get(&target);
-    let code_view = render_code_viewport(
-        key,
-        code_index,
-        role,
-        code,
-        language.as_deref(),
-        scroll,
-        context,
-    );
+    let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
         .w_full()
@@ -292,21 +285,21 @@ fn render_code_viewport(
     code_index: usize,
     role: &str,
     code: String,
-    language: Option<&str>,
     control: Option<&TranscriptCodeScrollControl>,
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let suffix = key.suffix();
     let theme = context.cx.hull_theme();
-    let syntax = code_syntax::syntax_spans(
-        code_syntax::grammar_name(language.unwrap_or_default()),
-        &code,
-        &code_syntax::SyntaxPalette::from_theme(&theme),
-    );
+    // Plain text until the background job for this exact text has finished; render never parses.
+    let no_syntax = Vec::new();
+    let syntax = context
+        .code_highlights
+        .spans_for((key, code_index), &code)
+        .unwrap_or(&no_syntax);
     let search = context.find.map_or_else(Vec::new, |find| {
         find.code_ranges(key, code_index, context.cx)
     });
-    let highlights = code_syntax::merge_spans(&syntax, &search);
+    let highlights = code_syntax::merge_spans(syntax, &search);
     let numbers = gpui::StyledText::new(code_syntax::line_numbers(&code));
     let gutter = div()
         .flex_none()

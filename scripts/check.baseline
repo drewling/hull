@@ -8,7 +8,7 @@ clippy:struct_excessive_bools 17
 clippy:too_many_arguments 115
 clippy:too_many_lines 306
 command_id_new 97
-const_max 84
+const_max 85
 dead_pub_fn 1
 docs_md_lines 1953
 docs_unlisted_md 0

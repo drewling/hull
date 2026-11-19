@@ -29,7 +29,9 @@ use hull_runtime::{
 };
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::{HashMap, HashSet},
+    rc::Rc,
     time::Duration,
 };
 use tokio::sync::broadcast;
@@ -87,6 +89,7 @@ pub(crate) struct TranscriptView {
     tool_activity: Option<hull_runtime::ToolActivitySnapshot>,
     tool_activity_task: Option<Task<()>>,
     find: Option<find::FindState>,
+    code_highlights: Rc<RefCell<presentation::CodeHighlights>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -500,6 +503,7 @@ impl TranscriptView {
             tool_activity: None,
             tool_activity_task: None,
             find: None,
+            code_highlights: Rc::default(),
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
