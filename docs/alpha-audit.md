@@ -213,6 +213,48 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Boundary: the dispatcher remains about 712 lines with live authorization, hook and effect checks; paged reads authorize only seen pages, so revisit the rewrite with P2-14.
 - Depends on: none.
 
+**P2-55 Remove generation counters that guard nothing**, high, delete, M
+- Evidence: 147 generation-related sites in app and runtime; `crates/runtime/src/generation_inner.rs` has about 55 guard terms.
+- How: delete counters and checks that only re-validate state the same caller just read. Keep generation checks that stop a stale write or a cross-seat mix-up.
+- Keep: authorization, no-replay, live-run ownership and refusal checks.
+- Accept: each deleted counter has no reader left; tests that pinned it are deleted in the same PR.
+
+**P2-56 Collapse wake retry and skip layers**, high, simplify, M
+- Evidence: `crates/runtime/src/wake_runtime.rs` has about 31 guard terms; the parked-owner policy has 16 skip reasons (`parked-owner-consumer.ts`).
+- How: one wake per held row. Remove skip reasons that have no safety role (grace windows, quota bookkeeping that only defers a wake). Retries wrap a single call only when the call is idempotent.
+- Keep: refusal-held rows never get a resume wake; no retry of unknown-outcome calls.
+- Accept: a refusal-held row receives no resume-style wake; a held row with a new blocker still wakes once.
+
+**P2-57 Provider settings: remove fallback and pending layers that repeat state**, medium, simplify, M
+- Evidence: `crates/app/src/settings_view/providers.rs` has about 44 guard terms for pending, fallback and retry states.
+- How: one source of provider state, rendered directly. Remove fallback copies of state the store already holds.
+- Keep: credential handling and refusal messages.
+- Accept: provider screens show live state from one source; no silent fallback to a static list.
+
+**P2-58 Decisions: one draft state, no pending mirror**, medium, simplify, M
+- Evidence: `crates/app/src/decisions.rs` (about 25 guard terms) and `decisions_view/detail.rs` (about 21) keep draft and pending copies of the same answer.
+- How: one draft per decision, cleared on accepted answer. Keep the unsent-answer protection.
+- Keep: answers are never replayed after an unknown outcome.
+- Accept: an answer is never lost on a failed send, and no duplicate pending copy exists.
+
+**P2-59 Web search: one path, no alternate fallbacks**, medium, simplify, S-M
+- Evidence: `crates/runtime/src/web_search.rs` has about 23 fallback and retry terms.
+- How: one search path with a clear error. Remove fallbacks that only hide a failure.
+- Keep: provider refusal stays a refusal, not a fallback.
+- Accept: a failed search reports the failure once.
+
+**P2-60 Composer: clear on accepted send, keep unsent text**, high, simplify, S
+- Evidence: `crates/app/src/seat_view.rs` keeps pending and failed sent-draft lists; `seat_view/send.rs` clears only when generation, target, text and dictation all match.
+- How: clear the composer when a send is accepted. Keep the text only for restore when the send fails. Keep the check that stops a send wiping text typed after it started.
+- Keep: failed-send restore; newer unsent text is never wiped.
+- Accept: a sent message clears the composer; a failed send restores it; typed-after text survives.
+
+**P2-61 Watchdogs: one wake per held row, retire reminders that never fire**, high, delete, S
+- Evidence: 18 active watchdog reminders on the team's rigs; six on dev-runtime have never fired (`lastFireAt` empty); one resume wake reached a refusal-held row.
+- How: a reminder tied to a row is retired when the row closes or is refused. Reminders that never fired after their first interval are removed with the row's registration.
+- Keep: parked-owner backstop for real open obligations.
+- Accept: the active reminder count matches the open rows that need one.
+
 **P2-51 One seat kind and one common tool set**, high, simplify, M
 - Evidence: lead-only schemas are filtered in [generation_inner/setup.rs:95-160](../crates/runtime/src/generation_inner/setup.rs#L95-L160) and denied again in [tool_dispatch.rs:127-140](../crates/runtime/src/tool_dispatch.rs#L127-L140). Store repeats designation checks in [team_composition.rs:352-371](../crates/store/src/team_composition.rs#L352-L371), [work_for_run_owner.rs:13-38](../crates/store/src/work_for_run_owner.rs#L13-L38), [work_creation.rs:67-79](../crates/store/src/work_creation.rs#L67-L79), [routine.rs:178-203](../crates/store/src/routine.rs#L178-L203), [todo.rs:59-83](../crates/store/src/todo.rs#L59-L83) and [run_queries.rs:120-139](../crates/store/src/seat_view/run_queries.rs#L120-L139). Hull tools have a separate catalog and dispatcher in [tools/host.rs:22-90](../crates/runtime/src/tools/host.rs#L22-L90); Away answers are Hull-only in [away_decision.rs:21-31](../crates/runtime/src/tools/away_decision.rs#L21-L31). Profile context is lead-filtered in [provider_dispatch.rs:39-69](../crates/runtime/src/provider_dispatch.rs#L39-L69). Project file, shell and MCP dispatch resolve project context in [tool_dispatch.rs:190-229](../crates/runtime/src/tool_dispatch.rs#L190-L229).
 - Boundary: main still has role-filtered schemas/dispatch, Store designation checks, and Hull-only tools; preserve run ownership, project targets, and authorization while unifying seats. The active-work tool bounds returned rows, not database work: running-first ordering can scan and sort project candidates with the existing indexes. Preserve ordering and do not reset the schema or add an index on startup to mask this limitation.
