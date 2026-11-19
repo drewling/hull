@@ -10,6 +10,12 @@ fn explicit_target() -> ModelChoiceTarget {
     ))
 }
 
+fn saved_target() -> ModelChoiceTarget {
+    ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
+        hull_core::SeatModelRoute::new("openai:gpt-4.1").expect("valid route target"),
+    ))
+}
+
 struct ModelMenuHarness {
     props: ComposerStatus,
     composer: Entity<Composer>,
@@ -83,7 +89,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         _subscription: subscription,
         props: ComposerStatus {
             input_label: "Work".to_owned(),
-            model: "Auto".to_owned(),
+            model: "OpenAI · GPT-4.1".to_owned(),
             model_chip_state: ModelChipState::Ready,
             model_choices: vec![
                 ModelPickerChoice {
@@ -97,9 +103,9 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 },
                 ModelPickerChoice {
                     heading: None,
-                    label: "Auto".to_owned(),
-                    detail: "Configured host default".to_owned(),
-                    target: Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault)),
+                    label: "GPT-4.1".to_owned(),
+                    detail: "OpenAI · openai:gpt-4.1".to_owned(),
+                    target: Some(saved_target()),
                     selected: true,
                     disabled_reason: None,
                     ..Default::default()
@@ -501,11 +507,11 @@ fn refresh_menu_after_credential_timeout(
             menu.read(cx).status.as_deref(),
             Some("Local session: Unknown (lookup timed out)")
         );
-        assert!(menu.read(cx).choices.iter().any(|choice| {
-            choice.label == "Auto"
-                && choice.target
-                    == Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
-        }));
+        assert!(
+            menu.read(cx).choices.iter().any(|choice| {
+                choice.label == "GPT-4.1" && choice.target == Some(saved_target())
+            })
+        );
         assert_eq!(menu.read(cx).selected, expected_selected);
     });
 }
@@ -899,19 +905,19 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
         offset,
         "redraw must not override wheel scrolling"
     );
-    let auto = window.update(|window, _| {
+    let saved_model = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label().is_some_and(|label| label.starts_with("Auto,")))
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("GPT-4.1,"))
+            })
             .unwrap()
             .bounds()
     });
-    window.simulate_click(auto.center(), gpui::Modifiers::default());
+    window.simulate_click(saved_model.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).selected,
-            Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
-        );
+        assert_eq!(view.read(cx).selected, Some(saved_target()));
         assert_eq!(view.read(cx).sends, 0);
     });
 }
@@ -947,7 +953,10 @@ fn searching_and_moving_highlight_keeps_text_focus_and_saved_selection_distinct(
         assert_eq!(search.value(), Some("a"));
         let saved = items
             .iter()
-            .find(|item| item.label().is_some_and(|label| label.starts_with("Auto,")))
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("GPT-4.1,"))
+            })
             .expect("saved model remains available");
         let highlighted = items
             .iter()
@@ -1024,11 +1033,10 @@ fn model_search_filters_and_selects_the_matching_route(cx: &mut TestAppContext) 
             item.label()
                 .is_some_and(|label| label.contains("Claude Haiku"))
         }));
-        assert!(
-            !items
-                .iter()
-                .any(|item| item.label().is_some_and(|label| label.starts_with("Auto,")))
-        );
+        assert!(!items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("GPT-4.1,"))
+        }));
     });
     window.simulate_keystrokes("enter");
     window.run_until_parked();
@@ -1096,10 +1104,7 @@ fn no_model_search_match_does_not_open_settings(cx: &mut TestAppContext) {
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| {
-        assert_eq!(
-            view.read(cx).selected,
-            Some(ModelChoiceTarget::Configured(SeatModelTarget::HostDefault))
-        );
+        assert_eq!(view.read(cx).selected, Some(saved_target()));
     });
 }
 
