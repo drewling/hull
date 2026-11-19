@@ -305,6 +305,10 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise route pinning across Away answer, continuation, default change, and Runtime reopen."
+)]
 async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
     let root = tempfile::tempdir().unwrap();
     let question = ask_while_present(root.path()).await;

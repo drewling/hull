@@ -176,6 +176,10 @@ fn two_route_compact_runtime(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise saved-route, explicit-override, and unavailable-route behavior through CLI actions."
+)]
 async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() {
     let directory = TempDir::new().unwrap();
     let data_dir = directory.path().join("hull-data");
