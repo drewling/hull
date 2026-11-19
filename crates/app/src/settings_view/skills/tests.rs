@@ -104,7 +104,7 @@ async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_remo
     window
         .condition(&view, |view, _| has_loaded_source(view, &source_id))
         .await;
-    let stale_source = window.update(|_, cx| loaded_source(&view.read(cx), &source_id));
+    let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &source_id));
 
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -159,7 +159,7 @@ async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
     window
         .condition(&view, |view, _| has_loaded_source(view, &fixture.source.id))
         .await;
-    let stale_source = window.update(|_, cx| loaded_source(&view.read(cx), &fixture.source.id));
+    let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &fixture.source.id));
     fixture
         .runtime
         .shutdown(ShutdownMode::Drain)
