@@ -142,14 +142,14 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: one mutable `decisions` row retains `snapshot_json` and indexed state/holder projections; history uses activity rows. Route changes retain an expected revision, while answers validate the current state, holder and option and retain an exact retry receipt.
 - How: `decisions(...)` with `routed_to_seat`. Escalation is an in-place update (GOAL.md:38 escalation is kept). Answering sets the answer and the asker task's `wake_at`. History comes from activity rows and `before_id` paging. Delete the snapshots and the inbox, history and outbox cursors. Store target about 500-800 LOC.
 - Boundary: main uses one `decisions` row with `snapshot_json` (`store/src/current_schema.sql:1-12`) and activity rows, but retains revision-pinned commands and the JSON snapshot; preserve answer validation and continuation while simplifying storage.
-- Depends on: P2-04.
+- Depends on: the event-journal foundation (old P2-04, shipped via #3177, #3220 and #3261; the compact activity log remains). Its literal performance acceptance, 50k-event loads under 20 ms, is still unverified and stays unchecked.
 
 **P2-10 Seat state as columns**, medium, simplify, M
 - Merges: STORE-11.
 - Evidence: seat model, turn limit, working directory and todo state live on `seats`. Model selection retains current and pending JSON plus a revision; only a failed pending selection needs a durable outcome, while earlier stored outcome values remain readable.
 - How: simplify remaining seat state without changing existing data or the visible current, next-turn and failed model behavior.
 - Boundary: preserve pending-model behavior and turn-admission consistency.
-- Depends on: P2-04.
+- Depends on: the event-journal foundation (old P2-04, shipped via #3177, #3220 and #3261; the compact activity log remains). Its literal performance acceptance, 50k-event loads under 20 ms, is still unverified and stays unchecked.
 
 **P2-11 Routines and the scheduler: one flat table and one loop owned by the runtime**, high, simplify, L
 - Merges: RT-25, STORE-12, STORE-13, ARCH-07, ARCH-18.
@@ -181,7 +181,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Merges: RT-09, STORE-18.
 - Evidence: Many commands still carry identifiers or revisions even when their Store transaction ignores the identifier. Project rename/archive, seat rename and work-input pinning no longer carry inert command IDs; work-input revision checking remains because a user edit can race a pending save. The legitimate ID uses include routine occurrence uniqueness and the app's pending routine command.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
-- Depends on: P2-04.
+- Depends on: the event-journal foundation (old P2-04, shipped via #3177, #3220 and #3261; the compact activity log remains). Its literal performance acceptance, 50k-event loads under 20 ms, is still unverified and stays unchecked.
 
 **P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
 - Merges: RT-06, RT-16, ARCH-13.
@@ -202,7 +202,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: `lib.rs:163-410` has 106 variants with slice jargon ("W2a work intent", "owner fence is stale"). The runtime matches individual variants (`ask_user.rs:414`, `team_composition/reads.rs:185,304`).
 - How: shrink the enum alongside each table-group deletion, update the runtime matchers in the same PR, and finish at NotFound, Conflict, Invalid, Busy, AlreadyRunning, SchemaMismatch, SqliteTooOld, Sqlite, Io, Serde, Poisoned and Caused. Add a CI count of 15 or fewer.
 - Boundary: the live enum and Runtime error matches remain; do not collapse them without preserving public error classification.
-- Depends on: P2-04.
+- Depends on: the event-journal foundation (old P2-04, shipped via #3177, #3220 and #3261; the compact activity log remains). Its literal performance acceptance, 50k-event loads under 20 ms, is still unverified and stays unchecked.
 
 #### 2b. Harness engine
 
