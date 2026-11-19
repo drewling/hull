@@ -90,6 +90,7 @@ mod_module_files = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 let_underscore_must_use = "deny"
+disallowed_methods = "allow" # Scoped test roots opt in; legitimate waits remain elsewhere.
 # Promoted when their count reaches 0:
 # panic, indexing_slicing,
 # let_underscore_future, allow_attributes_without_reason, disallowed_methods

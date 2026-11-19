@@ -1113,11 +1113,14 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         .unwrap()
         .unwrap()
         .unwrap();
-    tokio::select! {
-        _ = started.notified() => {},
-        result = &mut completion => panic!("queued generation exited before provider gate: {result:?}"),
-        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("queued generation did not reach provider gate"),
-    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            _ = started.notified() => {},
+            result = &mut completion => panic!("queued generation exited before provider gate: {result:?}"),
+        }
+    })
+    .await
+    .expect("queued generation did not reach provider gate");
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), completion)
