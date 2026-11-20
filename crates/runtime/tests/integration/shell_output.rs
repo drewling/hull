@@ -4,7 +4,9 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId};
+use hull_core::{
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
@@ -12,7 +14,8 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
 
 fn tool_result(value: &Value) -> Option<Value> {
     match value {
@@ -108,6 +111,100 @@ async fn scripted_runtime(
         .await
         .unwrap();
     runtime
+}
+
+fn shell_access_provider(
+    project: ProjectId,
+    task_id: Arc<Mutex<Option<String>>>,
+    gate_started: Arc<Notify>,
+    release: Arc<Notify>,
+) -> Arc<ScriptedProvider> {
+    Arc::new(
+        ScriptedProvider::new(Vec::new())
+            .with_input_tokens(1)
+            .with_responder(move |call, _| match call {
+                0 => tool_turn(
+                    "shell",
+                    "shell",
+                    json!({"project_id":project,"action":"start","command":"printf owner-output"}),
+                ),
+                1 => text_turn("Owner run finished"),
+                2 => {
+                    let task_id = task_id
+                        .lock()
+                        .expect("task id lock")
+                        .clone()
+                        .expect("owner shell task id");
+                    tool_turn(
+                        "shell",
+                        "shell",
+                        json!({"project_id":project,"action":"read","task_id":task_id,"after_offset":0,"max_bytes":65536}),
+                    )
+                }
+                _ => text_turn("Access check finished"),
+            })
+            .with_gate_at_call(1, gate_started, release),
+    )
+}
+
+async fn create_project_shell_seat(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+) {
+    runtime
+        .create_seat(
+            CommandId::new(),
+            project,
+            seat,
+            "Worker".into(),
+            "worker".into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_task(CommandId::new(), project, task, "Shell task".into(), seat)
+        .await
+        .unwrap();
+}
+
+fn project_shell_message(
+    seat: SeatId,
+    project: ProjectId,
+    task: TaskId,
+    run: RunId,
+) -> DeliverSeatMessageInput {
+    DeliverSeatMessageInput {
+        command_id: CommandId::new(),
+        seat,
+        message: Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Check shell output access".into(),
+            }],
+        ),
+        execution: SeatMessageExecution {
+            run,
+            work: Some((Scope::of_project(project), task)),
+            route: RouteId::from("scripted"),
+            max_output_tokens: Some(512),
+        },
+    }
+}
+
+async fn submit_project_shell_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+) -> hull_runtime::SeatMessageDelivery {
+    runtime
+        .send_to_seat(project_shell_message(seat, project, task, run))
+        .await
+        .unwrap()
 }
 
 fn last_tool_text(request: &Value) -> &str {
@@ -223,9 +320,13 @@ const SHELL_OUTPUT_FILE_SIZE_LIMIT: libc::rlimit = libc::rlimit {
     rlim_max: 1 << 20,
 };
 
-async fn last_tool_outcome(runtime: &Runtime, run: RunId) -> hull_core::ToolOutcome {
+async fn last_tool_outcome(
+    runtime: &Runtime,
+    project: Option<ProjectId>,
+    run: RunId,
+) -> hull_core::ToolOutcome {
     runtime
-        .transcript_content_page(None, run, None, 100, 65536)
+        .transcript_content_page(project, run, None, 100, 65536)
         .await
         .unwrap()
         .blocks
@@ -236,6 +337,19 @@ async fn last_tool_outcome(runtime: &Runtime, run: RunId) -> hull_core::ToolOutc
             _ => None,
         })
         .unwrap()
+}
+
+fn shell_task_id_from(outcome: &hull_core::ToolOutcome) -> String {
+    let hull_core::ToolOutcome::Success { content } = outcome else {
+        panic!("owner shell start should return a task handle")
+    };
+    let [ContentBlock::Text { text }] = content.as_slice() else {
+        panic!("shell start should return its task page")
+    };
+    serde_json::from_str::<Value>(text).unwrap()["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::ToolOutcome {
@@ -258,7 +372,7 @@ async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::T
         .wait_for_completion()
         .await
         .unwrap();
-    let outcome = last_tool_outcome(&runtime, run).await;
+    let outcome = last_tool_outcome(&runtime, None, run).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     outcome
 }
@@ -362,6 +476,68 @@ async fn failed_foreground_output_can_be_continued_without_replaying_the_command
 }
 
 #[tokio::test]
+async fn another_project_seat_is_denied_a_live_shell_task_handle() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let (owner, reader) = (SeatId::new(), SeatId::new());
+    let (owner_task, reader_task) = (TaskId::new(), TaskId::new());
+    let (owner_run, reader_run) = (RunId::new(), RunId::new());
+    let gate_started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let shell_task_id = Arc::new(Mutex::new(None));
+    let provider = shell_access_provider(
+        project,
+        shell_task_id.clone(),
+        gate_started.clone(),
+        release.clone(),
+    );
+    let runtime = scripted_runtime(root.path(), project, provider).await;
+    create_project_shell_seat(&runtime, project, owner, owner_task).await;
+    create_project_shell_seat(&runtime, project, reader, reader_task).await;
+
+    let owner_delivery =
+        submit_project_shell_run(&runtime, project, owner, owner_task, owner_run).await;
+    let (started, completion) = match owner_delivery {
+        hull_runtime::SeatMessageDelivery::Submitted {
+            started,
+            completion,
+            ..
+        } => (started, completion),
+        hull_runtime::SeatMessageDelivery::Queued { .. } => {
+            panic!("a new project seat run should be submitted immediately")
+        }
+    };
+    started.await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), gate_started.notified())
+        .await
+        .expect("owner run should pause after starting its background task");
+    let owner_outcome = last_tool_outcome(&runtime, Some(project), owner_run).await;
+    *shell_task_id.lock().unwrap() = Some(shell_task_id_from(&owner_outcome));
+
+    let reader_result =
+        submit_project_shell_run(&runtime, project, reader, reader_task, reader_run)
+            .await
+            .wait_for_completion()
+            .await;
+    release.notify_one();
+    assert!(
+        reader_result.is_ok(),
+        "reader run should complete: {reader_result:?}"
+    );
+    assert!(
+        completion.await.unwrap().is_ok(),
+        "owner run should complete"
+    );
+    let reader_outcome = last_tool_outcome(&runtime, Some(project), reader_run).await;
+    assert!(matches!(
+        reader_outcome,
+        hull_core::ToolOutcome::Denied { reason }
+            if reason.contains("different project or seat generation")
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn shell_output_storage_failure_is_reported_without_replaying_the_command() {
     const CHILD_PROCESS: &str = "HULL_SHELL_OUTPUT_FAILURE_TEST_CHILD";
     if std::env::var_os(CHILD_PROCESS).is_none() {
@@ -409,7 +585,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
         .wait_for_completion()
         .await;
     assert!(completed.is_ok(), "output storage failure is a tool result");
-    let outcome = last_tool_outcome(&runtime, run).await;
+    let outcome = last_tool_outcome(&runtime, None, run).await;
     assert!(matches!(
         outcome,
         hull_core::ToolOutcome::Error { code, message }
