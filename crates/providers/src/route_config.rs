@@ -1,7 +1,7 @@
 use crate::ProviderEffort;
 use serde::Deserialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 use url::Url;
@@ -42,7 +42,7 @@ impl RouteFile {
 
         let mut route_ids = HashSet::new();
         let mut provider_ids = HashSet::new();
-        let mut credential_refs = HashSet::new();
+        let mut credential_refs: HashMap<&str, Vec<&RouteEntry>> = HashMap::new();
         for route in &self.routes {
             if !valid_token(&route.id)
                 || !valid_token(&route.provider_id)
@@ -62,7 +62,12 @@ impl RouteFile {
             let credential_ref_valid = match (route.credential_ref.as_deref(), auth) {
                 (None, _) => true,
                 (Some(reference), RouteAuth::ApiKey) => {
-                    valid_token(reference) && credential_refs.insert(reference)
+                    if valid_token(reference) {
+                        credential_refs.entry(reference).or_default().push(route);
+                        true
+                    } else {
+                        false
+                    }
                 }
                 (Some(_), _) => false,
             };
@@ -90,6 +95,7 @@ impl RouteFile {
             }
         }
 
+        self.validate_shared_credential_references(&credential_refs)?;
         self.validate_credential_routes()?;
         if !self
             .routes
@@ -97,6 +103,30 @@ impl RouteFile {
             .any(|route| route.id == self.default_route)
         {
             return Err(crate::ProviderError::InvalidRequest);
+        }
+        Ok(())
+    }
+
+    fn validate_shared_credential_references(
+        &self,
+        groups: &HashMap<&str, Vec<&RouteEntry>>,
+    ) -> Result<(), crate::ProviderError> {
+        for routes in groups.values().filter(|routes| routes.len() > 1) {
+            let mut sources = routes
+                .iter()
+                .copied()
+                .filter(|route| route.credential_route.is_none());
+            let Some(source) = sources.next() else {
+                return Err(crate::ProviderError::InvalidRequest);
+            };
+            if sources.next().is_some()
+                || routes.iter().any(|route| {
+                    route.id != source.id
+                        && route.credential_route.as_deref() != Some(source.id.as_str())
+                })
+            {
+                return Err(crate::ProviderError::InvalidRequest);
+            }
         }
         Ok(())
     }
@@ -116,6 +146,7 @@ impl RouteFile {
                     || source.provider != route.provider
                     || source.endpoint != route.endpoint
                     || source.api_key_env != route.api_key_env
+                    || source.credential_ref != route.credential_ref
                     || source.auth.unwrap_or(RouteAuth::ApiKey)
                         != route.auth.unwrap_or(RouteAuth::ApiKey)
                 {

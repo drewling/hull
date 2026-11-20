@@ -65,6 +65,36 @@ fn compatible_endpoints_require_https_or_local_http_with_a_port() {
 }
 
 #[test]
+fn keychain_credential_reference_can_be_shared_only_by_a_direct_alias() {
+    let base = serde_json::json!({"id":"base","provider_id":"openai-base","credential_ref":"key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
+    let alias = serde_json::json!({"id":"alias","provider_id":"openai-alias","credential_ref":"key-ref","credential_route":"base","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6.1-sol"});
+    let parse = |routes: Vec<serde_json::Value>| {
+        let mut file: RouteFile =
+            serde_json::from_value(serde_json::json!({"default_route":"base","routes":routes}))
+                .unwrap();
+        file.prepare().is_ok()
+    };
+    assert!(parse(vec![base.clone(), alias.clone()]));
+    assert!(parse(vec![alias.clone(), base.clone()]));
+
+    let mut missing_reference = alias.clone();
+    missing_reference
+        .as_object_mut()
+        .unwrap()
+        .remove("credential_ref");
+    assert!(!parse(vec![base.clone(), missing_reference]));
+    let mut other_reference = alias.clone();
+    other_reference["credential_ref"] = "other-key-ref".into();
+    assert!(!parse(vec![base.clone(), other_reference]));
+    let mut unrelated = alias;
+    unrelated
+        .as_object_mut()
+        .unwrap()
+        .remove("credential_route");
+    assert!(!parse(vec![base, unrelated]));
+}
+
+#[test]
 fn opaque_credential_references_are_unique_and_api_key_only() {
     let base = serde_json::json!({"id":"base","provider_id":"provider-base","credential_ref":"key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
     let duplicate = serde_json::json!({"id":"secondary","provider_id":"provider-secondary","credential_ref":"key-ref","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude-haiku-5-5"});

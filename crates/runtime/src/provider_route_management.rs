@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use hull_core::{CommandId, SourceRevision};
+use hull_core::SourceRevision;
 use hull_providers::{
     CredentialRef, DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT,
     DEFAULT_OPENROUTER_API_ENDPOINT, ModelListCompleteness, ProviderError, ProviderKind, RouteAuth,
@@ -296,6 +296,13 @@ impl Runtime {
                     })
                 }
             }
+            RouteAddWriteOutcome::Stale { current_revision } => {
+                if clear_route_add_credential(credentials) {
+                    Ok(ProviderRouteAddOutcome::Stale { current_revision })
+                } else {
+                    Ok(ProviderRouteAddOutcome::Unknown { current_revision })
+                }
+            }
             RouteAddWriteOutcome::Unknown { current_revision } => {
                 Ok(ProviderRouteAddOutcome::Unknown { current_revision })
             }
@@ -322,6 +329,9 @@ enum RouteAddWriteOutcome {
         revision: SourceRevision,
     },
     NotApplied,
+    Stale {
+        current_revision: Option<SourceRevision>,
+    },
     Unknown {
         current_revision: Option<SourceRevision>,
     },
@@ -332,9 +342,12 @@ fn prepare_route_add(
     draft: &ProviderRouteDraftHandle,
     selected_model_id: &str,
 ) -> Result<PreparedRouteAdd, HostProviderConfigError> {
-    let route_id = CommandId::new().to_string();
-    let provider_id = CommandId::new().to_string();
-    let credential_ref = draft.api_key.as_ref().map(|_| CommandId::new().to_string());
+    let route_id = uuid::Uuid::now_v7().to_string();
+    let provider_id = uuid::Uuid::now_v7().to_string();
+    let credential_ref = draft
+        .api_key
+        .as_ref()
+        .map(|_| uuid::Uuid::now_v7().to_string());
     let route_value = serde_json::json!({
         "id": route_id.clone(),
         "provider_id": provider_id.clone(),
@@ -359,6 +372,9 @@ fn prepare_route_add(
         .map_err(|_| HostProviderConfigError::Invalid)?;
     let bytes =
         serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
+    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err(HostProviderConfigError::Invalid);
+    }
     Ok(PreparedRouteAdd {
         route_id,
         provider_id,
@@ -402,6 +418,21 @@ fn write_and_verify_route_add(
     prepared: &PreparedRouteAdd,
     source_revision: &SourceRevision,
 ) -> RouteAddWriteOutcome {
+    let Some((_current_file, _current_document, current_revision)) =
+        (match read_host_provider_route_document(data_dir) {
+            Ok(Some(current)) => Some(current),
+            Ok(None) | Err(_) => None,
+        })
+    else {
+        return RouteAddWriteOutcome::Unknown {
+            current_revision: None,
+        };
+    };
+    if &current_revision != source_revision {
+        return RouteAddWriteOutcome::Stale {
+            current_revision: Some(current_revision),
+        };
+    }
     let path = crate::host_provider_routes_path(data_dir);
     let write_succeeded =
         crate::host_config::write_route_config_atomically(&path, &prepared.bytes).is_ok();
@@ -731,6 +762,117 @@ mod tests {
         assert_eq!(saved["routes"].as_array().unwrap().len(), 2);
         assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[test]
+    fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
+            .unwrap()
+            .unwrap();
+        let draft = ProviderRouteDraftHandle {
+            provider: ProviderRouteSetupKind::OpenAiApiKey,
+            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+            model_ids: HashSet::from(["selected-model".to_owned()]),
+            source_revision: Some(source_revision.clone()),
+        };
+        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
+        let reference = prepared.credential_ref.as_ref().unwrap();
+        let (store, observer) =
+            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
+        store
+            .set(reference, draft.api_key.as_ref().unwrap())
+            .unwrap();
+        let credentials = Some((store, reference.clone()));
+        assert!(observer.contains(reference).unwrap());
+
+        let data_dir_permissions = std::fs::metadata(data_dir).unwrap().permissions();
+        let mut denied = data_dir_permissions.clone();
+        denied.set_mode(0o500);
+        std::fs::set_permissions(data_dir, denied).unwrap();
+        let outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
+        std::fs::set_permissions(data_dir, data_dir_permissions).unwrap();
+
+        assert!(matches!(outcome, RouteAddWriteOutcome::NotApplied));
+        assert!(clear_route_add_credential(credentials));
+        assert!(!observer.contains(reference).unwrap());
+    }
+
+    #[tokio::test]
+    async fn route_add_rejects_serialized_config_over_reader_limit_before_persisting_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let path = crate::host_provider_routes_path(data_dir);
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let base_size = serde_json::to_vec_pretty(&document).unwrap().len();
+        let filler_length = crate::MAX_PROJECT_FILE_BYTES - base_size - 96;
+        document["future_root"] = "x".repeat(filler_length).into();
+        let before = serde_json::to_vec_pretty(&document).unwrap();
+        assert!(before.len() <= crate::MAX_PROJECT_FILE_BYTES);
+        assert!(before.len() + 200 > crate::MAX_PROJECT_FILE_BYTES);
+        std::fs::write(&path, &before).unwrap();
+
+        let runtime = new_runtime(data_dir);
+        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        let outcome = runtime.add_provider_route(
+            data_dir,
+            ProviderRouteDraftHandle {
+                provider: ProviderRouteSetupKind::OpenAiApiKey,
+                endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+                api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+                model_ids: HashSet::from(["selected-model".to_owned()]),
+                source_revision: snapshot.revision,
+            },
+            "selected-model".to_owned(),
+        );
+
+        assert!(matches!(outcome, Err(HostProviderConfigError::Invalid)));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[test]
+    fn route_add_refuses_a_concurrent_external_edit_before_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let path = crate::host_provider_routes_path(data_dir);
+        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
+            .unwrap()
+            .unwrap();
+        let draft = ProviderRouteDraftHandle {
+            provider: ProviderRouteSetupKind::OpenAiApiKey,
+            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+            model_ids: HashSet::from(["selected-model".to_owned()]),
+            source_revision: Some(source_revision.clone()),
+        };
+        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
+        let reference = prepared.credential_ref.as_ref().unwrap();
+        let (store, observer) =
+            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
+        store
+            .set(reference, draft.api_key.as_ref().unwrap())
+            .unwrap();
+
+        let mut concurrent_edit: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        concurrent_edit["concurrent_edit"] = true.into();
+        let concurrent_bytes = serde_json::to_vec_pretty(&concurrent_edit).unwrap();
+        std::fs::write(&path, &concurrent_bytes).unwrap();
+        let outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
+
+        assert!(matches!(outcome, RouteAddWriteOutcome::Stale { .. }));
+        assert_eq!(std::fs::read(&path).unwrap(), concurrent_bytes);
+        assert!(clear_route_add_credential(Some((store, reference.clone()))));
+        assert!(!observer.contains(reference).unwrap());
     }
 
     #[test]
