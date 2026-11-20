@@ -5,13 +5,13 @@ Primary action: "Check models". Discovery is a network request, so it runs only 
 ## Layout
 The Providers page has two sections, in this order:
 1. Subscription sign-in (Codex, Claude): the existing rows from [settings-shortcuts](settings-shortcuts.md). Unchanged by this spec.
-2. Models: heading "Models" with the line "Returned by the last check. A provider may offer more models than this list shows.", a "Check models" button beside the heading (same label before and after a check), then one group per configured route. Each group has the route's `provider_name` as its heading, exactly as Runtime supplies it (for example "OpenAI", "Anthropic", "OpenRouter" or "OpenAI-compatible"). Duplicate names get a visible ordinal ("OpenAI-compatible · 1", "· 2"). Raw route ids never appear. Codex and Claude have no route-level display name, so their groups use "OpenAI" and "Anthropic". A group has a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
+2. Model check results: heading "Model check results" with no claim about completeness, a "Check models" button beside the heading (same label before and after a check), then one group per configured route. Each group has the route's `provider_name` as its heading, exactly as Runtime supplies it (for example "OpenAI", "Anthropic", "OpenRouter" or "OpenAI-compatible"). Duplicate names get a visible ordinal ("OpenAI-compatible · 1", "· 2"). Raw route ids never appear. Codex and Claude have no route-level display name, so their groups use "OpenAI" and "Anthropic". A group has a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
 
 Before the first check, every group reads "Not checked yet. Select Check models to list this provider's models." and has no model rows. "Check models" runs one discovery call per configured route, and is disabled while a check is running. Running it again replaces the groups' results. The button never changes its label, so the timed-out notice "Try again" refers to the same control.
 
 A group's status line is one of:
 - "Checking models…" while discovery for that route is running.
-- "{N} models" when discovery returned N models; N may be 0, shown as "No models offered".
+- "{N} models" when discovery returned N models; N may be 0, shown as "No models returned".
 - "Could not check models for this provider." when discovery failed for that route.
 - "Not checked before the timeout." when the overall deadline ended before that route finished.
 - "Sign in to check models." for an OAuth route without credential metadata: that route is skipped, not unsupported, and makes no request.
@@ -41,7 +41,7 @@ Discovery keeps every route that finished. If any route failed or was not checke
 Tab moves through the sign-in rows' existing controls, then to the section heading (not focusable). Model rows and groups have no focus stop, because they have no action. Screen readers announce each model row as "{model}, offered by {provider}".
 
 ## Completeness requirement
-The user acceptance for P3-28 is every available model from each configured provider. This screen's "Returned by the last check" wording is honest display copy, not permission to show fewer models.
+The user acceptance for P3-28 is every available model from each configured provider. The neutral heading "Model check results" is display copy, not permission to show fewer models.
 
 Design gap, owned by Runtime: `discover_route_models` returns only `Vec<String>`, so the screen cannot tell a complete list from one cut short by a missing page. The route result must carry one of three outcomes: complete (every page followed, or the API proven to return everything), incomplete (with a sanitized reason), or failed (with a sanitized reason). Until Runtime provides that, the screen never labels a route complete, and a route whose pagination is unsupported or unfinished shows the incomplete state below. No static catalogue or credential may stand in for a discovered list.
 
