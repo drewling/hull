@@ -131,7 +131,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: Away routing records automatic answers through `ask_user.rs` and `tools/away_decision.rs`; task-backed, project-chat and project-free Host continuation have scripted Runtime coverage. A Host PreToolUse hook that changes answer arguments fails closed because its effective input is not durably bound to the answer transaction. Real-account automatic answering and continuation remain unverified.
 - How: while Away, route waiting questions to the lead that asked (or Hull lead) with bounded, labelled, untrusted profile context; record the answer and basis and ensure every accepted source resumes or reaches an explicit terminal state. Ordinary and low-risk are prompt guidance, not a decision-kind permission gate. The return briefing lists decisions and basis. Reuse existing seams; no new subsystem.
 - Accept: with Away on, questions from task-backed, project-chat/no-task and Host sources are answered and continued exactly once, and the briefing shows decision and basis; Away off still waits in the Inbox.
-- Known limitation and release acceptance ([#3318](https://github.com/tayoonabule/hull/issues/3318)): a scratch-gated Runtime overlap on main commit `5297aac0` left two durable Hull triage rows for one question after Runtime shutdown and Store reopen. This may cause duplicate work or confusing answer attempts; no model-side effects were observed. It remains open. A fix is required before alpha acceptance; do not claim it is fixed or waive P1-09 acceptance.
+- Historical overlap investigation ([#3318](https://github.com/tayoonabule/hull/issues/3318)): prior scratch-gated reports on `5297aac0` remain preserved in the issue. Exact current main commit `7da07ea4addec9484ca344de8fd607855c992d04` passed Rust CI [44628874355](https://github.com/tayoonabule/hull/actions/runs/44628874355); the synthetic test `competing_automatic_claims_for_one_question_produce_one_continuation` races two Store claims for one question, retains one pending winner, then drains/reopens Runtime and verifies one WakeId and one continuation. PR #3633 is test-only; its `OwnerBusy` synchronization does not add production retry. Per the owner decision, #3318 was closed as not reproducible on current code and old history is not an alpha blocker. This test does not replay the original scratch scenario or establish its root cause or possible model-side effects; real-account Away behavior and remaining P1-09 acceptance are unverified.
 
 ### Phase 2: rewrite and collapse
 
@@ -363,6 +363,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
 - How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
+
+**P4-04 Remove overmachinery that pulls the team off course**, medium, delete, S
+- Remove: the docs_md_lines ratchet (AGENTS.md "counts only go down"; DECISIONS.md quality gates) in favour of focused tests; the per-row ledger wording in the team's landing policy (team config outside the repo, already trimmed); and recurring re-remind watches only where a queue-driven continuation replaces them. Keep the active 20-minute alpha watch until the audit closes. Keep fmt, clippy, tests, CI, independent review, no-replay and refusal rules.
 
 ## 4. What to keep
 

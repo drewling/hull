@@ -86,51 +86,11 @@ fn acquire_blocking(path: &Path) -> io::Result<OAuthFileLock> {
     }
 }
 
-/// Resolves the normal Hull application data directory for managers created outside Runtime.
-pub(super) fn default_lock_root() -> io::Result<PathBuf> {
-    let home = absolute_home(std::env::var_os("HOME"))?;
-    Ok(PathBuf::from(home).join("Library/Application Support/Hull/oauth-refresh-locks"))
-}
-
-fn absolute_home(home: Option<std::ffi::OsString>) -> io::Result<std::ffi::OsString> {
-    let home = home
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "home directory is unavailable"))?;
-    if !Path::new(&home).is_absolute() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "home directory is unavailable",
-        ));
-    }
-    Ok(home)
-}
-
 #[cfg(test)]
 mod tests {
     use super::OAuthFileLock;
     use std::time::Duration;
     use tempfile::tempdir;
-
-    #[test]
-    fn lock_root_rejects_missing_or_relative_home() {
-        use std::ffi::OsString;
-
-        for invalid_home in [
-            None,
-            Some(OsString::new()),
-            Some(OsString::from("relative/home")),
-        ] {
-            let error = super::absolute_home(invalid_home)
-                .expect_err("invalid HOME must not create a working-directory-relative lock root");
-            assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
-            assert_eq!(error.to_string(), "home directory is unavailable");
-        }
-
-        assert_eq!(
-            super::absolute_home(Some(OsString::from("/home/hull")))
-                .expect("absolute HOME is valid"),
-            OsString::from("/home/hull")
-        );
-    }
 
     #[tokio::test]
     async fn separate_descriptors_serialize_on_the_same_credential_lock() {
