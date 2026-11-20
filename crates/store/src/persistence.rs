@@ -4,10 +4,45 @@ use super::{
 };
 use fs4::{FileExt, TryLockError};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use std::fs::{File, OpenOptions};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    ffi::CString,
+    fs::{File, OpenOptions},
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+impl crate::cursor_signing::CursorKeyFile {
+    /// Opens the database directory without following any path-component symlinks.
+    pub(crate) fn open_for_database(database_path: &Path) -> std::io::Result<Self> {
+        let database_path = std::fs::canonicalize(database_path)?;
+        let parent = database_path.parent().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "database has no parent")
+        })?;
+        let expected = std::fs::metadata(parent)?;
+        let directory = crate::cursor_signing::open_directory(parent)?;
+        let actual = directory.metadata()?;
+        if expected.dev() != actual.dev() || expected.ino() != actual.ino() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "database directory changed while opening cursor key location",
+            ));
+        }
+        let mut name = database_path
+            .file_name()
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "database has no name")
+            })?
+            .as_bytes()
+            .to_vec();
+        name.extend_from_slice(crate::cursor_signing::KEY_SUFFIX.as_bytes());
+        let name = CString::new(name).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid database name")
+        })?;
+        Ok(Self { directory, name })
+    }
+}
 
 impl Store {
     /// Opens a local `SQLite` database and holds an exclusive coordinator lock until drop.
@@ -86,9 +121,11 @@ impl Store {
             },
             None => source,
         })?;
+        let cursor_key_file = crate::cursor_signing::CursorKeyFile::open_for_database(path).ok();
         Ok(Self {
             inner: Arc::new(StoreInner {
                 hull_seat,
+                cursor_key_file,
                 connection: Mutex::new(connection),
                 moved_aside_as,
                 _coordinator_lock: lock,

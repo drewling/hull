@@ -3,87 +3,20 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId,
-};
+use hull_core::{ProjectId, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
 
-const TASK_RESULT_MAX_RECORDS: usize = 100;
-const TASK_RESULT_MAX_BYTES: usize = 1_048_576;
-type TaskRunResult = (RunRecord, Result<Option<(MessageId, String)>, StoreError>);
-type RawTaskTranscript = (i64, Option<String>, i64, Option<String>, Option<String>);
-const PREVIOUS_TASK_TRANSCRIPT: &str =
-    "SELECT sequence, CASE WHEN octet_length(message_id)<=64 THEN message_id END,
-                octet_length(message_json),
-                CASE WHEN octet_length(message_json)<=?3 THEN message_json END,
-                CASE WHEN octet_length(created_at)<=64 THEN created_at END
-         FROM transcripts WHERE run_id=?1 AND (?2 IS NULL OR sequence<?2)
-         ORDER BY sequence DESC LIMIT 1";
-
-fn final_assistant_text(
-    transaction: &Transaction<'_>,
-    run: RunId,
-) -> Result<Option<(MessageId, String)>, StoreError> {
-    let mut statement = transaction.prepare(PREVIOUS_TASK_TRANSCRIPT)?;
-    let mut before: Option<i64> = None;
-    let mut remaining = TASK_RESULT_MAX_BYTES;
-    for _ in 0..TASK_RESULT_MAX_RECORDS {
-        let row: Option<RawTaskTranscript> = statement
-            .query_row(
-                params![
-                    run.to_string(),
-                    before,
-                    i64::try_from(remaining).map_err(|_| StoreError::LimitExceeded)?
-                ],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()?;
-        let Some((sequence, id, length, json, committed_at)) = row else {
-            return if before.is_none_or(|sequence| sequence <= 1) {
-                Ok(None)
-            } else {
-                Err(StoreError::TranscriptGap)
-            };
-        };
-        if sequence < 0 || before.is_some_and(|prior| prior.checked_sub(1) != Some(sequence)) {
-            return Err(StoreError::TranscriptGap);
-        }
-        let id: MessageId = parse_id(id.as_deref().ok_or(StoreError::MalformedRecord)?)?;
-        crate::parse_timestamp(committed_at.as_deref().ok_or(StoreError::MalformedRecord)?)?;
-        let length = usize::try_from(length).map_err(|_| StoreError::MalformedRecord)?;
-        remaining = remaining
-            .checked_sub(length)
-            .ok_or(StoreError::LimitExceeded)?;
-        let message: Message =
-            serde_json::from_str(json.as_deref().ok_or(StoreError::LimitExceeded)?)?;
-        if message.id() != id {
-            return Err(StoreError::MalformedRecord);
-        }
-        if message.role() == Role::Assistant {
-            let text = message
-                .content()
-                .iter()
-                .filter_map(|block| match block {
-                    ContentBlock::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("");
-            if !text.trim().is_empty() {
-                return Ok(Some((id, text)));
-            }
-        }
-        if sequence == 0 {
-            return Ok(None);
-        }
-        before = Some(sequence);
-    }
-    Err(StoreError::LimitExceeded)
-}
+mod task_result_pages;
+pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
+use task_result_pages::{
+    TaskResultIdentity, TaskResultScanCursor, TaskResultScope, TaskResultTextSource,
+    TaskTextStreamCursor, sign_page_cursor, task_high_water, task_result_scan_page,
+    task_result_text_page, task_transcript_row, validate_task_result_scope,
+};
 
 impl Store {
     /// Returns every run for a seat with its pinned task-input artifact, oldest first.
@@ -195,52 +128,217 @@ impl Store {
         })
     }
 
-    /// Reads the latest task run and its final assistant text for a live project run owner.
+    /// Reads a bounded page of the latest completed task run's final assistant text.
     ///
-    /// Authorization, run selection and bounded transcript selection share one SQLite snapshot.
-    /// Oversized or malformed newer records and exhausted scan limits fail closed.
+    /// Every request rechecks caller authority, project state, target ownership and latest-run
+    /// identity. Transcript JSON stays inside SQLite; only validated assistant Text pages cross
+    /// the Store boundary.
     ///
     /// # Errors
-    /// Returns an error for invalid authority, exceeded bounds, or malformed stored data.
-    pub fn latest_task_result_for_owner(
+    /// Returns an error for invalid authority, stale cursors, transcript gaps or malformed data.
+    pub fn latest_task_result_page_for_owner(
         &self,
-        run: RunId,
-        owner: SeatId,
+        caller_run: RunId,
+        caller_owner: SeatId,
         project: ProjectId,
         task: TaskId,
-    ) -> Result<Option<TaskRunResult>, StoreError> {
+        request: TaskResultPageRequest,
+    ) -> Result<Option<TaskResultPage>, StoreError> {
         self.with_connection(|connection| {
-            let transaction = connection.unchecked_transaction()?;
-            crate::validate_run_owner(&transaction, run, project, owner)?;
-            super::ensure_project_active(&transaction, project)?;
-            crate::validate_project_seat(&transaction, project, owner)?;
-            let record = transaction
-                .query_row(
-                    &format!(
-                        "SELECT {RUN_COLUMNS} FROM runs
-                         WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
-                    ),
-                    params![project.to_string(), task.to_string()],
-                    raw_run,
-                )
-                .optional()?
-                .map(parse_run)
-                .transpose()?;
-            let result = match record {
-                Some(record) => {
-                    super::validate_project_seat(&transaction, project, record.context.owner)?;
-                    let text = if record.state == RunState::Completed {
-                        final_assistant_text(&transaction, record.context.run)
-                    } else {
-                        Ok(None)
-                    };
-                    Some((record, text))
-                }
-                None => None,
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let identity = TaskResultIdentity {
+                caller_run,
+                caller_owner,
+                project,
+                task,
             };
+            let Some(record) = Self::latest_task_result_record(&transaction, identity, &request)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let page =
+                self.task_result_page_in_transaction(&transaction, identity, record, request)?;
+            let page = sign_page_cursor(page, self.inner.cursor_key_file.as_ref())?;
             transaction.commit()?;
-            Ok(result)
+            Ok(Some(page))
         })
+    }
+
+    fn latest_task_result_record(
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        request: &TaskResultPageRequest,
+    ) -> Result<Option<RunRecord>, StoreError> {
+        crate::validate_run_owner(
+            transaction,
+            identity.caller_run,
+            identity.project,
+            identity.caller_owner,
+        )?;
+        super::ensure_project_active(transaction, identity.project)?;
+        crate::validate_project_seat(transaction, identity.project, identity.caller_owner)?;
+        let record = transaction
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM runs
+                     WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
+                ),
+                params![identity.project.to_string(), identity.task.to_string()],
+                raw_run,
+            )
+            .optional()?
+            .map(parse_run)
+            .transpose()?;
+        let Some(record) = record else {
+            return if matches!(request, TaskResultPageRequest::Start) {
+                Ok(None)
+            } else {
+                Err(StoreError::InvalidTranscriptCursor)
+            };
+        };
+        super::validate_project_seat(transaction, identity.project, record.context.owner)?;
+        if record.context.task() != Some(identity.task) {
+            return Err(StoreError::MalformedRecord);
+        }
+        Ok(Some(record))
+    }
+
+    fn task_result_page_in_transaction(
+        &self,
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        record: RunRecord,
+        request: TaskResultPageRequest,
+    ) -> Result<TaskResultPage, StoreError> {
+        match request {
+            TaskResultPageRequest::Start => {
+                Self::start_task_result_page(transaction, identity, record)
+            }
+            TaskResultPageRequest::Continue(cursor) => {
+                self.continue_task_result_page(transaction, &identity, &record, &cursor)
+            }
+        }
+    }
+
+    fn start_task_result_page(
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        record: RunRecord,
+    ) -> Result<TaskResultPage, StoreError> {
+        if record.state != RunState::Completed {
+            return Ok(TaskResultPage::NoResult { run: record });
+        }
+        let Some(high_water_sequence) = task_high_water(transaction, record.context.run)? else {
+            return Ok(TaskResultPage::NoResult { run: record });
+        };
+        let scope = TaskResultScope {
+            caller_run: identity.caller_run,
+            caller_owner: identity.caller_owner,
+            project: identity.project,
+            task: identity.task,
+            target_run: record.context.run,
+            high_water_sequence,
+        };
+        let mut cursor = TaskResultScanCursor {
+            scope,
+            next_sequence: Some(high_water_sequence),
+            candidate: None,
+        };
+        task_result_scan_page(transaction, &record, &mut cursor)
+    }
+
+    fn continue_task_result_page(
+        &self,
+        transaction: &Transaction<'_>,
+        identity: &TaskResultIdentity,
+        record: &RunRecord,
+        cursor: &TaskResultCursor,
+    ) -> Result<TaskResultPage, StoreError> {
+        let high_water = task_high_water(transaction, record.context.run)?
+            .ok_or(StoreError::InvalidTranscriptCursor)?;
+        let key_file = self
+            .inner
+            .cursor_key_file
+            .as_ref()
+            .ok_or(StoreError::CursorSigningUnavailable)?;
+        cursor.verify(key_file)?;
+        let scope = cursor.scope();
+        validate_task_result_scope(*identity, record, scope, high_water)?;
+        match cursor {
+            TaskResultCursor::Scan { next_sequence, .. } => {
+                if next_sequence.is_none_or(|next| next > scope.high_water_sequence) {
+                    return Err(StoreError::InvalidTranscriptCursor);
+                }
+                let mut scan_cursor = cursor.scan_cursor()?;
+                task_result_scan_page(transaction, record, &mut scan_cursor)
+            }
+            TaskResultCursor::Text { .. } => {
+                Self::continue_task_result_text_page(transaction, record, scope, cursor)
+            }
+        }
+    }
+
+    fn continue_task_result_text_page(
+        transaction: &Transaction<'_>,
+        record: &RunRecord,
+        scope: TaskResultScope,
+        cursor: &TaskResultCursor,
+    ) -> Result<TaskResultPage, StoreError> {
+        let TaskResultCursor::Text {
+            sequence,
+            message,
+            row_id,
+            serialized_length,
+            text_length,
+            text_offset,
+            raw_offset,
+            string_end,
+            after_block_offset,
+            in_text_string,
+            ..
+        } = cursor
+        else {
+            return Err(StoreError::InvalidTranscriptCursor);
+        };
+        if *sequence > scope.high_water_sequence
+            || *row_id <= 0
+            || *serialized_length == 0
+            || *text_length == 0
+            || *text_offset == 0
+            || *text_offset >= *text_length
+        {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        let row = task_transcript_row(transaction, record.context.run, *sequence)?
+            .ok_or(StoreError::InvalidTranscriptCursor)?;
+        if row.row_id != *row_id
+            || row.message != *message
+            || row.serialized_length != *serialized_length
+        {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        let stream = TaskTextStreamCursor {
+            raw_offset: *raw_offset,
+            string_end: *string_end,
+            after_block_offset: *after_block_offset,
+            in_text_string: *in_text_string,
+        };
+        if !stream.is_valid(*serialized_length) {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        task_result_text_page(
+            transaction,
+            record,
+            &TaskResultTextSource {
+                scope,
+                row,
+                text_length: *text_length,
+            },
+            *text_offset,
+            stream,
+        )
     }
 
     /// Reads the newest run for each requested task without scanning run history into memory.
