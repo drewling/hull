@@ -4,7 +4,7 @@ use hull_core::{ProjectListItem, ProjectListPage};
 use super::{Sidebar, SidebarEvent};
 use crate::runtime_data::{ProjectLoadError, RuntimeHostData};
 
-pub(crate) const PROJECT_PAGE_SIZE: usize = if cfg!(test) { 2 } else { 500 };
+pub(crate) const PROJECT_PAGE_SIZE: usize = 500;
 const PROJECT_LIST_RELOAD_ATTEMPTS: usize = 4;
 
 pub(crate) struct ProjectListWindow {
@@ -240,7 +240,6 @@ mod tests {
     ) -> Runtime {
         let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
         let selected_root = root.join(selected.as_uuid().to_string());
-        std::fs::create_dir_all(&selected_root).expect("selected project root exists");
         store
             .create_project(
                 CommandId::new(),
@@ -252,7 +251,6 @@ mod tests {
         for index in 0..others {
             let project = ProjectId::new();
             let project_root = root.join(project.as_uuid().to_string());
-            std::fs::create_dir_all(&project_root).expect("fixture project root exists");
             store
                 .create_project(
                     CommandId::new(),
