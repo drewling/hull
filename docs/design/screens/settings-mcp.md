@@ -16,7 +16,7 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 | Populated | One row per entry: name (or "Unnamed server"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
 ## Rules
-- Label the whole page "as of the last project open". Show no timestamp, no health, and no "connected" wording.
+- Label the whole page "as of the last project open". Timing: the snapshot is the last Runtime registration snapshot taken when the project was opened, not a fresh read on each selection. Selecting a project shows its stored snapshot; Loading appears only while that snapshot is being fetched. Show no timestamp, no health, and no "connected" wording.
 - Name and transport are optional in the snapshot. When the name is absent, show "Unnamed server" (a UI-only fallback label); when the transport is absent, show "Unknown transport". Never guess either from the status. Render name and transport as plain escaped text, never as markup or links.
 - Status words are fixed: Registered, Skipped, Unknown. Do not reword them per entry.
 - No raw error text, server command, URL, environment or config value appears on the page.
