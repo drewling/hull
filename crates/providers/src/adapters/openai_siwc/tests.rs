@@ -824,6 +824,48 @@ async fn begin_sign_in_logs_fixed_substep_for_non_denied_keychain_failure() {
 }
 
 #[tokio::test]
+async fn begin_sign_in_classifies_no_default_keychain_without_platform_details() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
+    let entry = backend
+        .build(KEYCHAIN_SERVICE, HOST_ID_ACCOUNT, None)
+        .expect("build host-id entry");
+    entry
+        .as_any()
+        .downcast_ref::<mock::Cred>()
+        .expect("mock credential")
+        .set_error(keyring_core::error::Error::PlatformFailure(Box::new(
+            security_framework::base::Error::from_code(
+                super::super::keychain::ERR_SEC_NO_DEFAULT_KEYCHAIN,
+            ),
+        )));
+    let sessions = manager(store, Url::parse(TOKEN_ENDPOINT).expect("token endpoint"));
+    let trace_bytes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .without_time()
+        .with_writer(TraceBuffer(Arc::clone(&trace_bytes)))
+        .finish();
+    let _subscriber_guard = tracing::subscriber::set_default(subscriber);
+
+    let Err(error) = sessions.begin_sign_in(None).await else {
+        panic!("synthetic no-default-Keychain error must stop sign-in");
+    };
+
+    assert!(error.is_no_default_keychain());
+    assert!(!error.is_keychain_denied());
+    assert_eq!(error.to_string(), "sign-in failed");
+    let diagnostics = String::from_utf8(trace_bytes.lock().expect("trace buffer mutex").clone())
+        .expect("diagnostics are valid UTF-8");
+    let quote = '"';
+    assert!(diagnostics.contains(&format!("stage={quote}begin{quote}")));
+    assert!(diagnostics.contains(&format!("substep={quote}keychain_read{quote}")));
+    assert!(diagnostics.contains(&format!("error_class={quote}no_default_keychain{quote}")));
+    assert!(!diagnostics.contains("-25307"));
+}
+
+#[tokio::test]
 async fn begin_sign_in_preserves_keychain_access_denial_without_exposing_details() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));

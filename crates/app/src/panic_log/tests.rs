@@ -131,6 +131,47 @@ fn panic_log_rotates_one_bounded_backup_and_replaces_the_previous_backup() {
 
 #[cfg(unix)]
 #[test]
+fn unsafe_rotated_panic_log_symlink_is_preserved_on_rotation_fallback() {
+    let directory = tempfile::tempdir().unwrap();
+    let log_path = directory.path().join(LOG_FILE);
+    let rotated_path = directory.path().join(ROTATED_LOG_FILE);
+    let target_path = directory.path().join("unrelated.log");
+    fs::write(&log_path, vec![b'x'; PANIC_LOG_FILE_BYTE_LIMIT as usize]).unwrap();
+    fs::write(&target_path, b"preserve symlink target").unwrap();
+    symlink(&target_path, &rotated_path).unwrap();
+
+    append_bounded_record(&log_path, b"latest panic\n");
+
+    assert!(
+        fs::symlink_metadata(&rotated_path)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&target_path).unwrap(), b"preserve symlink target");
+    assert_eq!(fs::read(&log_path).unwrap(), b"latest panic\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn unsafe_rotated_panic_log_hardlink_is_preserved_on_rotation_fallback() {
+    let directory = tempfile::tempdir().unwrap();
+    let log_path = directory.path().join(LOG_FILE);
+    let rotated_path = directory.path().join(ROTATED_LOG_FILE);
+    let linked_path = directory.path().join("unrelated.log");
+    fs::write(&log_path, vec![b'x'; PANIC_LOG_FILE_BYTE_LIMIT as usize]).unwrap();
+    fs::write(&linked_path, b"preserve hardlink").unwrap();
+    fs::hard_link(&linked_path, &rotated_path).unwrap();
+
+    append_bounded_record(&log_path, b"latest panic\n");
+
+    assert_eq!(fs::read(&rotated_path).unwrap(), b"preserve hardlink");
+    assert_eq!(fs::read(&linked_path).unwrap(), b"preserve hardlink");
+    assert_eq!(fs::read(&log_path).unwrap(), b"latest panic\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn oversized_existing_panic_log_is_truncated_before_the_next_record() {
     let directory = tempfile::tempdir().unwrap();
     let log_path = directory.path().join(LOG_FILE);
