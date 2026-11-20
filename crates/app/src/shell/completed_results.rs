@@ -1,16 +1,58 @@
 use super::*;
+use std::collections::HashMap;
+
+mod continuations;
 
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
     pub(super) data: RuntimeProjectData,
-    pub(super) items: ProjectHomeSection<Vec<hull_core::WorkSnapshot>>,
+    pub(super) items: ProjectHomeSection<Vec<hull_core::ProjectCompletedWorkItem>>,
     pub(super) offset: usize,
+    pub(super) loading_offset: Option<usize>,
     pub(super) accepting: Option<hull_core::TaskId>,
     pub(super) error: Option<String>,
     pub(super) notice: Option<String>,
     pub(super) focus: FocusHandle,
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
+    pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
+}
+
+#[derive(Default)]
+pub(super) struct CompletedWorkDetail {
+    pub(super) title: Option<TitleContinuation>,
+    pub(super) outcome: Option<OutcomeContinuation>,
+}
+
+#[derive(Default)]
+pub(super) struct TitleContinuation {
+    pub(super) text: String,
+    pub(super) total_bytes: Option<u64>,
+    pub(super) next: Option<hull_core::ProjectTaskTitleCursor>,
+    pub(super) loading: bool,
+    pub(super) loaded: bool,
+    pub(super) error: Option<ContinuationError>,
+    task: Option<Task<()>>,
+}
+
+#[derive(Default)]
+pub(super) struct OutcomeContinuation {
+    pub(super) text: String,
+    pub(super) total_text_bytes: Option<u64>,
+    pub(super) evidence: Vec<hull_core::ArtifactRef>,
+    pub(super) total_evidence: Option<u64>,
+    pub(super) next: Option<hull_core::WorkOutcomeCursor>,
+    pub(super) loading: bool,
+    pub(super) loaded: bool,
+    pub(super) missing: bool,
+    pub(super) error: Option<ContinuationError>,
+    task: Option<Task<()>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ContinuationError {
+    Request,
+    Changed,
 }
 
 impl CompletedResults {
@@ -24,18 +66,47 @@ impl CompletedResults {
             data,
             items: ProjectHomeSection::Loading,
             offset: 0,
+            loading_offset: None,
             accepting: None,
             error: None,
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
             task: None,
             refresh_pending: false,
+            details: HashMap::new(),
         }
+    }
+
+    pub(super) fn status(&self, items: &[hull_core::ProjectCompletedWorkItem]) -> String {
+        self.error
+            .clone()
+            .or_else(|| self.notice.clone())
+            .unwrap_or_else(|| {
+                if self.accepting.is_some() {
+                    "Accepting result…".to_owned()
+                } else if self.loading_offset.is_some() {
+                    "Loading results…".to_owned()
+                } else if items.is_empty() {
+                    "No more results".to_owned()
+                } else if items.len() == 1 {
+                    format!("Showing result {}", self.offset.saturating_add(1))
+                } else {
+                    format!(
+                        "Showing results {}–{}",
+                        self.offset.saturating_add(1),
+                        self.offset.saturating_add(
+                            items
+                                .len()
+                                .min(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
+                        )
+                    )
+                }
+            })
     }
 
     pub(super) fn apply_initial(
         &mut self,
-        result: &Result<Vec<hull_core::WorkSnapshot>, ProjectLoadError>,
+        result: &Result<Vec<hull_core::ProjectCompletedWorkItem>, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
         if self.task.is_none()
@@ -47,6 +118,7 @@ impl CompletedResults {
                 Ok(items) => ProjectHomeSection::Ready(items.clone()),
                 Err(error) => ProjectHomeSection::Failed(error.clone()),
             };
+            self.loading_offset = None;
             cx.notify();
         }
     }
@@ -56,15 +128,21 @@ impl CompletedResults {
             return;
         }
         drop(self.task.take());
+        self.loading_offset = None;
         self.refresh_pending = false;
         self.accepting = Some(task);
         self.error = None;
         self.notice = None;
-        let title = match &self.items {
-            ProjectHomeSection::Ready(items) => items
-                .iter()
-                .find(|item| item.task == task)
-                .map(|item| item.title.clone()),
+        let notice = match &self.items {
+            ProjectHomeSection::Ready(items) => {
+                items.iter().find(|item| item.task == task).map(|item| {
+                    if item.title_truncated {
+                        "Accepted result.".to_owned()
+                    } else {
+                        format!("Accepted: {}", item.title)
+                    }
+                })
+            }
             _ => None,
         };
         let data = self.data.clone();
@@ -79,7 +157,7 @@ impl CompletedResults {
                         view.refresh(cx);
                     }
                 } else {
-                    view.notice = title.map(|title| format!("Accepted: {title}"));
+                    view.notice = notice;
                     view.load_page(view.offset, cx);
                 }
                 cx.notify();
@@ -92,7 +170,7 @@ impl CompletedResults {
     pub(super) fn load_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         drop(self.task.take());
         self.refresh_pending = false;
-        self.request_page(offset, false, cx);
+        self.request_page(offset, cx);
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -100,15 +178,18 @@ impl CompletedResults {
             self.refresh_pending = true;
             return;
         }
-        self.request_page(self.offset, true, cx);
+        self.request_page(self.offset, cx);
     }
 
-    fn request_page(&mut self, offset: usize, background: bool, cx: &mut Context<Self>) {
+    fn request_page(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.accepting.is_some() {
             return;
         }
-        self.offset = offset;
-        if !background || !matches!(self.items, ProjectHomeSection::Ready(_)) {
+        self.details.clear();
+        self.error = None;
+        self.loading_offset = Some(offset);
+        if !matches!(self.items, ProjectHomeSection::Ready(_)) {
+            self.offset = offset;
             self.items = ProjectHomeSection::Loading;
         }
         let selection = self.selection;
@@ -125,13 +206,23 @@ impl CompletedResults {
             )
             .await;
             this.update(cx, |view, cx| {
-                if view.selection != selection || view.offset != offset {
+                if view.selection != selection || view.loading_offset != Some(offset) {
                     return;
                 }
-                view.items = match result {
-                    Ok(items) => ProjectHomeSection::Ready(items),
-                    Err(error) => ProjectHomeSection::Failed(error),
-                };
+                view.loading_offset = None;
+                match result {
+                    Ok(items) => {
+                        view.offset = offset;
+                        view.items = ProjectHomeSection::Ready(items);
+                        view.error = None;
+                    }
+                    Err(_) if matches!(view.items, ProjectHomeSection::Ready(_)) => {
+                        view.error = Some(
+                            "Couldn't load results. The last loaded page is still shown.".into(),
+                        );
+                    }
+                    Err(error) => view.items = ProjectHomeSection::Failed(error),
+                }
                 drop(view.task.take());
                 if std::mem::take(&mut view.refresh_pending) {
                     view.refresh(cx);

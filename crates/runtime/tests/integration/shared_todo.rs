@@ -199,7 +199,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     }
     let context = DecisionReadContext::for_local_user_including_host(vec![project]);
     let host = runtime
-        .seat_todo_plan_for_user(&context, None, runtime.hull_seat_id())
+        .seat_todo_plan_page_for_user(&context, None, runtime.hull_seat_id(), None)
         .await
         .unwrap();
     assert_eq!(host.project, None);
@@ -208,18 +208,18 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     let project_only = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert!(
         runtime
-            .seat_todo_plan_for_user(&project_only, None, hull)
+            .seat_todo_plan_page_for_user(&project_only, None, hull, None)
             .await
             .is_err()
     );
     assert!(
         runtime
-            .seat_todo_plan_for_user(&context, None, worker)
+            .seat_todo_plan_page_for_user(&context, None, worker, None)
             .await
             .is_err()
     );
     let plan = runtime
-        .seat_todo_plan_for_user(&context, Some(project), worker)
+        .seat_todo_plan_page_for_user(&context, Some(project), worker, None)
         .await
         .unwrap();
     assert_eq!(plan.revision, 3);

@@ -2,7 +2,8 @@ use super::{
     PendingWorkObligations, ProjectActiveWorkPage, Runtime, RuntimeError, WorkCancellationRecord,
 };
 use hull_core::{
-    ExecutionState, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId, Timestamp, ViewError,
+    ExecutionState, ProjectCompletedWorkItem, ProjectId, RunId, SeatId, SeatViewSnapshot, TaskId,
+    Timestamp, ViewError,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -54,7 +55,9 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
-    /// Reads the newest completed work with declared results for Project Home.
+    /// Reads bounded result previews of newest completed work for Project Home.
+    ///
+    /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down or Store cannot read the work.
@@ -63,7 +66,7 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
         offset: usize,
-    ) -> Result<Vec<super::WorkSnapshot>, RuntimeError> {
+    ) -> Result<Vec<ProjectCompletedWorkItem>, RuntimeError> {
         if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
             return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
         }

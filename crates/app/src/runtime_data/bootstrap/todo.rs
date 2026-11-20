@@ -1,22 +1,17 @@
 //! Todo plan reads routed through Runtime and the shared project read/shutdown tracker.
 
 use super::{ProjectLoadError, RuntimeHostData};
-use hull_core::{ProjectId, SeatId, TodoPlan};
+use hull_core::{ProjectId, SeatId, TodoPlanCursor, TodoPlanPage};
 use hull_runtime::DecisionReadContext;
 
-pub(crate) enum TodoPlanLoadState {
-    Loading,
-    Ready(TodoPlan),
-    Failed(ProjectLoadError),
-}
-
 impl RuntimeHostData {
-    /// Reads one seat's persisted plan through the host-authorized Runtime facade.
-    pub(crate) async fn load_seat_todo_plan(
+    /// Reads one authorized saved-plan page through Runtime for an explicit view request.
+    pub(crate) async fn load_seat_todo_plan_page(
         &self,
         project: Option<ProjectId>,
         seat: SeatId,
-    ) -> Result<TodoPlan, ProjectLoadError> {
+        cursor: Option<TodoPlanCursor>,
+    ) -> Result<TodoPlanPage, ProjectLoadError> {
         let Some(guard) = self.tracker.begin_when_available().await else {
             return Err(ProjectLoadError::ExecutorStopped);
         };
@@ -30,7 +25,7 @@ impl RuntimeHostData {
                     None => DecisionReadContext::for_local_user_including_host(vec![]),
                 };
                 runtime
-                    .seat_todo_plan_for_user(&context, project, seat)
+                    .seat_todo_plan_page_for_user(&context, project, seat, cursor)
                     .await
                     .map_err(ProjectLoadError::from)
             })
@@ -125,10 +120,16 @@ mod tests {
             .selected_project_data()
             .expect("saved project selection");
         assert_eq!(data.project(), project);
-        let seat_plan = block_on_without_tokio(data.load_seat_todo_plan(Some(project), seat))
-            .expect("seat view reads the saved plan through Runtime");
-        assert_eq!(seat_plan, saved);
-        assert_eq!(seat_plan.items, items);
+        let seat_page =
+            block_on_without_tokio(data.load_seat_todo_plan_page(Some(project), seat, None))
+                .expect("seat view reads the saved plan page through Runtime");
+        assert_eq!(seat_page.project, Some(project));
+        assert_eq!(seat_page.seat, seat);
+        assert_eq!(seat_page.revision, saved.revision);
+        assert_eq!(seat_page.offset, 0);
+        assert_eq!(seat_page.total_items, items.len() as u64);
+        assert!(seat_page.next_cursor.is_none());
+        assert_eq!(seat_page.items, items);
         let transcript = block_on_without_tokio(data.host_data().load_seat_transcript_runs(
             crate::seat_view::SeatViewTarget {
                 project: Some(project),

@@ -313,8 +313,8 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     assert!(nudges[0].contains("Inspect and update the source file"));
     assert!(nudges[0].contains("Verify the app-dispatched result"));
 
-    let projected_plan = data
-        .load_seat_todo_plan(Some(project), started.owner)
+    let projected_page = data
+        .load_seat_todo_plan_page(Some(project), started.owner, None)
         .await
         .unwrap();
     let stored_plan = store
@@ -325,10 +325,15 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
             started.owner,
         )
         .unwrap();
-    assert_eq!(projected_plan, stored_plan);
-    assert_eq!(projected_plan.items.len(), 2);
+    assert_eq!(projected_page.project, Some(project));
+    assert_eq!(projected_page.seat, started.owner);
+    assert_eq!(projected_page.revision, stored_plan.revision);
+    assert_eq!(projected_page.offset, 0);
+    assert_eq!(projected_page.total_items, 2);
+    assert!(projected_page.next_cursor.is_none());
+    assert_eq!(projected_page.items, stored_plan.items);
     assert!(
-        projected_plan
+        projected_page
             .items
             .iter()
             .all(|item| item.status == TodoStatus::Completed)

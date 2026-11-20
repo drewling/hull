@@ -47,6 +47,8 @@ pub enum RuntimeStoreErrorKind {
     WakeNotEligible,
     WorkBlocked,
     TodoPlanTooLarge,
+    InvalidContinuationCursor,
+    RevisionConflict,
     Database,
     Filesystem,
     Serialization,
@@ -171,12 +173,18 @@ pub enum RuntimeError {
 
 impl RuntimeError {
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
-    /// Wake-control kinds stay direct-only; invalid-decision and diagnostic kinds inspect causes.
+    /// Wake-control, cursor, and revision kinds stay direct-only; diagnostics inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
         let Self::Store(error) = self else {
             return None;
         };
+        if matches!(error, StoreError::InvalidContinuationCursor) {
+            return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
+        }
+        if matches!(error, StoreError::RevisionConflict) {
+            return Some(RuntimeStoreErrorKind::RevisionConflict);
+        }
         if self.answer_rejection().is_some() {
             return Some(RuntimeStoreErrorKind::Other);
         }

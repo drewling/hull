@@ -111,21 +111,25 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
     let (_root, runtime, project, seat, _task, provider, active_item, pending_item) =
         run_unfinished_plan_fixture().await;
     assert!(provider.calls.load(Ordering::SeqCst) >= 2);
-    let seat_plan = {
+    let receipt = {
         let outcomes = provider.observed_outcomes.lock().unwrap();
         outcomes
             .iter()
             .find_map(|outcome| match outcome {
                 ToolOutcome::Success { content } => content.iter().find_map(|block| match block {
                     ContentBlock::Text { text } => {
-                        serde_json::from_str::<hull_core::TodoPlan>(text).ok()
+                        serde_json::from_str::<serde_json::Value>(text).ok()
                     }
                     _ => None,
                 }),
                 _ => None,
             })
-            .expect("the seat receives its saved plan through the todo tool result")
+            .expect("the seat receives a bounded saved-plan receipt")
     };
+    assert_eq!(receipt["saved"], true);
+    assert_eq!(receipt["revision"], 1);
+    assert_eq!(receipt["total_items"], 2);
+    assert!(receipt.get("items").is_none());
     let plan = runtime
         .inner
         .store
@@ -137,11 +141,9 @@ async fn unfinished_todo_plan_is_nudged_as_harness_context_before_generation_fin
         .unwrap();
     assert_eq!(plan.revision, 1);
     assert_eq!(plan.items, vec![active_item.clone(), pending_item.clone()]);
-    assert_eq!(
-        seat_plan, plan,
-        "seat and lead read the same saved projection"
-    );
-    drop(seat_plan);
+    assert_eq!(receipt["revision"], plan.revision);
+    assert_eq!(receipt["total_items"], plan.items.len());
+    drop(receipt);
     assert_host_read_is_project_scoped(&runtime, project, seat, &plan).await;
 
     let messages = provider.observed_messages.lock().unwrap().clone();
@@ -159,10 +161,11 @@ async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_repla
     let (_root, runtime, project, seat, task, provider, active_item, pending_item) =
         run_unfinished_plan_fixture().await;
     let original_plan = runtime
-        .seat_todo_plan_for_user(
+        .seat_todo_plan_page_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
             Some(project),
             seat,
+            None,
         )
         .await
         .unwrap();
@@ -217,10 +220,11 @@ async fn saved_todo_plan_is_reinjected_after_prior_conversation_history_is_repla
     assert!(nudge_text.contains("- pending [id="));
 
     let retained_plan = runtime
-        .seat_todo_plan_for_user(
+        .seat_todo_plan_page_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
             Some(project),
             seat,
+            None,
         )
         .await
         .unwrap();
@@ -252,10 +256,11 @@ async fn open_todo_nudge_includes_the_saved_blocker_reason() {
         .expect("the saved-plan nudge is included in provider context");
     assert!(nudge.contains(blocker));
     let saved_plan = runtime
-        .seat_todo_plan_for_user(
+        .seat_todo_plan_page_for_user(
             &DecisionReadContext::for_local_user(vec![project]).unwrap(),
             Some(project),
             seat,
+            None,
         )
         .await
         .unwrap();
@@ -303,7 +308,7 @@ async fn nudged_plan_finishes_and_cli_transcript_shows_saved_progress() {
 
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let plan = runtime
-        .seat_todo_plan_for_user(&context, Some(project), seat)
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
         .await
         .unwrap();
     assert_eq!(plan.revision, 2);
@@ -355,7 +360,7 @@ async fn restarting_a_runtime_with_an_open_todo_plan_does_not_repeat_a_wake() {
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert_eq!(
         restarted
-            .seat_todo_plan_for_user(&context, Some(project), seat)
+            .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
             .await
             .unwrap()
             .items,

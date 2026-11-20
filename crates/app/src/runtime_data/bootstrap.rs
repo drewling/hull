@@ -46,7 +46,6 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
 };
-pub(crate) use todo::TodoPlanLoadState;
 use tokio::{
     runtime::Handle,
     sync::{Notify, broadcast, oneshot},

@@ -541,8 +541,25 @@ async fn accept_completed_task(
         .iter()
         .find(|item| item.task == task)
         .expect("completed task with a result appears on Project Home");
-    assert_eq!(projected.completion, completed.completion);
-    assert_eq!(projected.evidence, completed.evidence);
+    let completion = completed.completion.as_ref();
+    let expected_preview = completion.map(|completion| {
+        completion
+            .result
+            .chars()
+            .take(hull_core::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+            .collect::<String>()
+    });
+    assert_eq!(
+        projected.outcome_revision,
+        completion.map(|item| item.revision)
+    );
+    assert_eq!(projected.result_preview, expected_preview);
+    assert_eq!(
+        projected.result_preview_has_more,
+        completion.is_some_and(|item| {
+            item.result.chars().count() > hull_core::PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT
+        })
+    );
     assert!(matches!(
         runtime.accept_task(task, Actor::Seat(seat)).await,
         Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
