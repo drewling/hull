@@ -403,7 +403,8 @@ fn write_and_verify_route_add(
     source_revision: &SourceRevision,
 ) -> RouteAddWriteOutcome {
     let path = crate::host_provider_routes_path(data_dir);
-    let write_succeeded = crate::host_config::write_atomically(&path, &prepared.bytes).is_ok();
+    let write_succeeded =
+        crate::host_config::write_route_config_atomically(&path, &prepared.bytes).is_ok();
     let observed = read_host_provider_route_document(data_dir);
     let Some((file, _document, current_revision)) = (match observed {
         Ok(Some((file, document, revision))) => Some((file, document, revision)),

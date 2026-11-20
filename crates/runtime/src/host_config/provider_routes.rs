@@ -516,7 +516,18 @@ pub(crate) fn set_default_route(
     }
     config["default_route"] = route_id.as_str().into();
     let bytes = serde_json::to_vec_pretty(&config).map_err(HostProviderConfigError::InvalidJson)?;
-    write_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)
+    write_route_config_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)
+}
+
+/// Bounds every serialized provider-route rewrite by the matching reader limit.
+pub(crate) fn write_route_config_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "provider route configuration exceeds the size limit",
+        ));
+    }
+    write_atomically(path, bytes)
 }
 
 /// Replaces `path` with `bytes` through a temporary file in the same directory, so a reader sees
