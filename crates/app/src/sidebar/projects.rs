@@ -230,7 +230,7 @@ mod tests {
     use super::PROJECT_PAGE_SIZE;
     use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar};
     use gpui::AppContext as _;
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
     use hull_runtime::{Runtime, ShutdownMode, Store};
 
     fn runtime_with_projects(
@@ -241,23 +241,13 @@ mod tests {
         let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
         let selected_root = root.join(selected.as_uuid().to_string());
         store
-            .create_project(
-                CommandId::new(),
-                selected,
-                "Selected project",
-                &selected_root,
-            )
+            .create_project(selected, "Selected project", &selected_root)
             .expect("selected project is persisted");
         for index in 0..others {
             let project = ProjectId::new();
             let project_root = root.join(project.as_uuid().to_string());
             store
-                .create_project(
-                    CommandId::new(),
-                    project,
-                    &format!("Other project {index:03}"),
-                    &project_root,
-                )
+                .create_project(project, &format!("Other project {index:03}"), &project_root)
                 .expect("fixture project is persisted");
         }
         Runtime::new(store, root.join("artifacts"), vec![], vec![]).expect("Runtime starts")
@@ -353,7 +343,6 @@ mod tests {
             .await;
         executor
             .block_on(runtime.create_project(
-                CommandId::new(),
                 ProjectId::new(),
                 "Created elsewhere".to_owned(),
                 std::env::temp_dir(),

@@ -390,12 +390,7 @@ impl Provider for TodoToolProvider {
 
 async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Todo test".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Todo test".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime

@@ -105,7 +105,7 @@ fn task_result_authorization_and_transcript_use_one_snapshot() {
     let store = Store::open(&path).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Project", root.path())
+        .create_project(project, "Project", root.path())
         .unwrap();
     let (caller, worker) = (SeatId::new(), SeatId::new());
     let (caller_task, target_task) = (TaskId::new(), TaskId::new());

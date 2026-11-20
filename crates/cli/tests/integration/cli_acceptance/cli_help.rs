@@ -284,12 +284,7 @@ async fn slash_help_seat_requires_project_ownership_without_model_configuration(
         .unwrap();
     let foreign_project = ProjectId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            foreign_project,
-            "Other".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(foreign_project, "Other".into(), std::env::temp_dir())
         .await
         .unwrap();
     let seat = SeatId::new();

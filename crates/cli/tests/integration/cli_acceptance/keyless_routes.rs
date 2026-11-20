@@ -28,7 +28,7 @@ async fn fixture() -> (
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Scratch".into(), project_root)
+        .create_project(project, "Scratch".into(), project_root)
         .await
         .unwrap();
     let seat = SeatId::new();

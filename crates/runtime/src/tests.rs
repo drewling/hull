@@ -584,12 +584,7 @@ pub(crate) async fn create_project_and_task(
     task: TaskId,
 ) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "fixture".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "fixture".into(), std::env::temp_dir())
         .await
         .unwrap();
     create_test_seat(runtime, project, seat).await;

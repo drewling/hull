@@ -31,12 +31,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Inline answers".into(),
-            root.path().into(),
-        ))
+        .block_on(runtime.create_project(project, "Inline answers".into(), root.path().into()))
         .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -273,12 +268,7 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "External answer".into(),
-            root.path().into(),
-        ))
+        .block_on(runtime.create_project(project, "External answer".into(), root.path().into()))
         .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime,

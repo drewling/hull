@@ -480,7 +480,7 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
     let root = directory.path().join("project");
     std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(CommandId::new(), project, "Decision project", &root)
+        .create_project(project, "Decision project", &root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, requester, "Requester", "worker")
@@ -924,12 +924,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
     let foreign_root = directory.path().join(format!("project-{foreign_project}"));
     std::fs::create_dir_all(&foreign_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            foreign_project,
-            "Foreign project",
-            &foreign_root,
-        )
+        .create_project(foreign_project, "Foreign project", &foreign_root)
         .unwrap();
     store
         .create_seat(
@@ -1177,12 +1172,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
         let root = directory.path().join(format!("project-{other}"));
         std::fs::create_dir_all(&root).unwrap();
         store
-            .create_project(
-                CommandId::new(),
-                other,
-                &format!("Inbox scope {index}"),
-                &root,
-            )
+            .create_project(other, &format!("Inbox scope {index}"), &root)
             .unwrap();
         projects.push(other);
     }
@@ -1302,12 +1292,7 @@ fn create_inbox_project_scope(
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            &format!("Decision project {index}"),
-            &root,
-        )
+        .create_project(project, &format!("Decision project {index}"), &root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, requester, "Requester", "worker")

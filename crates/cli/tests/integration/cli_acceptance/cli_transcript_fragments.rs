@@ -8,7 +8,7 @@ async fn completed_large_message(
 ) -> (ProjectId, SeatId, Message) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     runtime
-        .create_project(CommandId::new(), project, "Work".into(), root.into())
+        .create_project(project, "Work".into(), root.into())
         .await
         .unwrap();
     runtime
@@ -111,7 +111,7 @@ async fn completed_hook_warnings(
 ) -> (ProjectId, SeatId) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     runtime
-        .create_project(CommandId::new(), project, "Work".into(), root.into())
+        .create_project(project, "Work".into(), root.into())
         .await
         .unwrap();
     runtime

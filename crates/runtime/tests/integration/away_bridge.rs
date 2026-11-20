@@ -15,12 +15,7 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Briefing fixture".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Briefing fixture".into(), std::env::temp_dir())
         .await
         .unwrap();
 
@@ -78,7 +73,6 @@ async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
     let project = ProjectId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Decision lookup fixture".into(),
             std::env::temp_dir(),

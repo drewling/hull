@@ -133,7 +133,7 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
 )]
 async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
     use hull_runtime::{DecisionInboxFilter, Runtime, ShutdownMode, Store};
 
     cx.executor().allow_parking();
@@ -151,12 +151,7 @@ async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::Test
         .build()
         .unwrap();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Inbox".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
         .unwrap();
     let data =
         RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Inbox");
@@ -220,7 +215,7 @@ async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::Test
 )]
 async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
     use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     cx.executor().allow_parking();
@@ -236,12 +231,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
         .build()
         .expect("executor");
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Inbox".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
         .expect("project");
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     let answer = test_support::create_routed_question(&data, &store);
@@ -339,12 +329,7 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
         .build()
         .expect("executor");
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Inbox".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
         .expect("project");
     executor
         .block_on(runtime.create_seat(
@@ -417,7 +402,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
     use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     cx.executor().allow_parking();
@@ -433,12 +418,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
         .build()
         .expect("executor");
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Inbox".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
         .expect("project");
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     test_support::create_routed_question(&data, &store);
@@ -496,7 +476,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
 )]
 async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
     use hull_runtime::{Runtime, ShutdownMode, Store};
 
     cx.executor().allow_parking();
@@ -514,7 +494,6 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Inbox stale refresh test".into(),
             root.path().to_owned(),
@@ -636,7 +615,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{CommandId, DecisionState, ProjectId};
+    use hull_core::{DecisionState, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     test_cx.executor().allow_parking();
@@ -654,7 +633,6 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Direct decision answer test".into(),
             root.path().to_owned(),

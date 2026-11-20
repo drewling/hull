@@ -52,12 +52,7 @@ impl RoutineProofFixture {
             .expect("Tokio executor");
         executor.block_on(async {
             runtime
-                .create_project(
-                    CommandId::new(),
-                    project,
-                    "Routine proof".into(),
-                    root.clone(),
-                )
+                .create_project(project, "Routine proof".into(), root.clone())
                 .await
                 .expect("scratch project");
             runtime

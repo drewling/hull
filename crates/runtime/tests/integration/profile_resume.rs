@@ -45,12 +45,7 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Profile".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Profile".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

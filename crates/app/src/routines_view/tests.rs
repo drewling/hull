@@ -133,7 +133,6 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Routine pagination test".to_owned(),
             root.path().to_owned(),
@@ -245,7 +244,6 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Fresh routine test".to_owned(),
             root.path().to_owned(),
@@ -341,7 +339,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Routine conflict test".to_owned(),
             root.path().to_owned(),

@@ -126,12 +126,7 @@ impl ComposerStartFixture {
             .build()
             .unwrap();
         executor
-            .block_on(runtime.create_project(
-                CommandId::new(),
-                project,
-                "Start proof".into(),
-                root.to_path_buf(),
-            ))
+            .block_on(runtime.create_project(project, "Start proof".into(), root.to_path_buf()))
             .unwrap();
         (runtime, store, executor)
     }

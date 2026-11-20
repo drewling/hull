@@ -45,12 +45,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Plain send tool call".into(),
-            project_root,
-        )
+        .create_project(project, "Plain send tool call".into(), project_root)
         .await
         .unwrap();
     runtime

@@ -32,7 +32,7 @@ fn create_lead_project(
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(CommandId::new(), project, "Lead authority test", &root)
+        .create_project(project, "Lead authority test", &root)
         .unwrap();
     store.ensure_project_lead(project, lead, None).unwrap();
 }
@@ -407,12 +407,7 @@ fn slice_creation_checks_run_owner_and_persists() {
     let other_root = directory.path().join(format!("project-{other_project}"));
     std::fs::create_dir_all(&other_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other project",
-            &other_root,
-        )
+        .create_project(other_project, "Other project", &other_root)
         .unwrap();
     let mission = hull_core::MissionId::new();
     let other_mission = hull_core::MissionId::new();
@@ -472,12 +467,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
     let other_root = directory.path().join(format!("project-{other_project}"));
     std::fs::create_dir_all(&other_root).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other project",
-            &other_root,
-        )
+        .create_project(other_project, "Other project", &other_root)
         .unwrap();
     let other_mission = hull_core::MissionId::new();
     store

@@ -146,7 +146,6 @@ async fn create_project_and_seat(
 ) -> Result<(), Box<dyn std::error::Error>> {
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Routine task project".into(),
             directory.path().to_path_buf(),

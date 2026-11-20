@@ -246,12 +246,7 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
         Vec::new(),
     )?;
     let project = match runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Footprint sample".into(),
-            workspace,
-        )
+        .create_project(project, "Footprint sample".into(), workspace)
         .await?
     {
         hull_core::ProjectCreationOutcome::Created(project)

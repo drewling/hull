@@ -104,7 +104,7 @@ async fn scripted_runtime(
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Project".into(), project_root)
+        .create_project(project, "Project".into(), project_root)
         .await
         .unwrap();
     runtime
@@ -398,16 +398,11 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap()
         .runtime;
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            project_root.clone(),
-        )
+        .create_project(project, "Project".into(), project_root.clone())
         .await
         .unwrap();
     runtime
-        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .create_project(other, "Other".into(), other_root)
         .await
         .unwrap();
     let run = RunId::new();

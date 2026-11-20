@@ -390,7 +390,6 @@ pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, Roo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::CommandId;
     use hull_runtime::{Runtime, Store};
 
     #[test]
@@ -427,12 +426,7 @@ mod tests {
         )
         .unwrap();
         runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Moved project".to_owned(),
-                project_root.clone(),
-            )
+            .create_project(project, "Moved project".to_owned(), project_root.clone())
             .await
             .unwrap();
         let moved_root = temp.path().join("moved-project");
@@ -487,12 +481,7 @@ mod tests {
             let project_root = root.join(format!("project-{index}"));
             std::fs::create_dir_all(&project_root).unwrap();
             runtime
-                .create_project(
-                    CommandId::new(),
-                    project,
-                    format!("Project {index}"),
-                    project_root,
-                )
+                .create_project(project, format!("Project {index}"), project_root)
                 .await
                 .unwrap();
         }

@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 use std::time::Duration;
 
 #[gpui::test]
@@ -49,7 +49,7 @@ async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key:
     let project = ProjectId::new();
     host.submit_project_command(move |runtime| async move {
         runtime
-            .create_project(CommandId::new(), project, "Scratch project".into(), folder)
+            .create_project(project, "Scratch project".into(), folder)
             .await
     })
     .await

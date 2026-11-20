@@ -27,12 +27,7 @@ fn project_free_lead_fixture() -> (TempDir, Store, rusqlite::Connection, Project
     let store = Store::open(&path).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Project", std::path::Path::new("/project"))
         .unwrap();
     let database = rusqlite::Connection::open(&path).unwrap();
     let lead = SeatId::new();
@@ -123,12 +118,7 @@ fn project_survives_reopening() {
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Persisted",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Persisted", std::path::Path::new("/project"))
         .unwrap();
     drop(store);
 
@@ -213,7 +203,6 @@ fn schema_79_database_is_preserved_and_reported_on_open() {
     let store = Store::open(&path).unwrap();
     store
         .create_project(
-            CommandId::new(),
             project,
             "Preserved seat schema",
             std::path::Path::new("/project"),
@@ -244,12 +233,7 @@ fn schema_91_is_moved_aside_and_reported_without_losing_data() {
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Preserved",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Preserved", std::path::Path::new("/project"))
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -277,12 +261,7 @@ fn previous_schema_is_moved_aside_and_reported_without_losing_data() {
     let project = ProjectId::new();
     let store = Store::open(&path).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Preserved",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Preserved", std::path::Path::new("/project"))
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -351,11 +330,9 @@ fn project_list_reflects_cross_project_updates() {
     let second_root = directory.path().join(format!("project-{second}"));
     std::fs::create_dir_all(&first_root).unwrap();
     std::fs::create_dir_all(&second_root).unwrap();
+    store.create_project(first, "First", &first_root).unwrap();
     store
-        .create_project(CommandId::new(), first, "First", &first_root)
-        .unwrap();
-    store
-        .create_project(CommandId::new(), second, "Second", &second_root)
+        .create_project(second, "Second", &second_root)
         .unwrap();
     let baseline = store.list_projects(0, 10).unwrap();
     assert_eq!(baseline.projects.len(), 2);
@@ -363,9 +340,7 @@ fn project_list_reflects_cross_project_updates() {
     let third = ProjectId::new();
     let third_root = directory.path().join(format!("project-{third}"));
     std::fs::create_dir_all(&third_root).unwrap();
-    store
-        .create_project(CommandId::new(), third, "Third", &third_root)
-        .unwrap();
+    store.create_project(third, "Third", &third_root).unwrap();
     store
         .create_seat(
             CommandId::new(),
@@ -381,7 +356,6 @@ fn project_list_reflects_cross_project_updates() {
     let fourth = ProjectId::new();
     store
         .create_project(
-            CommandId::new(),
             fourth,
             "Beyond captured horizon",
             std::path::Path::new("/project"),
@@ -427,12 +401,7 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Message order",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Message order", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")

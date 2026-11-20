@@ -87,12 +87,7 @@ async fn profile_project(runtime: &Runtime, root: &std::path::Path) -> (ProjectI
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Profile".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "Profile".into(), root.to_path_buf())
         .await
         .unwrap();
     runtime
@@ -264,7 +259,7 @@ pub(super) fn seed_profile(
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Profile fixture", root)
+        .create_project(project, "Profile fixture", root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Requester", "worker")

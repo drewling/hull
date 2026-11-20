@@ -219,7 +219,7 @@ async fn existing_unselected_seat_is_pinned_once_when_a_route_is_available() {
     let seat = SeatId::new();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), project, "Existing", root.path())
+        .create_project(project, "Existing", root.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "worker")
@@ -253,12 +253,7 @@ async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, 
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Catalog".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "Catalog".into(), root.to_path_buf())
         .await
         .unwrap();
     runtime
@@ -900,12 +895,7 @@ async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Shutdown".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Shutdown".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime
@@ -1024,12 +1014,7 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Queue".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Queue".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime
@@ -1166,12 +1151,7 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Model restart".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Model restart".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

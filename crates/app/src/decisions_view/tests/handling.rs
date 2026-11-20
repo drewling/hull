@@ -182,7 +182,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
         let project_root = root.path().join(project.as_uuid().to_string());
         std::fs::create_dir_all(&project_root).expect("project root exists");
         executor
-            .block_on(runtime.create_project(CommandId::new(), project, name.into(), project_root))
+            .block_on(runtime.create_project(project, name.into(), project_root))
             .expect("project");
         executor
             .block_on(runtime.create_seat(

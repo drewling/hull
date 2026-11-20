@@ -101,12 +101,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let task = hull_core::TaskId::new();
     executor.block_on(async {
         runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Inline".into(),
-                root.path().to_owned(),
-            )
+            .create_project(project, "Inline".into(), root.path().to_owned())
             .await
             .unwrap();
         runtime

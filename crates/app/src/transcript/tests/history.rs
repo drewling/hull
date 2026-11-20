@@ -348,7 +348,7 @@ async fn held_descriptor_read_reloads_new_run(
     let prior_run = RunId::new();
     let seat_snapshot = executor.block_on(async {
         runtime
-            .create_project(CommandId::new(), project, "Race".into(), root.path().into())
+            .create_project(project, "Race".into(), root.path().into())
             .await
             .unwrap();
         runtime
@@ -792,12 +792,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Test".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
         .unwrap();
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let target = SeatViewTarget {
@@ -909,12 +904,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Test".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
         .unwrap();
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let target = SeatViewTarget {
@@ -1003,12 +993,7 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Test".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
         .unwrap();
     let runs = executor
         .block_on(runtime.seat_transcript_runs(None, runtime.hull_seat_id()))

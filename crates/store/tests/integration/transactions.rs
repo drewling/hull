@@ -12,7 +12,7 @@ fn create_project(store: &Store, root_parent: &std::path::Path) -> ProjectId {
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(CommandId::new(), project, "Transaction project", &root)
+        .create_project(project, "Transaction project", &root)
         .expect("project should be created");
     project
 }

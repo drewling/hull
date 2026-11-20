@@ -79,12 +79,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     let other_root = root.path().join("other-project");
     std::fs::create_dir(&other_root).unwrap();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            other_project,
-            "Other project".into(),
-            other_root,
-        ))
+        .block_on(runtime.create_project(other_project, "Other project".into(), other_root))
         .unwrap();
     let seat = SeatId::new();
     executor

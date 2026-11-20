@@ -454,7 +454,6 @@ mod tests {
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
             .create_project(
-                CommandId::new(),
                 secondary_project,
                 "Secondary".to_owned(),
                 secondary_root.clone(),
@@ -563,7 +562,6 @@ mod tests {
         let secondary_project = hull_core::ProjectId::new();
         data.runtime
             .create_project(
-                CommandId::new(),
                 secondary_project,
                 "Secondary".to_owned(),
                 secondary_root.clone(),

@@ -263,12 +263,7 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
     )
     .unwrap();
     observer
-        .create_project(
-            CommandId::new(),
-            project,
-            "external",
-            &fs::canonicalize(&root).unwrap(),
-        )
+        .create_project(project, "external", &fs::canonicalize(&root).unwrap())
         .unwrap();
     runtime
         .create_seat(
@@ -1100,7 +1095,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), other_project, "Other".into(), other_root)
+        .create_project(other_project, "Other".into(), other_root)
         .await
         .unwrap();
     runtime
@@ -1146,12 +1141,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     let own_seat = SeatId::new();
     let own_run = RunId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            protected_project,
-            "Protected".into(),
-            protected,
-        )
+        .create_project(protected_project, "Protected".into(), protected)
         .await
         .unwrap();
     runtime
@@ -1209,12 +1199,7 @@ async fn create_file_project_and_task(
     project_root: std::path::PathBuf,
 ) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "File tools project".into(),
-            project_root,
-        )
+        .create_project(project, "File tools project".into(), project_root)
         .await
         .unwrap();
     runtime

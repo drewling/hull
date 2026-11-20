@@ -17,7 +17,7 @@ async fn project_worker(
     let path = root.join("project");
     std::fs::create_dir(&path).unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Project".into(), path)
+        .create_project(project, "Project".into(), path)
         .await
         .unwrap();
     runtime

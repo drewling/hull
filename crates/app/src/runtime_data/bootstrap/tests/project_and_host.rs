@@ -94,12 +94,7 @@ fn project_adapter_lists_creates_and_rebinds_without_another_host() {
     let project_root = workspace.clone();
     block_on_without_tokio(data.submit_project_command(move |runtime| async move {
         runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Selected workspace".into(),
-                project_root,
-            )
+            .create_project(project, "Selected workspace".into(), project_root)
             .await
     }))
     .expect("project creation succeeds");
