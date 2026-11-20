@@ -226,12 +226,7 @@ async fn create_project_and_task_at_root(
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "MCP stdio public tools".into(),
-            root,
-        )
+        .create_project(project, "MCP stdio public tools".into(), root)
         .await
         .unwrap();
     runtime
@@ -529,7 +524,6 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     .unwrap();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Project MCP count proof".into(),
             project_root.clone(),

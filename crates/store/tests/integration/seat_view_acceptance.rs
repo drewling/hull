@@ -13,9 +13,7 @@ fn create_roster(
 ) {
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Roster", &root)
-        .unwrap();
+    store.create_project(project, "Roster", &root).unwrap();
     for seat in seats {
         store
             .create_seat(CommandId::new(), project, *seat, "Seat", "builder")

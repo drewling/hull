@@ -216,7 +216,6 @@ async fn configured_openrouter_responses_route_executes_an_inert_tool_locally() 
     let task = TaskId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "OpenRouter fixture".into(),
             temp.path().to_path_buf(),

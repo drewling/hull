@@ -159,12 +159,7 @@ async fn completion_fixture(
         test_runtime_with_tools(root.path(), provider, tools)
     };
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Completion tool".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Completion tool".into(), root.path().to_path_buf())
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
@@ -221,7 +216,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
     );
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Cancellation tool".into(),
             root.path().to_path_buf(),
@@ -352,7 +346,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Task acceptance", root.path())
+        .create_project(project, "Task acceptance", root.path())
         .unwrap();
     let lead = store
         .ensure_project_lead(project, SeatId::new(), None)

@@ -19,7 +19,7 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
     let foreign_seat = SeatId::new();
     for (id, root) in [(project, "/project"), (foreign, "/foreign")] {
         store
-            .create_project(CommandId::new(), id, "Project", std::path::Path::new(root))
+            .create_project(id, "Project", std::path::Path::new(root))
             .unwrap();
     }
     store
@@ -151,12 +151,7 @@ fn create_tree(
     second_slice: SliceId,
 ) {
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Sidebar project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Sidebar project", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "implementer")

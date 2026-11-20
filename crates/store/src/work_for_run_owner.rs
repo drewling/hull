@@ -84,12 +84,7 @@ mod tests {
         let worker = SeatId::new();
         let lead_task = TaskId::new();
         store
-            .create_project(
-                CommandId::new(),
-                project,
-                "Lead work",
-                std::path::Path::new("/project"),
-            )
+            .create_project(project, "Lead work", std::path::Path::new("/project"))
             .unwrap();
         store.ensure_project_lead(project, lead, None).unwrap();
         store

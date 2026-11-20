@@ -702,7 +702,6 @@ async fn adding_an_open_folder_selects_it_and_shows_a_notice(test_cx: &mut gpui:
         data.submit_project_command(move |runtime| async move {
             runtime
                 .create_project(
-                    hull_core::CommandId::new(),
                     existing_project,
                     "Existing project".to_owned(),
                     project_root,

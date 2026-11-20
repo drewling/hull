@@ -103,7 +103,7 @@ impl AppShell {
                         let selection = (name.clone(), preserve_hull);
                         shell.submit_project_command(
                             move |runtime| async move {
-                                Ok(match runtime.create_project(CommandId::new(), project, name, root).await? {
+                                Ok(match runtime.create_project(project, name, root).await? {
                                     hull_core::ProjectCreationOutcome::Created(project) => {
                                         ProjectCommandOutcome::Created(project)
                                     }

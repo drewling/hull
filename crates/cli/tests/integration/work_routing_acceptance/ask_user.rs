@@ -36,12 +36,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     let project_root = directory.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Ask User Generate proof".into(),
-            project_root,
-        )
+        .create_project(project, "Ask User Generate proof".into(), project_root)
         .await
         .unwrap();
     runtime
@@ -234,7 +229,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     .unwrap();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Queue-less ask_user continuation".into(),
             std::env::temp_dir(),

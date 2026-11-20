@@ -76,12 +76,7 @@ async fn project_registration_reports_collision_with_an_existing_project_tool() 
     .await
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project tools".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Project tools".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

@@ -10,7 +10,7 @@ fn create_project(store: &Store, root_parent: &std::path::Path, name: &str) -> P
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
     store
-        .create_project(CommandId::new(), project, name, &root)
+        .create_project(project, name, &root)
         .expect("public Store project creation succeeds");
     project
 }

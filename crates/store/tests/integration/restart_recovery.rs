@@ -12,7 +12,6 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
     let task = TaskId::new();
     store
         .create_project(
-            CommandId::new(),
             project,
             "Restart recovery",
             std::path::Path::new("/project"),

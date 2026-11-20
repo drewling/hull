@@ -118,12 +118,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Plans".into(),
-            scratch.path().into(),
-        )
+        .create_project(project, "Plans".into(), scratch.path().into())
         .await
         .unwrap();
     let lead = runtime

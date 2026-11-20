@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 use hull_providers::Route;
 use hull_runtime::{
     Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
@@ -39,7 +39,6 @@ async fn project(runtime: &Runtime, directory: &TempDir) -> ProjectId {
     let project = ProjectId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Skills fixture".into(),
             directory.path().join("project"),

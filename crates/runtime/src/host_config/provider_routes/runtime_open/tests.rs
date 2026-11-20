@@ -88,7 +88,6 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
     let task = TaskId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Invalid provider settings".into(),
             root.to_path_buf(),
@@ -564,12 +563,7 @@ async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
         .unwrap();
     opened
         .runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Broken project".into(),
-            project_root.clone(),
-        )
+        .create_project(project, "Broken project".into(), project_root.clone())
         .await
         .unwrap();
     opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();

@@ -359,7 +359,7 @@ mod tests {
         let run = RunId::new();
         let command_id = CommandId::from_uuid(Default::default());
         store
-            .create_project(command_id, project, "History", &project_root)
+            .create_project(project, "History", &project_root)
             .unwrap();
         store
             .create_seat(command_id, project, seat, "Worker", "worker")

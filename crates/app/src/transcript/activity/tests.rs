@@ -383,12 +383,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     let project = ProjectId::new();
     let seat_id = SeatId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Activity".into(),
-            scratch.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Activity".into(), scratch.path().to_owned()))
         .expect("fixture project");
     executor
         .block_on(runtime.create_seat(

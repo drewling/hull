@@ -161,7 +161,7 @@ pub(crate) async fn test_shell_environment(
 
 /// Creates a real project for tests whose subject is project work, not empty-host startup.
 pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectData {
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
 
     let data = host.data();
     let data_dir = data
@@ -173,12 +173,7 @@ pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectDa
     let project = ProjectId::new();
     super::tests::block_on_without_tokio(data.submit_project_command(move |runtime| async move {
         runtime
-            .create_project(
-                CommandId::new(),
-                project,
-                "Test project".into(),
-                project_root,
-            )
+            .create_project(project, "Test project".into(), project_root)
             .await
     }))
     .expect("explicit test project creation");
@@ -200,7 +195,7 @@ pub(crate) fn decision_runtime_fixture() -> (
     tokio::runtime::Runtime,
     RuntimeProjectData,
 ) {
-    use hull_core::{CommandId, ProjectId};
+    use hull_core::ProjectId;
 
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
@@ -212,12 +207,7 @@ pub(crate) fn decision_runtime_fixture() -> (
         .unwrap();
     let project = ProjectId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Test project".into(),
-            root.path().to_path_buf(),
-        ))
+        .block_on(runtime.create_project(project, "Test project".into(), root.path().to_path_buf()))
         .unwrap();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),

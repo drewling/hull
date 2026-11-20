@@ -17,9 +17,7 @@ fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    store
-        .create_project(CommandId::new(), project, "Plan test", root)
-        .unwrap();
+    store.create_project(project, "Plan test", root).unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "worker")
         .unwrap();

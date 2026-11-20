@@ -94,7 +94,7 @@ async fn fixture() -> Fixture {
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Project".into(), project_root)
+        .create_project(project, "Project".into(), project_root)
         .await
         .unwrap();
     runtime

@@ -101,12 +101,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         })
         .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            root.path().into(),
-        )
+        .create_project(project, "Garden".into(), root.path().into())
         .await
         .unwrap();
     let lead = runtime

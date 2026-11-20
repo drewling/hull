@@ -16,7 +16,7 @@ async fn approval_confirmation_requires_plain_space(test_cx: &mut gpui::TestAppC
 )]
 async fn approval_confirmation(test_cx: &mut gpui::TestAppContext, activation: &str) {
     use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{CommandId, DecisionQuestionKind, ProjectId};
+    use hull_core::{DecisionQuestionKind, ProjectId};
     use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
@@ -48,7 +48,6 @@ async fn approval_confirmation(test_cx: &mut gpui::TestAppContext, activation: &
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Inbox approval test".into(),
             root.path().to_owned(),
@@ -458,9 +457,7 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{
-        CommandId, DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId,
-    };
+    use hull_core::{DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId};
     use hull_runtime::{DecisionInboxFilter, Runtime, Store};
 
     test_cx.executor().allow_parking();
@@ -482,7 +479,6 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         .expect("test executor");
     executor
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Inbox choice test".into(),
             root.path().to_owned(),

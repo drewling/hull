@@ -29,12 +29,7 @@ async fn create_project_and_seat_at_root(
 ) {
     std::fs::create_dir_all(&root).unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "W3b decision acceptance".into(),
-            root,
-        )
+        .create_project(project, "W3b decision acceptance".into(), root)
         .await
         .unwrap();
     runtime

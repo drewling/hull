@@ -69,7 +69,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     };
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Foreground routine wake test".into(),
             directory.to_path_buf(),

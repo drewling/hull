@@ -11,18 +11,12 @@ fn project_and_seat_roster_persists_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
-    let create_project = CommandId::new();
     let create_seat = CommandId::new();
     let seat = SeatId::new();
 
     let store = Store::open(&database).unwrap();
     store
-        .create_project(
-            create_project,
-            project,
-            "Hull",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Hull", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(create_seat, project, seat, "Builder", "implementer")
@@ -50,9 +44,7 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     let project = ProjectId::new();
     let root = directory.path().join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Hull", &root)
-        .unwrap();
+    store.create_project(project, "Hull", &root).unwrap();
 
     let seat = SeatId::new();
     store
@@ -97,7 +89,7 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     let other_root = directory.path().join(format!("project-{other_project}"));
     std::fs::create_dir_all(&other_root).unwrap();
     store
-        .create_project(CommandId::new(), other_project, "Other", &other_root)
+        .create_project(other_project, "Other", &other_root)
         .unwrap();
     assert!(matches!(
         store.create_seat(
@@ -127,12 +119,7 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Hull",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Hull", std::path::Path::new("/project"))
         .unwrap();
     for index in 0..3 {
         store
@@ -167,12 +154,7 @@ fn roster_pages_cover_every_seat_once() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Hull",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Hull", std::path::Path::new("/project"))
         .unwrap();
     for index in 0..501 {
         store
@@ -222,19 +204,10 @@ fn project_list_persists_roots_and_mutations() {
     let second = ProjectId::new();
     let third = ProjectId::new();
     let store = Store::open(&database).unwrap();
+    store.create_project(first, "First", &root_a).unwrap();
+    store.create_project(second, "Second", &root_b).unwrap();
     store
-        .create_project(CommandId::new(), first, "First", &root_a)
-        .unwrap();
-    store
-        .create_project(CommandId::new(), second, "Second", &root_b)
-        .unwrap();
-    store
-        .create_project(
-            CommandId::new(),
-            third,
-            "Third",
-            std::path::Path::new("/project"),
-        )
+        .create_project(third, "Third", std::path::Path::new("/project"))
         .unwrap();
 
     store.rename_project(first, "  Renamed  ").unwrap();
@@ -279,9 +252,7 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     let project = ProjectId::new();
     let root = directory.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Target", &root)
-        .unwrap();
+    store.create_project(project, "Target", &root).unwrap();
     let target_seat = SeatId::new();
     store
         .create_seat(

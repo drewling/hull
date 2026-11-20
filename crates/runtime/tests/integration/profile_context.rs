@@ -50,12 +50,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Garden".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
