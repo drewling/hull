@@ -10,6 +10,8 @@ The Providers page (approved subscription frame 64424512529) shows two subscript
 - Footer: "A saved connection is checked when a request runs."
 Subscription rows never show keys, endpoints or raw IDs.
 
+Route entries (reported by Runtime, unapproved target display): App lists the non-Subscription entries of provider_route_snapshot, which includes every configured route, beside the OAuth rows. Each entry is classified by its ProviderRouteCredentialMode (ApiKey, Subscription or Keyless), never by provider name. Keyless is a distinct case and is shown as such. Subscription entries stay with the OAuth rows above.
+
 ## Target (not approved, not in App)
 - Add provider opens a chooser (thread 55834575533, user words: "you would just have like the providers, add a provider, you select which one you were gonna add"). Choices: OpenAI, Anthropic, OpenRouter, OpenAI-compatible. Each choice opens its own setup. The chooser and list remain labelled "Provider setup · target" on the canvas.
 - OpenAI-compatible setup: Server URL (HTTPS, or HTTP on localhost or 127.0.0.1 with a port; no credentials, query or fragment), optional API key, Find models (sends the entered key to that server; saves nothing), then choose a returned model and Add.
