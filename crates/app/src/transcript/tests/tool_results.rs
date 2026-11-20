@@ -208,6 +208,36 @@ fn tool_result_urls_are_redacted_without_losing_surrounding_punctuation() {
 }
 
 #[test]
+fn tool_result_url_credentials_are_hidden_with_surrounding_punctuation() {
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "visit (https://alice:fixture-pass@host.test/?token=query-value-123&view=full) done"
+                    .into(),
+            }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
+    let message = Message::new(
+        MessageId::new(),
+        Role::Tool,
+        vec![ContentBlock::ToolResult(result)],
+    );
+    let (_, display) =
+        transcript_display_message(&message).expect("standalone tool result is shown");
+    let copy = message_text(&message);
+    for visible in [&display, &copy, &details] {
+        assert_eq!(visible, "visit ([URL redacted]) done");
+        assert!(
+            !visible.contains("alice")
+                && !visible.contains("fixture-pass")
+                && !visible.contains("query-value-123")
+        );
+    }
+}
+
+#[test]
 fn tool_result_copy_preserves_json_structure_and_masks_each_credential() {
     let input = r#"{"status":"ready","items":[{"api_key":"value-one-123"},{"token":"value-two-456"}],"count":2}"#;
     let result = ToolResult::new(
