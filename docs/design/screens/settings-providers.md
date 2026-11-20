@@ -27,6 +27,7 @@ Discovery keeps every route that finished. If any route failed or was not checke
 | State | What shows |
 |---|---|
 | Not checked | Heading, "Check models" enabled, and "Not checked yet." in each group. No network request until the button is selected. |
+| Sign-in needed | Every route is an OAuth route without credential metadata: "Check models" is disabled, names stay visible, and each group says "Sign in to check models." With a mixed set, "Check models" stays enabled and only eligible routes are checked. |
 | Loading | "Check models" disabled; each group shows "Checking models…". No model rows until a route finishes. |
 | Populated | Each group lists its discovered models; each status line states its count. |
 | Partial | Groups that finished show models; failed or unchecked groups show their status line; the section notice is shown. |
