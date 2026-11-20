@@ -1,4 +1,5 @@
 use super::*;
+use futures_util::FutureExt as _;
 use hull_core::ProjectId;
 use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, Store};
 use std::{cell::RefCell, rc::Rc, time::Duration};
@@ -92,15 +93,57 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         gpui::Modifiers::default(),
     );
     eprintln!("Discover phase: post-remove repository refresh wait");
-    window
-        .condition(&view, |view, _| {
-            !view.loading
-                && view
-                    .repositories
+    let mut last_state = None;
+    let wait_for_refresh = window.condition(&view, |view, _| {
+        let state = (
+            view.loading,
+            view.busy,
+            view.repositories
+                .as_ref()
+                .map(|repositories| repositories.sources.len()),
+            view.error.is_some(),
+            view.task.is_some(),
+        );
+        if last_state != Some(state) {
+            eprintln!(
+                "Discover post-remove state: loading={}, busy={}, sources={:?}, error_present={}, task_present={}",
+                state.0, state.1, state.2, state.3, state.4
+            );
+            last_state = Some(state);
+        }
+        !view.loading
+            && view
+                .repositories
+                .as_ref()
+                .is_some_and(|repositories| repositories.sources.is_empty())
+    });
+    if let Err(panic) = std::panic::AssertUnwindSafe(wait_for_refresh)
+        .catch_unwind()
+        .await
+    {
+        let state = window.update(|_, cx| {
+            let view = view.read(cx);
+            (
+                view.loading,
+                view.busy,
+                view.repositories
                     .as_ref()
-                    .is_some_and(|repositories| repositories.sources.is_empty())
-        })
-        .await;
+                    .map(|repositories| repositories.sources.len()),
+                view.error.is_some(),
+                view.task.is_some(),
+            )
+        });
+        eprintln!(
+            "Discover post-remove timeout snapshot: loading={}, busy={}, sources={:?}, error_present={}, task_present={}, condition_met={}",
+            state.0,
+            state.1,
+            state.2,
+            state.3,
+            state.4,
+            !state.0 && state.2 == Some(0)
+        );
+        std::panic::resume_unwind(panic);
+    }
     let repositories = executor
         .block_on(runtime.github_skill_repositories())
         .unwrap();
