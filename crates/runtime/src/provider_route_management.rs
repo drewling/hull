@@ -450,16 +450,20 @@ fn write_and_verify_route_add(
     prepared: &PreparedRouteAdd,
     source_revision: &SourceRevision,
 ) -> RouteAddWriteOutcome {
-    let Some((_current_file, _current_document, current_revision)) =
-        (match read_host_provider_route_document(data_dir) {
-            Ok(Some(current)) => Some(current),
-            Ok(None) | Err(_) => None,
-        })
-    else {
-        return RouteAddWriteOutcome::Unknown {
-            current_revision: None,
+    let (_current_file, _current_document, current_revision) =
+        match read_host_provider_route_document(data_dir) {
+            Ok(Some(current)) => current,
+            Ok(None) => {
+                return RouteAddWriteOutcome::Stale {
+                    current_revision: None,
+                };
+            }
+            Err(_) => {
+                return RouteAddWriteOutcome::Unknown {
+                    current_revision: None,
+                };
+            }
         };
-    };
     if &current_revision != source_revision {
         return RouteAddWriteOutcome::Stale {
             current_revision: Some(current_revision),
@@ -977,6 +981,112 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), concurrent_bytes);
         assert!(clear_route_add_credential(Some((store, reference.clone()))));
         assert!(!observer.contains(reference).unwrap());
+    }
+
+    #[tokio::test]
+    async fn route_add_cleans_key_when_file_is_missing_at_prewrite_check() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let path = crate::host_provider_routes_path(data_dir);
+        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
+            .unwrap()
+            .unwrap();
+        let draft = ProviderRouteDraftHandle {
+            provider: ProviderRouteSetupKind::OpenAiApiKey,
+            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+            model_ids: HashSet::from(["selected-model".to_owned()]),
+            source_revision: Some(source_revision.clone()),
+        };
+        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
+        let reference = prepared.credential_ref.as_ref().unwrap();
+        let (store, observer) =
+            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
+        store
+            .set(reference, draft.api_key.as_ref().unwrap())
+            .unwrap();
+        assert!(observer.contains(reference).unwrap());
+
+        std::fs::remove_file(&path).unwrap();
+        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
+        assert!(matches!(
+            &write_outcome,
+            RouteAddWriteOutcome::Stale {
+                current_revision: None
+            }
+        ));
+        let runtime = new_runtime(data_dir);
+        let outcome = runtime
+            .finish_provider_route_add(
+                data_dir,
+                Some((store, reference.clone())),
+                source_revision,
+                write_outcome,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ProviderRouteAddOutcome::Stale {
+                current_revision: None
+            }
+        ));
+        assert!(!observer.contains(reference).unwrap());
+        assert!(!path.exists());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn route_add_keeps_key_when_prewrite_route_read_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let path = crate::host_provider_routes_path(data_dir);
+        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
+            .unwrap()
+            .unwrap();
+        let draft = ProviderRouteDraftHandle {
+            provider: ProviderRouteSetupKind::OpenAiApiKey,
+            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+            model_ids: HashSet::from(["selected-model".to_owned()]),
+            source_revision: Some(source_revision.clone()),
+        };
+        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
+        let reference = prepared.credential_ref.as_ref().unwrap();
+        let (store, observer) =
+            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
+        store
+            .set(reference, draft.api_key.as_ref().unwrap())
+            .unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
+        assert!(matches!(
+            &write_outcome,
+            RouteAddWriteOutcome::Unknown {
+                current_revision: None
+            }
+        ));
+        let runtime = new_runtime(data_dir);
+        let outcome = runtime
+            .finish_provider_route_add(
+                data_dir,
+                Some((store, reference.clone())),
+                source_revision,
+                write_outcome,
+            )
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ProviderRouteAddOutcome::Unknown {
+                current_revision: None
+            }
+        ));
+        assert!(observer.contains(reference).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[test]
