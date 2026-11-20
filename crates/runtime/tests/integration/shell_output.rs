@@ -218,6 +218,26 @@ fn shell_provider(
     })
 }
 
+const SHELL_OUTPUT_FILE_SIZE_LIMIT: libc::rlimit = libc::rlimit {
+    rlim_cur: 1 << 20,
+    rlim_max: 1 << 20,
+};
+
+async fn last_tool_outcome(runtime: &Runtime, run: RunId) -> hull_core::ToolOutcome {
+    runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap()
+        .blocks
+        .iter()
+        .flat_map(|row| row.message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
 async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::ToolOutcome {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -238,19 +258,7 @@ async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::T
         .wait_for_completion()
         .await
         .unwrap();
-    let page = runtime
-        .transcript_content_page(None, run, None, 100, 65536)
-        .await
-        .unwrap();
-    let outcome = page
-        .blocks
-        .iter()
-        .flat_map(|row| row.message.content())
-        .find_map(|block| match block {
-            ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
-            _ => None,
-        })
-        .unwrap();
+    let outcome = last_tool_outcome(&runtime, run).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     outcome
 }
@@ -351,6 +359,70 @@ async fn background_shell_output_can_be_read_from_the_start_after_large_output()
 #[tokio::test]
 async fn failed_foreground_output_can_be_continued_without_replaying_the_command() {
     shell_output_can_be_reconstructed("run", true).await;
+}
+
+#[tokio::test]
+async fn shell_output_storage_failure_is_reported_without_replaying_the_command() {
+    const CHILD_PROCESS: &str = "HULL_SHELL_OUTPUT_FAILURE_TEST_CHILD";
+    if std::env::var_os(CHILD_PROCESS).is_none() {
+        let temporary = tempfile::tempdir().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "shell_output_storage_failure_is_reported_without_replaying_the_command",
+                "--nocapture",
+            ])
+            .env(CHILD_PROCESS, "1")
+            .env("TMPDIR", temporary.path())
+            .status()
+            .unwrap();
+        assert!(child.success(), "isolated storage failure scenario failed");
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "shell",
+            "shell",
+            json!({"project_id":project,"action":"run","command":"printf x >> execution-count; head -c 2097152 /dev/zero | tr '\\0' x"}),
+        ),
+        text_turn("done"),
+    ]));
+    let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
+    // SAFETY: This test runs in its own child process, so the process-wide limit cannot affect other tests.
+    assert_ne!(
+        unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) },
+        libc::SIG_ERR
+    );
+    // SAFETY: The limit is scoped to the child process dedicated to this output-storage test.
+    assert_eq!(
+        unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &SHELL_OUTPUT_FILE_SIZE_LIMIT) },
+        0
+    );
+
+    let run = RunId::new();
+    let completed = runtime
+        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await;
+    assert!(completed.is_ok(), "output storage failure is a tool result");
+    let outcome = last_tool_outcome(&runtime, run).await;
+    assert!(matches!(
+        outcome,
+        hull_core::ToolOutcome::Error { code, message }
+            if code == "shell_output_unavailable"
+                && message.contains("output is incomplete")
+                && message.contains("do not retry")
+    ));
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("project/execution-count")).unwrap(),
+        "x"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
