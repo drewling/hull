@@ -76,13 +76,20 @@ impl RouteManagement {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
+        let retry_runtime_refresh = self.retry_runtime_refresh;
+        let recovery_notice = if retry_runtime_refresh {
+            self.notice
+        } else {
+            None
+        };
         self.cancel_preview();
         self.flow = None;
         self.data.clone_from(&data);
         self.snapshot = None;
         self.loading = false;
-        self.notice = None;
-        self.retry_runtime_refresh = false;
+        // Reloading the saved snapshot does not refresh Runtime's route registry.
+        self.notice = recovery_notice;
+        self.retry_runtime_refresh = retry_runtime_refresh;
         drop(self.load_task.take());
         if let Some(data) = data {
             self.load_snapshot(data, cx);

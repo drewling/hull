@@ -4,6 +4,10 @@ use hull_runtime::ProviderRouteCredentialMode;
 use std::{
     io::{Read, Write},
     net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -61,6 +65,157 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
             .any(|label| label.contains("Subscription route"))
     );
 
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn pending_runtime_refresh_survives_settings_reopen_and_manual_recovery(
+    test_cx: &mut TestAppContext,
+) {
+    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let data = host.data();
+    let refresh_events = Arc::new(AtomicUsize::new(0));
+    let observed_events = Arc::clone(&refresh_events);
+    let _subscription = test_cx.update(|cx| {
+        cx.subscribe(
+            &settings,
+            move |_, event: &crate::settings_view::SettingsEvent, _| {
+                if matches!(event, crate::settings_view::SettingsEvent::ProviderChanged) {
+                    observed_events.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+        )
+    });
+
+    append_openrouter_route(root.path());
+    hull_runtime::load_host_provider_routes(root.path()).expect("saved route is valid");
+    let persisted = data
+        .provider_route_snapshot()
+        .await
+        .expect("saved route snapshot loads");
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.apply_add_result(
+                Ok(hull_runtime::ProviderRouteAddOutcome::Partial {
+                    snapshot: persisted.clone(),
+                }),
+                cx,
+            );
+        });
+    });
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.set_runtime_state(Some(data.clone()), false, cx)
+        });
+    });
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.is_loaded()
+                && !view.provider_profiles.route_management.is_loading()
+        })
+        .await;
+    assert_eq!(refresh_events.load(Ordering::SeqCst), 0);
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Refresh routes")
+    );
+
+    click_label(&mut window, "Refresh routes");
+    window
+        .condition(&settings, |view, _| {
+            let routes = &view.provider_profiles.route_management;
+            !routes.retry_runtime_refresh
+                && routes
+                    .notice
+                    .is_some_and(|notice| notice.message == "Provider routes refreshed.")
+        })
+        .await;
+    assert_eq!(refresh_events.load(Ordering::SeqCst), 1);
+    assert_eq!(route_snapshot(&settings, &mut window), persisted);
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn uncertain_add_recovery_survives_settings_reopen_and_manual_refresh(
+    test_cx: &mut TestAppContext,
+) {
+    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let data = host.data();
+    let refresh_events = Arc::new(AtomicUsize::new(0));
+    let observed_events = Arc::clone(&refresh_events);
+    let _subscription = test_cx.update(|cx| {
+        cx.subscribe(
+            &settings,
+            move |_, event: &crate::settings_view::SettingsEvent, _| {
+                if matches!(event, crate::settings_view::SettingsEvent::ProviderChanged) {
+                    observed_events.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+        )
+    });
+
+    append_openrouter_route(root.path());
+    hull_runtime::load_host_provider_routes(root.path()).expect("saved route is valid");
+    let persisted = data
+        .provider_route_snapshot()
+        .await
+        .expect("saved route snapshot loads");
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles.route_management.apply_add_result(
+                Ok(hull_runtime::ProviderRouteAddOutcome::Unknown {
+                    current_revision: None,
+                }),
+                cx,
+            );
+        });
+    });
+    window
+        .condition(&settings, |view, _| {
+            let routes = &view.provider_profiles.route_management;
+            !routes.is_loading()
+                && routes.notice.is_some_and(|notice| {
+                    notice.message
+                        == "Add status is uncertain. Review the refreshed list before trying again."
+                })
+        })
+        .await;
+    window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.set_runtime_state(Some(data.clone()), false, cx)
+        });
+    });
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.is_loaded()
+                && !view.provider_profiles.route_management.is_loading()
+        })
+        .await;
+    assert_eq!(refresh_events.load(Ordering::SeqCst), 0);
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Refresh routes")
+    );
+
+    click_label(&mut window, "Refresh routes");
+    window
+        .condition(&settings, |view, _| {
+            !view
+                .provider_profiles
+                .route_management
+                .retry_runtime_refresh
+                && view
+                    .provider_profiles
+                    .route_management
+                    .notice
+                    .is_some_and(|notice| notice.message == "Provider routes refreshed.")
+        })
+        .await;
+    assert_eq!(refresh_events.load(Ordering::SeqCst), 1);
+    assert_eq!(route_snapshot(&settings, &mut window), persisted);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

@@ -74,7 +74,8 @@ fn render_notice(
                 .child(notice.message),
         )
         .when(
-            route_management.retry_runtime_refresh
+            route_management.data.is_some()
+                && route_management.retry_runtime_refresh
                 && !route_management.is_refreshing_runtime()
                 && !route_management.is_loading(),
             |row| {
