@@ -13,9 +13,9 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 | No successful snapshot | "MCP servers haven't been read for this project yet." No list. |
 | Successful empty | "No MCP servers were configured at the last project open." Historical copy, never present tense. |
 | Unavailable (no snapshot) | "MCP servers couldn't be read for this project." Shown only when no earlier successful snapshot exists. No raw error, path or config. |
-| Earlier snapshot, latest open failed | The rows of the last successful registration, under the source label "Last successful registration", and a separate notice: "Latest project-open status unavailable." The rows keep their own statuses. The notice is generic and reads "Latest project-open status unavailable."; it never names the error. No raw error, timestamp or health. |
-| Earlier empty snapshot, latest open failed | The historical empty state ("No MCP servers were configured at the last project open.") under the source label "Last successful registration", plus the generic notice "Latest project-open status unavailable." |
-| No snapshot, latest open failed | Generic unavailable: "MCP servers couldn't be read for this project." No list, no earlier rows. |
+| Earlier snapshot, recorded project-open issue | The rows of the last successful registration, under the source label "Last successful registration", and a separate note: "A project-open issue is recorded; its recency is unknown." The rows keep their own statuses. The notice is generic and reads "Latest project-open status unavailable."; it never names the error. No raw error, timestamp or health. |
+| Earlier empty snapshot, recorded project-open issue | The historical empty state ("No MCP servers were configured at the last project open.") under the source label "Last successful registration", plus the same separate note "A project-open issue is recorded; its recency is unknown." |
+| No snapshot, recorded project-open issue | Generic unavailable: "MCP servers couldn't be read for this project." No list, no earlier rows. |
 | No snapshot, no recorded issue | "No successful observation yet for this project." No list. |
 | Populated | One row per entry: name (or "Unnamed server"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
