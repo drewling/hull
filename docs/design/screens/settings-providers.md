@@ -1,5 +1,5 @@
 # Settings > Providers: available models
-Job: See every model Hull can use right now, grouped by the configured provider that offers it: OpenRouter and each OpenAI-compatible instance. Codex and Claude sign-in rows stay separate.
+Job: See every model Hull can use right now, grouped by the configured provider that offers it: Codex, Claude, OpenRouter and each OpenAI-compatible instance. The subscription sign-in rows above stay separate.
 Primary action: "Check models". Discovery is a network request, so it runs only when the user selects it, never on page open.
 
 ## Layout
@@ -29,7 +29,7 @@ Discovery keeps every route that finished. If any route failed or was not checke
 | Loading | "Check models" disabled; each group shows "Checking models…". No model rows until a route finishes. |
 | Populated | Each group lists its discovered models; each status line states its count. |
 | Partial | Groups that finished show models; failed or unchecked groups show their status line; the section notice is shown. |
-| Timed out | Section notice "Checking connected provider models timed out. Try again."; routes not finished show "Not checked before the timeout."; finished routes keep their models. "Try again" is text only: the screen has no retry control, and reopening the page checks again. |
+| Timed out | Section notice "Checking connected provider models timed out. Try again."; routes not finished show "Not checked before the timeout."; finished routes keep their models. "Try again" is text only: the button is "Check models", and nothing runs again until the user selects it. |
 | No routes | "No routes are configured." and "Hull uses only routes listed in the route file." No add action. |
 | Unavailable | "Provider settings couldn't be read. Hull has no configured routes until the file is fixed." Shown instead of groups. |
 | Subscription only | Sign-in rows show; the available-models section shows "No routes are configured.". |
