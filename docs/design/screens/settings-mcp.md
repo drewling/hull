@@ -8,15 +8,16 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 ## States
 | State | What shows |
 |---|---|
+| Loading | "Reading MCP servers for this project…" while the snapshot is fetched. Reset to Loading whenever the selected project changes. Never shown as "None" or "no observation". |
 | No project | "Open a project to see its MCP servers." No list. |
 | No successful snapshot | "MCP servers haven't been read for this project yet." No list. |
-| Successful empty | "No MCP servers are configured for this project." |
+| Successful empty | "No MCP servers were configured at the last project open." Historical copy, never present tense. |
 | Unavailable or read error | "MCP servers couldn't be read for this project." No raw error, path or config. |
-| Populated | One row per entry: name (or "Name unavailable"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
+| Populated | One row per entry: name (or "Unnamed server"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
 ## Rules
 - Label the whole page "as of the last project open". Show no timestamp, no health, and no "connected" wording.
-- Name and transport are optional in the snapshot. When the name is absent, show "Name unavailable"; when the transport is absent, show "Unknown transport". Never guess either from the status. Render name and transport as plain escaped text, never as markup or links.
+- Name and transport are optional in the snapshot. When the name is absent, show "Unnamed server" (a UI-only fallback label); when the transport is absent, show "Unknown transport". Never guess either from the status. Render name and transport as plain escaped text, never as markup or links.
 - Status words are fixed: Registered, Skipped, Unknown. Do not reword them per entry.
 - No raw error text, server command, URL, environment or config value appears on the page.
 - No add, edit, remove, refresh or retry control, and no control that implies one.
