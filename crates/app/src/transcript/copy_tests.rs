@@ -153,7 +153,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
                             ToolCallId::new(),
                             ToolOutcome::Success {
                                 content: vec![ContentBlock::Text {
-                                    text: "Before\nOPENAI_API_KEY=fixture-value-123\nAfter".into(),
+                                    text: "Before\nOPENAI_API_KEY=fixture-value-123\nFound at (https://output.example/private?search=fixture-query). After".into(),
                                 }],
                             },
                         ))],
@@ -180,6 +180,11 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             .and_then(|item| item.text())
             .expect("copied text");
         assert!(copy.contains("Before") && copy.contains("After"));
+        assert!(
+            copy.contains("Found at ([URL redacted]). After"),
+            "tool copy should redact URLs and preserve surrounding text"
+        );
+        assert!(!copy.contains("output.example") && !copy.contains("fixture-query"));
         assert!(!copy.contains("fixture-value-123"));
     });
 }
