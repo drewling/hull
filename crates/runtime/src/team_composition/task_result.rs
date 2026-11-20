@@ -56,7 +56,7 @@ pub(crate) async fn read_project_task_result(
                 message: "task-result pagination is unavailable because cursor integrity protection could not be used".into(),
             };
         }
-        Err(RuntimeError::Store(StoreError::InvalidTranscriptCursor)) => return invalid_cursor(),
+        Err(RuntimeError::Store(StoreError::InvalidCursor)) => return invalid_cursor(),
         Err(RuntimeError::Store(
             StoreError::TodoNotAuthorized
             | StoreError::WrongOwner

@@ -450,3 +450,188 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
+
+fn save_hull_plan(
+    store: &Store,
+    seat: hull_core::SeatId,
+    expected_revision: u64,
+    title_prefix: &str,
+    item_count: usize,
+) {
+    let run = RunId::new();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    let items = (0..item_count)
+        .map(|index| hull_core::TodoItem {
+            id: hull_core::TodoItemId::new(),
+            title: format!("{title_prefix} {index}"),
+            status: if index == 0 {
+                TodoStatus::InProgress
+            } else {
+                TodoStatus::Pending
+            },
+            blocked_reason: None,
+        })
+        .collect();
+    store
+        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
+            seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision,
+            content: hull_core::TodoPlanContent { items },
+        })
+        .unwrap();
+    store
+        .finish_run(run, RunState::Completed, seat, None)
+        .unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test drives the explicit page action and verifies the complete canonical plan."
+)]
+#[gpui::test]
+async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    save_hull_plan(&store, seat, 0, "Page step", 10);
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE
+                    && plan.total_items == 10
+                    && plan.next_cursor.is_some())
+        })
+        .await;
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
+            if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE)
+        );
+    });
+    let expand = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| snapshot.label() == Some("Expand work plan"))
+            .expect("saved plan has an expand action")
+            .bounds()
+    });
+    window.simulate_click(expand.center(), Modifiers::default());
+    window.condition(&view, |view, _| view.expanded).await;
+    let load_more = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| snapshot.label() == Some("Load more saved steps"))
+            .expect("the next page has an explicit action")
+            .bounds()
+    });
+    window.simulate_click(load_more.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.len() == 10 && plan.next_cursor.is_none())
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let TodoPlanLoadState::Ready(plan) = &view.state else {
+            panic!("the full saved plan is ready");
+        };
+        assert_eq!(
+            plan.items.last().map(|item| item.title.as_str()),
+            Some("Page step 9")
+        );
+    });
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test drives a stale cursor through the view and verifies explicit refresh behavior."
+)]
+#[gpui::test]
+async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let seat = runtime.hull_seat_id();
+    save_hull_plan(&store, seat, 0, "Old step", 10);
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE && plan.next_cursor.is_some())
+        })
+        .await;
+    let expand = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| snapshot.label() == Some("Expand work plan"))
+            .expect("saved plan has an expand action")
+            .bounds()
+    });
+    window.simulate_click(expand.center(), Modifiers::default());
+    window.condition(&view, |view, _| view.expanded).await;
+    save_hull_plan(&store, seat, 1, "New step", 10);
+    let load_more = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| snapshot.label() == Some("Load more saved steps"))
+            .expect("the next page has an explicit action")
+            .bounds()
+    });
+    window.simulate_click(load_more.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            matches!(view.state, TodoPlanLoadState::Changed)
+        })
+        .await;
+    let refresh = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|snapshot| snapshot.label() == Some("Refresh changed saved plan"))
+            .expect("a changed plan offers an explicit refresh")
+            .bounds()
+    });
+    window.simulate_click(refresh.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.first().is_some_and(|item| item.title == "New step 0")
+                    && plan.revision == 2)
+        })
+        .await;
+}

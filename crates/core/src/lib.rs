@@ -72,7 +72,8 @@ pub use seat_view::{
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
-    MAX_TODO_PLAN_SERIALIZED_BYTES, TodoItem, TodoPlan, TodoPlanContent, TodoPlanError, TodoStatus,
+    MAX_TODO_PLAN_SERIALIZED_BYTES, TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent,
+    TodoPlanCursor, TodoPlanError, TodoPlanPage, TodoStatus,
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,
@@ -84,10 +85,13 @@ pub use user_profile::{
 };
 pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
-    CreateProjectLeadWorkInput, CreateWorkInput, PendingWorkObligations,
-    ProjectActiveWorkCandidate, ProjectActiveWorkListItem, ProjectActiveWorkListPage,
-    ProjectActiveWorkPage, ProjectWorkItem, ProjectWorkPage, TaskState, WakeStopReason, WakeTarget,
-    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeRecord, WorkSnapshot,
+    CreateProjectLeadWorkInput, CreateWorkInput, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
+    PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
+    ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
+    ProjectTaskTitleCursor, ProjectTaskTitlePage, ProjectWorkItem, ProjectWorkPage, TaskState,
+    WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeStopReason, WakeTarget,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
+    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

@@ -150,3 +150,439 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), recorded);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store acceptance test covers bounded title and outcome pages, cursor scope/revision errors, and oversized evidence in one fixture."
+)]
+fn completed_result_and_task_title_are_explicitly_paged() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let title = "🧭".repeat(2_500);
+    store
+        .create_project(project, "Paged result", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .unwrap();
+    store
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: title.clone(),
+            outcome: "Done".into(),
+            done_condition: "Recorded".into(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
+        .unwrap();
+    let evidence: Vec<_> = (0..9)
+        .map(|index| hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new(format!("evidence/{index}.txt")).unwrap(),
+            content_hash: hull_core::ContentHash::sha256(index.to_string().as_bytes()),
+            media_type: Some("text/plain".into()),
+        })
+        .collect();
+    store
+        .declare_work_completed(
+            task,
+            run,
+            AttemptId::FIRST,
+            owner,
+            "Initial result".into(),
+            evidence.clone(),
+        )
+        .unwrap();
+    store
+        .finish_run(run, hull_core::RunState::Completed, owner, None)
+        .unwrap();
+    let extended_result = "🧭".repeat(2_500);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_result=?1 WHERE id=?2",
+            rusqlite::params![extended_result, task.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    let summary = store.project_completed_work(project, 1, 0).unwrap();
+    let summary = summary.first().unwrap();
+    assert_eq!(summary.task, task);
+    assert!(summary.task_revision > 0);
+    assert_eq!(summary.title, title.chars().take(256).collect::<String>());
+    assert!(summary.title_truncated);
+    assert_eq!(summary.result_preview, Some("🧭".repeat(256)));
+    assert!(summary.result_preview_has_more);
+    assert!(summary.outcome_revision.is_some());
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(&[], project, task, None),
+        Err(hull_store::StoreError::WorkNotAuthorized)
+    ));
+
+    let first_title = store
+        .get_project_task_title_page_for_user(&[project], project, task, None)
+        .unwrap();
+    assert_eq!(first_title.task_revision, summary.task_revision);
+    assert_eq!(first_title.title, "🧭".repeat(2_048));
+    let stale_title_cursor = first_title.next_cursor.clone().unwrap();
+    let invalid_title_cursor = hull_core::ProjectTaskTitleCursor {
+        project,
+        task,
+        task_revision: first_title.task_revision,
+        byte_offset: 1,
+    };
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(
+            &[project],
+            project,
+            task,
+            Some(invalid_title_cursor)
+        ),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut wrong_title_project = stale_title_cursor.clone();
+    wrong_title_project.project = ProjectId::new();
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(
+            &[project],
+            project,
+            task,
+            Some(wrong_title_project)
+        ),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut wrong_title_task = stale_title_cursor.clone();
+    wrong_title_task.task = TaskId::new();
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(
+            &[project],
+            project,
+            task,
+            Some(wrong_title_task)
+        ),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut title = first_title.title;
+    let mut cursor = first_title.next_cursor;
+    while let Some(next_cursor) = cursor {
+        let page = store
+            .get_project_task_title_page_for_user(&[project], project, task, Some(next_cursor))
+            .unwrap();
+        title.push_str(&page.title);
+        cursor = page.next_cursor;
+    }
+    assert_eq!(title, "🧭".repeat(2_500));
+
+    let first_outcome = store
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first_outcome.source_task, task);
+    assert_eq!(first_outcome.kind, hull_core::WorkOutcomeKind::Completion);
+    assert_eq!(
+        first_outcome.outcome_revision,
+        summary.outcome_revision.unwrap()
+    );
+    assert_eq!(first_outcome.text, "🧭".repeat(2_048));
+    assert!(first_outcome.text_has_more);
+    assert_eq!(
+        first_outcome.evidence,
+        evidence.iter().take(8).cloned().collect::<Vec<_>>()
+    );
+    assert!(first_outcome.evidence_has_more);
+    let next = first_outcome.next_cursor.clone().unwrap();
+    let mut split_character = next.clone();
+    split_character.text_offset = 1;
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, Some(split_character)),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut wrong_outcome_project = next.clone();
+    wrong_outcome_project.project = ProjectId::new();
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(
+            &[project],
+            project,
+            task,
+            Some(wrong_outcome_project)
+        ),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut wrong_outcome_task = next.clone();
+    wrong_outcome_task.task = TaskId::new();
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, Some(wrong_outcome_task)),
+        Err(hull_store::StoreError::InvalidCursor)
+    ));
+    let mut changed_kind = next.clone();
+    changed_kind.kind = hull_core::WorkOutcomeKind::Cancellation;
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, Some(changed_kind)),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    let stale_outcome_cursor = next.clone();
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[], project, task, Some(next.clone())),
+        Err(hull_store::StoreError::WorkNotAuthorized)
+    ));
+    let second_outcome = store
+        .get_work_outcome_page_for_user(&[project], project, task, Some(next))
+        .unwrap()
+        .unwrap();
+    assert_eq!(second_outcome.text_offset, 8_192);
+    assert_eq!(second_outcome.text, "🧭".repeat(452));
+    assert!(!second_outcome.text_has_more);
+    assert_eq!(second_outcome.evidence_offset, 8);
+    assert_eq!(
+        second_outcome.evidence,
+        evidence.iter().skip(8).cloned().collect::<Vec<_>>()
+    );
+    assert!(!second_outcome.evidence_has_more);
+    assert!(second_outcome.next_cursor.is_none());
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    let oversized_evidence = format!("[]{}", " ".repeat(70 * 1024));
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_evidence_json=?1 WHERE id=?2",
+            rusqlite::params![oversized_evidence, task.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    assert_eq!(
+        store.project_completed_work(project, 1, 0).unwrap().len(),
+        1
+    );
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, None),
+        Err(hull_store::StoreError::LimitExceeded)
+    ));
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET revision=revision+1,outcome_revision=outcome_revision+1 WHERE id=?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(
+            &[project],
+            project,
+            task,
+            Some(stale_title_cursor)
+        ),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, Some(stale_outcome_cursor)),
+        Err(hull_store::StoreError::RevisionConflict)
+    ));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store regression test verifies source-task binding for both user and live run-owner reads."
+)]
+fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let other_task = TaskId::new();
+    store
+        .create_project(project, "Source binding", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .unwrap();
+    let reader = SeatId::new();
+    store
+        .create_seat(CommandId::new(), project, reader, "Reader", "worker")
+        .unwrap();
+    for (id, title) in [(task, "Task"), (other_task, "Other task")] {
+        store
+            .create_work(CreateWorkInput {
+                task: id,
+                scope: Scope::new(project, None, None).unwrap(),
+                title: title.into(),
+                outcome: "Done".into(),
+                done_condition: "Recorded".into(),
+                owner,
+                source_revision: None,
+            })
+            .unwrap();
+    }
+    let reader_task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            task: reader_task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Reader task".into(),
+            outcome: "Read".into(),
+            done_condition: "Outcome is read".into(),
+            owner: reader,
+            source_revision: None,
+        })
+        .unwrap();
+    let reader_run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: reader_run,
+            target: hull_core::RunTarget::Project {
+                project,
+                task: reader_task,
+            },
+            seat: reader,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
+        .unwrap();
+    store
+        .declare_work_completed(
+            task,
+            run,
+            AttemptId::FIRST,
+            owner,
+            "Completed".into(),
+            Vec::new(),
+        )
+        .unwrap();
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_source_task_id=?1 WHERE id=?2",
+            rusqlite::params![other_task.to_string(), task.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, task, None),
+        Err(hull_store::StoreError::MalformedRecord)
+    ));
+    assert!(matches!(
+        store.get_work_outcome_page_for_run_owner(
+            &hull_core::RunContext {
+                run: reader_run,
+                owner: reader,
+                target: hull_core::RunTarget::Project {
+                    project,
+                    task: reader_task,
+                },
+            },
+            AttemptId::FIRST,
+            task,
+            None,
+        ),
+        Err(hull_store::StoreError::MalformedRecord)
+    ));
+}
+
+#[test]
+fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let foreign_project = ProjectId::new();
+    let owner = SeatId::new();
+    let foreign_owner = SeatId::new();
+    let task = TaskId::new();
+    let foreign_task = TaskId::new();
+    let project_root = directory.path().join("project");
+    let foreign_root = directory.path().join("foreign");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&foreign_root).unwrap();
+    store
+        .create_project(project, "Read scope", &project_root)
+        .unwrap();
+    store
+        .create_project(foreign_project, "Foreign", &foreign_root)
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .unwrap();
+    store
+        .create_seat(
+            CommandId::new(),
+            foreign_project,
+            foreign_owner,
+            "Foreign worker",
+            "worker",
+        )
+        .unwrap();
+    for (project_id, seat, id, title) in [
+        (project, owner, task, "Task without result"),
+        (foreign_project, foreign_owner, foreign_task, "Foreign task"),
+    ] {
+        store
+            .create_work(CreateWorkInput {
+                task: id,
+                scope: Scope::new(project_id, None, None).unwrap(),
+                title: title.into(),
+                outcome: "Done".into(),
+                done_condition: "Recorded".into(),
+                owner: seat,
+                source_revision: None,
+            })
+            .unwrap();
+    }
+    assert!(
+        store
+            .get_work_outcome_page_for_user(&[project], project, task, None)
+            .unwrap()
+            .is_none()
+    );
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[], project, task, None),
+        Err(hull_store::StoreError::WorkNotAuthorized)
+    ));
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, TaskId::new(), None),
+        Err(hull_store::StoreError::TaskNotFound)
+    ));
+    assert!(matches!(
+        store.get_work_outcome_page_for_user(&[project], project, foreign_task, None),
+        Err(hull_store::StoreError::ProjectNotFound)
+    ));
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(&[], project, task, None),
+        Err(hull_store::StoreError::WorkNotAuthorized)
+    ));
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(&[project], project, TaskId::new(), None),
+        Err(hull_store::StoreError::TaskNotFound)
+    ));
+    assert!(matches!(
+        store.get_project_task_title_page_for_user(&[project], project, foreign_task, None),
+        Err(hull_store::StoreError::ProjectNotFound)
+    ));
+}

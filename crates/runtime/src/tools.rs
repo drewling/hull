@@ -80,6 +80,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_active_work(project));
     tools.push(ToolRegistration::project_read_task_result(project));
+    tools.push(ToolRegistration::project_read_work_outcome(project));
     tools.push(ToolRegistration::project_list_missions(project));
     tools.push(ToolRegistration::project_create_mission(project));
     tools.push(ToolRegistration::project_create_slice(project));
@@ -301,6 +302,9 @@ pub(crate) enum ToolBackend {
     ProjectReadTaskResult {
         project: ProjectId,
     },
+    ProjectReadWorkOutcome {
+        project: ProjectId,
+    },
     ProjectListMissions {
         project: ProjectId,
     },
@@ -382,6 +386,7 @@ impl ToolRegistration {
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectReadTaskResult { project }
+            | ToolBackend::ProjectReadWorkOutcome { project }
             | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }

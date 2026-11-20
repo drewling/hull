@@ -154,45 +154,59 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     store.ensure_project_lead(project, lead, None).unwrap();
     let lead_run = active_run(&store, project, lead);
     let plan = store
-        .get_seat_todo_plan_for_run_owner(lead_run, hull_core::AttemptId::FIRST, lead, worker)
-        .unwrap();
-    assert_eq!(plan.seat, worker);
-    assert_eq!(plan.items, [] as [hull_core::TodoItem; 0]);
-    assert_eq!(
-        store
-            .get_seat_todo_plan_for_run_owner(
-                lead_run,
-                hull_core::AttemptId::FIRST,
-                lead,
-                foreign_seat
-            )
-            .unwrap()
-            .project,
-        Some(foreign_project)
-    );
-    assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(
+        .get_seat_todo_plan_page_for_run_owner(
             lead_run,
             hull_core::AttemptId::FIRST,
             lead,
-            SeatId::new()
+            worker,
+            None,
+        )
+        .unwrap();
+    assert_eq!(plan.project, Some(project));
+    assert_eq!(plan.seat, worker);
+    assert!(plan.items.is_empty());
+    assert_eq!(plan.total_items, 0);
+    assert!(plan.next_cursor.is_none());
+    let foreign_plan = store
+        .get_seat_todo_plan_page_for_run_owner(
+            lead_run,
+            hull_core::AttemptId::FIRST,
+            lead,
+            foreign_seat,
+            None,
+        )
+        .unwrap();
+    assert_eq!(foreign_plan.project, Some(foreign_project));
+    assert_eq!(foreign_plan.seat, foreign_seat);
+    assert!(matches!(
+        store.get_seat_todo_plan_page_for_run_owner(
+            lead_run,
+            hull_core::AttemptId::FIRST,
+            lead,
+            SeatId::new(),
+            None,
         ),
         Err(StoreError::SeatNotFound)
     ));
     let worker_run = active_run(&store, project, worker);
-    assert_eq!(
-        store
-            .get_seat_todo_plan_for_run_owner(worker_run, hull_core::AttemptId::FIRST, worker, lead)
-            .unwrap()
-            .seat,
-        lead
-    );
+    let lead_plan = store
+        .get_seat_todo_plan_page_for_run_owner(
+            worker_run,
+            hull_core::AttemptId::FIRST,
+            worker,
+            lead,
+            None,
+        )
+        .unwrap();
+    assert_eq!(lead_plan.project, Some(project));
+    assert_eq!(lead_plan.seat, lead);
     assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(
+        store.get_seat_todo_plan_page_for_run_owner(
             worker_run,
             hull_core::AttemptId::FIRST,
             lead,
-            worker
+            worker,
+            None,
         ),
         Err(StoreError::WrongOwner)
     ));
@@ -279,7 +293,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
         .unwrap();
     let stale = hull_core::AttemptId::FIRST.next().unwrap();
     assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(first_run, stale, first, first),
+        store.get_seat_todo_plan_page_for_run_owner(first_run, stale, first, first, None),
         Err(StoreError::WrongOwner)
     ));
     let attempt = ReplaceSeatTodoPlanInput {
@@ -353,6 +367,140 @@ fn host_plan_write(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store acceptance test exercises full todo paging, authorization, cursor validation, and revision conflicts."
+)]
+fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(project, "Paged plan", directory.path())
+        .unwrap();
+    store
+        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .unwrap();
+    let run = active_run(&store, project, seat);
+    let mut items = vec![in_progress_todo("Active item".into())];
+    items.extend((0..17).map(|index| TodoItem {
+        id: TodoItemId::new(),
+        title: format!("Pending {index}"),
+        status: TodoStatus::Pending,
+        blocked_reason: None,
+    }));
+    let saved = store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision: 0,
+            content: TodoPlanContent {
+                items: items.clone(),
+            },
+        })
+        .unwrap();
+    let first = store
+        .get_seat_todo_plan_page(Actor::User, &[project], Some(project), seat, None)
+        .unwrap();
+    assert_eq!(first.items, items[..8].to_vec());
+    assert_eq!(first.offset, 0);
+    assert_eq!(first.total_items, 18);
+    let cursor = first.next_cursor.clone().unwrap();
+    let second = store
+        .get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            Some(cursor.clone()),
+        )
+        .unwrap();
+    assert_eq!(second.items, items[8..16].to_vec());
+    assert_eq!(second.offset, 8);
+    let third = store
+        .get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            second.next_cursor,
+        )
+        .unwrap();
+    assert_eq!(third.items, items[16..].to_vec());
+    assert!(third.next_cursor.is_none());
+    assert!(matches!(
+        store.get_seat_todo_plan_page(Actor::User, &[], Some(project), seat, Some(cursor.clone())),
+        Err(StoreError::TodoNotAuthorized)
+    ));
+    let mut invalid = cursor.clone();
+    invalid.offset = 9;
+    assert!(matches!(
+        store.get_seat_todo_plan_page(Actor::User, &[project], Some(project), seat, Some(invalid)),
+        Err(StoreError::InvalidCursor)
+    ));
+    let mut wrong_project = cursor.clone();
+    wrong_project.project = Some(ProjectId::new());
+    assert!(matches!(
+        store.get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            Some(wrong_project)
+        ),
+        Err(StoreError::InvalidCursor)
+    ));
+    let mut wrong_seat = cursor.clone();
+    wrong_seat.seat = SeatId::new();
+    assert!(matches!(
+        store.get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            Some(wrong_seat)
+        ),
+        Err(StoreError::InvalidCursor)
+    ));
+    let updated = store
+        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
+            seat,
+            run,
+            attempt: hull_core::AttemptId::FIRST,
+            owner: seat,
+            expected_revision: saved.revision,
+            content: TodoPlanContent { items },
+        })
+        .unwrap();
+    assert!(matches!(
+        store.get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            Some(cursor.clone())
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    let mut out_of_range = cursor;
+    out_of_range.revision = updated.revision;
+    out_of_range.offset = updated.items.len() as u64;
+    assert!(matches!(
+        store.get_seat_todo_plan_page(
+            Actor::User,
+            &[project],
+            Some(project),
+            seat,
+            Some(out_of_range)
+        ),
+        Err(StoreError::InvalidCursor)
+    ));
+}
+
+#[test]
 fn host_plan_survives_reopen() {
     let (directory, store, hull, run) = host_plan_fixture();
     let host = store
@@ -385,7 +533,13 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
         .unwrap();
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
-        store.get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker),
+        store.get_seat_todo_plan_page_for_run_owner(
+            run,
+            hull_core::AttemptId::FIRST,
+            hull,
+            worker,
+            None,
+        ),
         Err(StoreError::SeatNotFound)
     ));
     let mut rejected = host_plan_write(worker, hull, run, "Must not save");
@@ -395,10 +549,12 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
         Err(StoreError::SeatNotFound)
     ));
     store.set_project_archived(project, false).unwrap();
-    assert_eq!(
-        store
-            .get_seat_todo_plan_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker)
-            .unwrap(),
-        saved
-    );
+    let page = store
+        .get_seat_todo_plan_page_for_run_owner(run, hull_core::AttemptId::FIRST, hull, worker, None)
+        .unwrap();
+    assert_eq!(page.project, saved.project);
+    assert_eq!(page.seat, saved.seat);
+    assert_eq!(page.revision, saved.revision);
+    assert_eq!(page.items, saved.items);
+    assert_eq!(page.total_items, u64::try_from(saved.items.len()).unwrap());
 }

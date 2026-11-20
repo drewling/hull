@@ -1,6 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId, TodoItem, TodoPlan,
-    TodoPlanContent, TodoPlanError,
+    Actor, AttemptId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId,
+    TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanError,
+    TodoPlanPage,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -48,25 +49,59 @@ impl Store {
         })
     }
 
-    /// Reads a target seat's plan for a live run owner.
-    ///
-    /// Run ownership, attempt, target scope, and plan loading share one read transaction.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid run owner or target, or a storage/projection error.
-    pub fn get_seat_todo_plan_for_run_owner(
+    /// Reads the first or next bounded page of an authorized seat's todo plan.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Authorization scope, target seat, and cursor are independent inputs to this read."
+    )]
+    pub fn get_seat_todo_plan_page(
+        &self,
+        actor: Actor,
+        authorized_projects: &[ProjectId],
+        project: Option<ProjectId>,
+        seat: SeatId,
+        cursor: Option<TodoPlanCursor>,
+    ) -> Result<TodoPlanPage, StoreError> {
+        let authorized = match actor {
+            Actor::Seat(actor_seat) => actor_seat == seat,
+            Actor::User => project.is_some_and(|id| authorized_projects.contains(&id)),
+            Actor::System => false,
+        };
+        if !authorized {
+            return Err(StoreError::TodoNotAuthorized);
+        }
+        validate_cursor_scope(cursor.as_ref(), project, seat)?;
+        self.with_connection(move |connection| {
+            let transaction = connection.unchecked_transaction()?;
+            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            let plan = load_plan(&transaction, project, seat)?;
+            let page = todo_plan_page(&plan, cursor.as_ref())?;
+            transaction.commit()?;
+            Ok(page)
+        })
+    }
+
+    /// Reads a bounded target-seat plan page for a live run owner.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Run identity, attempt, owner, target seat, and cursor must remain explicit for reauthorization."
+    )]
+    pub fn get_seat_todo_plan_page_for_run_owner(
         &self,
         run: RunId,
         attempt: AttemptId,
         owner: SeatId,
-        target_seat: SeatId,
-    ) -> Result<TodoPlan, StoreError> {
-        self.with_connection(|connection| {
+        seat: SeatId,
+        cursor: Option<TodoPlanCursor>,
+    ) -> Result<TodoPlanPage, StoreError> {
+        self.with_connection(move |connection| {
             let transaction = connection.unchecked_transaction()?;
-            let project = validate_target(&transaction, run, attempt, owner, target_seat)?;
-            let plan = load_plan(&transaction, project, target_seat)?;
+            let project = validate_target(&transaction, run, attempt, owner, seat)?;
+            validate_cursor_scope(cursor.as_ref(), project, seat)?;
+            let plan = load_plan(&transaction, project, seat)?;
+            let page = todo_plan_page(&plan, cursor.as_ref())?;
             transaction.commit()?;
-            Ok(plan)
+            Ok(page)
         })
     }
 
@@ -158,6 +193,65 @@ fn validate_target(
         .optional()?
         .ok_or(StoreError::SeatNotFound)?;
     project.map(|id| crate::parse_id(&id)).transpose()
+}
+
+fn validate_cursor_scope(
+    cursor: Option<&TodoPlanCursor>,
+    project: Option<ProjectId>,
+    seat: SeatId,
+) -> Result<(), StoreError> {
+    if cursor.is_some_and(|cursor| cursor.project != project || cursor.seat != seat) {
+        return Err(StoreError::InvalidCursor);
+    }
+    Ok(())
+}
+
+fn todo_plan_page(
+    plan: &TodoPlan,
+    cursor: Option<&TodoPlanCursor>,
+) -> Result<TodoPlanPage, StoreError> {
+    let total_items = u64::try_from(plan.items.len())
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let offset = if let Some(cursor) = cursor {
+        if cursor.revision != plan.revision {
+            return Err(StoreError::RevisionConflict);
+        }
+        let offset = usize::try_from(cursor.offset).map_err(|_| StoreError::InvalidCursor)?;
+        if offset == 0 || offset % TODO_PLAN_PAGE_SIZE != 0 || offset >= plan.items.len() {
+            return Err(StoreError::InvalidCursor);
+        }
+        offset
+    } else {
+        0
+    };
+    let end = offset
+        .saturating_add(TODO_PLAN_PAGE_SIZE)
+        .min(plan.items.len());
+    let next_cursor = if end < plan.items.len() {
+        Some(TodoPlanCursor {
+            project: plan.project,
+            seat: plan.seat,
+            revision: plan.revision,
+            offset: u64::try_from(end)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        })
+    } else {
+        None
+    };
+    Ok(TodoPlanPage {
+        project: plan.project,
+        seat: plan.seat,
+        revision: plan.revision,
+        offset: u64::try_from(offset)
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        items: plan
+            .items
+            .get(offset..end)
+            .ok_or(StoreError::InvalidCursor)?
+            .to_vec(),
+        total_items,
+        next_cursor,
+    })
 }
 
 fn load_plan(

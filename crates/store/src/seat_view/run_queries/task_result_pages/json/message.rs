@@ -63,7 +63,7 @@ pub(crate) fn task_text_chunk(
     max_bytes: usize,
 ) -> Result<(String, TaskTextStreamCursor), StoreError> {
     if max_bytes == 0 || !cursor.in_text_string || !cursor.is_valid(serialized_length) {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let mut reader = JsonReader::open(transaction, row_id, serialized_length, cursor.raw_offset)?;
     let text = reader.read_text_chunk(cursor.string_end, max_bytes)?;

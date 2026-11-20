@@ -44,7 +44,7 @@ fn missing_key_recreates_signer_and_old_mac_is_rejected() {
     let restarted = CursorKeyFile::open_for_database(&database).unwrap();
     assert!(matches!(
         restarted.verify(b"cursor payload", &old_mac),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
     let new_mac = restarted.sign(b"cursor payload").unwrap();
     restarted.verify(b"cursor payload", &new_mac).unwrap();

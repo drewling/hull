@@ -88,7 +88,7 @@ pub(super) fn task_transcript_row(
     run: RunId,
     sequence: u64,
 ) -> Result<Option<TaskTranscriptRow>, StoreError> {
-    let sequence = i64::try_from(sequence).map_err(|_| StoreError::InvalidTranscriptCursor)?;
+    let sequence = i64::try_from(sequence).map_err(|_| StoreError::InvalidCursor)?;
     let raw: Option<(i64, String, i64, String)> = transaction
         .query_row(
             "SELECT id,message_id,octet_length(message_json),created_at
@@ -155,7 +155,7 @@ pub(super) fn validate_task_result_scope(
         || record.state != RunState::Completed
         || scope.high_water_sequence != current_high_water
     {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     Ok(())
 }
@@ -168,7 +168,7 @@ pub(super) fn task_result_text_page(
     stream: TaskTextStreamCursor,
 ) -> Result<TaskResultPage, StoreError> {
     if offset >= source.text_length {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let stream = if stream.in_text_string {
         stream
@@ -191,7 +191,7 @@ pub(super) fn task_result_text_page(
         TASK_RESULT_TEXT_PAGE_BYTES,
     )?;
     if text.is_empty() {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let next_offset = offset
         .checked_add(u64::try_from(text.len()).map_err(|_| StoreError::LimitExceeded)?)
@@ -286,15 +286,10 @@ fn continue_text_search(
     cursor: &mut TaskResultScanCursor,
     validation: TaskMessageValidation,
 ) -> Result<TaskResultPage, StoreError> {
-    let sequence = cursor
-        .next_sequence
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
-    let candidate = cursor
-        .candidate
-        .clone()
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    let sequence = cursor.next_sequence.ok_or(StoreError::InvalidCursor)?;
+    let candidate = cursor.candidate.clone().ok_or(StoreError::InvalidCursor)?;
     let Some(row) = task_transcript_row(transaction, cursor.scope.target_run, sequence)? else {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     };
     if candidate.sequence != sequence
         || candidate.row_id != row.row_id
@@ -302,16 +297,16 @@ fn continue_text_search(
         || candidate.serialized_length != row.serialized_length
         || !validation.searching_content
     {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let text_length = validation
         .search_text_length
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     let text_offset = validation
         .search_text_offset
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     if text_offset >= text_length {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     match task_message_metadata_page(
         transaction,
@@ -358,7 +353,7 @@ pub(super) fn task_result_scan_page(
             return continue_text_search(transaction, run, cursor, validation);
         }
         if cursor.next_sequence.is_none() {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
     }
     let mut budget = TaskResultScanBudget::default();
@@ -450,7 +445,7 @@ fn missing_scan_row(
     sequence: u64,
 ) -> Result<TaskResultScanRow, StoreError> {
     if cursor.candidate.is_some() {
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     } else if sequence == 0 {
         Ok(TaskResultScanRow::NoResult)
     } else {
@@ -472,7 +467,7 @@ fn prepare_validation(
         {
             Ok(true)
         } else {
-            Err(StoreError::InvalidTranscriptCursor)
+            Err(StoreError::InvalidCursor)
         };
     }
     let oversized = row.serialized_length > TASK_RESULT_MAX_BYTES as u64;
@@ -496,22 +491,15 @@ fn prepare_validation(
 }
 
 fn current_validation(cursor: &TaskResultScanCursor) -> Result<TaskMessageValidation, StoreError> {
-    let candidate = cursor
-        .candidate
-        .as_ref()
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
-    serde_json::from_str(&candidate.validation_checkpoint)
-        .map_err(|_| StoreError::InvalidTranscriptCursor)
+    let candidate = cursor.candidate.as_ref().ok_or(StoreError::InvalidCursor)?;
+    serde_json::from_str(&candidate.validation_checkpoint).map_err(|_| StoreError::InvalidCursor)
 }
 
 fn update_validation(
     cursor: &mut TaskResultScanCursor,
     validation: &TaskMessageValidation,
 ) -> Result<(), StoreError> {
-    let candidate = cursor
-        .candidate
-        .as_mut()
-        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    let candidate = cursor.candidate.as_mut().ok_or(StoreError::InvalidCursor)?;
     candidate.validation_checkpoint = serde_json::to_string(validation)?;
     Ok(())
 }
