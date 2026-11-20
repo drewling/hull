@@ -5,7 +5,7 @@ Primary action: "Check models". Discovery is a network request, so it runs only 
 ## Layout
 The Providers page has two sections, in this order:
 1. Subscription sign-in (Codex, Claude): the existing rows from [settings-shortcuts](settings-shortcuts.md). Unchanged by this spec.
-2. Models: heading "Models" with the line "Returned by the last check. A provider may offer more models than this list shows.", a "Check models" button beside the heading (same label before and after a check), then one group per configured route. Each group has the provider name as its heading (for example "OpenRouter", or "OpenAI-compatible" with the route's model source as secondary text when several instances share the name), a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
+2. Models: heading "Models" with the line "Returned by the last check. A provider may offer more models than this list shows.", a "Check models" button beside the heading (same label before and after a check), then one group per configured route. Each group has the route's `provider_name` as its heading, exactly as Runtime supplies it (for example "OpenAI", "Anthropic", "OpenRouter" or "OpenAI-compatible"). Duplicate names get a visible ordinal ("OpenAI-compatible · 1", "· 2"). Raw route ids never appear. Codex and Claude have no route-level display name, so their groups use "OpenAI" and "Anthropic". A group has a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
 
 Before the first check, every group reads "Not checked yet. Select Check models to list this provider's models." and has no model rows. "Check models" runs one discovery call per configured route, and is disabled while a check is running. Running it again replaces the groups' results. The button never changes its label, so the timed-out notice "Try again" refers to the same control.
 
@@ -14,6 +14,7 @@ A group's status line is one of:
 - "{N} models" when discovery returned N models; N may be 0, shown as "No models offered".
 - "Could not check models for this provider." when discovery failed for that route.
 - "Not checked before the timeout." when the overall deadline ended before that route finished.
+- "Sign in to check models." for an OAuth route without credential metadata: that route is skipped, not unsupported, and makes no request.
 
 Routes with a credential shared from another route (alias) show "Uses the sign-in of {base route}" as their secondary line, and are discovered like any other route.
 
