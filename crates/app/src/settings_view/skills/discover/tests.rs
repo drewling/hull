@@ -45,6 +45,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         })
         .expect("the mounted Discover window opens with a component Root");
     let mut window = gpui::VisualTestContext::from_window(window_handle, cx);
+    eprintln!("Discover phase: initial repository load wait");
     window
         .condition(&view, |view, _| {
             !view.loading
@@ -90,6 +91,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
             .center(),
         gpui::Modifiers::default(),
     );
+    eprintln!("Discover phase: post-remove repository refresh wait");
     window
         .condition(&view, |view, _| {
             !view.loading
