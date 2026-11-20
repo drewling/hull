@@ -159,7 +159,7 @@ fn append_bounded_record(log_path: &Path, record: &[u8]) {
     let Ok(mut file) = open_private_log(log_path) else {
         return;
     };
-    bound_rotated_log(log_path);
+    let rotated_log_is_safe = bound_rotated_log(log_path).is_ok();
     let Ok(current_size) = file.metadata().map(|metadata| metadata.len()) else {
         return;
     };
@@ -170,7 +170,10 @@ fn append_bounded_record(log_path: &Path, record: &[u8]) {
     }
 
     let rotated_path = log_path.with_file_name(ROTATED_LOG_FILE);
-    if current_size <= PANIC_LOG_FILE_BYTE_LIMIT && fs::rename(log_path, rotated_path).is_ok() {
+    if current_size <= PANIC_LOG_FILE_BYTE_LIMIT
+        && rotated_log_is_safe
+        && fs::rename(log_path, rotated_path).is_ok()
+    {
         drop(file);
         if let Ok(mut fresh_file) = open_private_log(log_path) {
             // Panic-hook diagnostics must not recurse when their destination fails.
@@ -182,21 +185,19 @@ fn append_bounded_record(log_path: &Path, record: &[u8]) {
     }
 }
 
-fn bound_rotated_log(log_path: &Path) {
+fn bound_rotated_log(log_path: &Path) -> io::Result<()> {
     let rotated_path = log_path.with_file_name(ROTATED_LOG_FILE);
-    if fs::symlink_metadata(&rotated_path).is_err() {
-        return;
+    match fs::symlink_metadata(&rotated_path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     }
-    let Ok(rotated_file) = open_private_log(&rotated_path) else {
-        return;
-    };
-    if rotated_file
-        .metadata()
-        .is_ok_and(|metadata| metadata.len() > PANIC_LOG_FILE_BYTE_LIMIT)
-    {
+    let rotated_file = open_private_log(&rotated_path)?;
+    if rotated_file.metadata()?.len() > PANIC_LOG_FILE_BYTE_LIMIT {
         // Older oversized backups are private and owned before being truncated.
-        rotated_file.set_len(0).ok();
+        rotated_file.set_len(0)?;
     }
+    Ok(())
 }
 
 #[cfg(unix)]
