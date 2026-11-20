@@ -3,9 +3,9 @@ use crate::{CredentialRef, ProviderId, Route, RouteId};
 use hull_core::{Message, MessageId};
 use std::{
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::Arc,
-    thread,
+    thread::{self, JoinHandle},
 };
 
 struct FixtureCredentials;
@@ -16,30 +16,53 @@ impl CredentialSource for FixtureCredentials {
     }
 }
 
-#[tokio::test]
-async fn model_discovery_lists_models_from_the_authenticated_anthropic_route() {
+fn fixture_server(
+    pages: Vec<(&'static str, &'static str)>,
+    expected_headers: &'static [&'static str],
+) -> (String, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
     let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
     let server = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().expect("accept request");
-        let mut request = [0; 2048];
-        let length = socket.read(&mut request).expect("read request");
-        let request = String::from_utf8_lossy(&request[..length]).to_ascii_lowercase();
-        assert!(request.starts_with("get /v1/models?limit=1000 http/1.1"));
-        assert!(request.contains("x-api-key: fixture-key"));
-        let body = r#"{"data":[{"id":"claude-offered"}]}"#;
-        write!(
-            socket,
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .expect("write response");
-        socket.flush().expect("flush response");
+        for (expected_path, body) in pages {
+            let (mut socket, _) = listener.accept().expect("accept request");
+            let request = read_fixture_request(&mut socket);
+            assert!(
+                request.starts_with(expected_path),
+                "unexpected request: {request}"
+            );
+            for header in expected_headers {
+                assert!(
+                    request.contains(header),
+                    "missing header {header}: {request}"
+                );
+            }
+            write_fixture_response(&mut socket, body);
+        }
     });
+    (endpoint, server)
+}
+
+fn read_fixture_request(socket: &mut TcpStream) -> String {
+    let mut request = [0; 2048];
+    let length = socket.read(&mut request).expect("read request");
+    String::from_utf8_lossy(&request[..length]).to_ascii_lowercase()
+}
+
+fn write_fixture_response(socket: &mut TcpStream, body: &str) {
+    write!(
+        socket,
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("write response");
+    socket.flush().expect("flush response");
+}
+
+fn fixture_route(endpoint: &str) -> (Route, AnthropicAdapter) {
     let route = Route::new(
         RouteId::from("anthropic-route"),
         ProviderId::from("anthropic"),
-        endpoint.clone(),
+        endpoint.to_owned(),
         "claude-current",
         Some(CredentialRef::from("fixture")),
     );
@@ -48,13 +71,123 @@ async fn model_discovery_lists_models_from_the_authenticated_anthropic_route() {
         endpoint,
         Arc::new(FixtureCredentials),
     );
+    (route, adapter)
+}
+
+#[tokio::test]
+async fn model_discovery_follows_anthropic_model_list_pages() {
+    let (endpoint, server) = fixture_server(
+        vec![
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"claude-first"}],"has_more":true,"first_id":"claude-first","last_id":"cursor-one"}"#,
+            ),
+            (
+                "get /v1/models?limit=1000&after_id=cursor-one http/1.1",
+                r#"{"data":[{"id":"claude-second"}],"has_more":false,"first_id":"claude-second","last_id":"claude-second"}"#,
+            ),
+        ],
+        &["x-api-key: fixture-key"],
+    );
+    let (route, adapter) = fixture_route(&endpoint);
 
     let models = adapter
         .list_models(&route, CancellationToken::new())
         .await
-        .expect("route discovery succeeds");
+        .expect("all pages are discovered");
 
-    assert_eq!(models, ["claude-offered"]);
+    assert_eq!(models, ["claude-first", "claude-second"]);
+    server.join().expect("fixture joins");
+}
+
+#[tokio::test]
+async fn model_discovery_rejects_incomplete_pages_and_cursor_cycles() {
+    let (endpoint, server) = fixture_server(
+        vec![
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"claude-first"}],"has_more":true}"#,
+            ),
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"cursor-one"}"#,
+            ),
+            (
+                "get /v1/models?limit=1000&after_id=cursor-one http/1.1",
+                r#"{"data":[{"id":"claude-second"}],"has_more":true,"last_id":"cursor-one"}"#,
+            ),
+            (
+                "get /v1/models?limit=1000 http/1.1",
+                r#"{"data":[{}],"has_more":false}"#,
+            ),
+        ],
+        &["x-api-key: fixture-key"],
+    );
+    let (route, adapter) = fixture_route(&endpoint);
+
+    let missing = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(missing, Err(ProviderError::Protocol)));
+    let repeated = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(repeated, Err(ProviderError::Protocol)));
+    let malformed = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(malformed, Err(ProviderError::Protocol)));
+    server.join().expect("fixture joins");
+}
+
+#[tokio::test]
+async fn model_discovery_cancels_without_returning_partial_models() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+    let endpoint = format!("http://{}", listener.local_addr().expect("fixture address"));
+    let cancellation = CancellationToken::new();
+    let server_cancellation = cancellation.clone();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept request");
+        let request = read_fixture_request(&mut socket);
+        assert!(request.starts_with("get /v1/models?limit=1000 http/1.1"));
+        assert!(request.contains("x-api-key: fixture-key"));
+        write_fixture_response(
+            &mut socket,
+            r#"{"data":[{"id":"claude-first"}],"has_more":true,"last_id":"cursor-one"}"#,
+        );
+        server_cancellation.cancel();
+    });
+    let (route, adapter) = fixture_route(&endpoint);
+
+    let result = adapter.list_models(&route, cancellation).await;
+
+    assert!(matches!(result, Err(ProviderError::Cancelled)));
+    server.join().expect("fixture joins");
+}
+
+#[tokio::test]
+async fn oauth_model_page_preserves_beta_query_and_authorization() {
+    let (endpoint, server) = fixture_server(
+        vec![(
+            "get /v1/models?beta=true&limit=1000&after_id=cursor-one http/1.1",
+            r#"{"data":[{"id":"claude-subscription"}],"has_more":false}"#,
+        )],
+        &[
+            "authorization: bearer fixture-token",
+            "anthropic-beta: oauth-2025-04-20",
+        ],
+    );
+    let adapter = AnthropicAdapter::new(
+        ProviderId::from("anthropic"),
+        endpoint,
+        Arc::new(FixtureCredentials),
+    );
+    let page = super::model_list::request_models_page(
+        &adapter,
+        &super::super::Secret::new("fixture-token"),
+        true,
+        Some("cursor-one"),
+        &CancellationToken::new(),
+    )
+    .await
+    .expect("subscription page is discovered");
+
+    assert_eq!(page.models, ["claude-subscription"]);
+    assert_eq!(page.next_cursor, None);
     server.join().expect("fixture joins");
 }
 
