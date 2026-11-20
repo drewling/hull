@@ -78,9 +78,14 @@ fn redact_embedded_urls(text: &str) -> String {
                 .then_some(index)
             })
             .unwrap_or(url_tail.len());
+        // Keep sentence punctuation with the surrounding prose, not the redacted URL.
+        let redacted_end = url_tail[..end]
+            .trim_end_matches([')', ']', '}', ',', ';', '.', '!', '?'])
+            .len()
+            .max(scheme_len);
         output.push_str("[URL redacted]");
-        remaining = &url_tail[end..];
-        if end == 0 {
+        remaining = &url_tail[redacted_end..];
+        if redacted_end == 0 {
             break;
         }
     }
@@ -1024,7 +1029,8 @@ pub(super) fn message_text(message: &Message) -> String {
         return display_copy;
     }
     if message.role() == Role::Tool {
-        credential_redaction::redact_tool_text(&text)
+        let urls_redacted = redact_embedded_urls(&text);
+        credential_redaction::redact_tool_text(&urls_redacted)
     } else {
         text
     }

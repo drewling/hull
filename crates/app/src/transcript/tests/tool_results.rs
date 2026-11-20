@@ -174,23 +174,36 @@ fn wrapped_token_is_hidden_in_tool_display_and_copy_without_changing_message() {
 }
 
 #[test]
-fn tool_result_copy_preserves_surrounding_punctuation_on_redacted_urls() {
-    let result = ToolResult::new(ToolCallId::new(), ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text: "visit (https://alice:fixture-pass@host.test/?token=query-value-123&view=full) done".into() }],
-    });
+fn tool_result_urls_are_redacted_without_losing_surrounding_punctuation() {
+    let result = ToolResult::new(
+        ToolCallId::new(),
+        ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: "Useful output (https://ordinary.example/private?search=fixture-query). Next step"
+                    .into(),
+            }],
+        },
+    );
+    let details = tool_result_details_text(Some(&result));
     let message = Message::new(
         MessageId::new(),
         Role::Tool,
         vec![ContentBlock::ToolResult(result)],
     );
+    let (_, display) =
+        transcript_display_message(&message).expect("standalone tool result is shown");
     let copy = message_text(&message);
-    assert!(copy.starts_with("visit (https://host.test/"));
-    assert!(copy.ends_with(") done"));
-    assert!(copy.contains("view=full"));
     assert!(
-        !copy.contains("alice")
-            && !copy.contains("fixture-pass")
-            && !copy.contains("query-value-123")
+        display == "Useful output ([URL redacted]). Next step",
+        "standalone tool display should redact URLs and preserve surrounding text"
+    );
+    assert!(
+        copy == display,
+        "standalone tool copy should match the display"
+    );
+    assert!(
+        details == display,
+        "expanded details should preserve surrounding text"
     );
 }
 
