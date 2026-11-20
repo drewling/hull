@@ -1,5 +1,6 @@
 use super::*;
 
+mod search;
 mod tokens;
 
 impl TaskMessageValidation {
@@ -11,6 +12,11 @@ impl TaskMessageValidation {
             frames: Vec::new(),
             pending: None,
             metadata: None,
+            searching_content: false,
+            found_text: None,
+            content_complete: false,
+            search_text_length: None,
+            search_text_offset: None,
         }
     }
 
@@ -18,12 +24,18 @@ impl TaskMessageValidation {
         &mut self,
         reader: &mut JsonReader<'_>,
         byte_budget: usize,
-    ) -> Result<Option<TaskMessageMetadata>, StoreError> {
+    ) -> Result<Option<TaskMessageValidationResult>, StoreError> {
         if self.version != STATE_VERSION || self.frames.len() > JSON_DEPTH_LIMIT + 4 {
             return Err(StoreError::InvalidTranscriptCursor);
         }
         let mut remaining = byte_budget;
         while remaining > 0 {
+            if let Some(cursor) = self.found_text.take() {
+                return Ok(Some(TaskMessageValidationResult::TextFound(cursor)));
+            }
+            if self.content_complete {
+                return Ok(Some(TaskMessageValidationResult::End));
+            }
             if self.pending.is_some() {
                 if !self.advance_pending(reader, &mut remaining)? {
                     break;
@@ -35,7 +47,7 @@ impl TaskMessageValidation {
                     break;
                 }
                 if reader.peek_byte()?.is_none() {
-                    return Ok(self.metadata);
+                    return Ok(self.metadata.map(TaskMessageValidationResult::Complete));
                 }
                 return Err(StoreError::MalformedRecord);
             }
@@ -382,6 +394,13 @@ impl TaskMessageValidation {
         let Some(Frame::Array(frame)) = self.frames.pop() else {
             return Err(StoreError::MalformedRecord);
         };
+        if self.searching_content
+            && frame.context == ArrayContext::Content
+            && self.frames.is_empty()
+        {
+            self.content_complete = true;
+            return Ok(());
+        }
         match frame.context {
             ArrayContext::Content => self.complete_child(
                 ClosedFrame::ContentArray(ContentSummary {
@@ -396,7 +415,9 @@ impl TaskMessageValidation {
     }
 
     fn complete_child(&mut self, child: ClosedFrame, after_block: u64) -> Result<(), StoreError> {
-        match (self.frames.last_mut(), child) {
+        let searching_content = self.searching_content;
+        let mut found_text = None;
+        let result = match (self.frames.last_mut(), child) {
             (Some(Frame::Object(parent)), ClosedFrame::ContentArray(content))
                 if parent.context == ObjectContext::Message
                     && parent.state == ObjectState::Value =>
@@ -411,18 +432,29 @@ impl TaskMessageValidation {
             {
                 if kind == "text" {
                     let text = value.text.ok_or(StoreError::MalformedRecord)?;
-                    parent.text_length = parent
-                        .text_length
-                        .checked_add(text.byte_length)
-                        .ok_or(StoreError::LimitExceeded)?;
-                    parent.has_non_whitespace |= text.has_non_whitespace;
-                    if parent.first_text.is_none() && text.byte_length > 0 {
-                        parent.first_text = Some(TaskTextStreamCursor {
-                            raw_offset: text.raw_start,
-                            string_end: text.raw_end,
-                            after_block_offset: after_block,
-                            in_text_string: true,
-                        });
+                    if searching_content {
+                        if text.byte_length > 0 {
+                            found_text = Some(TaskTextStreamCursor {
+                                raw_offset: text.raw_start,
+                                string_end: text.raw_end,
+                                after_block_offset: after_block,
+                                in_text_string: true,
+                            });
+                        }
+                    } else {
+                        parent.text_length = parent
+                            .text_length
+                            .checked_add(text.byte_length)
+                            .ok_or(StoreError::LimitExceeded)?;
+                        parent.has_non_whitespace |= text.has_non_whitespace;
+                        if parent.first_text.is_none() && text.byte_length > 0 {
+                            parent.first_text = Some(TaskTextStreamCursor {
+                                raw_offset: text.raw_start,
+                                string_end: text.raw_end,
+                                after_block_offset: after_block,
+                                in_text_string: true,
+                            });
+                        }
                     }
                 }
                 parent.state = ArrayState::Separator;
@@ -449,7 +481,11 @@ impl TaskMessageValidation {
                 Ok(())
             }
             _ => Err(StoreError::MalformedRecord),
+        };
+        if let Some(cursor) = found_text {
+            self.found_text = Some(cursor);
         }
+        result
     }
 
     fn push_object(&mut self, context: ObjectContext) -> Result<(), StoreError> {

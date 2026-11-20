@@ -64,12 +64,12 @@ impl Fixture {
     }
 
     fn append_assistant_result(&self, text: String) {
-        let message = Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text { text }],
-        )
-        .with_covered_up_to(self.first);
+        self.append_assistant_result_blocks(vec![ContentBlock::Text { text }]);
+    }
+
+    fn append_assistant_result_blocks(&self, blocks: Vec<ContentBlock>) {
+        let message =
+            Message::new(MessageId::new(), Role::Assistant, blocks).with_covered_up_to(self.first);
         self.store
             .append_transcript(self.target_run, AttemptId::FIRST, &message)
             .unwrap();
@@ -222,6 +222,106 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
     assert!(serde_json::from_value::<hull_store::TaskResultCursor>(cursor_json).is_err());
 
     assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
+}
+
+#[test]
+fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
+    let fixture = Fixture::new();
+    let later_text = "x".repeat(1_100_000);
+    fixture.append_assistant_result_blocks(vec![
+        ContentBlock::Text {
+            text: "first block".into(),
+        },
+        ContentBlock::Text {
+            text: later_text.clone(),
+        },
+    ]);
+    let mut request = hull_store::TaskResultPageRequest::Start;
+    let first_page = loop {
+        let page = fixture
+            .store
+            .latest_task_result_page_for_owner(
+                fixture.caller_run,
+                fixture.caller,
+                fixture.project,
+                fixture.target_task,
+                request,
+            )
+            .unwrap()
+            .unwrap();
+        match page {
+            hull_store::TaskResultPage::Scanning { cursor, .. } => {
+                request = hull_store::TaskResultPageRequest::Continue(cursor);
+            }
+            page @ hull_store::TaskResultPage::Text { .. } => break page,
+            hull_store::TaskResultPage::NoResult { .. } => {
+                panic!("first text block must be returned after validation")
+            }
+        }
+    };
+    let hull_store::TaskResultPage::Text {
+        text,
+        next_cursor: Some(cursor),
+        ..
+    } = first_page
+    else {
+        panic!("first text block must be returned with a continuation");
+    };
+    assert_eq!(text, "first block");
+
+    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
+    let mut saw_scanning = false;
+    let later_page = loop {
+        let page = fixture
+            .store
+            .latest_task_result_page_for_owner(
+                fixture.caller_run,
+                fixture.caller,
+                fixture.project,
+                fixture.target_task,
+                request,
+            )
+            .unwrap()
+            .unwrap();
+        match page {
+            hull_store::TaskResultPage::Scanning { cursor, .. } => {
+                if !saw_scanning {
+                    let mut tampered = serde_json::to_value(&cursor).unwrap();
+                    tampered["candidate"]["validation_checkpoint"] = serde_json::json!("{}");
+                    let forged: hull_store::TaskResultCursor =
+                        serde_json::from_value(tampered).unwrap();
+                    assert!(matches!(
+                        fixture.store.latest_task_result_page_for_owner(
+                            fixture.caller_run,
+                            fixture.caller,
+                            fixture.project,
+                            fixture.target_task,
+                            hull_store::TaskResultPageRequest::Continue(forged),
+                        ),
+                        Err(StoreError::InvalidTranscriptCursor)
+                    ));
+                }
+                saw_scanning = true;
+                request = hull_store::TaskResultPageRequest::Continue(cursor);
+            }
+            page @ hull_store::TaskResultPage::Text { .. } => break page,
+            hull_store::TaskResultPage::NoResult { .. } => {
+                panic!("later text block must be returned after bounded search")
+            }
+        }
+    };
+    let hull_store::TaskResultPage::Text { text, .. } = later_page else {
+        panic!("later text block must produce a text page");
+    };
+    assert!(
+        saw_scanning,
+        "large next-block search must yield a bounded page"
+    );
+    assert_eq!(text, "x".repeat(8192));
+    assert_eq!(
+        fixture.read().unwrap().as_deref(),
+        Some(format!("first block{later_text}").as_str())
+    );
 }
 
 #[test]

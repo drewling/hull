@@ -11,7 +11,7 @@ fn scan_cursor_schema() -> serde_json::Value {
         "type": "object",
         "properties": {
             "phase": {"type":"string", "enum":["scan"]},
-            "version": {"type":"integer", "enum":[2]},
+            "version": {"type":"integer", "enum":[3]},
             "project": {"type":"string", "minLength":1},
             "task": {"type":"string", "minLength":1},
             "caller_run": {"type":"string", "minLength":1},
@@ -48,7 +48,7 @@ fn text_cursor_schema() -> serde_json::Value {
         "type": "object",
         "properties": {
             "phase": {"type":"string", "enum":["text"]},
-            "version": {"type":"integer", "enum":[2]},
+            "version": {"type":"integer", "enum":[3]},
             "project": {"type":"string", "minLength":1},
             "task": {"type":"string", "minLength":1},
             "caller_run": {"type":"string", "minLength":1},

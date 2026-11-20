@@ -15,7 +15,7 @@ use std::{
 
 type CursorMac = Hmac<Sha256>;
 
-const CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v2\0";
+const CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v3\0";
 const KEY_LENGTH: usize = 32;
 const TEMPORARY_NAME_RANDOM_BYTES: usize = 16;
 const TEMPORARY_NAME_ATTEMPTS: usize = 8;

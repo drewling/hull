@@ -54,7 +54,7 @@ impl TaskResultCursor {
     pub(super) fn scan(cursor: &TaskResultScanCursor) -> Self {
         let scope = cursor.scope;
         Self::Scan {
-            version: 2,
+            version: 3,
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
@@ -75,7 +75,7 @@ impl TaskResultCursor {
         stream: TaskTextStreamCursor,
     ) -> Self {
         Self::Text {
-            version: 2,
+            version: 3,
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
@@ -97,7 +97,7 @@ impl TaskResultCursor {
     }
 
     pub(crate) fn sign(&mut self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 2 {
+        if self.version() != 3 {
             return Err(StoreError::InvalidTranscriptCursor);
         }
         self.set_mac(String::new());
@@ -108,7 +108,7 @@ impl TaskResultCursor {
     }
 
     pub(crate) fn verify(&self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 2 {
+        if self.version() != 3 {
             return Err(StoreError::InvalidTranscriptCursor);
         }
         let payload = self.unsigned_payload()?;

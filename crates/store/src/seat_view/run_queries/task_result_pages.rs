@@ -167,6 +167,22 @@ pub(super) fn task_result_text_page(
     offset: u64,
     stream: TaskTextStreamCursor,
 ) -> Result<TaskResultPage, StoreError> {
+    if offset >= source.text_length {
+        return Err(StoreError::InvalidTranscriptCursor);
+    }
+    let stream = if stream.in_text_string {
+        stream
+    } else {
+        match find_next_text_page(transaction, source, offset, stream.raw_offset)? {
+            TaskMessageMetadataProgress::Incomplete(state) => {
+                return Ok(scanning_page(run, &text_search_cursor(source, state)?));
+            }
+            TaskMessageMetadataProgress::TextFound(stream) => stream,
+            TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => {
+                return Err(StoreError::MalformedRecord);
+            }
+        }
+    };
     let (text, next_stream) = task_text_chunk(
         transaction,
         source.row.row_id,
@@ -186,7 +202,7 @@ pub(super) fn task_result_text_page(
             &source.row,
             source.text_length,
             next_offset,
-            next_stream.ok_or(StoreError::MalformedRecord)?,
+            next_stream,
         ))
     } else if next_offset == source.text_length {
         None
@@ -201,10 +217,133 @@ pub(super) fn task_result_text_page(
     })
 }
 
+fn find_next_text_page(
+    transaction: &Transaction<'_>,
+    source: &TaskResultTextSource,
+    text_offset: u64,
+    after_block_offset: u64,
+) -> Result<TaskMessageMetadataProgress, StoreError> {
+    let validation = TaskMessageValidation::new_content_search(
+        source.row.message,
+        after_block_offset,
+        source.text_length,
+        text_offset,
+    );
+    task_message_metadata_page(
+        transaction,
+        TaskMessageValidationSource {
+            row_id: source.row.row_id,
+            message: source.row.message,
+            serialized_length: source.row.serialized_length,
+        },
+        validation,
+        TASK_RESULT_MAX_BYTES,
+    )
+    .and_then(|progress| {
+        if text_offset >= source.text_length {
+            Err(StoreError::MalformedRecord)
+        } else {
+            Ok(progress)
+        }
+    })
+}
+
+fn text_search_cursor(
+    source: &TaskResultTextSource,
+    state: TaskMessageValidation,
+) -> Result<TaskResultScanCursor, StoreError> {
+    if !state.searching_content
+        || state.search_text_length != Some(source.text_length)
+        || state
+            .search_text_offset
+            .is_none_or(|offset| offset >= source.text_length)
+    {
+        return Err(StoreError::MalformedRecord);
+    }
+    Ok(TaskResultScanCursor {
+        scope: source.scope,
+        next_sequence: Some(source.row.sequence),
+        candidate: Some(TaskResultScanCandidate {
+            sequence: source.row.sequence,
+            row_id: source.row.row_id,
+            message: source.row.message,
+            serialized_length: source.row.serialized_length,
+            validation_checkpoint: serde_json::to_string(&state)?,
+        }),
+    })
+}
+
 fn scanning_page(run: &RunRecord, cursor: &TaskResultScanCursor) -> TaskResultPage {
     TaskResultPage::Scanning {
         run: run.clone(),
         cursor: TaskResultCursor::scan(cursor),
+    }
+}
+
+fn continue_text_search(
+    transaction: &Transaction<'_>,
+    run: &RunRecord,
+    cursor: &mut TaskResultScanCursor,
+    validation: TaskMessageValidation,
+) -> Result<TaskResultPage, StoreError> {
+    let sequence = cursor
+        .next_sequence
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    let candidate = cursor
+        .candidate
+        .clone()
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    let Some(row) = task_transcript_row(transaction, cursor.scope.target_run, sequence)? else {
+        return Err(StoreError::InvalidTranscriptCursor);
+    };
+    if candidate.sequence != sequence
+        || candidate.row_id != row.row_id
+        || candidate.message != row.message
+        || candidate.serialized_length != row.serialized_length
+        || !validation.searching_content
+    {
+        return Err(StoreError::InvalidTranscriptCursor);
+    }
+    let text_length = validation
+        .search_text_length
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    let text_offset = validation
+        .search_text_offset
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    if text_offset >= text_length {
+        return Err(StoreError::InvalidTranscriptCursor);
+    }
+    match task_message_metadata_page(
+        transaction,
+        TaskMessageValidationSource {
+            row_id: row.row_id,
+            message: row.message,
+            serialized_length: row.serialized_length,
+        },
+        validation,
+        TASK_RESULT_MAX_BYTES,
+    )? {
+        TaskMessageMetadataProgress::Incomplete(validation) => {
+            update_validation(cursor, &validation)?;
+            Ok(scanning_page(run, cursor))
+        }
+        TaskMessageMetadataProgress::TextFound(stream) => {
+            cursor.candidate = None;
+            task_result_text_page(
+                transaction,
+                run,
+                &TaskResultTextSource {
+                    scope: cursor.scope,
+                    row,
+                    text_length,
+                },
+                text_offset,
+                stream,
+            )
+        }
+        TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => {
+            Err(StoreError::MalformedRecord)
+        }
     }
 }
 
@@ -213,6 +352,15 @@ pub(super) fn task_result_scan_page(
     run: &RunRecord,
     cursor: &mut TaskResultScanCursor,
 ) -> Result<TaskResultPage, StoreError> {
+    if cursor.candidate.is_some() {
+        let validation = current_validation(cursor)?;
+        if validation.searching_content {
+            return continue_text_search(transaction, run, cursor, validation);
+        }
+        if cursor.next_sequence.is_none() {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+    }
     let mut budget = TaskResultScanBudget::default();
     while let Some(sequence) = cursor.next_sequence {
         if scan_budget_exhausted(cursor, &budget) {
@@ -290,6 +438,9 @@ fn scan_next_row(
                 oversized,
                 metadata,
             }))
+        }
+        TaskMessageMetadataProgress::TextFound(_) | TaskMessageMetadataProgress::End => {
+            Err(StoreError::MalformedRecord)
         }
     }
 }

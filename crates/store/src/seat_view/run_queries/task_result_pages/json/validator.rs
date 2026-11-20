@@ -15,7 +15,7 @@ const ROOT_DISPLAY: u8 = 1 << 4;
 const ROOT_COVERED: u8 = 1 << 5;
 const BLOCK_TYPE: u8 = 1 << 0;
 const BLOCK_VALUE: u8 = 1 << 1;
-const STATE_VERSION: u8 = 1;
+const STATE_VERSION: u8 = 2;
 const STRING_CAPTURE_BYTES: usize = 64;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -27,12 +27,25 @@ pub(crate) struct TaskMessageValidation {
     frames: Vec<Frame>,
     pending: Option<PendingToken>,
     metadata: Option<TaskMessageMetadata>,
+    pub(crate) searching_content: bool,
+    found_text: Option<TaskTextStreamCursor>,
+    content_complete: bool,
+    pub(crate) search_text_length: Option<u64>,
+    pub(crate) search_text_offset: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TaskMessageMetadataProgress {
     Incomplete(TaskMessageValidation),
     Complete(TaskMessageMetadata),
+    TextFound(TaskTextStreamCursor),
+    End,
+}
+
+pub(crate) enum TaskMessageValidationResult {
+    Complete(TaskMessageMetadata),
+    TextFound(TaskTextStreamCursor),
+    End,
 }
 
 #[derive(Clone, Copy)]
@@ -228,7 +241,13 @@ pub(crate) fn task_message_metadata_page(
         state.offset,
     )?;
     match state.advance(&mut reader, byte_budget)? {
-        Some(metadata) => Ok(TaskMessageMetadataProgress::Complete(metadata)),
+        Some(TaskMessageValidationResult::Complete(metadata)) => {
+            Ok(TaskMessageMetadataProgress::Complete(metadata))
+        }
+        Some(TaskMessageValidationResult::TextFound(cursor)) => {
+            Ok(TaskMessageMetadataProgress::TextFound(cursor))
+        }
+        Some(TaskMessageValidationResult::End) => Ok(TaskMessageMetadataProgress::End),
         None => {
             state.offset = reader.position();
             Ok(TaskMessageMetadataProgress::Incomplete(state))
