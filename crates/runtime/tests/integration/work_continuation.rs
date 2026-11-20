@@ -188,6 +188,8 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     save_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(save_runtime);
 
+    let mut invalid_cursor = cursor.clone();
+    invalid_cursor.offset = 0;
     let read_provider = Arc::new(
         ScriptedProvider::new(vec![
             tool_turn("first-page", "todo", serde_json::json!({"action":"read"})),
@@ -195,6 +197,11 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
                 "next-page",
                 "todo",
                 serde_json::json!({"action":"read","cursor":cursor.clone()}),
+            ),
+            tool_turn(
+                "invalid-page",
+                "todo",
+                serde_json::json!({"action":"read","cursor":invalid_cursor}),
             ),
             text_turn("read complete"),
         ])
@@ -204,7 +211,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     read_runtime.pin_project_roots().await.unwrap();
     send(&read_runtime, project, seat, task, "Read the rest").await;
     let read_outcomes = latest_tool_outcomes(&read_provider);
-    assert_eq!(read_outcomes.len(), 3);
+    assert_eq!(read_outcomes.len(), 4);
     let prior_receipt = read_outcomes
         .first()
         .expect("saved receipt remains in transcript");
@@ -220,6 +227,12 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
     assert_eq!(first["next_cursor"]["offset"], 8);
     assert_eq!(second["items"].as_array().unwrap().len(), 4);
     assert!(second["next_cursor"].is_null());
+    assert!(matches!(
+        read_outcomes.get(3),
+        Some(ToolOutcome::Error { code, message })
+            if code == "invalid_cursor"
+                && message == "The todo cursor is invalid or belongs to another plan."
+    ));
     read_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(read_runtime);
 
@@ -356,11 +369,16 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         cursor.project = ProjectId::new();
         cursor
     };
+    let invalid_offsets = {
+        let mut cursor = cursor.clone();
+        cursor.evidence_offset = 1;
+        cursor
+    };
     assert!(matches!(
         complete_runtime
             .work_outcome_page_for_user(&context, project, target_task, Some(forged.clone()))
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidContinuationCursor))
+        Err(RuntimeError::Store(StoreError::InvalidCursor))
     ));
     let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(
@@ -399,6 +417,11 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
                 serde_json::json!({"task_id":target_task,"cursor":cursor}),
             ),
             tool_turn(
+                "invalid-offsets",
+                "project.read_work_outcome",
+                serde_json::json!({"task_id":target_task,"cursor":invalid_offsets}),
+            ),
+            tool_turn(
                 "wrong-project",
                 "project.read_work_outcome",
                 serde_json::json!({"task_id":target_task,"cursor":forged}),
@@ -423,7 +446,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     .await;
 
     let outcomes = latest_tool_outcomes(&read_provider);
-    assert_eq!(outcomes.len(), 3);
+    assert_eq!(outcomes.len(), 4);
     let first: serde_json::Value = serde_json::from_str(success_text(&outcomes[0])).unwrap();
     let second: serde_json::Value = serde_json::from_str(success_text(&outcomes[1])).unwrap();
     assert_eq!(first["source_task"], target_task.to_string());
@@ -451,7 +474,15 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     );
     assert!(matches!(
         outcomes.get(2),
-        Some(ToolOutcome::Error { code, .. }) if code == "invalid_cursor"
+        Some(ToolOutcome::Error { code, message })
+            if code == "invalid_cursor"
+                && message == "The work outcome cursor is invalid or belongs to another outcome revision."
+    ));
+    assert!(matches!(
+        outcomes.get(3),
+        Some(ToolOutcome::Error { code, message })
+            if code == "invalid_cursor"
+                && message == "Use the work outcome cursor with its original project and task."
     ));
     read_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -512,7 +543,7 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
 
 #[test]
 fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
-    let invalid = RuntimeError::Store(StoreError::InvalidContinuationCursor);
+    let invalid = RuntimeError::Store(StoreError::InvalidCursor);
     let revision = RuntimeError::Store(StoreError::RevisionConflict);
     assert_eq!(
         invalid.store_error_kind(),

@@ -80,7 +80,7 @@ impl Store {
                         || fragment.offset >= fragment.total_bytes
                 })
         }) {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
 
         self.with_connection(|connection| {
@@ -116,10 +116,10 @@ impl Store {
                 Some(cursor) => {
                     let high_water =
                         i64::try_from(cursor.high_water_sequence()).map_err(|source| {
-                            StoreError::caused(StoreError::InvalidTranscriptCursor, source)
+                            StoreError::caused(StoreError::InvalidCursor, source)
                         })?;
                     if latest_sequence.is_none_or(|latest| latest < high_water) {
-                        return Err(StoreError::InvalidTranscriptCursor);
+                        return Err(StoreError::InvalidCursor);
                     }
                     (
                         Some(high_water),
@@ -127,7 +127,7 @@ impl Store {
                             .after_sequence()
                             .map(|sequence| {
                                 i64::try_from(sequence).map_err(|source| {
-                                    StoreError::caused(StoreError::InvalidTranscriptCursor, source)
+                                    StoreError::caused(StoreError::InvalidCursor, source)
                                 })
                             })
                             .transpose()?,
@@ -212,7 +212,7 @@ impl Store {
                         sequence, message, offset: 0, total_bytes,
                     });
                     if position.sequence != sequence || position.message != message || position.total_bytes != total_bytes {
-                        return Err(StoreError::InvalidTranscriptCursor);
+                        return Err(StoreError::InvalidCursor);
                     }
                     fragment = Some(super::transcript_fragments::read_fragment(
                         &transaction, row_id, position, crate::parse_timestamp(&committed_at)?, max_bytes,
@@ -245,11 +245,11 @@ impl Store {
             let next_cursor = if let Some(part) = &fragment {
                 let mut cursor = TranscriptCursor::new(
                     project, run,
-                    after_sequence.map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::InvalidTranscriptCursor)).transpose()?,
-                    u64::try_from(high_water).map_err(|_| StoreError::InvalidTranscriptCursor)?,
+                    after_sequence.map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::InvalidCursor)).transpose()?,
+                    u64::try_from(high_water).map_err(|_| StoreError::InvalidCursor)?,
                 );
                 if part.final_fragment {
-                    if part.sequence == u64::try_from(high_water).map_err(|_| StoreError::InvalidTranscriptCursor)? {
+                    if part.sequence == u64::try_from(high_water).map_err(|_| StoreError::InvalidCursor)? {
                         None
                     } else {
                         Some(TranscriptCursor::new(project, run, Some(part.sequence), cursor.high_water_sequence()))

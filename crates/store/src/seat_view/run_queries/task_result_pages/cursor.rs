@@ -98,7 +98,7 @@ impl TaskResultCursor {
 
     pub(crate) fn sign(&mut self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
         if self.version() != 3 {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         self.set_mac(String::new());
         let payload = self.unsigned_payload()?;
@@ -109,7 +109,7 @@ impl TaskResultCursor {
 
     pub(crate) fn verify(&self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
         if self.version() != 3 {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         let payload = self.unsigned_payload()?;
         key_file.verify(&payload, self.mac())
@@ -169,7 +169,7 @@ impl TaskResultCursor {
                 next_sequence: *next_sequence,
                 candidate: candidate.clone(),
             }),
-            Self::Text { .. } => Err(StoreError::InvalidTranscriptCursor),
+            Self::Text { .. } => Err(StoreError::InvalidCursor),
         }
     }
 

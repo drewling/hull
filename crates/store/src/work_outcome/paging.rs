@@ -119,12 +119,10 @@ fn build_page(
     let (evidence, total_evidence) = load_evidence_page(declaration, evidence_offset)?;
     let next_text_offset = text_offset
         .checked_add(text_length)
-        .ok_or(StoreError::InvalidContinuationCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     let next_evidence_offset = evidence_offset
-        .checked_add(
-            u64::try_from(evidence.len()).map_err(|_| StoreError::InvalidContinuationCursor)?,
-        )
-        .ok_or(StoreError::InvalidContinuationCursor)?;
+        .checked_add(u64::try_from(evidence.len()).map_err(|_| StoreError::InvalidCursor)?)
+        .ok_or(StoreError::InvalidCursor)?;
     let text_has_more = next_text_offset < declaration.text_bytes;
     let evidence_has_more = next_evidence_offset < total_evidence;
     let next_cursor = (text_has_more || evidence_has_more).then_some(WorkOutcomeCursor {
@@ -159,14 +157,14 @@ fn load_evidence_page(
 ) -> Result<(Vec<ArtifactRef>, u64), StoreError> {
     let total = u64::try_from(declaration.evidence.len())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidContinuationCursor)?;
+    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
     let end = start
         .saturating_add(WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
         .min(declaration.evidence.len());
     let evidence = declaration
         .evidence
         .get(start..end)
-        .ok_or(StoreError::InvalidContinuationCursor)?
+        .ok_or(StoreError::InvalidCursor)?
         .to_vec();
     Ok((evidence, total))
 }
@@ -324,7 +322,7 @@ fn validate_cursor_scope(
     task: TaskId,
 ) -> Result<(), StoreError> {
     if cursor.is_some_and(|cursor| cursor.project != project || cursor.task != task) {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     Ok(())
 }
@@ -342,7 +340,7 @@ fn cursor_offsets(
         return Err(StoreError::RevisionConflict);
     }
     if cursor.project != project || cursor.task != task {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let evidence_count = u64::try_from(declaration.evidence.len())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
@@ -353,7 +351,7 @@ fn cursor_offsets(
         || (cursor.evidence_offset < evidence_count
             && cursor.evidence_offset % WORK_OUTCOME_EVIDENCE_PAGE_SIZE as u64 != 0)
     {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     Ok((cursor.text_offset, cursor.evidence_offset))
 }
@@ -371,7 +369,7 @@ fn load_text_page(
     let start = i64::try_from(offset)
         .ok()
         .and_then(|value| value.checked_add(1))
-        .ok_or(StoreError::InvalidContinuationCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     let limit = i64::try_from(WORK_OUTCOME_TEXT_PAGE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let sql = match kind {
@@ -393,7 +391,7 @@ fn load_text_page(
         .first()
         .is_some_and(|byte| byte & 0b1100_0000 == 0b1000_0000)
     {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     decode_text_page(&bytes, offset, total_bytes)
 }

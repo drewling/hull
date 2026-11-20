@@ -102,7 +102,7 @@ async fn check_fragment_scope_and_append(
             )
             .await,
         Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::InvalidTranscriptCursor
+            hull_store::StoreError::InvalidCursor
         ))
     ));
     assert!(

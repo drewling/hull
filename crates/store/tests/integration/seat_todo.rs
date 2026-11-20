@@ -439,7 +439,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
     invalid.offset = 9;
     assert!(matches!(
         store.get_seat_todo_plan_page(Actor::User, &[project], Some(project), seat, Some(invalid)),
-        Err(StoreError::InvalidContinuationCursor)
+        Err(StoreError::InvalidCursor)
     ));
     let mut wrong_project = cursor.clone();
     wrong_project.project = Some(ProjectId::new());
@@ -451,7 +451,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(wrong_project)
         ),
-        Err(StoreError::InvalidContinuationCursor)
+        Err(StoreError::InvalidCursor)
     ));
     let mut wrong_seat = cursor.clone();
     wrong_seat.seat = SeatId::new();
@@ -463,7 +463,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(wrong_seat)
         ),
-        Err(StoreError::InvalidContinuationCursor)
+        Err(StoreError::InvalidCursor)
     ));
     let updated = store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -496,7 +496,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(out_of_range)
         ),
-        Err(StoreError::InvalidContinuationCursor)
+        Err(StoreError::InvalidCursor)
     ));
 }
 

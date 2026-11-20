@@ -201,8 +201,8 @@ pub enum StoreError {
     WorkExecutionInputNotFound,
     #[error("work action is not authorized for this actor")]
     WorkNotAuthorized,
-    #[error("continuation cursor is invalid for the requested read")]
-    InvalidContinuationCursor,
+    #[error("cursor is invalid for the requested read")]
+    InvalidCursor,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
     #[error("work outcome needs bounded nonblank text and valid evidence")]
@@ -217,8 +217,6 @@ pub enum StoreError {
     WorkEvidenceMismatch,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
-    #[error("transcript cursor is not valid for this project and run")]
-    InvalidTranscriptCursor,
     #[error("task-result cursor signing is unavailable")]
     CursorSigningUnavailable,
     #[error("transcript sequence contains a gap within the requested snapshot")]

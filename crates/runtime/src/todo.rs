@@ -437,7 +437,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         return tool_error("invalid_todo_plan", &message);
     }
     match error {
-        StoreError::InvalidContinuationCursor => tool_error(
+        StoreError::InvalidCursor => tool_error(
             "invalid_cursor",
             "The todo cursor is invalid or belongs to another plan.",
         ),

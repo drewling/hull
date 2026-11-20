@@ -254,7 +254,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             task,
             Some(invalid_title_cursor)
         ),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut wrong_title_project = stale_title_cursor.clone();
     wrong_title_project.project = ProjectId::new();
@@ -265,7 +265,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             task,
             Some(wrong_title_project)
         ),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut wrong_title_task = stale_title_cursor.clone();
     wrong_title_task.task = TaskId::new();
@@ -276,7 +276,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             task,
             Some(wrong_title_task)
         ),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut title = first_title.title;
     let mut cursor = first_title.next_cursor;
@@ -311,7 +311,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     split_character.text_offset = 1;
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, Some(split_character)),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut wrong_outcome_project = next.clone();
     wrong_outcome_project.project = ProjectId::new();
@@ -322,13 +322,13 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             task,
             Some(wrong_outcome_project)
         ),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut wrong_outcome_task = next.clone();
     wrong_outcome_task.task = TaskId::new();
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, Some(wrong_outcome_task)),
-        Err(hull_store::StoreError::InvalidContinuationCursor)
+        Err(hull_store::StoreError::InvalidCursor)
     ));
     let mut changed_kind = next.clone();
     changed_kind.kind = hull_core::WorkOutcomeKind::Cancellation;

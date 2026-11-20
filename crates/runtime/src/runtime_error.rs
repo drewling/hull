@@ -179,7 +179,7 @@ impl RuntimeError {
         let Self::Store(error) = self else {
             return None;
         };
-        if matches!(error, StoreError::InvalidContinuationCursor) {
+        if matches!(error, StoreError::InvalidCursor) {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
         }
         if matches!(error, StoreError::RevisionConflict) {

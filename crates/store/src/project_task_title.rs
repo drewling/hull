@@ -46,7 +46,7 @@ fn load_title_page(
         .as_ref()
         .is_some_and(|cursor| cursor.project != project || cursor.task != task)
     {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     let offset = cursor.as_ref().map_or(0, |cursor| cursor.byte_offset);
     let row = load_title_row(transaction, task, offset)?;
@@ -61,7 +61,7 @@ fn load_title_row(
     let start = i64::try_from(offset)
         .ok()
         .and_then(|value| value.checked_add(1))
-        .ok_or(StoreError::InvalidContinuationCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     let limit = i64::try_from(WORK_OUTCOME_TEXT_PAGE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     transaction
@@ -107,7 +107,7 @@ fn build_title_page(
     let (title, consumed) = decode_title_chunk(&bytes, offset, total_title_bytes, first_byte)?;
     let next_offset = offset
         .checked_add(consumed)
-        .ok_or(StoreError::InvalidContinuationCursor)?;
+        .ok_or(StoreError::InvalidCursor)?;
     let has_more = next_offset < total_title_bytes;
     let next_cursor = has_more.then_some(ProjectTaskTitleCursor {
         project,
@@ -138,11 +138,11 @@ fn validate_title_cursor(
             return Err(StoreError::RevisionConflict);
         }
         if cursor.byte_offset >= total_bytes {
-            return Err(StoreError::InvalidContinuationCursor);
+            return Err(StoreError::InvalidCursor);
         }
     }
     if offset > total_bytes {
-        return Err(StoreError::InvalidContinuationCursor);
+        return Err(StoreError::InvalidCursor);
     }
     Ok(())
 }
@@ -161,7 +161,7 @@ fn decode_title_chunk(
             .and_then(|bytes| bytes.first().copied())
             .ok_or(StoreError::MalformedRecord)?;
         if first_byte & 0b1100_0000 == 0b1000_0000 {
-            return Err(StoreError::InvalidContinuationCursor);
+            return Err(StoreError::InvalidCursor);
         }
     }
     let bytes_length = u64::try_from(bytes.len())
