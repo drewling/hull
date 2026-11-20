@@ -1,5 +1,5 @@
 use super::OpenHostRuntimeError;
-use crate::project_mcp_config::load_project_mcp_servers;
+use crate::project_mcp_config::load_project_mcp_startup_data;
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
 use std::{
@@ -122,7 +122,7 @@ impl Runtime {
 
         let mut tools = self.project_tools(project, &root, data_dir)?;
 
-        let sessions = self
+        let (sessions, mcp_startup_snapshot) = self
             .add_project_mcp_tools(project, &root, &mut tools)
             .await?;
 
@@ -139,6 +139,7 @@ impl Runtime {
                 scope: crate::hooks::HookScope::Project { root },
             },
             mcp_sessions: sessions,
+            mcp_startup_snapshot,
         };
         let mut contexts =
             self.inner.project_host_contexts.write().map_err(|_| {
@@ -159,6 +160,27 @@ impl Runtime {
             .mcp_failures
             .read()
             .map(|failures| failures.get(&project).cloned().unwrap_or_default())
+            .map_err(|_| RuntimeError::StoreWorkerFailed)
+    }
+
+    /// Returns safe server metadata from the last successful project-context registration.
+    /// `None` means no successful project-open observation; an empty snapshot is a successful
+    /// observation with no configured entries. This is not live health.
+    ///
+    /// # Errors
+    /// Returns an error if Runtime cannot read its project-context registry.
+    pub fn project_mcp_startup_snapshot(
+        &self,
+        project: ProjectId,
+    ) -> Result<Option<crate::ProjectMcpStartupSnapshot>, RuntimeError> {
+        self.inner
+            .project_host_contexts
+            .read()
+            .map(|contexts| {
+                contexts
+                    .get(&project)
+                    .map(|context| context.mcp_startup_snapshot.clone())
+            })
             .map_err(|_| RuntimeError::StoreWorkerFailed)
     }
 
@@ -244,18 +266,60 @@ impl Runtime {
         project: ProjectId,
         root: &Path,
         tools: &mut HashMap<String, ToolRegistration>,
-    ) -> Result<Vec<std::sync::Arc<crate::McpSession>>, OpenHostRuntimeError> {
+    ) -> Result<
+        (
+            Vec<std::sync::Arc<crate::McpSession>>,
+            crate::ProjectMcpStartupSnapshot,
+        ),
+        OpenHostRuntimeError,
+    > {
         let project_root = root.to_path_buf();
-        let (servers, mut failures) = self
-            .blocking_call(move || Ok(load_project_mcp_servers(project, &project_root)))
+        let loaded = self
+            .blocking_call(move || Ok(load_project_mcp_startup_data(project, &project_root)))
             .await
             .map_err(OpenHostRuntimeError::Runtime)?
             .map_err(OpenHostRuntimeError::McpConfig)?;
-        let (connected, connection_failures) =
-            crate::tools::connect_mcp_servers(servers, self.inner.shell_environment.as_ref()).await;
+        let mut snapshot = loaded.snapshot;
+        let mut failures = loaded.failures;
+        let (connected, connection_failures) = crate::tools::connect_mcp_servers(
+            loaded.registrations,
+            self.inner.shell_environment.as_ref(),
+        )
+        .await;
+        for (_, failure) in &connection_failures {
+            set_project_mcp_startup_outcome(
+                &mut snapshot,
+                &failure.server,
+                crate::ProjectMcpStartupOutcome::Skipped,
+            );
+        }
         failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
+        let (sessions, registration_failures) = self
+            .register_connected_mcp_tools(project, tools, connected, &mut snapshot)
+            .await;
+        failures.extend(registration_failures);
+        self.inner
+            .mcp_failures
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .insert(project, failures);
+        Ok((sessions, snapshot))
+    }
+
+    async fn register_connected_mcp_tools(
+        &self,
+        project: ProjectId,
+        tools: &mut HashMap<String, ToolRegistration>,
+        connected: Vec<crate::tools::ConnectedMcpServer>,
+        snapshot: &mut crate::ProjectMcpStartupSnapshot,
+    ) -> (
+        Vec<std::sync::Arc<crate::McpSession>>,
+        Vec<crate::McpServerFailure>,
+    ) {
         let mut sessions = Vec::new();
+        let mut failures = Vec::new();
         for entry in connected {
+            let server = entry.session.key().server().to_owned();
             let collision = entry.catalog.tools.iter().any(|schema| {
                 matches!(
                     schema.name.as_str(),
@@ -275,12 +339,22 @@ impl Runtime {
             });
             if collision {
                 failures.push(crate::McpServerFailure {
-                    server: entry.session.key().server().to_owned(),
+                    server: server.clone(),
                     reason: "tool name conflicts with another tool".into(),
                 });
+                set_project_mcp_startup_outcome(
+                    snapshot,
+                    &server,
+                    crate::ProjectMcpStartupOutcome::Skipped,
+                );
                 crate::tools::close_logged(std::slice::from_ref(&entry.session)).await;
                 continue;
             }
+            set_project_mcp_startup_outcome(
+                snapshot,
+                &server,
+                crate::ProjectMcpStartupOutcome::Registered,
+            );
             for schema in entry.catalog.tools {
                 let registration = ToolRegistration::mcp(
                     project,
@@ -292,11 +366,20 @@ impl Runtime {
             }
             sessions.push(entry.session);
         }
-        self.inner
-            .mcp_failures
-            .write()
-            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
-            .insert(project, failures);
-        Ok(sessions)
+        (sessions, failures)
+    }
+}
+
+fn set_project_mcp_startup_outcome(
+    snapshot: &mut crate::ProjectMcpStartupSnapshot,
+    server: &str,
+    outcome: crate::ProjectMcpStartupOutcome,
+) {
+    if let Some(entry) = snapshot
+        .servers
+        .iter_mut()
+        .find(|entry| entry.name.as_deref() == Some(server))
+    {
+        entry.outcome = outcome;
     }
 }

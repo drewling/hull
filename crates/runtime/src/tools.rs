@@ -23,8 +23,11 @@ mod project;
 pub(crate) mod routine;
 pub(crate) mod work_outcome;
 
-pub use mcp::{McpServerFailure, McpServerRegistration, McpTransportConfig};
-pub(crate) use mcp::{close_logged, connect_mcp_servers};
+pub(crate) use mcp::{ConnectedMcpServer, close_logged, connect_mcp_servers};
+pub use mcp::{
+    McpServerFailure, McpServerRegistration, McpTransportConfig, ProjectMcpStartupOutcome,
+    ProjectMcpStartupServer, ProjectMcpStartupSnapshot, ProjectMcpTransportKind,
+};
 
 /// Builds the host-authorized tool set shared by app and CLI Runtime instances.
 ///
