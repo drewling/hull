@@ -367,6 +367,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P4-04 Remove overmachinery that pulls the team off course**, medium, delete, S
 - Remove: the docs_md_lines ratchet (AGENTS.md "counts only go down"; DECISIONS.md quality gates) in favour of focused tests; the per-row ledger wording in the team's landing policy (team config outside the repo, already trimmed); and recurring re-remind watches only where a queue-driven continuation replaces them. Keep the active 20-minute alpha watch until the audit closes. Keep fmt, clippy, tests, CI, independent review, no-replay and refusal rules.
 
+**P3-30 Shared interaction animation from one timing set**, medium, build, M
+- How: use the spring presets in `docs/design/animation.md`: smooth for large surfaces, snappy for small interactive changes, bouncy sparingly, and the interactive spring for direct manipulation. Shared components own the timing; no per-screen magic numbers. Reduced motion gets a short fade or an immediate change. Accept: every shared interactive component uses these tokens, and reduced motion is respected.
+
 ## 4. What to keep
 
 **Architecture and runtime**
