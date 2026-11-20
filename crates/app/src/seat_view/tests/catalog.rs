@@ -344,12 +344,7 @@ fn project_seat_fixture(
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            project_name.to_owned(),
-            root.to_path_buf(),
-        ))
+        .block_on(runtime.create_project(project, project_name.to_owned(), root.to_path_buf()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(

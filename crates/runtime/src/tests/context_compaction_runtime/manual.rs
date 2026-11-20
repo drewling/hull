@@ -21,7 +21,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
     let task = TaskId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "manual-compaction".into(),
             root.path().to_path_buf(),

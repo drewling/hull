@@ -3,7 +3,7 @@ use futures_util::{
     StreamExt,
     future::{Either, select},
 };
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 use std::time::Duration;
 
 #[gpui::test]
@@ -33,7 +33,7 @@ async fn welcome_examples_hide_during_refresh_without_hiding_existing_projects(
     let project = ProjectId::new();
     data.submit_project_command(move |runtime| async move {
         runtime
-            .create_project(CommandId::new(), project, "Refresh project".into(), folder)
+            .create_project(project, "Refresh project".into(), folder)
             .await
     })
     .await

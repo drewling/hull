@@ -18,7 +18,7 @@ impl Fixture {
         let store = Store::open(directory.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(CommandId::new(), project, "Scratch", directory.path())
+            .create_project(project, "Scratch", directory.path())
             .unwrap();
         let seat = SeatId::new();
         store
@@ -110,7 +110,7 @@ fn seat_projection_accepts_empty_project_and_rejects_missing_project() {
     std::fs::create_dir(&root).unwrap();
     fixture
         .store
-        .create_project(CommandId::new(), project, "Empty", &root)
+        .create_project(project, "Empty", &root)
         .unwrap();
     assert!(
         fixture
@@ -175,7 +175,7 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
     std::fs::create_dir(&root).unwrap();
     fixture
         .store
-        .create_project(CommandId::new(), other_project, "Other", &root)
+        .create_project(other_project, "Other", &root)
         .unwrap();
     let other_seat = SeatId::new();
     fixture

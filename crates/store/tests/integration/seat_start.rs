@@ -8,12 +8,7 @@ fn empty_project_start_provisions_one_native_seat() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "First project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "First project", std::path::Path::new("/project"))
         .unwrap();
     let candidate = SeatId::new();
     let seat = store
@@ -38,12 +33,7 @@ fn a_second_auto_start_reuses_the_idle_seat_and_keeps_its_model() {
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "First project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "First project", std::path::Path::new("/project"))
         .unwrap();
     let first_model = hull_core::SeatModelRoute::new("first-route").unwrap();
     let later_model = hull_core::SeatModelRoute::new("later-route").unwrap();
@@ -81,12 +71,7 @@ fn native_seat_start_returns_the_explicitly_selected_seat() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Ordinary seat",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Ordinary seat", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "assistant")

@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 use hull_runtime::skills::SkillSourceId;
 use hull_runtime::{
     HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, SkillSourceView, Store,
@@ -30,10 +30,10 @@ fn skills_test_fixture() -> SkillsTestFixture {
     let skills_root = project_a_root.join("skills");
     std::fs::create_dir(&skills_root).unwrap();
     store
-        .create_project(CommandId::new(), project_a, "Project A", &project_a_root)
+        .create_project(project_a, "Project A", &project_a_root)
         .unwrap();
     store
-        .create_project(CommandId::new(), project_b, "Project B", &project_b_root)
+        .create_project(project_b, "Project B", &project_b_root)
         .unwrap();
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()

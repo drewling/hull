@@ -22,12 +22,7 @@ fn fixture() -> Fixture {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Routine project",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Routine project", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Routine seat", "worker")
@@ -210,7 +205,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     std::fs::create_dir(&other_root).unwrap();
     fixture
         .store
-        .create_project(CommandId::new(), other_project, "Other", &other_root)
+        .create_project(other_project, "Other", &other_root)
         .unwrap();
     let other_seat = SeatId::new();
     fixture

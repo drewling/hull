@@ -257,7 +257,6 @@ async fn cli_slash_send_uses_runtime_discovery_and_keeps_the_original_message() 
     let project = ProjectId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Command fixture".to_owned(),
             workspace.path().to_path_buf(),
@@ -313,7 +312,6 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
     let project = ProjectId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Malformed command fixture".to_owned(),
             workspace.path().to_path_buf(),

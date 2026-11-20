@@ -296,12 +296,7 @@ fn seat_fixture(
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor
-        .block_on(runtime.create_project(
-            hull_core::CommandId::new(),
-            project,
-            "Project".into(),
-            root.to_path_buf(),
-        ))
+        .block_on(runtime.create_project(project, "Project".into(), root.to_path_buf()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(
@@ -910,32 +905,20 @@ fn switcher_projects_fixture(
     let store = ProjectStore::open(root.join("hull.sqlite")).unwrap();
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
-    store
-        .create_project(hull_core::CommandId::new(), project, "Project", &root)
-        .unwrap();
+    store.create_project(project, "Project", &root).unwrap();
     let filler_count = PROJECT_PAGE_SIZE - 2;
     let names = std::iter::once("Alpha project".to_owned())
         .chain((0..filler_count).map(|index| format!("Filler project {index:03}")))
         .chain(std::iter::once("Beta project".to_owned()));
     for name in names {
         store
-            .create_project(
-                hull_core::CommandId::new(),
-                hull_core::ProjectId::new(),
-                &name,
-                &root.join(&name),
-            )
+            .create_project(hull_core::ProjectId::new(), &name, &root.join(&name))
             .unwrap();
     }
     let runtime =
         hull_runtime::Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
     executor
-        .block_on(runtime.create_project(
-            hull_core::CommandId::new(),
-            project,
-            "Project".into(),
-            root.to_path_buf(),
-        ))
+        .block_on(runtime.create_project(project, "Project".into(), root.to_path_buf()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(

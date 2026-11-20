@@ -12,12 +12,7 @@ fn sender_frames_escape_legacy_project_controls_without_changing_labels() {
     let (project, sender) = (ProjectId::new(), SeatId::new());
     let name = format!("{}\\literal", "猫".repeat(160));
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden",
-            &directory.path().join("garden"),
-        )
+        .create_project(project, "Garden", &directory.path().join("garden"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, sender, &name, "worker")
@@ -71,10 +66,10 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
     let source_root = directory.path().join("source");
     let target_root = directory.path().join("target");
     store
-        .create_project(CommandId::new(), source, "Source", &source_root)
+        .create_project(source, "Source", &source_root)
         .unwrap();
     store
-        .create_project(CommandId::new(), target, "Target", &target_root)
+        .create_project(target, "Target", &target_root)
         .unwrap();
     store
         .create_seat(CommandId::new(), source, sender, "Sender", "worker")
@@ -203,7 +198,7 @@ fn named_seat_lookup_uses_ascii_case_folding_without_unicode_folding() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Names", directory.path())
+        .create_project(project, "Names", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "éCLAIR", "worker")
@@ -237,7 +232,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(CommandId::new(), project, "Pending", directory.path())
+        .create_project(project, "Pending", directory.path())
         .unwrap();
     for (id, name) in [(sender, "Sender"), (seat, "Recipient")] {
         store

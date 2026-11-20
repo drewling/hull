@@ -69,12 +69,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            root.path().to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Project".into(), root.path().to_owned()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(

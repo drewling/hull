@@ -102,7 +102,7 @@ fn open_test_project(
     let project_root = root.join(project.as_uuid().to_string());
     std::fs::create_dir_all(&project_root).expect("project root exists");
     executor
-        .block_on(runtime.create_project(CommandId::new(), project, name.to_owned(), project_root))
+        .block_on(runtime.create_project(project, name.to_owned(), project_root))
         .expect("project is created in the Runtime");
     project
 }
@@ -639,7 +639,6 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         std::fs::create_dir_all(&project_root).expect("filler root exists");
         store
             .create_project(
-                CommandId::new(),
                 ProjectId::new(),
                 &format!("Filler {index:03}"),
                 &project_root,

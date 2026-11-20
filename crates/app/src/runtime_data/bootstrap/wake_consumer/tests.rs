@@ -115,12 +115,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Test".into(),
-            root.path().to_owned(),
-        )
+        .create_project(project, "Test".into(), root.path().to_owned())
         .await
         .unwrap();
     runtime

@@ -33,7 +33,6 @@ fn source_fixture_base() -> SourceFixtureBase {
     let task = TaskId::new();
     store
         .create_project(
-            CommandId::new(),
             project,
             "Manual compaction",
             std::path::Path::new("/project"),

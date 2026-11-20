@@ -437,7 +437,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(CommandId::new(), project, "Project".into(), project_root)
+        .create_project(project, "Project".into(), project_root)
         .await
         .unwrap();
     runtime

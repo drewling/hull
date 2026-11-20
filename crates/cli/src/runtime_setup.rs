@@ -1,5 +1,4 @@
 use super::{CliError, ProjectId, Runtime, STORE_COORDINATOR_BUSY_MESSAGE};
-use hull_core::CommandId;
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -114,7 +113,7 @@ pub(super) async fn ensure_project_for_root(
         Ok(_) => Ok(project),
         Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => Ok(
             match runtime
-                .create_project(CommandId::new(), project, name.to_owned(), root)
+                .create_project(project, name.to_owned(), root)
                 .await?
             {
                 hull_core::ProjectCreationOutcome::Created(project)
@@ -171,9 +170,7 @@ mod tests {
         let existing = ProjectId::new();
         let store = Store::open(data.path().join("hull.sqlite")).unwrap();
         assert_eq!(
-            store
-                .create_project(CommandId::new(), existing, "Existing", &root)
-                .unwrap(),
+            store.create_project(existing, "Existing", &root).unwrap(),
             hull_core::ProjectCreationOutcome::Created(existing)
         );
         let runtime =

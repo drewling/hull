@@ -200,7 +200,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, TaskId};
+    use hull_core::TaskId;
 
     #[test]
     fn due_wake_pages_reach_later_rows_without_repeating_ids() {
@@ -208,12 +208,7 @@ mod tests {
         let store = Store::open(directory.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
         store
-            .create_project(
-                CommandId::new(),
-                project,
-                "Pagination",
-                std::path::Path::new("/project"),
-            )
+            .create_project(project, "Pagination", std::path::Path::new("/project"))
             .unwrap();
         let task = TaskId::new();
         let target = hull_core::SeatId::new();

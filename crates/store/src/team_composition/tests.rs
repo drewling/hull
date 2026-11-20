@@ -12,9 +12,7 @@ fn create_project_with_seat(
     let seat = SeatId::new();
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, project_name, &root)
-        .unwrap();
+    store.create_project(project, project_name, &root).unwrap();
     store
         .create_seat(CommandId::new(), project, seat, seat_name, role)
         .unwrap();
@@ -67,15 +65,10 @@ fn pod_membership_commands_persist_project_local_assignments() {
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::create_dir_all(&other_project_root).unwrap();
     store
-        .create_project(CommandId::new(), project, "Team project", &project_root)
+        .create_project(project, "Team project", &project_root)
         .unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other project",
-            &other_project_root,
-        )
+        .create_project(other_project, "Other project", &other_project_root)
         .unwrap();
     let seat = SeatId::new();
     let other_seat = SeatId::new();

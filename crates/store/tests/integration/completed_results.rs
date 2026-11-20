@@ -9,7 +9,7 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
     let project = ProjectId::new();
     let owner = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Results", directory.path())
+        .create_project(project, "Results", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Worker", "worker")
@@ -100,7 +100,7 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
     let owner = SeatId::new();
     let task = TaskId::new();
     store
-        .create_project(CommandId::new(), project, "Result", directory.path())
+        .create_project(project, "Result", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Worker", "worker")

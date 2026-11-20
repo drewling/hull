@@ -21,7 +21,6 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
     let task = TaskId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "automatic-compaction-history".into(),
             root.path().to_path_buf(),

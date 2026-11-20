@@ -92,12 +92,7 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
         Arc::new(ScriptedProvider::new(vec![text_turn(result)]).with_input_tokens(1)),
     );
     first
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "Project".into(), root.to_path_buf())
         .await
         .unwrap();
     create_seats(&first, project, [(worker, worker_task), (lead, lead_task)]).await;

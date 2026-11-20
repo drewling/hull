@@ -106,7 +106,6 @@ mod tests {
         let seat = SeatId::new();
         store
             .create_project(
-                CommandId::new(),
                 project,
                 "Start transaction race",
                 std::path::Path::new("/project"),

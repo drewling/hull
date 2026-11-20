@@ -82,12 +82,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
     if project_seat {
         executor.block_on(async {
             runtime
-                .create_project(
-                    CommandId::new(),
-                    project,
-                    "Inline".into(),
-                    root.path().to_owned(),
-                )
+                .create_project(project, "Inline".into(), root.path().to_owned())
                 .await
                 .unwrap();
             runtime

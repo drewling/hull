@@ -176,12 +176,7 @@ async fn seed_workspace(data: &Path, home: &Path, root: &Path) -> (ProjectId, Se
     fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
     let runtime = open_test_runtime(data);
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "CLI acceptance".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "CLI acceptance".into(), root.to_path_buf())
         .await
         .unwrap();
     runtime

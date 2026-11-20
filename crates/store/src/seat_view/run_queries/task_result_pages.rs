@@ -280,7 +280,7 @@ fn scan_next_row(
     };
     match task_message_metadata_page(transaction, source, validation, TASK_RESULT_MAX_BYTES)? {
         TaskMessageMetadataProgress::Incomplete(validation) => {
-            update_validation(cursor, validation)?;
+            update_validation(cursor, &validation)?;
             Ok(TaskResultScanRow::Defer)
         }
         TaskMessageMetadataProgress::Complete(metadata) => {
@@ -355,13 +355,13 @@ fn current_validation(cursor: &TaskResultScanCursor) -> Result<TaskMessageValida
 
 fn update_validation(
     cursor: &mut TaskResultScanCursor,
-    validation: TaskMessageValidation,
+    validation: &TaskMessageValidation,
 ) -> Result<(), StoreError> {
     let candidate = cursor
         .candidate
         .as_mut()
         .ok_or(StoreError::InvalidTranscriptCursor)?;
-    candidate.validation_checkpoint = serde_json::to_string(&validation)?;
+    candidate.validation_checkpoint = serde_json::to_string(validation)?;
     Ok(())
 }
 

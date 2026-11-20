@@ -26,7 +26,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     let mission = hull_core::MissionId::new();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
-        .create_project(CommandId::new(), target, "Target", &target_root)
+        .create_project(target, "Target", &target_root)
         .unwrap();
     store
         .create_mission(hull_core::CreateMissionInput {
@@ -166,7 +166,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime.pin_project_roots().await.unwrap();

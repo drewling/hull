@@ -18,12 +18,7 @@ fn make_runtime(directory: &TempDir, database: &std::path::Path) -> Runtime {
 
 async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Seat view acceptance".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Seat view acceptance".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime

@@ -88,9 +88,7 @@ fn create_project(store: &Store, directory: &TempDir, name: &str) -> ProjectId {
     let project = ProjectId::new();
     let root = directory.path().join(format!("{name}-root"));
     std::fs::create_dir_all(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, name, &root)
-        .unwrap();
+    store.create_project(project, name, &root).unwrap();
     project
 }
 

@@ -527,12 +527,7 @@ fn assert_moved_seat_is_rejected(state: &str) {
     std::fs::create_dir(&other_root).unwrap();
     fixture
         .store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other project",
-            &other_root,
-        )
+        .create_project(other_project, "Other project", &other_root)
         .unwrap();
     let connection =
         rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
@@ -568,12 +563,7 @@ fn task_result_rejects_cross_project_access() {
     std::fs::create_dir(&other_root).unwrap();
     fixture
         .store
-        .create_project(
-            CommandId::new(),
-            other_project,
-            "Other project",
-            &other_root,
-        )
+        .create_project(other_project, "Other project", &other_root)
         .unwrap();
     assert!(matches!(
         fixture.store.latest_task_result_page_for_owner(

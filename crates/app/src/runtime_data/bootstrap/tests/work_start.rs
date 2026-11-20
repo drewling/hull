@@ -54,12 +54,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let other_task = TaskId::new();
         fixture
             .runtime
-            .create_project(
-                CommandId::new(),
-                other_project,
-                "Other project".into(),
-                std::env::temp_dir(),
-            )
+            .create_project(other_project, "Other project".into(), std::env::temp_dir())
             .await
             .unwrap();
         fixture

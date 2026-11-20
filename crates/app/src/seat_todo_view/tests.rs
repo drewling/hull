@@ -297,7 +297,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         seat: hull_core::SeatId::new(),
     };
     store
-        .create_project(CommandId::new(), project, "Todo plan", root.path())
+        .create_project(project, "Todo plan", root.path())
         .unwrap();
     store
         .create_seat(

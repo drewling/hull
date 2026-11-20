@@ -8,12 +8,7 @@ fn admission_preserves_a_preexisting_task_when_its_seat_is_unavailable() {
     let store = open_store(&directory);
     let project = ProjectId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project",
-            &directory.path().join("project"),
-        )
+        .create_project(project, "Project", &directory.path().join("project"))
         .unwrap();
     drop(store);
     let (task, unavailable) = (TaskId::new(), SeatId::new());

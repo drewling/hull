@@ -516,12 +516,7 @@ mod tests {
         let project = hull_core::ProjectId::new();
         let seat = hull_core::SeatId::new();
         runtime
-            .create_project(
-                hull_core::CommandId::new(),
-                project,
-                "Concurrent".into(),
-                directory.to_path_buf(),
-            )
+            .create_project(project, "Concurrent".into(), directory.to_path_buf())
             .await
             .unwrap();
         runtime

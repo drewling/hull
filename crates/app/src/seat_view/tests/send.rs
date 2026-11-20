@@ -19,12 +19,7 @@ fn send_test_fixture(
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Seat view test project".into(),
-            root.to_owned(),
-        ))
+        .block_on(runtime.create_project(project, "Seat view test project".into(), root.to_owned()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(
@@ -1226,7 +1221,6 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
 
     tokio_runtime
         .block_on(runtime.create_project(
-            CommandId::new(),
             project,
             "Seat stop test".into(),
             directory.path().to_owned(),

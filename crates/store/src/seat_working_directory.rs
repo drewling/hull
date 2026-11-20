@@ -174,7 +174,6 @@ mod tests {
         let task = hull_core::TaskId::new();
         store
             .create_project(
-                CommandId::new(),
                 project,
                 "Run working directory",
                 std::path::Path::new("/project"),

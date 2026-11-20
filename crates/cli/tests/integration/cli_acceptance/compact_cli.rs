@@ -74,7 +74,6 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     let runtime = compact_runtime(&data_dir, &provider);
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Compact CLI acceptance".into(),
             directory.path().to_path_buf(),
@@ -200,7 +199,6 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
     let seat = SeatId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Compact selected route".into(),
             directory.path().to_path_buf(),

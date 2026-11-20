@@ -33,7 +33,7 @@ async fn seed(
         let project_root = root.join(project.to_string());
         std::fs::create_dir_all(&project_root).unwrap();
         runtime
-            .create_project(CommandId::new(), project, name, project_root)
+            .create_project(project, name, project_root)
             .await
             .unwrap();
     }
