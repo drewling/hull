@@ -34,18 +34,17 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     let add = executor.block_on(runtime.add_github_skill_repository("example-org/skills".into()));
     assert!(matches!(add, Ok(GitHubSkillRepositoryAddOutcome::Added(_))));
 
-    let view_slot = Rc::new(RefCell::new(None));
-    let view_for_window = view_slot.clone();
     let view_data = data.clone();
-    let (_root, window) = cx.add_window_view(move |window, cx| {
-        let parent = cx.new(|cx| SkillsView::new(None, None, window, cx));
-        let parent = parent.downgrade();
-        let view_data = view_data.clone();
-        let view = cx.new(|cx| DiscoverSkillsView::new(Some(view_data), None, parent, window, cx));
-        *view_for_window.borrow_mut() = Some(view.clone());
-        gpui_kit::base::Root::new(view, window, cx)
-    });
-    let view = view_slot.borrow().clone().expect("mounted Discover view");
+    let (window_handle, view) = cx
+        .update(|cx| {
+            gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+                let parent = cx.new(|cx| SkillsView::new(None, None, window, cx));
+                let parent = parent.downgrade();
+                cx.new(|cx| DiscoverSkillsView::new(Some(view_data), None, parent, window, cx))
+            })
+        })
+        .expect("the mounted Discover window opens with a component Root");
+    let mut window = gpui::VisualTestContext::from_window(window_handle, cx);
     window
         .condition(&view, |view, _| {
             !view.loading
@@ -58,7 +57,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         })
         .await;
     let rendered = crate::notification_test_support::wait_for_rendered_view(
-        window,
+        &mut window,
         Duration::from_secs(5),
         |items| {
             items
@@ -77,7 +76,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         gpui::Modifiers::default(),
     );
     let rendered = crate::notification_test_support::wait_for_rendered_view(
-        window,
+        &mut window,
         Duration::from_secs(5),
         |items| items.iter().any(|item| item.label() == Some("Remove")),
     )
