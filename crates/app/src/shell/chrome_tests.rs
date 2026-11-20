@@ -905,11 +905,13 @@ fn switcher_projects_fixture(
     crate::runtime_data::RuntimeProjectData,
     hull_core::SeatView,
 ) {
+    // Match Runtime's canonical root spelling so Store finds the seeded project.
+    let root = root.canonicalize().unwrap();
     let store = ProjectStore::open(root.join("hull.sqlite")).unwrap();
     let project = hull_core::ProjectId::new();
     let seat = hull_core::SeatId::new();
     store
-        .create_project(hull_core::CommandId::new(), project, "Project", root)
+        .create_project(hull_core::CommandId::new(), project, "Project", &root)
         .unwrap();
     let filler_count = PROJECT_PAGE_SIZE - 2;
     let names = std::iter::once("Alpha project".to_owned())
