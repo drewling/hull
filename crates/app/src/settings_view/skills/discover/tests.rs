@@ -142,27 +142,6 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
             state.4,
             !state.0 && state.2 == Some(0)
         );
-        match executor.block_on(tokio::time::timeout(
-            Duration::from_secs(1),
-            runtime.github_skill_repositories(),
-        )) {
-            Ok(Ok(repositories)) => {
-                let registration_ids = repositories
-                    .sources
-                    .iter()
-                    .map(|source| format!("{}/{}", source.id.owner, source.id.repo))
-                    .collect::<Vec<_>>();
-                eprintln!(
-                    "Discover post-remove persisted Runtime registration IDs: {registration_ids:?}"
-                );
-            }
-            Ok(Err(error)) => eprintln!(
-                "Discover post-remove persisted Runtime registration query failed: {error}"
-            ),
-            Err(_) => eprintln!(
-                "Discover post-remove persisted Runtime registration query timed out after one second"
-            ),
-        }
         std::panic::resume_unwind(panic);
     }
     let repositories = executor
