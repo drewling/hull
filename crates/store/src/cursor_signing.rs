@@ -15,7 +15,7 @@ use std::{
 
 type CursorMac = Hmac<Sha256>;
 
-const CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v1\0";
+const CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v2\0";
 const KEY_LENGTH: usize = 32;
 const TEMPORARY_NAME_RANDOM_BYTES: usize = 16;
 const TEMPORARY_NAME_ATTEMPTS: usize = 8;
@@ -253,14 +253,21 @@ fn temporary_name(
     final_name: &CString,
     random: &[u8; TEMPORARY_NAME_RANDOM_BYTES],
 ) -> io::Result<CString> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut name = final_name.as_bytes().to_vec();
     name.extend_from_slice(b".tmp.");
     for byte in random {
-        name.push(HEX[usize::from(byte >> 4)]);
-        name.push(HEX[usize::from(byte & 0x0f)]);
+        name.push(hexadecimal_digit(byte >> 4));
+        name.push(hexadecimal_digit(byte & 0x0f));
     }
     CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid key name"))
+}
+
+fn hexadecimal_digit(nibble: u8) -> u8 {
+    if nibble < 10 {
+        b'0' + nibble
+    } else {
+        b'a' + nibble - 10
+    }
 }
 
 fn validate_key_file(file: &File) -> io::Result<()> {

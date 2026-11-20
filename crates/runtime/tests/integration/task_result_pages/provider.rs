@@ -52,7 +52,7 @@ impl TaskResultPageHarness {
                     (CursorTampering::Scan, Some("scan")) | (CursorTampering::Text, Some("text"))
                 );
                 if tamper && !tampering_sent.swap(true, Ordering::SeqCst) {
-                    return invalid_cursor_turn(task, other_task, cursor);
+                    return invalid_cursor_turn(task, other_task, &cursor);
                 }
             }
             cursor_turn(task, call_number, next_cursor)
@@ -146,75 +146,84 @@ fn latest_task_result_response(messages: &[Message]) -> Option<Option<serde_json
 fn invalid_cursor_turn(
     task: TaskId,
     other_task: TaskId,
-    cursor: serde_json::Value,
+    cursor: &serde_json::Value,
 ) -> Vec<Result<ProviderEvent, ProviderError>> {
     if cursor["phase"] == "scan" {
-        assert!(cursor["candidate"].is_null());
-        assert!(cursor["next_sequence"].as_u64().unwrap() > 1);
-        let forged = changed_cursor(&cursor, "next_sequence", 1.into());
-        assert_eq!(forged["mac"], cursor["mac"]);
-        return tool_turn(
-            "forged-scan",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": forged}),
-        );
+        return invalid_scan_cursor_turn(task, cursor);
     }
-    let wrong_task = changed_cursor(&cursor, "task", other_task.to_string().into());
-    let wrong_project = changed_cursor(&cursor, "project", ProjectId::new().to_string().into());
-    let wrong_caller = changed_cursor(&cursor, "caller_run", RunId::new().to_string().into());
-    let wrong_owner = changed_cursor(&cursor, "caller_owner", SeatId::new().to_string().into());
-    let wrong_target = changed_cursor(&cursor, "target_run", RunId::new().to_string().into());
-    let wrong_message = changed_cursor(&cursor, "message", MessageId::new().to_string().into());
+    invalid_text_cursor_turn(task, other_task, cursor)
+}
+
+fn invalid_scan_cursor_turn(
+    task: TaskId,
+    cursor: &serde_json::Value,
+) -> Vec<Result<ProviderEvent, ProviderError>> {
+    assert!(cursor.get("candidate").is_none());
+    assert!(cursor["next_sequence"].as_u64().unwrap() > 1);
+    let forged = changed_cursor(cursor, "next_sequence", 1.into());
+    assert_eq!(forged["mac"], cursor["mac"]);
+    tool_turn(
+        "forged-scan",
+        "project.read_task_result",
+        serde_json::json!({"task_id": task, "cursor": forged}),
+    )
+}
+
+fn invalid_text_cursor_turn(
+    task: TaskId,
+    other_task: TaskId,
+    cursor: &serde_json::Value,
+) -> Vec<Result<ProviderEvent, ProviderError>> {
     let row_id = cursor["row_id"].as_i64().unwrap();
-    let wrong_row = changed_cursor(&cursor, "row_id", (row_id + 1).into());
-    let invalid_utf8 = changed_cursor(&cursor, "text_offset", 14.into());
-    tool_calls_turn(&[
-        (
-            "wrong-task",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_task}),
-        ),
+    let mutations = [
+        ("wrong-task", "task", other_task.to_string().into()),
         (
             "wrong-project",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_project}),
+            "project",
+            ProjectId::new().to_string().into(),
         ),
         (
             "wrong-caller",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_caller}),
+            "caller_run",
+            RunId::new().to_string().into(),
         ),
         (
             "wrong-owner",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_owner}),
+            "caller_owner",
+            SeatId::new().to_string().into(),
         ),
         (
             "wrong-target",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_target}),
+            "target_run",
+            RunId::new().to_string().into(),
         ),
         (
             "wrong-message",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_message}),
+            "message",
+            MessageId::new().to_string().into(),
         ),
-        (
-            "wrong-row",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": wrong_row}),
-        ),
-        (
-            "invalid-utf8",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": invalid_utf8}),
-        ),
-        (
-            "page-1",
-            "project.read_task_result",
-            serde_json::json!({"task_id": task, "cursor": cursor}),
-        ),
-    ])
+        ("wrong-row", "row_id", (row_id + 1).into()),
+        ("invalid-utf8", "text_offset", 14.into()),
+    ];
+    let mut calls: Vec<_> = mutations
+        .into_iter()
+        .map(|(call_id, field, value)| {
+            (
+                call_id,
+                "project.read_task_result",
+                serde_json::json!({
+                    "task_id": task,
+                    "cursor": changed_cursor(cursor, field, value)
+                }),
+            )
+        })
+        .collect();
+    calls.push((
+        "page-1",
+        "project.read_task_result",
+        serde_json::json!({"task_id": task, "cursor": cursor}),
+    ));
+    tool_calls_turn(&calls)
 }
 
 pub(super) fn changed_cursor(

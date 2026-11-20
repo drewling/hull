@@ -1,5 +1,6 @@
 use super::*;
-use hull_core::{ContentBlock, Message, MessageId, Role};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
+use hull_store::NewRun;
 use std::os::unix::fs::PermissionsExt;
 
 struct Fixture {
@@ -103,6 +104,8 @@ impl Fixture {
                     next_cursor,
                     ..
                 } => {
+                    assert!(!page_text.is_empty());
+                    assert!(page_text.len() <= 8192);
                     text.push_str(&page_text);
                     if let Some(cursor) = next_cursor {
                         request = hull_store::TaskResultPageRequest::Continue(cursor);
@@ -192,38 +195,7 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
         .insert("extra".into(), serde_json::json!(true));
     assert!(serde_json::from_value::<hull_store::TaskResultCursor>(cursor_json).is_err());
 
-    let mut text = first_text;
-    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
-    loop {
-        let page = fixture
-            .store
-            .latest_task_result_page_for_owner(
-                fixture.caller_run,
-                fixture.caller,
-                fixture.project,
-                fixture.target_task,
-                request,
-            )
-            .unwrap()
-            .unwrap();
-        let hull_store::TaskResultPage::Text {
-            text: page_text,
-            next_cursor,
-            ..
-        } = page
-        else {
-            panic!("text continuation should return another validated text page");
-        };
-        assert!(!page_text.is_empty());
-        assert!(page_text.len() <= 8192);
-        text.push_str(&page_text);
-        if let Some(cursor) = next_cursor {
-            request = hull_store::TaskResultPageRequest::Continue(cursor);
-        } else {
-            break;
-        }
-    }
-    assert_eq!(text, expected);
+    assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
 }
 
 #[test]
@@ -367,7 +339,7 @@ fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
     };
     let mut encoded = serde_json::to_value(&cursor).unwrap();
     assert_eq!(encoded["phase"], "scan");
-    assert!(encoded["candidate"].is_null());
+    assert!(encoded.get("candidate").is_none());
     assert!(encoded["next_sequence"].as_u64().unwrap() > 1);
     encoded["next_sequence"] = serde_json::json!(1);
     let forged = serde_json::from_value(encoded).unwrap();
@@ -379,6 +351,69 @@ fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
             fixture.project,
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
+        ),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
+}
+
+#[test]
+fn task_result_text_cursor_rejects_a_newer_run_for_the_same_task() {
+    let fixture = Fixture::new();
+    fixture.append_assistant_result("x".repeat(20_000));
+    let first = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let hull_store::TaskResultPage::Text {
+        next_cursor: Some(cursor),
+        ..
+    } = first
+    else {
+        panic!("long result should return a continuation cursor");
+    };
+    let newer_run = RunId::new();
+    fixture
+        .store
+        .begin_run(&NewRun {
+            id: newer_run,
+            target: RunTarget::Project {
+                project: fixture.project,
+                task: fixture.target_task,
+            },
+            seat: fixture.target,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let newer_message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "new result".into(),
+        }],
+    );
+    fixture
+        .store
+        .append_transcript(newer_run, AttemptId::FIRST, &newer_message)
+        .unwrap();
+    fixture
+        .store
+        .finish_run(newer_run, RunState::Completed, fixture.target, None)
+        .unwrap();
+    assert!(matches!(
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Continue(cursor),
         ),
         Err(StoreError::InvalidTranscriptCursor)
     ));

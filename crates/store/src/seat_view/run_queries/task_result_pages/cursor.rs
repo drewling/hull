@@ -1,18 +1,7 @@
-use super::{TaskResultScope, TaskTranscriptRow};
+use super::{TaskResultScope, TaskTextStreamCursor, TaskTranscriptRow};
 use crate::{StoreError, cursor_signing::CursorKeyFile};
 use hull_core::{MessageId, ProjectId, RunId, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskResultScanCandidate {
-    pub row_id: i64,
-    pub sequence: u64,
-    pub message: MessageId,
-    pub serialized_length: u64,
-    pub text_length: u64,
-    pub text_scan_offset: u64,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
@@ -26,7 +15,6 @@ pub enum TaskResultCursor {
         target_run: RunId,
         high_water_sequence: u64,
         next_sequence: Option<u64>,
-        candidate: Option<TaskResultScanCandidate>,
         #[serde(skip_serializing_if = "String::is_empty")]
         mac: String,
     },
@@ -44,6 +32,10 @@ pub enum TaskResultCursor {
         serialized_length: u64,
         text_length: u64,
         text_offset: u64,
+        raw_offset: u64,
+        string_end: u64,
+        after_block_offset: u64,
+        in_text_string: bool,
         #[serde(skip_serializing_if = "String::is_empty")]
         mac: String,
     },
@@ -53,14 +45,13 @@ pub enum TaskResultCursor {
 pub(crate) struct TaskResultScanCursor {
     pub(crate) scope: TaskResultScope,
     pub(crate) next_sequence: Option<u64>,
-    pub(crate) candidate: Option<TaskResultScanCandidate>,
 }
 
 impl TaskResultCursor {
-    pub(super) fn scan(cursor: TaskResultScanCursor) -> Self {
+    pub(super) fn scan(cursor: &TaskResultScanCursor) -> Self {
         let scope = cursor.scope;
         Self::Scan {
-            version: 1,
+            version: 2,
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
@@ -68,7 +59,6 @@ impl TaskResultCursor {
             target_run: scope.target_run,
             high_water_sequence: scope.high_water_sequence,
             next_sequence: cursor.next_sequence,
-            candidate: cursor.candidate,
             mac: String::new(),
         }
     }
@@ -78,9 +68,10 @@ impl TaskResultCursor {
         row: &TaskTranscriptRow,
         text_length: u64,
         text_offset: u64,
+        stream: TaskTextStreamCursor,
     ) -> Self {
         Self::Text {
-            version: 1,
+            version: 2,
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
@@ -93,12 +84,16 @@ impl TaskResultCursor {
             serialized_length: row.serialized_length,
             text_length,
             text_offset,
+            raw_offset: stream.raw_offset,
+            string_end: stream.string_end,
+            after_block_offset: stream.after_block_offset,
+            in_text_string: stream.in_text_string,
             mac: String::new(),
         }
     }
 
     pub(crate) fn sign(&mut self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 1 {
+        if self.version() != 2 {
             return Err(StoreError::InvalidTranscriptCursor);
         }
         self.set_mac(String::new());
@@ -109,7 +104,7 @@ impl TaskResultCursor {
     }
 
     pub(crate) fn verify(&self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 1 {
+        if self.version() != 2 {
             return Err(StoreError::InvalidTranscriptCursor);
         }
         let payload = self.unsigned_payload()?;
@@ -156,7 +151,6 @@ impl TaskResultCursor {
                 target_run,
                 high_water_sequence,
                 next_sequence,
-                candidate,
                 ..
             } => Ok(TaskResultScanCursor {
                 scope: TaskResultScope {
@@ -168,7 +162,6 @@ impl TaskResultCursor {
                     high_water_sequence: *high_water_sequence,
                 },
                 next_sequence: *next_sequence,
-                candidate: candidate.clone(),
             }),
             Self::Text { .. } => Err(StoreError::InvalidTranscriptCursor),
         }

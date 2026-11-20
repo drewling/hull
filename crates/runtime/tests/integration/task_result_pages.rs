@@ -315,76 +315,98 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[tokio::test]
-async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_cursors() {
-    let root = tempfile::tempdir().unwrap();
-    let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(140_000));
-    let (target, worker, lead, lead_task) = setup(root.path(), &result).await;
+async fn read_unicode_task_result_pages(
+    root: &std::path::Path,
+    target: Target,
+    lead: (SeatId, TaskId),
+    result: &str,
+) -> serde_json::Value {
     let serialized = serde_json::to_vec(&Message::new(
         target.message,
         Role::Assistant,
         vec![ContentBlock::Text {
-            text: result.clone(),
+            text: result.into(),
         }],
     ))
     .unwrap();
     assert!(serialized.len() > 1_048_576);
     let provider =
-        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::Text, None);
-    let page_runtime = runtime(root.path(), target.project, provider.provider());
-    page_runtime.pin_project_roots().await.unwrap();
+        TaskResultPageHarness::new(target.task, lead.1, None, CursorTampering::Text, None);
+    let runtime = runtime(root, target.project, provider.provider());
+    runtime.pin_project_roots().await.unwrap();
     send(
-        &page_runtime,
+        &runtime,
         target.project,
-        (lead, lead_task, RunId::new()),
+        (lead.0, lead.1, RunId::new()),
         "Read result",
     )
     .await;
-    assert_pages(&provider, &result);
-    let stale_cursor = provider.first_cursor().unwrap();
-    page_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_pages(&provider, result);
+    let cursor = provider.first_cursor().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    cursor
+}
 
-    let worker_runtime = runtime(
-        root.path(),
+async fn write_newer_task_result(root: &std::path::Path, target: Target, worker: SeatId) {
+    let runtime = runtime(
+        root,
         target.project,
         Arc::new(ScriptedProvider::new(vec![text_turn("newer result")]).with_input_tokens(1)),
     );
     send(
-        &worker_runtime,
+        &runtime,
         target.project,
         (worker, target.task, RunId::new()),
         "new work",
     )
     .await;
-    worker_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
 
-    let caller_run = RunId::new();
-    let stale_cursor = changed_cursor(&stale_cursor, "caller_run", caller_run.to_string().into());
-    let stale_provider = TaskResultPageHarness::new(
+async fn assert_stale_task_result_cursor_rejected(
+    root: &std::path::Path,
+    target: Target,
+    lead: (SeatId, TaskId),
+    caller_run: RunId,
+    cursor: serde_json::Value,
+) {
+    let cursor = changed_cursor(&cursor, "caller_run", caller_run.to_string().into());
+    let provider = TaskResultPageHarness::new(
         target.task,
-        lead_task,
-        Some(stale_cursor),
+        lead.1,
+        Some(cursor),
         CursorTampering::None,
         None,
     );
-    let stale_runtime = runtime(root.path(), target.project, stale_provider.provider());
-    stale_runtime.pin_project_roots().await.unwrap();
+    let runtime = runtime(root, target.project, provider.provider());
+    runtime.pin_project_roots().await.unwrap();
     send(
-        &stale_runtime,
+        &runtime,
         target.project,
-        (lead, lead_task, caller_run),
+        (lead.0, lead.1, caller_run),
         "Read stale result",
     )
     .await;
-    let stale_outcomes = stale_provider.outcomes();
+    let outcomes = provider.outcomes();
     assert!(
         matches!(
-            stale_outcomes.last(),
+            outcomes.last(),
             Some(ToolOutcome::Error { code, .. }) if code == "invalid_cursor"
         ),
-        "expected final tool outcome to be invalid_cursor, got {stale_outcomes:?}"
+        "expected final tool outcome to be invalid_cursor, got {outcomes:?}"
     );
-    stale_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_cursors() {
+    let root = tempfile::tempdir().unwrap();
+    let result = format!("RESULT-BEGIN:{}:RESULT-END", "é\\\"\n".repeat(140_000));
+    let (target, worker, lead_seat, lead_task) = setup(root.path(), &result).await;
+    let lead = (lead_seat, lead_task);
+    let cursor = read_unicode_task_result_pages(root.path(), target, lead, &result).await;
+    write_newer_task_result(root.path(), target, worker).await;
+    assert_stale_task_result_cursor_rejected(root.path(), target, lead, RunId::new(), cursor).await;
 }
 
 #[tokio::test]

@@ -3,20 +3,18 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{ProjectId, Role, RunId, RunState, SeatId, TaskId};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use hull_core::{ProjectId, RunId, RunState, SeatId, TaskId};
+use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
 #[cfg(test)]
 mod tests;
 
 mod task_result_pages;
-pub use task_result_pages::{
-    TaskResultCursor, TaskResultPage, TaskResultPageRequest, TaskResultScanCandidate,
-};
+pub use task_result_pages::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use task_result_pages::{
     TaskResultIdentity, TaskResultScanCursor, TaskResultScope, TaskResultTextSource,
-    sign_page_cursor, task_high_water, task_message_metadata, task_result_scan_page,
+    TaskTextStreamCursor, sign_page_cursor, task_high_water, task_result_scan_page,
     task_result_text_page, task_transcript_row, validate_task_result_scope,
 };
 
@@ -149,145 +147,197 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            crate::validate_run_owner(&transaction, caller_run, project, caller_owner)?;
-            super::ensure_project_active(&transaction, project)?;
-            crate::validate_project_seat(&transaction, project, caller_owner)?;
-            let record = transaction
-                .query_row(
-                    &format!(
-                        "SELECT {RUN_COLUMNS} FROM runs
-                         WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
-                    ),
-                    params![project.to_string(), task.to_string()],
-                    raw_run,
-                )
-                .optional()?
-                .map(parse_run)
-                .transpose()?;
-            let Some(record) = record else {
-                if matches!(request, TaskResultPageRequest::Start) {
-                    transaction.commit()?;
-                    return Ok(None);
-                }
-                return Err(StoreError::InvalidTranscriptCursor);
-            };
-            super::validate_project_seat(&transaction, project, record.context.owner)?;
-            if record.context.task() != Some(task) {
-                return Err(StoreError::MalformedRecord);
-            }
             let identity = TaskResultIdentity {
                 caller_run,
                 caller_owner,
                 project,
                 task,
             };
-            let page = match request {
-                TaskResultPageRequest::Start => {
-                    if record.state != RunState::Completed {
-                        TaskResultPage::NoResult { run: record }
-                    } else if let Some(high_water_sequence) =
-                        task_high_water(&transaction, record.context.run)?
-                    {
-                        let scope = TaskResultScope {
-                            caller_run,
-                            caller_owner,
-                            project,
-                            task,
-                            target_run: record.context.run,
-                            high_water_sequence,
-                        };
-                        task_result_scan_page(
-                            &transaction,
-                            &record,
-                            TaskResultScanCursor {
-                                scope,
-                                next_sequence: Some(high_water_sequence),
-                                candidate: None,
-                            },
-                        )?
-                    } else {
-                        TaskResultPage::NoResult { run: record }
-                    }
-                }
-                TaskResultPageRequest::Continue(cursor) => {
-                    let high_water = task_high_water(&transaction, record.context.run)?
-                        .ok_or(StoreError::InvalidTranscriptCursor)?;
-                    let key_file = self
-                        .inner
-                        .cursor_key_file
-                        .as_ref()
-                        .ok_or(StoreError::CursorSigningUnavailable)?;
-                    cursor.verify(key_file)?;
-                    let scope = cursor.scope();
-                    validate_task_result_scope(identity, &record, scope, high_water)?;
-                    match &cursor {
-                        TaskResultCursor::Scan {
-                            next_sequence,
-                            candidate,
-                            ..
-                        } => {
-                            if next_sequence.is_none_or(|next| next > scope.high_water_sequence)
-                                || candidate.as_ref().is_some_and(|candidate| {
-                                    *next_sequence != Some(candidate.sequence)
-                                        || candidate.sequence > scope.high_water_sequence
-                                        || candidate.text_scan_offset >= candidate.text_length
-                                })
-                            {
-                                return Err(StoreError::InvalidTranscriptCursor);
-                            }
-                            task_result_scan_page(&transaction, &record, cursor.scan_cursor()?)?
-                        }
-                        TaskResultCursor::Text {
-                            sequence,
-                            message,
-                            row_id,
-                            serialized_length,
-                            text_length,
-                            text_offset,
-                            ..
-                        } => {
-                            if *sequence > scope.high_water_sequence
-                                || *row_id <= 0
-                                || *serialized_length == 0
-                                || *text_length == 0
-                                || *text_offset == 0
-                                || *text_offset >= *text_length
-                            {
-                                return Err(StoreError::InvalidTranscriptCursor);
-                            }
-                            let row =
-                                task_transcript_row(&transaction, record.context.run, *sequence)?
-                                    .ok_or(StoreError::InvalidTranscriptCursor)?;
-                            if row.row_id != *row_id
-                                || row.message != *message
-                                || row.serialized_length != *serialized_length
-                            {
-                                return Err(StoreError::InvalidTranscriptCursor);
-                            }
-                            let metadata = task_message_metadata(&transaction, &row)?;
-                            if metadata.role != Role::Assistant
-                                || metadata.text_length != *text_length
-                            {
-                                return Err(StoreError::InvalidTranscriptCursor);
-                            }
-                            task_result_text_page(
-                                &transaction,
-                                &record,
-                                TaskResultTextSource {
-                                    scope,
-                                    row,
-                                    text_length: metadata.text_length,
-                                },
-                                *text_offset,
-                            )?
-                        }
-                    }
-                }
+            let Some(record) = Self::latest_task_result_record(&transaction, identity, &request)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
             };
+            let page =
+                self.task_result_page_in_transaction(&transaction, identity, record, request)?;
             let page = sign_page_cursor(page, self.inner.cursor_key_file.as_ref())?;
             transaction.commit()?;
             Ok(Some(page))
         })
+    }
+
+    fn latest_task_result_record(
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        request: &TaskResultPageRequest,
+    ) -> Result<Option<RunRecord>, StoreError> {
+        crate::validate_run_owner(
+            transaction,
+            identity.caller_run,
+            identity.project,
+            identity.caller_owner,
+        )?;
+        super::ensure_project_active(transaction, identity.project)?;
+        crate::validate_project_seat(transaction, identity.project, identity.caller_owner)?;
+        let record = transaction
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM runs
+                     WHERE project_id=?1 AND task_id=?2 ORDER BY rowid DESC LIMIT 1"
+                ),
+                params![identity.project.to_string(), identity.task.to_string()],
+                raw_run,
+            )
+            .optional()?
+            .map(parse_run)
+            .transpose()?;
+        let Some(record) = record else {
+            return if matches!(request, TaskResultPageRequest::Start) {
+                Ok(None)
+            } else {
+                Err(StoreError::InvalidTranscriptCursor)
+            };
+        };
+        super::validate_project_seat(transaction, identity.project, record.context.owner)?;
+        if record.context.task() != Some(identity.task) {
+            return Err(StoreError::MalformedRecord);
+        }
+        Ok(Some(record))
+    }
+
+    fn task_result_page_in_transaction(
+        &self,
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        record: RunRecord,
+        request: TaskResultPageRequest,
+    ) -> Result<TaskResultPage, StoreError> {
+        match request {
+            TaskResultPageRequest::Start => {
+                Self::start_task_result_page(transaction, identity, record)
+            }
+            TaskResultPageRequest::Continue(cursor) => {
+                self.continue_task_result_page(transaction, &identity, &record, &cursor)
+            }
+        }
+    }
+
+    fn start_task_result_page(
+        transaction: &Transaction<'_>,
+        identity: TaskResultIdentity,
+        record: RunRecord,
+    ) -> Result<TaskResultPage, StoreError> {
+        if record.state != RunState::Completed {
+            return Ok(TaskResultPage::NoResult { run: record });
+        }
+        let Some(high_water_sequence) = task_high_water(transaction, record.context.run)? else {
+            return Ok(TaskResultPage::NoResult { run: record });
+        };
+        let scope = TaskResultScope {
+            caller_run: identity.caller_run,
+            caller_owner: identity.caller_owner,
+            project: identity.project,
+            task: identity.task,
+            target_run: record.context.run,
+            high_water_sequence,
+        };
+        let mut cursor = TaskResultScanCursor {
+            scope,
+            next_sequence: Some(high_water_sequence),
+        };
+        task_result_scan_page(transaction, &record, &mut cursor)
+    }
+
+    fn continue_task_result_page(
+        &self,
+        transaction: &Transaction<'_>,
+        identity: &TaskResultIdentity,
+        record: &RunRecord,
+        cursor: &TaskResultCursor,
+    ) -> Result<TaskResultPage, StoreError> {
+        let high_water = task_high_water(transaction, record.context.run)?
+            .ok_or(StoreError::InvalidTranscriptCursor)?;
+        let key_file = self
+            .inner
+            .cursor_key_file
+            .as_ref()
+            .ok_or(StoreError::CursorSigningUnavailable)?;
+        cursor.verify(key_file)?;
+        let scope = cursor.scope();
+        validate_task_result_scope(*identity, record, scope, high_water)?;
+        match cursor {
+            TaskResultCursor::Scan { next_sequence, .. } => {
+                if next_sequence.is_none_or(|next| next > scope.high_water_sequence) {
+                    return Err(StoreError::InvalidTranscriptCursor);
+                }
+                let mut scan_cursor = cursor.scan_cursor()?;
+                task_result_scan_page(transaction, record, &mut scan_cursor)
+            }
+            TaskResultCursor::Text { .. } => {
+                Self::continue_task_result_text_page(transaction, record, scope, cursor)
+            }
+        }
+    }
+
+    fn continue_task_result_text_page(
+        transaction: &Transaction<'_>,
+        record: &RunRecord,
+        scope: TaskResultScope,
+        cursor: &TaskResultCursor,
+    ) -> Result<TaskResultPage, StoreError> {
+        let TaskResultCursor::Text {
+            sequence,
+            message,
+            row_id,
+            serialized_length,
+            text_length,
+            text_offset,
+            raw_offset,
+            string_end,
+            after_block_offset,
+            in_text_string,
+            ..
+        } = cursor
+        else {
+            return Err(StoreError::InvalidTranscriptCursor);
+        };
+        if *sequence > scope.high_water_sequence
+            || *row_id <= 0
+            || *serialized_length == 0
+            || *text_length == 0
+            || *text_offset == 0
+            || *text_offset >= *text_length
+        {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        let row = task_transcript_row(transaction, record.context.run, *sequence)?
+            .ok_or(StoreError::InvalidTranscriptCursor)?;
+        if row.row_id != *row_id
+            || row.message != *message
+            || row.serialized_length != *serialized_length
+        {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        let stream = TaskTextStreamCursor {
+            raw_offset: *raw_offset,
+            string_end: *string_end,
+            after_block_offset: *after_block_offset,
+            in_text_string: *in_text_string,
+        };
+        if !stream.is_valid(*serialized_length) {
+            return Err(StoreError::InvalidTranscriptCursor);
+        }
+        task_result_text_page(
+            transaction,
+            record,
+            &TaskResultTextSource {
+                scope,
+                row,
+                text_length: *text_length,
+            },
+            *text_offset,
+            stream,
+        )
     }
 
     /// Reads the newest run for each requested task without scanning run history into memory.
