@@ -734,7 +734,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
 fn completed_results_fixture(
     data: crate::runtime_data::RuntimeProjectData,
     selection: ProjectSelection,
-    items: crate::project_home::ProjectHomeSection<Vec<hull_core::WorkSnapshot>>,
+    items: crate::project_home::ProjectHomeSection<Vec<hull_core::ProjectCompletedWorkItem>>,
     offset: usize,
     cx: &mut gpui::App,
 ) -> gpui::Entity<super::super::completed_results::CompletedResults> {
@@ -1360,9 +1360,10 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             assert!(!results.refresh_pending);
             results.refresh(cx);
             assert!(results.refresh_pending);
+            assert_eq!(results.loading_offset, Some(0));
             assert!(matches!(
                 results.items,
-                crate::project_home::ProjectHomeSection::Loading
+                crate::project_home::ProjectHomeSection::Ready(_)
             ));
         });
         shell.update(cx, |shell, cx| {

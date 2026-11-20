@@ -512,17 +512,21 @@ async fn assert_host_read_is_project_scoped(
     expected: &hull_core::TodoPlan,
 ) {
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    assert_eq!(
-        runtime
-            .seat_todo_plan_for_user(&context, Some(project), seat)
-            .await
-            .unwrap(),
-        *expected
-    );
+    let page = runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap();
+    assert_eq!(page.project, expected.project);
+    assert_eq!(page.seat, expected.seat);
+    assert_eq!(page.revision, expected.revision);
+    assert_eq!(page.offset, 0);
+    assert_eq!(page.items, expected.items);
+    assert_eq!(usize::try_from(page.total_items), Ok(expected.items.len()));
+    assert!(page.next_cursor.is_none());
     let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(
         runtime
-            .seat_todo_plan_for_user(&unrelated, Some(project), seat)
+            .seat_todo_plan_page_for_user(&unrelated, Some(project), seat, None)
             .await,
         Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
     ));

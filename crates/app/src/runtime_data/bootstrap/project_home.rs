@@ -4,8 +4,10 @@
 use super::{
     ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, RuntimeProjectData,
 };
-use hull_core::WorkSnapshot;
-use hull_core::{ProjectId, SeatViewSnapshot};
+use hull_core::{
+    ProjectCompletedWorkItem, ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage,
+    SeatViewSnapshot, WorkOutcomeCursor, WorkOutcomePage,
+};
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
 use hull_runtime::{DecisionInboxFilter, DecisionReadContext, Runtime};
@@ -18,7 +20,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
-    pub completed_work: Result<Vec<WorkSnapshot>, ProjectLoadError>,
+    pub completed_work: Result<Vec<ProjectCompletedWorkItem>, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<usize, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
@@ -53,7 +55,7 @@ impl RuntimeProjectData {
     pub async fn completed_work_page(
         &self,
         offset: usize,
-    ) -> Result<Vec<WorkSnapshot>, ProjectLoadError> {
+    ) -> Result<Vec<ProjectCompletedWorkItem>, ProjectLoadError> {
         let guard = self
             .tracker
             .begin_operation()
@@ -76,11 +78,12 @@ impl RuntimeProjectData {
             .map_err(super::map_join_error)?
     }
 
-    /// Reads a durable work record through Runtime for project work details.
-    pub async fn work_snapshot(
+    /// Reads one authorized task-title page for explicit Project Home detail requests.
+    pub async fn project_task_title_page(
         &self,
         task: hull_core::TaskId,
-    ) -> Result<WorkSnapshot, ProjectLoadError> {
+        cursor: Option<ProjectTaskTitleCursor>,
+    ) -> Result<ProjectTaskTitlePage, ProjectLoadError> {
         let guard = self
             .tracker
             .begin_operation()
@@ -90,8 +93,36 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
+                let context = DecisionReadContext::for_local_user(vec![project])
+                    .map_err(ProjectLoadError::from)?;
                 runtime
-                    .work_snapshot(project, task, 100)
+                    .project_task_title_page_for_user(&context, project, task, cursor)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
+    /// Reads one authorized work-outcome page for explicit result-detail requests.
+    pub async fn work_outcome_page(
+        &self,
+        task: hull_core::TaskId,
+        cursor: Option<WorkOutcomeCursor>,
+    ) -> Result<Option<WorkOutcomePage>, ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(vec![project])
+                    .map_err(ProjectLoadError::from)?;
+                runtime
+                    .work_outcome_page_for_user(&context, project, task, cursor)
                     .await
                     .map_err(ProjectLoadError::from)
             })

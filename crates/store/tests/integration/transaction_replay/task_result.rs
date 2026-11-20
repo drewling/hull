@@ -95,7 +95,7 @@ impl Fixture {
             match page {
                 hull_store::TaskResultPage::Scanning { cursor, .. } => {
                     if previous_scan.as_ref() == Some(&cursor) {
-                        return Err(StoreError::InvalidTranscriptCursor);
+                        return Err(StoreError::InvalidCursor);
                     }
                     previous_scan = Some(cursor.clone());
                     request = hull_store::TaskResultPageRequest::Continue(cursor);
@@ -215,7 +215,7 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
     cursor_json
         .as_object_mut()
@@ -318,7 +318,7 @@ fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
                             fixture.target_task,
                             hull_store::TaskResultPageRequest::Continue(forged),
                         ),
-                        Err(StoreError::InvalidTranscriptCursor)
+                        Err(StoreError::InvalidCursor)
                     ));
                 }
                 saw_scanning = true;
@@ -496,7 +496,7 @@ fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
 }
 
@@ -559,7 +559,7 @@ fn task_result_text_cursor_rejects_a_newer_run_for_the_same_task() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(cursor),
         ),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
 }
 
@@ -781,6 +781,6 @@ fn task_result_rejects_a_forged_validation_checkpoint() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
 }

@@ -458,7 +458,9 @@ async fn task_result_scan_rejects_forged_later_checkpoint_without_claiming_no_re
     assert!(scan_response["result"].is_null());
     assert!(matches!(
         &outcomes[1],
-        ToolOutcome::Error { code, .. } if code == "invalid_cursor"
+        ToolOutcome::Error { code, message }
+            if code == "invalid_cursor"
+                && message == "The task result cursor is invalid or stale. Start a fresh read without a cursor if needed; do not reuse this cursor."
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -35,6 +35,7 @@ mod project_definition;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
+mod project_output_pages;
 mod provider_dispatch;
 mod wake_backoff;
 pub use project_file_read::open_project_file;
@@ -101,8 +102,9 @@ pub use host_config::{
 };
 pub use hull_core::{
     AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput,
-    WorkExecutionInputPin, WorkExecutionInputV1,
+    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectTaskTitleCursor, ProjectTaskTitlePage,
+    SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput, WorkExecutionInputPin,
+    WorkExecutionInputV1, WorkOutcomeCursor, WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
@@ -179,7 +181,6 @@ use hull_core::{
 };
 use hull_core::{
     CreateWorkInput, PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord,
-    WorkSnapshot,
 };
 use hull_mcp::{McpError, McpSession};
 use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};

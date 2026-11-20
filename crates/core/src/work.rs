@@ -98,6 +98,46 @@ pub struct ProjectWorkPage {
     pub pending_count: u64,
 }
 
+pub const PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT: usize = 256;
+pub const WORK_OUTCOME_TEXT_PAGE_BYTES: usize = 8 * 1024;
+pub const WORK_OUTCOME_EVIDENCE_PAGE_SIZE: usize = 8;
+
+/// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectCompletedWorkItem {
+    pub task: TaskId,
+    pub task_revision: u64,
+    pub title: String,
+    pub title_truncated: bool,
+    pub accepted_at: Option<Timestamp>,
+    pub outcome_revision: Option<u64>,
+    pub result_preview: Option<String>,
+    pub result_preview_has_more: bool,
+}
+
+/// A revision-bound checkpoint for explicitly fetching a complete task title.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTaskTitleCursor {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub task_revision: u64,
+    /// UTF-8 byte offset into the task title.
+    pub byte_offset: u64,
+}
+
+/// One bounded UTF-8-safe page of a task title.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTaskTitlePage {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub task_revision: u64,
+    pub byte_offset: u64,
+    pub title: String,
+    pub total_title_bytes: u64,
+    pub has_more: bool,
+    pub next_cursor: Option<ProjectTaskTitleCursor>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceRecord {
     pub task: TaskId,
@@ -115,6 +155,46 @@ pub struct WorkOutcomeRecord {
     pub source_task: TaskId,
     pub evidence: Vec<ArtifactRef>,
     pub current: bool,
+}
+
+/// Which canonical declaration is returned by a work outcome page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkOutcomeKind {
+    Completion,
+    Cancellation,
+}
+
+/// A revision-bound checkpoint for bounded outcome text and evidence reads.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOutcomeCursor {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub kind: WorkOutcomeKind,
+    pub outcome_revision: u64,
+    /// UTF-8 byte offset into the canonical result or cancellation reason.
+    pub text_offset: u64,
+    /// Zero-based index into the declaration's evidence references.
+    pub evidence_offset: u64,
+}
+
+/// One bounded page of the canonical completion or cancellation declaration.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOutcomePage {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub source_task: TaskId,
+    pub kind: WorkOutcomeKind,
+    pub outcome_revision: u64,
+    pub text: String,
+    pub text_offset: u64,
+    pub total_text_bytes: u64,
+    pub text_has_more: bool,
+    pub evidence: Vec<ArtifactRef>,
+    pub evidence_offset: u64,
+    pub total_evidence: u64,
+    pub evidence_has_more: bool,
+    pub next_cursor: Option<WorkOutcomeCursor>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -23,7 +23,6 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
-use hull_core::WorkSnapshot;
 use hull_core::{
     CommandId, MissedRunPolicy, NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition,
     OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence,
@@ -182,7 +181,24 @@ struct DeclaredResultDetail {
 
 enum DeclaredResultLoad {
     Loading,
-    Loaded(Result<Box<WorkSnapshot>, ProjectLoadError>),
+    Loaded(Result<DeclaredResultPages, ProjectLoadError>),
+}
+
+struct DeclaredResultPages {
+    value: DeclaredResultValue,
+    outcome_revision: Option<u64>,
+    total_text_bytes: u64,
+    next_cursor: Option<hull_core::WorkOutcomeCursor>,
+    evidence: Vec<hull_core::ArtifactRef>,
+    total_evidence: u64,
+    loading_more: bool,
+    error: Option<DeclaredResultPageError>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DeclaredResultPageError {
+    Request,
+    Changed,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -193,39 +209,25 @@ enum DeclaredResultValue {
     BindingMismatch,
 }
 
-const MAX_DECLARED_RESULT_CHARS: usize = 1_200;
-
 fn declared_result_value(
     project: ProjectId,
     routine: RoutineId,
     last_run: hull_core::RoutineLastRun,
-    snapshot_project: ProjectId,
-    snapshot_task: TaskId,
-    completion: Option<(&str, TaskId)>,
+    page: Option<&hull_core::WorkOutcomePage>,
 ) -> DeclaredResultValue {
-    if last_run.project != project
-        || last_run.routine != routine
-        || snapshot_project != project
-        || snapshot_task != last_run.task
-    {
+    if last_run.project != project || last_run.routine != routine {
         return DeclaredResultValue::BindingMismatch;
     }
-    let Some((result, source_task)) = completion else {
+    let Some(page) = page else {
         return DeclaredResultValue::NoDeclaration;
     };
-    if source_task != last_run.task {
+    if page.project != project || page.task != last_run.task {
+        return DeclaredResultValue::BindingMismatch;
+    }
+    if page.kind != hull_core::WorkOutcomeKind::Completion || page.source_task != last_run.task {
         return DeclaredResultValue::DifferentSource;
     }
-    let mut chars = result.chars();
-    let bounded = chars
-        .by_ref()
-        .take(MAX_DECLARED_RESULT_CHARS)
-        .collect::<String>();
-    DeclaredResultValue::Text(if chars.next().is_some() {
-        format!("{bounded}…")
-    } else {
-        bounded
-    })
+    DeclaredResultValue::Text(page.text.clone())
 }
 
 fn frequency_for_recurrence(recurrence: &Recurrence) -> Option<bool> {

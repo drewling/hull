@@ -1,0 +1,123 @@
+use crate::{
+    ProjectId, Runtime, RuntimeError, StoreError, TaskId, ToolCall, ToolExecutionContext,
+    ToolOutcome,
+};
+use hull_core::{ContentBlock, WorkOutcomeCursor, WorkOutcomePage};
+use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadProjectWorkOutcomeArguments {
+    task_id: TaskId,
+    cursor: Option<WorkOutcomeCursor>,
+}
+
+pub(crate) async fn read_project_work_outcome(
+    runtime: &Runtime,
+    project: ProjectId,
+    context: ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<ReadProjectWorkOutcomeArguments>(call.arguments().clone())
+    else {
+        return tool_error(
+            "invalid_arguments",
+            "Pass a task_id from the current project and an unchanged next_cursor when continuing.",
+        );
+    };
+    if arguments
+        .cursor
+        .as_ref()
+        .is_some_and(|cursor| cursor.project != project || cursor.task != arguments.task_id)
+    {
+        return tool_error(
+            "invalid_cursor",
+            "Use the work outcome cursor with its original project and task.",
+        );
+    }
+    let page = load_page(runtime, &context, arguments.task_id, arguments.cursor).await;
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    match page {
+        Ok(Some(page)) => page_response(&page),
+        Ok(None) => tool_error(
+            "work_outcome_unavailable",
+            "The task has no recorded canonical work outcome.",
+        ),
+        Err(outcome) => outcome,
+    }
+}
+
+async fn load_page(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    task: TaskId,
+    cursor: Option<WorkOutcomeCursor>,
+) -> Result<Option<WorkOutcomePage>, ToolOutcome> {
+    let run = context.run.clone();
+    let attempt = context.attempt;
+    let result = runtime
+        .store_call(move |store| {
+            store.get_work_outcome_page_for_run_owner(&run, attempt, task, cursor)
+        })
+        .await;
+    result.map_err(|error| read_failure(&error))
+}
+
+fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
+    match serde_json::to_string(&page) {
+        Ok(text) => ToolOutcome::Success {
+            content: vec![ContentBlock::Text { text }],
+        },
+        Err(_) => tool_error(
+            "work_outcome_read_failed",
+            "The work outcome page could not be encoded; no outcome was changed.",
+        ),
+    }
+}
+
+fn read_failure(error: &RuntimeError) -> ToolOutcome {
+    match error {
+        RuntimeError::Store(StoreError::InvalidCursor) => tool_error(
+            "invalid_cursor",
+            "The work outcome cursor is invalid or belongs to another outcome revision.",
+        ),
+        RuntimeError::Store(StoreError::RevisionConflict) => tool_error(
+            "revision_conflict",
+            "The work outcome changed. Read its first page again before continuing.",
+        ),
+        RuntimeError::Store(
+            StoreError::WorkNotAuthorized
+            | StoreError::TodoNotAuthorized
+            | StoreError::WrongOwner
+            | StoreError::RunNotFound
+            | StoreError::AttemptNotFound
+            | StoreError::InvalidTransition,
+        ) => tool_error(
+            "not_authorized",
+            "The current run cannot read that work outcome.",
+        ),
+        RuntimeError::ShuttingDown => tool_error(
+            "runtime_unavailable",
+            "The work outcome could not be read because Runtime is shutting down.",
+        ),
+        _ => tool_error(
+            "work_outcome_read_failed",
+            "The work outcome page could not be read; no outcome was changed.",
+        ),
+    }
+}
+
+fn tool_error(code: &str, message: &str) -> ToolOutcome {
+    ToolOutcome::Error {
+        code: code.to_owned(),
+        message: message.to_owned(),
+    }
+}

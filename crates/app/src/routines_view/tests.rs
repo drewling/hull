@@ -678,7 +678,7 @@ fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
 }
 
 #[test]
-fn declared_result_requires_matching_project_task_and_source_task() {
+fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
     let project = hull_core::ProjectId::new();
     let routine = hull_core::RoutineId::new();
     let occurrence = hull_core::OccurrenceId::new();
@@ -693,65 +693,65 @@ fn declared_result_requires_matching_project_task_and_source_task() {
         state: hull_core::RoutineLastRunState::Failed,
         at: Timestamp::now(),
     };
-    let value = |snapshot_project, snapshot_task, completion| {
-        super::declared_result_value(
-            project,
-            routine,
-            last_run,
-            snapshot_project,
-            snapshot_task,
-            completion,
-        )
+    let page = |page_project, page_task, source_task, text: &str| hull_core::WorkOutcomePage {
+        project: page_project,
+        task: page_task,
+        source_task,
+        kind: hull_core::WorkOutcomeKind::Completion,
+        outcome_revision: 3,
+        text: text.to_owned(),
+        text_offset: 0,
+        total_text_bytes: text.len() as u64,
+        text_has_more: false,
+        evidence: Vec::new(),
+        evidence_offset: 0,
+        total_evidence: 0,
+        evidence_has_more: false,
+        next_cursor: None,
+    };
+    let value = |page: Option<hull_core::WorkOutcomePage>| {
+        super::declared_result_value(project, routine, last_run, page.as_ref())
     };
 
     assert_eq!(
-        value(project, task, Some(("saved", task))),
+        value(Some(page(project, task, task, "saved"))),
         super::DeclaredResultValue::Text("saved".to_owned())
     );
+    assert_eq!(value(None), super::DeclaredResultValue::NoDeclaration);
     assert_eq!(
-        value(project, task, None),
-        super::DeclaredResultValue::NoDeclaration
-    );
-    assert_eq!(
-        value(project, task, Some(("newer", hull_core::TaskId::new()))),
+        value(Some(page(project, task, hull_core::TaskId::new(), "newer"))),
         super::DeclaredResultValue::DifferentSource
     );
     assert_eq!(
-        value(project, task, Some(("newer run", task))),
+        value(Some(page(project, task, task, "newer run"))),
         super::DeclaredResultValue::Text("newer run".to_owned())
     );
     assert_eq!(
-        value(hull_core::ProjectId::new(), task, None),
-        super::DeclaredResultValue::BindingMismatch
-    );
-    assert_eq!(
-        super::declared_result_value(
-            project,
-            hull_core::RoutineId::new(),
-            last_run,
-            project,
+        value(Some(page(
+            hull_core::ProjectId::new(),
             task,
-            None,
-        ),
-        super::DeclaredResultValue::BindingMismatch
-    );
-    assert_eq!(
-        value(project, hull_core::TaskId::new(), None),
-        super::DeclaredResultValue::BindingMismatch
-    );
-    assert_eq!(
-        value(
-            project,
             task,
-            Some((
-                "x".repeat(super::MAX_DECLARED_RESULT_CHARS + 1).as_str(),
-                task
-            ))
-        ),
-        super::DeclaredResultValue::Text(format!(
-            "{}…",
-            "x".repeat(super::MAX_DECLARED_RESULT_CHARS)
-        ))
+            "wrong project"
+        ))),
+        super::DeclaredResultValue::BindingMismatch
+    );
+    assert_eq!(
+        super::declared_result_value(project, hull_core::RoutineId::new(), last_run, None,),
+        super::DeclaredResultValue::BindingMismatch
+    );
+    assert_eq!(
+        value(Some(page(
+            project,
+            hull_core::TaskId::new(),
+            task,
+            "wrong task"
+        ))),
+        super::DeclaredResultValue::BindingMismatch
+    );
+    let long_text = "x".repeat(2_000);
+    assert_eq!(
+        value(Some(page(project, task, task, &long_text))),
+        super::DeclaredResultValue::Text(long_text)
     );
 }
 

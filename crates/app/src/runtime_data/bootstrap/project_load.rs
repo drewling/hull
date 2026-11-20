@@ -96,6 +96,13 @@ impl From<RuntimeError> for ProjectLoadError {
     }
 }
 
+impl ProjectLoadError {
+    #[must_use]
+    pub(crate) fn is_revision_conflict(&self) -> bool {
+        matches!(self, Self::Runtime(error) if error.is_revision_conflict())
+    }
+}
+
 pub struct ProjectLoadOutcome {
     pub selection: ProjectSelection,
     pub result: Result<SeatViewSnapshot, ProjectLoadError>,
