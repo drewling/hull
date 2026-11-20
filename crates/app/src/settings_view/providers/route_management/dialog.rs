@@ -20,11 +20,7 @@ pub(super) fn render_add_dialog(
     route_management: &RouteManagement,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let enabled = route_management.data.is_some()
-        && route_management.snapshot.is_some()
-        && !route_management.loading
-        && !route_management.adding
-        && !route_management.refreshing_runtime;
+    let enabled = route_management.can_add_route();
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
@@ -40,15 +36,11 @@ pub(super) fn render_add_dialog(
         .content(move |content, _window, app| {
             let current = weak_content.update(app, |view, _cx| {
                 let route_management = &view.provider_profiles.route_management;
-                let enabled = route_management.data.is_some()
-                    && route_management.snapshot.is_some()
-                    && !route_management.loading
-                    && !route_management.adding
-                    && !route_management.refreshing_runtime;
+                let enabled = route_management.can_add_route();
                 (route_management.dialog_display(), enabled)
             });
             let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
-            render_add_content(content, display, enabled, weak_content.clone(), app)
+            render_add_content(content, &display, enabled, weak_content.clone(), app)
         })
         .footer(
             DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel"))),
@@ -93,19 +85,19 @@ fn setup_fields_present(display: &AddDialogDisplay, cx: &App) -> bool {
 
 fn render_add_content(
     content: DialogContent,
-    display: AddDialogDisplay,
+    display: &AddDialogDisplay,
     enabled: bool,
     weak: gpui::WeakEntity<SettingsView>,
     cx: &mut App,
 ) -> DialogContent {
     let body = if let Some(provider) = display.provider {
-        render_setup(provider, &display, weak.clone(), cx)
+        render_setup(&provider, display, &weak, cx)
     } else {
-        render_provider_choices(weak.clone(), cx)
+        render_provider_choices(&weak, cx)
     };
     let content = content.child(div().w_full().flex_1().overflow_y_scrollbar().child(body));
     if display.provider.is_some() {
-        content.child(render_submit_action(&display, enabled, weak, cx))
+        content.child(render_submit_action(display, enabled, weak, cx))
     } else {
         content
     }
@@ -144,7 +136,7 @@ fn render_submit_action(
         })
 }
 
-fn render_provider_choices(weak: gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
+fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
     let theme = cx.hull_theme();
     let choices = [
         (
@@ -235,24 +227,24 @@ fn render_provider_choice(
 }
 
 fn render_setup(
-    provider: ProviderRouteSetupKind,
+    provider: &ProviderRouteSetupKind,
     display: &AddDialogDisplay,
-    weak: gpui::WeakEntity<SettingsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let back = render_back_button(weak.clone(), busy);
+    let back = render_back_button((*weak).clone(), busy);
     let mut form = div()
         .w_full()
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
         .child(back)
-        .child(render_setup_title(provider));
-    if let Some(server_fields) = render_server_fields(provider, display, busy, cx) {
+        .child(render_setup_title(*provider));
+    if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
         form = form.child(server_fields);
     }
-    if let Some(key_fields) = render_api_key_fields(provider, display, busy, cx) {
+    if let Some(key_fields) = render_api_key_fields(*provider, display, busy, cx) {
         form = form.child(key_fields);
     }
     if let Some(model_list) = render_model_list(display, weak) {
@@ -366,7 +358,7 @@ fn render_api_key_fields(
 
 fn render_model_list(
     display: &AddDialogDisplay,
-    weak: gpui::WeakEntity<SettingsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
 ) -> Option<AnyElement> {
     if display.models.is_empty() {
         return None;

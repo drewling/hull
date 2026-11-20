@@ -38,7 +38,7 @@ impl ModelMenu {
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
     }
 
-    /// " · route-a" when another listed model has the same name, so duplicates can be told apart.
+    /// Shows the safe provider-and-ordinal label when another listed model has the same name.
     fn route_suffix(&self, index: usize) -> Option<String> {
         let choice = self.choices.get(index)?;
         if !is_model(choice) {
@@ -50,8 +50,8 @@ impl ModelMenu {
             .filter(|other| is_model(other) && other.label == choice.label)
             .count()
             > 1;
-        let route = choice_route_id(choice)?;
-        duplicate.then(|| format!(" · {route}"))
+        let route_label = choice.route_label.as_deref()?;
+        duplicate.then(|| format!(" · {route_label}"))
     }
 
     pub(super) fn row(
@@ -100,8 +100,7 @@ impl ModelMenu {
                     .child(label)
                     .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
             )
-            // Two routes can offer the same model name; the route identifier tells them apart and is
-            // never truncated away, so it sits beside the name instead of inside it.
+            // Two routes can offer the same model name; the safe provider label stays visible beside it.
             .when_some(self.route_suffix(index), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
@@ -199,17 +198,6 @@ pub(super) fn loading_status(cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
-/// The configured route a model row runs on, when it has one.
-fn choice_route_id(choice: &ModelPickerChoice) -> Option<&str> {
-    match &choice.target {
-        Some(ModelChoiceTarget::Configured(hull_core::SeatModelTarget::Explicit(route))) => {
-            Some(route.route_id.as_str())
-        }
-        Some(ModelChoiceTarget::Catalog { source_route, .. }) => Some(source_route.as_str()),
-        _ => None,
-    }
-}
-
 pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
     let mut label = if choice.selected && !enabled(choice) {
         format!("{} · Saved", choice.label)
@@ -220,10 +208,9 @@ pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
         label.push_str(", ");
         label.push_str(tag.spoken());
     }
-    let route = choice_route_id(choice);
-    let detail = route.map_or_else(
+    let detail = choice.route_label.as_ref().map_or_else(
         || choice.detail.clone(),
-        |route| format!("{}, route {route}", choice.detail),
+        |route_label| format!("{}, route {route_label}", choice.detail),
     );
     if matches!(choice.target, Some(ModelChoiceTarget::Retry)) {
         "Couldn't load saved selection. Retry".to_owned()

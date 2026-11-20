@@ -15,7 +15,7 @@ pub(super) fn render_status(
 ) -> AnyElement {
     let theme = cx.hull_theme();
     let mut status = div().w_full().flex().flex_col().gap(px(spacing::XS));
-    if route_management.loading {
+    if route_management.is_loading() {
         status = status.child(
             div()
                 .text_size(px(META_SIZE))
@@ -23,7 +23,7 @@ pub(super) fn render_status(
                 .child("Loading configured providers…"),
         );
     }
-    if route_management.load_error {
+    if route_management.has_load_error() {
         status = status.child(render_load_error(cx));
     }
     if let Some(notice) = route_management.notice {
@@ -75,8 +75,8 @@ fn render_notice(
         )
         .when(
             route_management.retry_runtime_refresh
-                && !route_management.refreshing_runtime
-                && !route_management.loading,
+                && !route_management.is_refreshing_runtime()
+                && !route_management.is_loading(),
             |row| {
                 row.child(
                     Button::new("settings-provider-routes-refresh-runtime")

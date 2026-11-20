@@ -24,7 +24,7 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 
     window
         .condition(&settings, |view, _| {
-            !view.provider_profiles.route_management.loading
+            !view.provider_profiles.route_management.is_loading()
         })
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -65,74 +65,40 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
-async fn canceling_provider_setup_clears_the_key_without_saving_a_route(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().expect("temporary host data directory");
-    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
-        .expect("scratch host runtime starts");
-    let data = host.data();
-    let (settings, mut window) = open_provider_settings(test_cx, data);
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.is_loaded()
-        })
-        .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let before = window.update(|_, cx| {
-        settings.update(cx, |view, _| {
-            let route_management = &view.provider_profiles.route_management;
-            let routes = route_management
-                .routes()
-                .expect("configured routes are loaded")
-                .to_vec();
-            let revision = route_management
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.revision.clone());
-            (routes, revision)
-        })
-    });
+async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let before = route_snapshot(&settings, &mut window);
 
     click_label(&mut window, "Add provider");
     click_label(&mut window, "OpenAI. Connect with an API key");
-    window.update(|window, cx| {
-        settings.update(cx, |view, cx| {
-            let input = &view
-                .provider_profiles
-                .route_management
-                .flow
-                .as_ref()
-                .expect("OpenAI setup is open")
-                .api_key;
-            input.update(cx, |input, cx| {
-                input.set_value("synthetic-key-not-saved".to_owned(), window, cx);
-            });
-        });
-    });
+    set_synthetic_api_key(&mut window, &settings);
     click_label(&mut window, "Close");
     window
         .condition(&settings, |view, _| {
             view.provider_profiles.route_management.flow.is_none()
         })
         .await;
-    let after = window.update(|_, cx| {
-        settings.update(cx, |view, _| {
-            let route_management = &view.provider_profiles.route_management;
-            let routes = route_management
-                .routes()
-                .expect("configured routes remain loaded")
-                .to_vec();
-            let revision = route_management
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.revision.clone());
-            (routes, revision)
+
+    assert_eq!(
+        route_snapshot(&settings, &mut window),
+        before,
+        "cancel does not persist a route"
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    click_label(&mut window, "Add provider");
+    click_label(&mut window, "OpenAI. Connect with an API key");
+    set_synthetic_api_key(&mut window, &settings);
+    click_label(&mut window, "Close");
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.flow.is_none()
         })
-    });
-    assert_eq!(after, before, "cancel does not persist a route");
+        .await;
 
     click_label(&mut window, "Add provider");
     click_label(&mut window, "OpenAI. Connect with an API key");
@@ -161,17 +127,30 @@ async fn canceling_provider_setup_clears_the_key_without_saving_a_route(
     clippy::too_many_lines,
     reason = "Exercises the provider Add journey through the mounted Settings view and a local model endpoint."
 )]
-async fn add_provider_uses_preview_model_selection_and_refreshes_routes(
+async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_preview_models(
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().expect("temporary host data directory");
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    assert!(
+        !route_path.exists(),
+        "fresh data starts without provider routes"
+    );
     let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
         .expect("scratch host runtime starts");
+    assert!(
+        !route_path.exists(),
+        "host startup leaves route setup explicit"
+    );
     let data = host.data();
     let (endpoint, server) = model_list_server();
     let (settings, mut window) = open_provider_settings(test_cx, data);
+    assert!(
+        route_path.exists(),
+        "opening Providers initializes default routes"
+    );
     window
         .condition(&settings, |view, _| {
             view.provider_profiles.route_management.is_loaded()
@@ -195,6 +174,11 @@ async fn add_provider_uses_preview_model_selection_and_refreshes_routes(
                 .expect("initial default provider route")
         })
     });
+    assert_eq!(
+        initial_default.3,
+        ProviderRouteCredentialMode::Subscription,
+        "first-route setup keeps subscription auth separate"
+    );
     click_label(&mut window, "Add provider");
     click_label(
         &mut window,
@@ -259,7 +243,7 @@ async fn add_provider_uses_preview_model_selection_and_refreshes_routes(
 
     window
         .condition(&settings, |view, _| {
-            !view.provider_profiles.route_management.adding
+            view.provider_profiles.route_management.operation != super::RouteOperation::Adding
                 && view
                     .provider_profiles
                     .route_management
@@ -306,6 +290,61 @@ async fn add_provider_uses_preview_model_selection_and_refreshes_routes(
     );
 
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+fn route_snapshot(
+    settings: &gpui::Entity<SettingsView>,
+    window: &mut VisualTestContext,
+) -> hull_runtime::ProviderRouteSnapshot {
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            view.provider_profiles
+                .route_management
+                .snapshot
+                .clone()
+                .expect("provider route snapshot is loaded")
+        })
+    })
+}
+
+async fn fresh_provider_settings(
+    test_cx: &mut TestAppContext,
+) -> (
+    tempfile::TempDir,
+    crate::runtime_data::RuntimeHost,
+    gpui::Entity<SettingsView>,
+    VisualTestContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().expect("temporary host data directory");
+    let host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
+        .expect("scratch host runtime starts");
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.is_loaded()
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    (root, host, settings, window)
+}
+
+fn set_synthetic_api_key(window: &mut VisualTestContext, settings: &gpui::Entity<SettingsView>) {
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            let input = &view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .expect("OpenAI setup is open")
+                .api_key;
+            input.update(cx, |input, cx| {
+                input.set_value("synthetic-key-not-saved".to_owned(), window, cx);
+            });
+        });
+    });
 }
 
 fn open_provider_settings(
