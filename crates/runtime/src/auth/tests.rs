@@ -572,17 +572,22 @@ fn provider_auth_failures_log_only_finite_stages_and_safe_classes() {
     let keychain_error = super::OAuthError::KeychainDeniedCause(std::sync::Arc::new(
         std::io::Error::other("private platform detail"),
     ));
+    let no_default_keychain_error = super::OAuthError::NoDefaultKeychainCause(std::sync::Arc::new(
+        std::io::Error::other("private default-keychain detail"),
+    ));
     let other_error = super::OAuthError::OtherCause(std::sync::Arc::new(std::io::Error::other(
         "private provider detail",
     )));
 
     let errors = tracing::subscriber::with_default(subscriber, || {
         let manager = super::provider_auth_failure("manager", &keychain_error);
+        let keychain_read =
+            super::provider_auth_failure("keychain_read", &no_default_keychain_error);
         let begin = super::provider_auth_failure("begin", &other_error);
         let complete = super::provider_auth_failure("complete", &super::OAuthError::Other);
         super::log_auth_failure("metadata", "read_failed");
         super::log_auth_failure("metadata", "write_failed");
-        (manager, begin, complete)
+        (manager, keychain_read, begin, complete)
     });
 
     assert_eq!(
@@ -591,16 +596,20 @@ fn provider_auth_failures_log_only_finite_stages_and_safe_classes() {
     );
     assert_eq!(errors.1.to_string(), errors.0.to_string());
     assert_eq!(errors.2.to_string(), errors.0.to_string());
+    assert_eq!(errors.3.to_string(), errors.0.to_string());
     let diagnostics = String::from_utf8(trace_bytes.lock().unwrap().clone()).unwrap();
     assert!(diagnostics.contains("stage=\"manager\""));
+    assert!(diagnostics.contains("stage=\"keychain_read\""));
     assert!(diagnostics.contains("stage=\"begin\""));
     assert!(diagnostics.contains("stage=\"complete\""));
     assert!(diagnostics.contains("stage=\"metadata\""));
     assert!(diagnostics.contains("error_class=\"keychain_access_denied\""));
+    assert!(diagnostics.contains("error_class=\"no_default_keychain\""));
     assert!(diagnostics.contains("error_class=\"other\""));
     assert!(diagnostics.contains("error_class=\"read_failed\""));
     assert!(diagnostics.contains("error_class=\"write_failed\""));
     assert!(!diagnostics.contains("private platform detail"));
+    assert!(!diagnostics.contains("private default-keychain detail"));
     assert!(!diagnostics.contains("private provider detail"));
 }
 

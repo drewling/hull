@@ -299,7 +299,9 @@ fn log_auth_failure(stage: &'static str, error_class: &'static str) {
 }
 
 fn provider_auth_failure(stage: &'static str, error: &OAuthError) -> AuthError {
-    let error_class = if error.is_keychain_denied() {
+    let error_class = if error.is_no_default_keychain() {
+        "no_default_keychain"
+    } else if error.is_keychain_denied() {
         "keychain_access_denied"
     } else {
         "other"

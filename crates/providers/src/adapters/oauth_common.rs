@@ -14,6 +14,9 @@ pub enum OAuthError {
     /// A keychain access failure with its original diagnostic retained as a source.
     #[error("sign-in failed")]
     KeychainDeniedCause(#[source] Arc<dyn StdError + Send + Sync>),
+    /// Security.framework reports that the User default Keychain does not exist.
+    #[error("sign-in failed")]
+    NoDefaultKeychainCause(#[source] Arc<dyn StdError + Send + Sync>),
     /// An OAuth, validation, or unclassified Keychain operation failed.
     #[error("sign-in failed")]
     Other,
@@ -41,6 +44,12 @@ impl OAuthError {
         matches!(self, Self::KeychainDeniedCause(_))
     }
 
+    /// Whether Security.framework reports that no default Keychain exists.
+    #[must_use]
+    pub const fn is_no_default_keychain(&self) -> bool {
+        matches!(self, Self::NoDefaultKeychainCause(_))
+    }
+
     /// Whether the user explicitly declined OAuth consent.
     #[must_use]
     pub const fn is_user_cancelled(&self) -> bool {
@@ -48,9 +57,12 @@ impl OAuthError {
     }
 
     pub(super) fn from_keyring_error(error: keyring_core::error::Error) -> Self {
+        let no_default_keychain = super::keychain::is_keyring_no_default_keychain(&error);
         let denied = super::keychain::is_keyring_keychain_access_denied(&error);
         let source: Arc<dyn StdError + Send + Sync> = Arc::new(error);
-        if denied {
+        if no_default_keychain {
+            Self::NoDefaultKeychainCause(source)
+        } else if denied {
             Self::KeychainDeniedCause(source)
         } else {
             Self::OtherCause(source)
@@ -178,5 +190,21 @@ mod tests {
             ));
             assert!(append_service_suffix(service, Some("")).is_err());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn no_default_keychain_status_keeps_a_redacted_specific_class() {
+        let error =
+            super::OAuthError::from_keyring_error(keyring_core::error::Error::PlatformFailure(
+                Box::new(security_framework::base::Error::from_code(
+                    super::super::keychain::ERR_SEC_NO_DEFAULT_KEYCHAIN,
+                )),
+            ));
+
+        assert!(error.is_no_default_keychain());
+        assert!(!error.is_keychain_denied());
+        assert_eq!(error.to_string(), "sign-in failed");
+        assert_eq!(format!("{error:?}"), "OAuthError([REDACTED])");
     }
 }
