@@ -444,19 +444,30 @@ fn process_cpu_seconds(pid: i32) -> Result<f64, Box<dyn Error>> {
 }
 
 fn process_is_running(pid: i32) -> Result<bool, Box<dyn Error>> {
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()?;
-    if !output.status.success() {
+    for attempt in 0..2 {
+        let output = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()?;
+        if output.status.success() {
+            let state = String::from_utf8(output.stdout)?;
+            let state = state.trim();
+            return Ok(!state.is_empty() && !matches!(state.chars().next(), Some('Z' | 'X')));
+        }
+        if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+            // launchd can publish a new PID just before ps can see it.
+            if attempt == 0 {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            return Ok(false);
+        }
         return Err(format!(
             "could not inspect footprint process {pid}: {}",
             output.status
         )
         .into());
     }
-    let state = String::from_utf8(output.stdout)?;
-    let state = state.trim();
-    Ok(!state.is_empty() && !matches!(state.chars().next(), Some('Z' | 'X')))
+    Ok(false)
 }
 
 fn signal_process(pid: i32, signal: i32) -> Result<bool, Box<dyn Error>> {
@@ -508,7 +519,7 @@ fn median_u64(mut values: Vec<u64>) -> Result<u64, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, signal_process, within_growth_limit};
+    use super::{Job, process_is_running, signal_process, within_growth_limit};
     use std::{
         fs,
         io::{BufRead, BufReader, Write},
@@ -521,6 +532,61 @@ mod tests {
     const FIXTURE_MODE: &str = "HULL_FOOTPRINT_TEARDOWN_MODE";
     const FIXTURE_REMOVED: &str = "HULL_FOOTPRINT_TEARDOWN_REMOVED";
     const FIXTURE_PS_COUNT: &str = "HULL_FOOTPRINT_PS_COUNT";
+    const PROCESS_PROBE_CHILD: &str = "HULL_FOOTPRINT_PROCESS_PROBE_CHILD";
+    const PROCESS_PROBE_COUNT: &str = "HULL_FOOTPRINT_PROCESS_PROBE_COUNT";
+
+    #[test]
+    fn footprint_process_probe_retries_a_transient_missing_pid() {
+        if std::env::var_os(PROCESS_PROBE_CHILD).is_some() {
+            let pid = i32::try_from(std::process::id()).expect("test PID fits i32");
+            assert!(process_is_running(pid).expect("retry process probe"));
+            return;
+        }
+
+        let scratch = tempfile::tempdir().expect("create process probe fixture");
+        let bin = scratch.path().join("bin");
+        fs::create_dir(&bin).expect("create process probe bin");
+        let ps = bin.join("ps");
+        fs::write(
+            &ps,
+            r#"#!/bin/sh
+if [ ! -f "$HULL_FOOTPRINT_PROCESS_PROBE_COUNT" ]; then
+  : > "$HULL_FOOTPRINT_PROCESS_PROBE_COUNT"
+  exit 1
+fi
+printf 'S\n'
+"#,
+        )
+        .expect("write transient process probe");
+        fs::set_permissions(&ps, fs::Permissions::from_mode(0o700))
+            .expect("make process probe executable");
+        let count = scratch.path().join("ps-count");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").expect("read PATH")
+        );
+        let output = Command::new(std::env::current_exe().expect("current test executable"))
+            .args([
+                "--exact",
+                "tests::footprint_process_probe_retries_a_transient_missing_pid",
+                "--nocapture",
+            ])
+            .env(PROCESS_PROBE_CHILD, "1")
+            .env(PROCESS_PROBE_COUNT, &count)
+            .env("PATH", path)
+            .output()
+            .expect("run isolated process probe fixture");
+        assert!(
+            output.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            count.is_file(),
+            "the first process probe should be transient"
+        );
+    }
 
     #[test]
     fn footprint_job_removes_its_label_before_signalling_its_tracked_pid() {
@@ -626,7 +692,9 @@ mod tests {
         );
     }
 
-    fn run_teardown_fixture_child(mode: &str) {
+    fn spawn_teardown_fixture_app(
+        mode: &str,
+    ) -> (std::process::Child, BufReader<std::process::ChildStdout>) {
         let fixture_mode = std::env::var(FIXTURE_MODE).expect("read fixture mode");
         let path = std::env::var_os("PATH").expect("read fixture PATH");
         let launchctl = std::env::split_paths(&path)
@@ -650,13 +718,55 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()
             .expect("start fake footprint process");
-        let pid = i32::try_from(app.id()).expect("fixture PID fits i32");
         let mut stdout = BufReader::new(app.stdout.take().expect("capture fixture readiness"));
         let mut ready = String::new();
         stdout
             .read_line(&mut ready)
             .expect("wait for fixture readiness");
         assert_eq!(ready.trim(), "ready");
+        (app, stdout)
+    }
+
+    fn run_failed_removal_fixture(
+        mut app: std::process::Child,
+        mut stdout: BufReader<std::process::ChildStdout>,
+        mut job: Job,
+    ) {
+        let cleanup_result = job.cleanup();
+        let remained_running = app.try_wait().expect("check tracked process").is_none();
+        if remained_running {
+            writeln!(
+                app.stdin.as_mut().expect("open fixture control pipe"),
+                "check"
+            )
+            .expect("request fixture signal check");
+            let mut checked = String::new();
+            stdout
+                .read_line(&mut checked)
+                .expect("wait for fixture signal check");
+            assert_eq!(checked.trim(), "checked");
+        }
+        app.wait().expect("reap fixture process");
+        let error = cleanup_result.err().map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|error| error.contains("launchctl remove failed")),
+            "cleanup failure must be reported, got {error:?}"
+        );
+        let events =
+            fs::read_to_string(std::env::var(FIXTURE_EVENTS).expect("read fixture event path"))
+                .expect("read events after fixture cleanup");
+        assert!(
+            remained_running,
+            "failed removal must not signal tracked PID"
+        );
+        assert_eq!(events, "start\nremove\nsafe\n");
+    }
+
+    fn run_teardown_fixture_child(mode: &str) {
+        let (mut app, stdout) = spawn_teardown_fixture_app(mode);
+        let pid = i32::try_from(app.id()).expect("fixture PID fits i32");
         let mut job = Job {
             label: "fixture".into(),
             pid: Some(pid),
@@ -669,39 +779,7 @@ mod tests {
                     .expect("remove label and stop tracked process");
                 assert!(app.wait().expect("wait for tracked process").success());
             }
-            "failure" => {
-                let cleanup_result = job.cleanup();
-                let remained_running = app.try_wait().expect("check tracked process").is_none();
-                if remained_running {
-                    writeln!(
-                        app.stdin.as_mut().expect("open fixture control pipe"),
-                        "check"
-                    )
-                    .expect("request fixture signal check");
-                    let mut checked = String::new();
-                    stdout
-                        .read_line(&mut checked)
-                        .expect("wait for fixture signal check");
-                    assert_eq!(checked.trim(), "checked");
-                }
-                app.wait().expect("reap fixture process");
-                let error = cleanup_result.err().map(|error| error.to_string());
-                assert!(
-                    error
-                        .as_deref()
-                        .is_some_and(|error| error.contains("launchctl remove failed")),
-                    "cleanup failure must be reported, got {error:?}"
-                );
-                let events = fs::read_to_string(
-                    std::env::var(FIXTURE_EVENTS).expect("read fixture event path"),
-                )
-                .expect("read events after fixture cleanup");
-                assert!(
-                    remained_running,
-                    "failed removal must not signal tracked PID"
-                );
-                assert_eq!(events, "start\nremove\nsafe\n");
-            }
+            "failure" => run_failed_removal_fixture(app, stdout, job),
             "probe-failure" => {
                 let error = job.cleanup().err().map(|error| error.to_string());
                 assert!(
