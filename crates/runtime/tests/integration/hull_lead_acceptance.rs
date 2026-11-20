@@ -491,6 +491,33 @@ async fn project_free_question_is_visible_and_answer_continues_once() {
     assert_host_briefing_and_project_scope(&fixture).await;
     assert_host_question_provenance(&mut fixture).await;
     let (wake, input) = answer_host_question(&fixture).await;
+    let mut tampered = input.clone();
+    tampered.wake.continuation_context = Some(
+        serde_json::json!({
+            "question": "Which direction?",
+            "selected_option": "South",
+            "response": {
+                "kind": "choose",
+                "value": {"kind": "text", "value": "South"}
+            }
+        })
+        .to_string(),
+    );
+    assert!(fixture.runtime.dispatch_wake(tampered).await.is_err());
+    let pending = fixture
+        .runtime
+        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+        .await
+        .unwrap();
+    assert_eq!(pending.wakes.len(), 1);
+    assert_eq!(pending.wakes[0].id, wake);
+    assert_eq!(
+        pending.wakes[0].continuation_context.as_deref(),
+        input.wake.continuation_context.as_deref()
+    );
+    fixture
+        .provider
+        .requests(|requests| assert_eq!(requests.len(), 1));
     assert_host_continuation(&fixture, wake, input).await;
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
