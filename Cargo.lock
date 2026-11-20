@@ -3687,13 +3687,17 @@ dependencies = [
 name = "hull-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "fs4",
+ "getrandom 0.4.3",
+ "hmac",
  "hull-core",
  "jiff",
  "libc",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",

@@ -87,7 +87,11 @@ struct Gate {
     started: Arc<Notify>,
     release: Arc<Notify>,
     dropped: Option<Arc<Notify>>,
+    call_number: Option<usize>,
+    before_turn: bool,
 }
+
+type TurnResponder = dyn Fn(usize, &[Message]) -> Turn + Send + Sync;
 
 struct StreamDropSignal(Arc<Notify>);
 
@@ -97,9 +101,10 @@ impl Drop for StreamDropSignal {
     }
 }
 
-/// Replays `turns` in order and repeats the last one after that.
+/// Replays scripted turns or builds each response from the current request.
 pub struct ScriptedProvider {
     turns: Vec<Turn>,
+    responder: Option<Box<TurnResponder>>,
     input_tokens: Option<u32>,
     gate: Option<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
@@ -112,6 +117,7 @@ impl ScriptedProvider {
     pub fn new(turns: Vec<Turn>) -> Self {
         Self {
             turns,
+            responder: None,
             input_tokens: None,
             gate: None,
             requests: Mutex::new(Vec::new()),
@@ -127,6 +133,16 @@ impl ScriptedProvider {
         self
     }
 
+    /// Builds each turn from the current messages and zero-based stream call number.
+    #[must_use]
+    pub fn with_responder(
+        mut self,
+        responder: impl Fn(usize, &[Message]) -> Turn + Send + Sync + 'static,
+    ) -> Self {
+        self.responder = Some(Box::new(responder));
+        self
+    }
+
     /// Notifies `started` when the stream reaches its held final event, then waits for `release`.
     #[must_use]
     pub fn with_gate(mut self, started: Arc<Notify>, release: Arc<Notify>) -> Self {
@@ -134,6 +150,26 @@ impl ScriptedProvider {
             started,
             release,
             dropped: None,
+            call_number: None,
+            before_turn: false,
+        });
+        self
+    }
+
+    /// Pauses before yielding one zero-based stream call, then awaits `release`.
+    #[must_use]
+    pub fn with_gate_at_call(
+        mut self,
+        call_number: usize,
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    ) -> Self {
+        self.gate = Some(Gate {
+            started,
+            release,
+            dropped: None,
+            call_number: Some(call_number),
+            before_turn: true,
         });
         self
     }
@@ -217,7 +253,8 @@ impl Provider for ScriptedProvider {
         _cancellation: CancellationToken,
     ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
         let mut requests = self.requests.lock().unwrap_or_else(PoisonError::into_inner);
-        let index = requests.len().min(self.turns.len().saturating_sub(1));
+        let call_number = requests.len();
+        let turn_index = call_number.min(self.turns.len().saturating_sub(1));
         requests.push(RecordedRequest {
             messages: request.messages().to_vec(),
             tools: request.tools().to_vec(),
@@ -225,18 +262,36 @@ impl Provider for ScriptedProvider {
             max_output_tokens: request.max_output_tokens(),
         });
         drop(requests);
-        let mut events = self.turns.get(index).cloned().unwrap_or_default();
-        let gate = self.gate.as_ref().map(|gate| {
-            (
-                gate.started.clone(),
-                gate.release.clone(),
-                gate.dropped.clone(),
-            )
-        });
+        let mut events = self.responder.as_ref().map_or_else(
+            || self.turns.get(turn_index).cloned().unwrap_or_default(),
+            |responder| responder(call_number, request.messages()),
+        );
+        let gate = self
+            .gate
+            .as_ref()
+            .filter(|gate| gate.call_number.is_none_or(|gated| gated == call_number))
+            .map(|gate| {
+                (
+                    gate.started.clone(),
+                    gate.release.clone(),
+                    gate.dropped.clone(),
+                    gate.before_turn,
+                )
+            });
         Box::pin(async move {
-            let Some((started, release, dropped)) = gate else {
+            let Some((started, release, dropped, before_turn)) = gate else {
                 return Ok(Box::pin(stream::iter(events)) as ProviderStream);
             };
+            if before_turn {
+                let pause = stream::once(async move {
+                    let _drop_signal = dropped.map(StreamDropSignal);
+                    started.notify_one();
+                    release.notified().await;
+                    None::<Result<ProviderEvent, ProviderError>>
+                })
+                .filter_map(|event| async move { event });
+                return Ok(Box::pin(pause.chain(stream::iter(events))) as ProviderStream);
+            }
             let last = events.pop();
             let held = stream::once(async move {
                 let _drop_signal = dropped.map(StreamDropSignal);
