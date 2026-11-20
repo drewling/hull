@@ -207,8 +207,8 @@ impl KeychainCredentialStore {
             .map(|secret| secret.is_some())
     }
 
-    #[cfg(test)]
-    fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
         Self {
             keychain: KeychainService::with_store(store, API_KEY_KEYCHAIN_SERVICE),
         }
