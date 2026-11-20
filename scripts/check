@@ -4,8 +4,9 @@
 #   scripts/check                 full run (includes an extra clippy pass)
 #   scripts/check --fast          skip the clippy ratchet (local use)
 #   scripts/check --update        rewrite the baseline from the tree; commit it (counts only go down)
-# Static footprint_* baselines survive --update. The app-binary cap is a retained historical 2% allowance
-# over a reported 95,070,064-byte sample, not current commit/artifact evidence; added-seat RSS allows 20% growth over its retained baseline.
+# Static footprint_* baselines survive --update. The app-binary cap follows the signed optimized
+# hull-app built at 6090735bf6412bee28c166933a29a95535c2b064; the prior 11e artifact's post-link
+# provenance is incomplete. Added-seat RSS allows 20% growth over its retained baseline.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 base=scripts/check.baseline
