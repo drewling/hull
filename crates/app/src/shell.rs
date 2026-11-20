@@ -41,6 +41,8 @@ mod helpers;
 mod key_handling;
 #[cfg(test)]
 mod keymap_alias_tests;
+#[cfg(test)]
+mod main_window_tests;
 mod palette_events;
 #[cfg(test)]
 mod rail_focus_tests;
