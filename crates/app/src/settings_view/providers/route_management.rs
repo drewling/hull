@@ -30,7 +30,7 @@ pub(super) struct RouteManagement {
     add_task: Option<Task<()>>,
     refresh_task: Option<Task<()>>,
     notice: Option<RouteNotice>,
-    retry_runtime_refresh: bool,
+    recovery_notice: Option<RouteNotice>,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -76,20 +76,13 @@ impl RouteManagement {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
-        let retry_runtime_refresh = self.retry_runtime_refresh;
-        let recovery_notice = if retry_runtime_refresh {
-            self.notice
-        } else {
-            None
-        };
         self.cancel_preview();
         self.flow = None;
         self.data.clone_from(&data);
         self.snapshot = None;
         self.loading = false;
         // Reloading the saved snapshot does not refresh Runtime's route registry.
-        self.notice = recovery_notice;
-        self.retry_runtime_refresh = retry_runtime_refresh;
+        self.notice = None;
         drop(self.load_task.take());
         if let Some(data) = data {
             self.load_snapshot(data, cx);
@@ -427,7 +420,6 @@ impl RouteManagement {
             message: "Adding provider…",
             is_error: false,
         });
-        self.retry_runtime_refresh = false;
         let task = cx.spawn(async move |this, cx| {
             let result = data.add_provider_route(draft, selected_model_id).await;
             this.update(cx, |view, cx| {
@@ -459,6 +451,7 @@ impl RouteManagement {
         match result {
             Ok(ProviderRouteAddOutcome::Added { snapshot }) => {
                 self.snapshot = Some(snapshot);
+                self.recovery_notice = None;
                 self.notice = Some(RouteNotice {
                     message: "Provider added. Availability is checked when a request runs.",
                     is_error: false,
@@ -470,7 +463,6 @@ impl RouteManagement {
                     message: "Provider settings changed before Add. Review the refreshed list and check models again.",
                     is_error: true,
                 });
-                self.retry_runtime_refresh = false;
                 self.reload_after_stale(cx);
             }
             Ok(ProviderRouteAddOutcome::NotApplied) => {
@@ -478,23 +470,22 @@ impl RouteManagement {
                     message: "Provider was not added. No changes were applied. Check provider settings before trying again.",
                     is_error: true,
                 });
-                self.retry_runtime_refresh = false;
                 self.retry_load(cx);
             }
             Ok(ProviderRouteAddOutcome::Partial { snapshot }) => {
                 self.snapshot = Some(snapshot);
-                self.notice = Some(RouteNotice {
+                self.notice = None;
+                self.recovery_notice = Some(RouteNotice {
                     message: "Provider was saved, but Runtime routes were not refreshed.",
                     is_error: true,
                 });
-                self.retry_runtime_refresh = true;
             }
             Ok(ProviderRouteAddOutcome::Unknown { .. }) | Err(_) => {
-                self.notice = Some(RouteNotice {
+                self.notice = None;
+                self.recovery_notice = Some(RouteNotice {
                     message: "Add status is uncertain. Review the refreshed list before trying again.",
                     is_error: true,
                 });
-                self.retry_runtime_refresh = true;
                 self.retry_load(cx);
             }
         }
@@ -534,7 +525,7 @@ impl RouteManagement {
         match result {
             Ok(snapshot) => {
                 self.snapshot = Some(snapshot);
-                self.retry_runtime_refresh = false;
+                self.recovery_notice = None;
                 self.notice = Some(RouteNotice {
                     message: "Provider routes refreshed.",
                     is_error: false,
@@ -542,7 +533,6 @@ impl RouteManagement {
                 cx.emit(SettingsEvent::ProviderChanged);
             }
             Err(_) => {
-                self.retry_runtime_refresh = true;
                 self.notice = Some(RouteNotice {
                     message: "Hull could not refresh provider routes. Try again.",
                     is_error: true,

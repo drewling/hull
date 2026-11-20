@@ -26,8 +26,11 @@ pub(super) fn render_status(
     if route_management.has_load_error() {
         status = status.child(render_load_error(cx));
     }
+    if let Some(notice) = route_management.recovery_notice {
+        status = status.child(render_notice(route_management, notice, true, cx));
+    }
     if let Some(notice) = route_management.notice {
-        status = status.child(render_notice(route_management, notice, cx));
+        status = status.child(render_notice(route_management, notice, false, cx));
     }
     status.into_any_element()
 }
@@ -57,6 +60,7 @@ fn render_load_error(cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
 fn render_notice(
     route_management: &RouteManagement,
     notice: super::RouteNotice,
+    can_refresh_runtime: bool,
     cx: &mut Context<SettingsView>,
 ) -> impl gpui::IntoElement {
     let theme = cx.hull_theme();
@@ -74,8 +78,9 @@ fn render_notice(
                 .child(notice.message),
         )
         .when(
-            route_management.data.is_some()
-                && route_management.retry_runtime_refresh
+            can_refresh_runtime
+                && route_management.data.is_some()
+                && !route_management.is_adding()
                 && !route_management.is_refreshing_runtime()
                 && !route_management.is_loading(),
             |row| {
