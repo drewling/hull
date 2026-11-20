@@ -12,7 +12,8 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 | No project | "Open a project to see its MCP servers." No list. |
 | No successful snapshot | "MCP servers haven't been read for this project yet." No list. |
 | Successful empty | "No MCP servers were configured at the last project open." Historical copy, never present tense. |
-| Unavailable or read error | "MCP servers couldn't be read for this project." No raw error, path or config. |
+| Unavailable (no snapshot) | "MCP servers couldn't be read for this project." Shown only when no earlier successful snapshot exists. No raw error, path or config. |
+| Earlier snapshot, latest open failed | The rows of the last successful snapshot, under the notice "The latest project open couldn't be read. These MCP servers are from the last successful open." The earlier rows stay distinct from a generic unavailable state and keep their own statuses. No raw error, timestamp or health. |
 | Populated | One row per entry: name (or "Unnamed server"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
 ## Rules
