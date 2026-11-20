@@ -77,12 +77,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .build()
         .unwrap();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Scroll test".into(),
-            std::env::temp_dir(),
-        ))
+        .block_on(runtime.create_project(project, "Scroll test".into(), std::env::temp_dir()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(

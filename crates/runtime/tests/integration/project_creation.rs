@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectCreationOutcome, ProjectId};
+use hull_core::{ProjectCreationOutcome, ProjectId};
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
@@ -15,12 +15,7 @@ async fn ensuring_an_existing_lead_does_not_emit_a_change() {
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            directory.path().to_owned(),
-        )
+        .create_project(project, "Project".into(), directory.path().to_owned())
         .await
         .unwrap();
     let mut changes = runtime.subscribe_changes();
@@ -56,12 +51,7 @@ async fn creating_the_same_canonical_root_twice_keeps_one_project() {
     let mut changes = runtime.subscribe_changes();
     assert_eq!(
         runtime
-            .create_project(
-                CommandId::new(),
-                existing_project,
-                "Existing project".into(),
-                root.clone(),
-            )
+            .create_project(existing_project, "Existing project".into(), root.clone(),)
             .await
             .unwrap(),
         ProjectCreationOutcome::Created(existing_project)
@@ -75,12 +65,7 @@ async fn creating_the_same_canonical_root_twice_keeps_one_project() {
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
     let duplicate = runtime
-        .create_project(
-            CommandId::new(),
-            ProjectId::new(),
-            "Duplicate request".into(),
-            root.join("."),
-        )
+        .create_project(ProjectId::new(), "Duplicate request".into(), root.join("."))
         .await;
     assert_eq!(
         duplicate.unwrap(),

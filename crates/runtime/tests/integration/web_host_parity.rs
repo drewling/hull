@@ -51,12 +51,7 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            scratch.path().into(),
-        )
+        .create_project(project, "Garden".into(), scratch.path().into())
         .await
         .unwrap();
     assert!(matches!(
@@ -86,12 +81,7 @@ async fn project_free_host_can_register_a_project_with_web_tools() {
     let project = ProjectId::new();
     opened
         .runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            scratch.path().into(),
-        )
+        .create_project(project, "Garden".into(), scratch.path().into())
         .await
         .unwrap();
     opened
@@ -174,12 +164,7 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            scratch.path().into(),
-        )
+        .create_project(project, "Garden".into(), scratch.path().into())
         .await
         .unwrap();
     runtime

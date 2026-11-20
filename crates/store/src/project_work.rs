@@ -25,7 +25,6 @@ impl Store {
     /// database or serialization operation fails.
     pub fn create_project(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         name: &str,
         root: &Path,

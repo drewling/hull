@@ -225,7 +225,6 @@ async fn harness(
     let task = TaskId::new();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "process acceptance project".into(),
             std::env::temp_dir(),

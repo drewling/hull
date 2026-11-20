@@ -95,9 +95,7 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
 }
 
 fn create_project(store: &Store, id: ProjectId, name: &str, root: &std::path::Path) {
-    store
-        .create_project(CommandId::new(), id, name, root)
-        .unwrap();
+    store.create_project(id, name, root).unwrap();
 }
 
 fn create_seat(store: &Store, project: ProjectId, seat: SeatId, name: &str, role: &str) {

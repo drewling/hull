@@ -39,12 +39,7 @@ fn seat_todo_plan_survives_reopen() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Todos",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Todos", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "builder")
@@ -139,15 +134,10 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
     std::fs::create_dir_all(&project_root).unwrap();
     std::fs::create_dir_all(&foreign_root).unwrap();
     store
-        .create_project(CommandId::new(), project, "Lead plan", &project_root)
+        .create_project(project, "Lead plan", &project_root)
         .unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            foreign_project,
-            "Foreign plan",
-            &foreign_root,
-        )
+        .create_project(foreign_project, "Foreign plan", &foreign_root)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, worker, "Worker", "worker")
@@ -216,7 +206,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
     let first = SeatId::new();
     let second = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Shared", directory.path())
+        .create_project(project, "Shared", directory.path())
         .unwrap();
     for seat in [first, second] {
         store
@@ -266,7 +256,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     let project = ProjectId::new();
     let first = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Shared", directory.path())
+        .create_project(project, "Shared", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, first, "Seat", "worker")
@@ -385,7 +375,7 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
     let project = ProjectId::new();
     let worker = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Target", directory.path())
+        .create_project(project, "Target", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, worker, "Worker", "worker")

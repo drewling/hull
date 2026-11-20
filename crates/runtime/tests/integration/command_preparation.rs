@@ -110,7 +110,7 @@ async fn project_command_preparation_uses_project_precedence_and_keeps_invocatio
     .unwrap();
     let project = ProjectId::new();
     runtime
-        .create_project(CommandId::new(), project, "Project".into(), project_root)
+        .create_project(project, "Project".into(), project_root)
         .await
         .unwrap();
     let registry = runtime

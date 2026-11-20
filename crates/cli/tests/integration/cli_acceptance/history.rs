@@ -19,12 +19,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "History test".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "History test".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime

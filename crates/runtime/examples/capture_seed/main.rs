@@ -303,7 +303,6 @@ async fn seed(
     }
     let project = runtime
         .create_project(
-            CommandId::new(),
             requested_project,
             if fixture == CaptureFixture::ProjectHome {
                 "Capture project".into()

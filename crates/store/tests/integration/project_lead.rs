@@ -9,7 +9,7 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
     let task = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
     store
-        .create_project(CommandId::new(), project, "Project", directory.path())
+        .create_project(project, "Project", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, owner, "Worker", "worker")
@@ -54,7 +54,7 @@ fn stopped_host_run_cannot_provision_a_lead() {
     let store = Store::open(directory.path().join("store.sqlite")).unwrap();
     let project = ProjectId::new();
     store
-        .create_project(CommandId::new(), project, "Project", directory.path())
+        .create_project(project, "Project", directory.path())
         .unwrap();
     let owner = store.hull_seat_id();
     let run = RunId::new();
@@ -101,9 +101,7 @@ fn active_run_cannot_provision_a_lead_in_an_archived_project() {
     let project = ProjectId::new();
     let root = directory.path().join("target");
     std::fs::create_dir(&root).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Target", &root)
-        .unwrap();
+    store.create_project(project, "Target", &root).unwrap();
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),

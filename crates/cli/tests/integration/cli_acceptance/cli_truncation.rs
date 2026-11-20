@@ -29,12 +29,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Output limit".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Output limit".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime

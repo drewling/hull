@@ -8,12 +8,7 @@ pub(super) async fn create_file_project_and_task(
     root: &std::path::Path,
 ) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "fixture".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "fixture".into(), root.to_path_buf())
         .await
         .unwrap();
     create_test_seat(runtime, project, seat).await;
@@ -219,12 +214,7 @@ async fn project_patch_accepts_paged_read_of_large_file() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "fixture".into(),
-            project_root.clone(),
-        )
+        .create_project(project, "fixture".into(), project_root.clone())
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;

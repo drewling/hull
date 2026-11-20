@@ -455,7 +455,6 @@ fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
     let colliding_seat = SeatId::new();
     store
         .create_project(
-            CommandId::new(),
             existing_project,
             "Existing",
             std::path::Path::new("/project"),

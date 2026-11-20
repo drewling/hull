@@ -51,7 +51,7 @@ async fn persisted_running_without_a_runtime_execution_is_not_observed_active() 
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     store
-        .create_project(CommandId::new(), project, "Scratch", directory.path())
+        .create_project(project, "Scratch", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "worker")
@@ -345,12 +345,7 @@ async fn setup_observation_work(
     (project, seat, task, pending): (ProjectId, SeatId, TaskId, TaskId),
 ) {
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Scratch".into(),
-            directory.path().into(),
-        )
+        .create_project(project, "Scratch".into(), directory.path().into())
         .await
         .unwrap();
     runtime

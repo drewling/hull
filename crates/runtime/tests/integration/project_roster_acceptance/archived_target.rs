@@ -52,11 +52,11 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime
-        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .create_project(target, "Target".into(), target_root)
         .await
         .unwrap();
     observer

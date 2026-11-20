@@ -101,12 +101,7 @@ async fn create_fixture(
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Missing profile".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Missing profile".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime

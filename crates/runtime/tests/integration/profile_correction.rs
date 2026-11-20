@@ -26,12 +26,7 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            root.path().to_owned(),
-        )
+        .create_project(project, "Project".into(), root.path().to_owned())
         .await
         .unwrap();
     runtime

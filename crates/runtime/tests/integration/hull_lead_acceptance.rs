@@ -331,7 +331,7 @@ async fn assert_host_briefing_and_project_scope(fixture: &HostQuestionFixture) {
     let project_root = root.path().join("project");
     std::fs::create_dir(&project_root).unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Other".into(), project_root)
+        .create_project(project, "Other".into(), project_root)
         .await
         .unwrap();
     let project_only = DecisionReadContext::for_local_user(vec![project]).unwrap();
@@ -655,7 +655,7 @@ async fn garden_with_project(
         })
         .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Garden".into(), project_root)
+        .create_project(project, "Garden".into(), project_root)
         .await
         .unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
@@ -920,7 +920,7 @@ async fn hull_message_provisions_an_uninitialized_project_lead() {
     let project = ProjectId::new();
     garden
         .runtime
-        .create_project(CommandId::new(), project, "Unstaffed".into(), project_root)
+        .create_project(project, "Unstaffed".into(), project_root)
         .await
         .unwrap();
     assert_eq!(
@@ -977,7 +977,7 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
     std::fs::create_dir_all(&project_root).unwrap();
     garden
         .runtime
-        .create_project(CommandId::new(), project, "Garden".into(), project_root)
+        .create_project(project, "Garden".into(), project_root)
         .await
         .unwrap();
     let mut admitted = garden.runtime.subscribe_run_admitted();
@@ -1087,7 +1087,7 @@ async fn worker_can_message_a_project_lead_by_id_and_receive_its_reply() {
     std::fs::create_dir_all(&target_root).unwrap();
     garden
         .runtime
-        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .create_project(target, "Target".into(), target_root)
         .await
         .unwrap();
     garden
@@ -1179,7 +1179,7 @@ async fn project_id_message_rejects_archived_target_without_creating_a_lead() {
     std::fs::create_dir_all(&target_root).unwrap();
     garden
         .runtime
-        .create_project(CommandId::new(), target, "Archived".into(), target_root)
+        .create_project(target, "Archived".into(), target_root)
         .await
         .unwrap();
     garden.runtime.archive_project(target, true).await.unwrap();
@@ -1627,9 +1627,7 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
         (unicode, long_name.as_str()),
     ];
     let store = Store::open(&path).unwrap();
-    store
-        .create_project(CommandId::new(), project, "Names", root.path())
-        .unwrap();
+    store.create_project(project, "Names", root.path()).unwrap();
     for (seat, name) in names {
         store
             .create_seat(CommandId::new(), project, seat, name, "worker")
@@ -1716,7 +1714,7 @@ async fn rename_test_garden(
     std::fs::create_dir_all(&other_root).unwrap();
     garden
         .runtime
-        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .create_project(other, "Other".into(), other_root)
         .await
         .unwrap();
     garden
@@ -1912,7 +1910,7 @@ async fn prepare_scoped_recipients(
     let runtime = &garden.runtime;
     std::fs::create_dir_all(root.join("other")).unwrap();
     runtime
-        .create_project(CommandId::new(), other, "Other".into(), root.join("other"))
+        .create_project(other, "Other".into(), root.join("other"))
         .await
         .unwrap();
     runtime
@@ -2045,7 +2043,7 @@ async fn hull_rename_garden(
     std::fs::create_dir_all(&other_root).unwrap();
     garden
         .runtime
-        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .create_project(other, "Other".into(), other_root)
         .await
         .unwrap();
     garden
@@ -2289,12 +2287,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Garden".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Garden".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
@@ -2509,7 +2502,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
     let archived_root = root.path().join("archived");
     std::fs::create_dir(&archived_root).unwrap();
     runtime
-        .create_project(CommandId::new(), archived, "Archived".into(), archived_root)
+        .create_project(archived, "Archived".into(), archived_root)
         .await
         .unwrap();
     let archived_seat = SeatId::new();

@@ -352,7 +352,7 @@ async fn fixture(
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .create_project(project, "Team".into(), root.path().into())
         .await
         .unwrap();
     runtime

@@ -47,7 +47,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
     )
     .await;
     runtime
-        .create_project(CommandId::new(), project, "fixture".into(), root.clone())
+        .create_project(project, "fixture".into(), root.clone())
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
@@ -629,16 +629,11 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
     )
     .await;
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            target,
-            "Target".into(),
-            target_root.clone(),
-        )
+        .create_project(target, "Target".into(), target_root.clone())
         .await
         .unwrap();
     create_test_seat(&runtime, source, seat).await;
@@ -726,20 +721,15 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
     )
     .await;
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            target,
-            "Target".into(),
-            target_root.clone(),
-        )
+        .create_project(target, "Target".into(), target_root.clone())
         .await
         .unwrap();
     runtime
-        .create_project(CommandId::new(), other, "Other".into(), other_root.clone())
+        .create_project(other, "Other".into(), other_root.clone())
         .await
         .unwrap();
     create_test_seat(&runtime, source, seat).await;
@@ -799,7 +789,7 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
         (other, "Other", other_root),
     ] {
         runtime
-            .create_project(CommandId::new(), project, name.into(), path)
+            .create_project(project, name.into(), path)
             .await
             .unwrap();
     }
@@ -923,12 +913,7 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
     let task = TaskId::new();
     let run = RunId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "fixture".into(),
-            project_root.clone(),
-        )
+        .create_project(project, "fixture".into(), project_root.clone())
         .await
         .unwrap();
     create_test_seat(&runtime, project, seat).await;

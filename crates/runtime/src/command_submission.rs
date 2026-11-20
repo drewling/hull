@@ -136,7 +136,6 @@ impl Runtime {
     /// Returns an error if the root is invalid or the project cannot be saved.
     pub async fn create_project(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         name: String,
         root: PathBuf,
@@ -156,7 +155,7 @@ impl Runtime {
             .await?;
         let inner = self.inner.clone();
         self.store_call(move |store| {
-            let outcome = store.create_project(command_id, project, &name, root.path())?;
+            let outcome = store.create_project(project, &name, root.path())?;
             let bound_project = match outcome {
                 hull_core::ProjectCreationOutcome::Created(id)
                 | hull_core::ProjectCreationOutcome::AlreadyExists(id) => id,

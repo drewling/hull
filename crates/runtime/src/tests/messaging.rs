@@ -192,12 +192,7 @@ async fn two_seat_project(
     let project = ProjectId::new();
     let runtime = messaging_runtime(root, provider, project);
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Messaging".into(),
-            root.to_path_buf(),
-        )
+        .create_project(project, "Messaging".into(), root.to_path_buf())
         .await
         .unwrap();
     let alpha = SeatId::new();
@@ -296,12 +291,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Pending".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Pending".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

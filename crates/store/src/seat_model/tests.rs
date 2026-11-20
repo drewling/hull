@@ -53,9 +53,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
     let other_project = ProjectId::new();
     let seat = SeatId::new();
     for (id, name) in [(project, "Source"), (other_project, "Other")] {
-        store
-            .create_project(CommandId::new(), id, name, directory.path())
-            .unwrap();
+        store.create_project(id, name, directory.path()).unwrap();
     }
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -92,12 +90,7 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     let target = route("fast");
     let store = Store::open(&database).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Selection test",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Selection test", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -148,7 +141,7 @@ fn stored_model_outcomes_remain_readable_without_rewriting_them() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Model", directory.path())
+        .create_project(project, "Model", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -194,7 +187,7 @@ fn stale_model_selection_revision_cannot_repeat_a_committed_change() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(CommandId::new(), project, "Model", directory.path())
+        .create_project(project, "Model", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -218,7 +211,6 @@ fn selecting_current_route_clears_pending_route() {
     let seat = SeatId::new();
     store
         .create_project(
-            CommandId::new(),
             project,
             "Clear pending model",
             std::path::Path::new("/project"),
@@ -252,12 +244,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
     let project = ProjectId::new();
     let seat = SeatId::new();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Pending reset",
-            std::path::Path::new("/project"),
-        )
+        .create_project(project, "Pending reset", std::path::Path::new("/project"))
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -320,12 +307,7 @@ fn pinning_reopened_host_default_current_route_is_durable() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Host default current",
-            directory.path(),
-        )
+        .create_project(project, "Host default current", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -363,12 +345,7 @@ fn pinning_reopened_host_default_pending_route_preserves_current() {
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
     store
-        .create_project(
-            CommandId::new(),
-            project,
-            "Host default pending",
-            directory.path(),
-        )
+        .create_project(project, "Host default pending", directory.path())
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
@@ -450,7 +427,6 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     let seat = SeatId::new();
     store
         .create_project(
-            CommandId::new(),
             project,
             "Release pending route",
             std::path::Path::new("/project"),

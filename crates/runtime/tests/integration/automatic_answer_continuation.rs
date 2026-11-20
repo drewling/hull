@@ -74,7 +74,6 @@ async fn seed_project_work(
 ) -> Message {
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Automatic continuation".into(),
             artifact_root.parent().unwrap().to_path_buf(),
@@ -157,7 +156,7 @@ async fn execution_input_replacement_requires_matching_project() {
     let other_root = root.path().join("other");
     fs::create_dir(&other_root).unwrap();
     runtime
-        .create_project(CommandId::new(), other, "Other".into(), other_root)
+        .create_project(other, "Other".into(), other_root)
         .await
         .unwrap();
     let foreign_input = runtime

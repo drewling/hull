@@ -27,12 +27,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .build()
         .unwrap();
     executor
-        .block_on(runtime.create_project(
-            CommandId::new(),
-            project,
-            "Copy test".into(),
-            std::env::temp_dir(),
-        ))
+        .block_on(runtime.create_project(project, "Copy test".into(), std::env::temp_dir()))
         .unwrap();
     executor
         .block_on(runtime.create_seat(

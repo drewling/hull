@@ -21,9 +21,7 @@ impl Fixture {
         for (project, folder) in [(source, "source"), (target, "target")] {
             let path = root.path().join(folder);
             std::fs::create_dir(&path).unwrap();
-            store
-                .create_project(CommandId::new(), project, folder, &path)
-                .unwrap();
+            store.create_project(project, folder, &path).unwrap();
         }
         let owner = SeatId::new();
         let source_task = TaskId::new();

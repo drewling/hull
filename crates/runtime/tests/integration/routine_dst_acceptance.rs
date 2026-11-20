@@ -29,7 +29,6 @@ impl Fixture {
         let seat = SeatId::new();
         runtime
             .create_project(
-                CommandId::new(),
                 project,
                 "DST project".into(),
                 directory.path().to_path_buf(),

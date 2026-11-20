@@ -7,12 +7,7 @@ async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Project".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

@@ -5,7 +5,7 @@ use super::{
     host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
     set_default_route,
 };
-use hull_core::{CommandId, ProjectId};
+use hull_core::ProjectId;
 use hull_providers::ProviderEffort;
 use std::{fs, future::Future, time::Duration};
 use tokio::io::AsyncWriteExt;
@@ -39,7 +39,6 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
     .unwrap();
     runtime
         .create_project(
-            CommandId::new(),
             project,
             "Project context registration".into(),
             project_root.clone(),
@@ -148,12 +147,7 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Concurrent MCP registration".into(),
-            project_root,
-        )
+        .create_project(project, "Concurrent MCP registration".into(), project_root)
         .await
         .unwrap();
 
@@ -312,12 +306,7 @@ async fn project_host_context_includes_web_tools_in_provider_catalog() {
     )
     .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Web tool catalog".into(),
-            project_root,
-        )
+        .create_project(project, "Web tool catalog".into(), project_root)
         .await
         .unwrap();
 

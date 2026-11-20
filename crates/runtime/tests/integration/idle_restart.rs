@@ -122,12 +122,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
     ]));
     let runtime = open_runtime(root.path(), project, provider);
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Idle restart".into(),
-            root.path().to_owned(),
-        )
+        .create_project(project, "Idle restart".into(), root.path().to_owned())
         .await
         .unwrap();
     runtime

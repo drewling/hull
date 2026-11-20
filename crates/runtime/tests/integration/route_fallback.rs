@@ -145,12 +145,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     let seat = SeatId::new();
     let task = TaskId::new();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Project".into(),
-            root.path().to_path_buf(),
-        )
+        .create_project(project, "Project".into(), root.path().to_path_buf())
         .await
         .unwrap();
     runtime

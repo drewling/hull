@@ -153,7 +153,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .create_project(project, "Team".into(), root.path().into())
         .await
         .unwrap();
     runtime
@@ -701,7 +701,7 @@ async fn create_active_target(
     let other_root = root.path().join("target");
     std::fs::create_dir(&other_root).unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Target".into(), other_root)
+        .create_project(project, "Target".into(), other_root)
         .await
         .unwrap();
     let owner = SeatId::new();
@@ -887,7 +887,7 @@ async fn drain_fixture_at(
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .create_project(project, "Team".into(), root.path().into())
         .await
         .unwrap();
     runtime
@@ -971,7 +971,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), project, "Team".into(), project_root)
+        .create_project(project, "Team".into(), project_root)
         .await
         .unwrap();
     runtime
@@ -1079,7 +1079,6 @@ async fn project_listing_includes_projects_after_the_first_page() {
     std::fs::create_dir(root.path().join("first")).unwrap();
     store
         .create_project(
-            CommandId::new(),
             project,
             "First project",
             &std::fs::canonicalize(root.path().join("first")).unwrap(),
@@ -1090,7 +1089,6 @@ async fn project_listing_includes_projects_after_the_first_page() {
         last = ProjectId::new();
         store
             .create_project(
-                CommandId::new(),
                 last,
                 &format!("Project {index}"),
                 &root.path().join(format!("project-{index}")),
@@ -1184,7 +1182,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     };
     let runtime = make_runtime();
     runtime
-        .create_project(CommandId::new(), project, "Team".into(), root.path().into())
+        .create_project(project, "Team".into(), root.path().into())
         .await
         .unwrap();
     let lead = runtime
@@ -1317,12 +1315,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         })
         .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            project,
-            "Team".into(),
-            root.path().to_owned(),
-        )
+        .create_project(project, "Team".into(), root.path().to_owned())
         .await
         .unwrap();
     runtime
@@ -1462,16 +1455,11 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
     )
     .unwrap();
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime
-        .create_project(
-            CommandId::new(),
-            target,
-            "Target".into(),
-            target_root.clone(),
-        )
+        .create_project(target, "Target".into(), target_root.clone())
         .await
         .unwrap();
     runtime
@@ -1622,11 +1610,11 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         })
         .unwrap();
     runtime
-        .create_project(CommandId::new(), source, "Source".into(), source_root)
+        .create_project(source, "Source".into(), source_root)
         .await
         .unwrap();
     runtime
-        .create_project(CommandId::new(), target, "Target".into(), target_root)
+        .create_project(target, "Target".into(), target_root)
         .await
         .unwrap();
     runtime
@@ -1764,7 +1752,6 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let create_project = CommandId::new();
     let create_seat = CommandId::new();
 
     let runtime = Runtime::new(
@@ -1775,12 +1762,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     )
     .unwrap();
     runtime
-        .create_project(
-            create_project,
-            project,
-            "Runtime project".into(),
-            std::env::temp_dir(),
-        )
+        .create_project(project, "Runtime project".into(), std::env::temp_dir())
         .await
         .unwrap();
     runtime
@@ -1832,12 +1814,7 @@ async fn public_runtime_rejects_invalid_project_roots_without_committing() {
     for root in [directory.path().join("missing"), file_root] {
         assert!(matches!(
             runtime
-                .create_project(
-                    CommandId::new(),
-                    ProjectId::new(),
-                    "Invalid root".into(),
-                    root
-                )
+                .create_project(ProjectId::new(), "Invalid root".into(), root)
                 .await,
             Err(hull_runtime::RuntimeError::InvalidProjectRoot)
         ));
