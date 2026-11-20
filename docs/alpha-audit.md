@@ -367,6 +367,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - How: use the spring presets in `docs/design/animation.md`: smooth for large surfaces, snappy for small interactive changes, bouncy sparingly, and the interactive spring for direct manipulation. Shared components own the timing; no per-screen magic numbers. Reduced motion gets a short fade or an immediate change. Accept: intentional animations are owned by shared components and use these tokens; where immediate feedback is better, a change without animation is allowed. Reduced motion is respected.
 
+**P4-05 Use existing IDs; no separate root-trust or process-identity system; record refusals as they are**, medium, delete, S
+- Remove: any separate root-trust or process-identity mechanism added for matching. Use the IDs that already exist: pod name, seat name and process ID, only where genuinely applicable. Refusal labels are internal categories, not the provider's stated reason; record the exact refusal text and trigger only when they exist, and otherwise record "unknown". Refused MCP and registration work stays held as it is, not retried, rederived or relabelled. Accept: no new root or process-identity code; refused items record their evidence honestly and nothing else.
+
 ## 4. What to keep
 
 **Architecture and runtime**
