@@ -1,11 +1,21 @@
-use super::{CompletedResults, ContinuationError, OutcomeContinuation, TitleContinuation};
+use super::{
+    CompletedResults, ContinuationError, OutcomeContentState, OutcomeContinuation,
+    TitleContinuation,
+};
 use crate::runtime_data::ProjectLoadError;
 use hull_core::{ProjectCompletedWorkItem, WorkOutcomeKind};
+
+#[derive(Clone, Copy)]
+struct ContinuationBinding {
+    project: hull_core::ProjectId,
+    task: hull_core::TaskId,
+    revision: u64,
+}
 
 impl CompletedResults {
     pub(in crate::shell) fn load_full_title(
         &mut self,
-        item: ProjectCompletedWorkItem,
+        item: &ProjectCompletedWorkItem,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.task.is_some() || self.accepting.is_some() || !item.title_truncated {
@@ -15,6 +25,11 @@ impl CompletedResults {
         let task = item.task;
         let revision = item.task_revision;
         let expected_outcome_revision = item.outcome_revision;
+        let binding = ContinuationBinding {
+            project: selection.project(),
+            task,
+            revision,
+        };
         let state = self
             .details
             .entry(task)
@@ -47,9 +62,7 @@ impl CompletedResults {
                 };
                 state.loading = false;
                 match result {
-                    Ok(page) => {
-                        apply_title_page(state, page, selection.project(), task, revision, offset)
-                    }
+                    Ok(page) => apply_title_page(state, page, binding, offset),
                     Err(error) => apply_title_error(state, &error),
                 }
                 cx.notify();
@@ -61,7 +74,7 @@ impl CompletedResults {
 
     pub(in crate::shell) fn load_full_outcome(
         &mut self,
-        item: ProjectCompletedWorkItem,
+        item: &ProjectCompletedWorkItem,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(revision) = item.outcome_revision else {
@@ -70,18 +83,19 @@ impl CompletedResults {
         if self.task.is_some() || self.accepting.is_some() {
             return;
         }
-        let selection = self.selection;
-        let task = item.task;
-        let task_revision = item.task_revision;
-        let state = self
-            .details
-            .entry(task)
-            .or_default()
+        let (selection, task, task_revision) = (self.selection, item.task, item.task_revision);
+        let binding = ContinuationBinding {
+            project: selection.project(),
+            task,
+            revision,
+        };
+        let detail = self.details.entry(task).or_default();
+        let state = detail
             .outcome
             .get_or_insert_with(OutcomeContinuation::default);
         if state.loading
             || state.error == Some(ContinuationError::Changed)
-            || (state.loaded && state.next.is_none())
+            || (state.content != OutcomeContentState::NotLoaded && state.next.is_none())
         {
             return;
         }
@@ -106,18 +120,11 @@ impl CompletedResults {
                 };
                 state.loading = false;
                 match result {
-                    Ok(Some(page)) => apply_outcome_page(
-                        state,
-                        page,
-                        selection.project(),
-                        task,
-                        revision,
-                        text_offset,
-                        evidence_offset,
-                    ),
-                    Ok(None) if !state.loaded => {
-                        state.loaded = true;
-                        state.missing = true;
+                    Ok(Some(page)) => {
+                        apply_outcome_page(state, page, binding, text_offset, evidence_offset)
+                    }
+                    Ok(None) if state.content == OutcomeContentState::NotLoaded => {
+                        state.content = OutcomeContentState::Missing;
                         state.next = None;
                     }
                     Ok(None) => clear_outcome_state(state, ContinuationError::Changed),
@@ -148,12 +155,10 @@ impl CompletedResults {
 fn apply_title_page(
     state: &mut TitleContinuation,
     page: hull_core::ProjectTaskTitlePage,
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    revision: u64,
+    binding: ContinuationBinding,
     expected_offset: u64,
 ) {
-    if !title_page_is_consistent(state, &page, project, task, revision, expected_offset) {
+    if !title_page_is_consistent(state, &page, binding, expected_offset) {
         clear_title_state(state, ContinuationError::Changed);
         return;
     }
@@ -167,15 +172,13 @@ fn apply_title_page(
 fn title_page_is_consistent(
     state: &TitleContinuation,
     page: &hull_core::ProjectTaskTitlePage,
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    revision: u64,
+    binding: ContinuationBinding,
     expected_offset: u64,
 ) -> bool {
     let end = page.byte_offset.saturating_add(page.title.len() as u64);
-    page.project == project
-        && page.task == task
-        && page.task_revision == revision
+    page.project == binding.project
+        && page.task == binding.task
+        && page.task_revision == binding.revision
         && page.byte_offset == expected_offset
         && state
             .total_bytes
@@ -183,9 +186,9 @@ fn title_page_is_consistent(
         && page.has_more == (end < page.total_title_bytes)
         && page.has_more == page.next_cursor.is_some()
         && page.next_cursor.as_ref().is_none_or(|cursor| {
-            cursor.project == project
-                && cursor.task == task
-                && cursor.task_revision == revision
+            cursor.project == binding.project
+                && cursor.task == binding.task
+                && cursor.task_revision == binding.revision
                 && cursor.byte_offset == end
         })
         && page.next_cursor.as_ref() != state.next.as_ref()
@@ -210,18 +213,14 @@ fn clear_title_state(state: &mut TitleContinuation, error: ContinuationError) {
 fn apply_outcome_page(
     state: &mut OutcomeContinuation,
     page: hull_core::WorkOutcomePage,
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    revision: u64,
+    binding: ContinuationBinding,
     expected_text_offset: u64,
     expected_evidence_offset: u64,
 ) {
     if !outcome_page_is_consistent(
         state,
         &page,
-        project,
-        task,
-        revision,
+        binding,
         expected_text_offset,
         expected_evidence_offset,
     ) {
@@ -233,17 +232,14 @@ fn apply_outcome_page(
     state.total_text_bytes = Some(page.total_text_bytes);
     state.total_evidence = Some(page.total_evidence);
     state.next = page.next_cursor;
-    state.loaded = true;
-    state.missing = false;
+    state.content = OutcomeContentState::Loaded;
     state.error = None;
 }
 
 fn outcome_page_is_consistent(
     state: &OutcomeContinuation,
     page: &hull_core::WorkOutcomePage,
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    revision: u64,
+    binding: ContinuationBinding,
     expected_text_offset: u64,
     expected_evidence_offset: u64,
 ) -> bool {
@@ -251,11 +247,11 @@ fn outcome_page_is_consistent(
     let evidence_end = page
         .evidence_offset
         .saturating_add(page.evidence.len() as u64);
-    page.project == project
-        && page.task == task
-        && page.source_task == task
+    page.project == binding.project
+        && page.task == binding.task
+        && page.source_task == binding.task
         && page.kind == WorkOutcomeKind::Completion
-        && page.outcome_revision == revision
+        && page.outcome_revision == binding.revision
         && page.text_offset == expected_text_offset
         && page.evidence_offset == expected_evidence_offset
         && state
@@ -268,10 +264,10 @@ fn outcome_page_is_consistent(
         && page.evidence_has_more == (evidence_end < page.total_evidence)
         && (page.text_has_more || page.evidence_has_more) == page.next_cursor.is_some()
         && page.next_cursor.as_ref().is_none_or(|cursor| {
-            cursor.project == project
-                && cursor.task == task
+            cursor.project == binding.project
+                && cursor.task == binding.task
                 && cursor.kind == WorkOutcomeKind::Completion
-                && cursor.outcome_revision == revision
+                && cursor.outcome_revision == binding.revision
                 && cursor.text_offset == text_end
                 && cursor.evidence_offset == evidence_end
         })
@@ -292,8 +288,7 @@ fn clear_outcome_state(state: &mut OutcomeContinuation, error: ContinuationError
     state.total_text_bytes = None;
     state.total_evidence = None;
     state.next = None;
-    state.loaded = false;
-    state.missing = false;
+    state.content = OutcomeContentState::NotLoaded;
     state.error = Some(error);
 }
 
@@ -392,7 +387,7 @@ mod tests {
                 text_offset: 15,
                 evidence_offset: 1,
             }),
-            loaded: true,
+            content: OutcomeContentState::Loaded,
             ..OutcomeContinuation::default()
         }
     }
@@ -417,17 +412,21 @@ mod tests {
         apply_title_page(
             &mut state,
             title_page(binding, 0, "first ", Some(next.clone())),
-            project,
-            task,
-            4,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 4,
+            },
             0,
         );
         apply_title_page(
             &mut state,
             title_page(binding, 6, "second", None),
-            project,
-            task,
-            4,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 4,
+            },
             6,
         );
         assert_eq!(state.text, "first second");
@@ -440,9 +439,11 @@ mod tests {
         apply_title_page(
             &mut state,
             title_page(changed, 0, "replacement", None),
-            project,
-            task,
-            4,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 4,
+            },
             0,
         );
         assert!(state.text.is_empty());
@@ -471,27 +472,41 @@ mod tests {
         apply_outcome_page(
             &mut state,
             outcome_page(binding, 0, "abc", Some(next.clone())),
-            project,
-            task,
-            7,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 7,
+            },
             0,
             0,
         );
         apply_outcome_page(
             &mut state,
             outcome_page(binding, 3, "def", None),
-            project,
-            task,
-            7,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 7,
+            },
             3,
             0,
         );
         assert_eq!(state.text, "abcdef");
-        assert!(state.loaded);
+        assert_eq!(state.content, OutcomeContentState::Loaded);
 
         let mut wrong_source = outcome_page(binding, 0, "wrong!", None);
         wrong_source.source_task = hull_core::TaskId::new();
-        apply_outcome_page(&mut state, wrong_source, project, task, 7, 0, 0);
+        apply_outcome_page(
+            &mut state,
+            wrong_source,
+            ContinuationBinding {
+                project,
+                task,
+                revision: 7,
+            },
+            0,
+            0,
+        );
         assert!(state.text.is_empty());
         assert_eq!(state.error, Some(ContinuationError::Changed));
     }
@@ -522,12 +537,14 @@ mod tests {
         apply_outcome_error(&mut outcome, &outcome_conflict);
         assert_eq!(outcome.error, Some(ContinuationError::Changed));
         assert!(outcome.text.is_empty() && outcome.evidence.is_empty());
-        assert!(outcome.next.is_none() && !outcome.loaded);
+        assert!(outcome.next.is_none());
+        assert_eq!(outcome.content, OutcomeContentState::NotLoaded);
         let mut outcome = partial_outcome(project, task, evidence.clone());
         apply_outcome_error(&mut outcome, &crate::runtime_data::ProjectLoadError::Busy);
         assert_eq!(outcome.error, Some(ContinuationError::Request));
         assert_eq!(outcome.text, "partial outcome");
         assert_eq!(outcome.evidence, vec![evidence]);
-        assert!(outcome.next.is_some() && outcome.loaded);
+        assert!(outcome.next.is_some());
+        assert_eq!(outcome.content, OutcomeContentState::Loaded);
     }
 }

@@ -495,6 +495,10 @@ fn save_hull_plan(
         .unwrap();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test drives the explicit page action and verifies the complete canonical plan."
+)]
 #[gpui::test]
 async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
     test_cx: &mut gpui::TestAppContext,
@@ -564,6 +568,10 @@ async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test drives a stale cursor through the view and verifies explicit refresh behavior."
+)]
 #[gpui::test]
 async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();

@@ -84,30 +84,7 @@ fn render_declared_result_pages(
     pages: &DeclaredResultPages,
     cx: &mut Context<RoutinesView>,
 ) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS));
-    match &pages.value {
-        DeclaredResultValue::Text(text) if !text.is_empty() => {
-            content = content.child(
-                div()
-                    .id(format!("routine-result-text-{routine}"))
-                    .role(gpui::Role::Label)
-                    .aria_label(text.clone())
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text)
-                    .child(text.clone()),
-            );
-        }
-        DeclaredResultValue::Text(_) => {
-            content = content.child(empty_state_note("No result text is available.", cx));
-        }
-        DeclaredResultValue::NoDeclaration => {
-            content = content.child(empty_state_note("No declared result for this run.", cx));
-        }
-        DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-            content = content.child(empty_state_note("No result is linked to this run.", cx));
-        }
-    }
+    let mut content = render_declared_result_value(routine, &pages.value, cx);
     if pages.loading_more {
         content = content.child(result_status("Loading next result page…", false, cx));
     } else if let Some(error) = pages.error {
@@ -154,6 +131,38 @@ fn render_declared_result_pages(
         );
     }
     content.into_any_element()
+}
+
+fn render_declared_result_value(
+    routine: hull_core::RoutineId,
+    value: &DeclaredResultValue,
+    cx: &mut Context<RoutinesView>,
+) -> gpui::Div {
+    let theme = cx.hull_theme();
+    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS));
+    match value {
+        DeclaredResultValue::Text(text) if !text.is_empty() => {
+            content = content.child(
+                div()
+                    .id(format!("routine-result-text-{routine}"))
+                    .role(gpui::Role::Label)
+                    .aria_label(text.clone())
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text)
+                    .child(text.clone()),
+            );
+        }
+        DeclaredResultValue::Text(_) => {
+            content = content.child(empty_state_note("No result text is available.", cx));
+        }
+        DeclaredResultValue::NoDeclaration => {
+            content = content.child(empty_state_note("No declared result for this run.", cx));
+        }
+        DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
+            content = content.child(empty_state_note("No result is linked to this run.", cx));
+        }
+    }
+    content
 }
 
 fn declared_result_action(pages: &DeclaredResultPages) -> Option<(&'static str, bool)> {

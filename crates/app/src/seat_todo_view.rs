@@ -172,50 +172,59 @@ impl SeatTodoView {
                 this.schedule_plan_measurement(window, cx);
                 cx.notify();
             }))
+            .child(self.render_plan_toggle_content(summary, summary_color, cx))
+    }
+
+    fn render_plan_toggle_content(
+        &self,
+        summary: String,
+        summary_color: gpui::Rgba,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let expanded = self.expanded;
+        let theme = cx.hull_theme();
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::SM))
             .child(
-                h_flex()
-                    .w_full()
+                div()
+                    .flex_none()
+                    .text_size(px(BODY_SIZE))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child("Work plan"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
                     .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(BODY_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child("Work plan"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(spacing::XS))
-                            .text_ellipsis()
-                            .text_size(px(META_SIZE))
-                            .text_color(summary_color)
-                            .children(matches!(self.state, TodoPlanLoadState::Loading).then(|| {
-                                crate::hull_spinner::hull_spinner(
-                                    crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                                    true,
-                                    cx,
-                                )
-                            }))
-                            .child(summary),
-                    )
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .xsmall()
-                        .flex_none()
-                        .text_color(theme.text_muted),
-                    ),
+                    .gap(px(spacing::XS))
+                    .text_ellipsis()
+                    .text_size(px(META_SIZE))
+                    .text_color(summary_color)
+                    .children(matches!(self.state, TodoPlanLoadState::Loading).then(|| {
+                        crate::hull_spinner::hull_spinner(
+                            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                            true,
+                            cx,
+                        )
+                    }))
+                    .child(summary),
+            )
+            .child(
+                Icon::new(if expanded {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })
+                .xsmall()
+                .flex_none()
+                .text_color(theme.text_muted),
             )
     }
 
