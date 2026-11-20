@@ -30,6 +30,7 @@ Discovery keeps every route that finished. If any route failed or was not checke
 | Sign-in needed | Every route is an OAuth route without credential metadata: "Check models" is disabled, names stay visible, and each group says "Sign in to check models." With a mixed set, "Check models" stays enabled and only eligible routes are checked. |
 | Loading | "Check models" disabled; each group shows "Checking models…". No model rows until a route finishes. |
 | Populated | Each group lists its discovered models; each status line states its count. |
+| Incomplete | A route whose pagination is unsupported or could not finish shows its models as incomplete: "Incomplete. Not every page of this provider's models could be checked." Copy is provisional until App confirms it; the group never shows a silent partial list. |
 | Partial | Groups that finished show models; failed or unchecked groups show their status line; the section notice is shown. |
 | Timed out | Section notice "Checking connected provider models timed out. Try again."; routes not finished show "Not checked before the timeout."; finished routes keep their models. "Try again" is text only: the button is "Check models", and nothing runs again until the user selects it. |
 | No routes | "No routes are configured." and "Hull uses only routes listed in the route file." No add action. |
