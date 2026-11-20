@@ -559,9 +559,22 @@ mod tests {
             None,
         )
         .unwrap();
+        let model = hull_providers::DEFAULT_OPENAI_MODEL;
+        let config = serde_json::json!({
+            "future_root": {"kept": true},
+            "default_route": "private-route-ref",
+            "routes": [{
+                "id": "private-route-ref",
+                "provider_id": "private-provider-ref",
+                "provider": "openai",
+                "endpoint": "https://example.invalid/private",
+                "model": model,
+                "future_route": {"kept": true}
+            }]
+        });
         std::fs::write(
             crate::host_provider_routes_path(data_dir),
-            r#"{"future_root":{"kept":true},"default_route":"private-route-ref","routes":[{"id":"private-route-ref","provider_id":"private-provider-ref","provider":"openai","endpoint":"https://example.invalid/private","model":"gpt-4.1","future_route":{"kept":true}}]}"#,
+            serde_json::to_vec(&config).unwrap(),
         )
         .unwrap();
 
@@ -572,7 +585,7 @@ mod tests {
         let route = snapshot.routes.first().expect("one configured route");
         assert_eq!(route.provider_name, "OpenAI");
         assert_eq!(route.display_name, "OpenAI 1");
-        assert_eq!(route.model_id, "gpt-4.1");
+        assert_eq!(route.model_id, model);
         assert!(route.is_default);
         assert_eq!(route.credential_mode, ProviderRouteCredentialMode::ApiKey);
         assert_eq!(route.handle.source_revision, snapshot.revision);

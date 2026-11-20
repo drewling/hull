@@ -49,8 +49,20 @@ mod tests {
 
     #[test]
     fn route_files_ignore_unknown_fields_for_forward_compatibility() {
-        let config = r#"{"default_route":"primary","future_root":{"kept":true},"routes":[{"id":"primary","provider_id":"alpha","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-4.1","future_route":{"kept":true}}]}"#;
-        let mut routes: super::RouteFile = serde_json::from_str(config).unwrap();
+        let model = super::DEFAULT_OPENAI_MODEL;
+        let config = serde_json::json!({
+            "default_route": "primary",
+            "future_root": {"kept": true},
+            "routes": [{
+                "id": "primary",
+                "provider_id": "alpha",
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1",
+                "model": model,
+                "future_route": {"kept": true}
+            }]
+        });
+        let mut routes: super::RouteFile = serde_json::from_value(config).unwrap();
         assert!(routes.prepare().is_ok());
         assert_eq!(routes.routes.len(), 1);
     }
