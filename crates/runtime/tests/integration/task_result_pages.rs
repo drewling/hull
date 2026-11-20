@@ -13,7 +13,7 @@ use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 use tokio::sync::Notify;
 
 mod provider;
-use provider::{CursorTampering, TaskResultPageProvider, changed_cursor};
+use provider::{CursorTampering, TaskResultPageHarness, changed_cursor};
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -168,7 +168,7 @@ fn outcome_json(outcome: &ToolOutcome) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
 }
 
-fn assert_pages(provider: &TaskResultPageProvider, result: &str) {
+fn assert_pages(provider: &TaskResultPageHarness, result: &str) {
     let expected = pages(result);
     let outcomes = provider.outcomes();
     let errors: Vec<_> = outcomes
@@ -277,14 +277,14 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
     let (target, _worker, lead, lead_task) = setup(root.path(), &result).await;
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let provider = Arc::new(TaskResultPageProvider::new(
+    let provider = TaskResultPageHarness::new(
         target.task,
         lead_task,
         None,
         CursorTampering::None,
         Some((started.clone(), release.clone())),
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    );
+    let runtime = runtime(root.path(), target.project, provider.provider());
     runtime.pin_project_roots().await.unwrap();
     let running = runtime.clone();
     let turn = tokio::spawn(async move {
@@ -329,14 +329,9 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
     ))
     .unwrap();
     assert!(serialized.len() > 1_048_576);
-    let provider = Arc::new(TaskResultPageProvider::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::Text,
-        None,
-    ));
-    let page_runtime = runtime(root.path(), target.project, provider.clone());
+    let provider =
+        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::Text, None);
+    let page_runtime = runtime(root.path(), target.project, provider.provider());
     page_runtime.pin_project_roots().await.unwrap();
     send(
         &page_runtime,
@@ -365,14 +360,14 @@ async fn task_result_pages_reconstruct_utf8_and_reject_forged_and_cross_run_curs
 
     let caller_run = RunId::new();
     let stale_cursor = changed_cursor(&stale_cursor, "caller_run", caller_run.to_string().into());
-    let stale_provider = Arc::new(TaskResultPageProvider::new(
+    let stale_provider = TaskResultPageHarness::new(
         target.task,
         lead_task,
         Some(stale_cursor),
         CursorTampering::None,
         None,
-    ));
-    let stale_runtime = runtime(root.path(), target.project, stale_provider.clone());
+    );
+    let stale_runtime = runtime(root.path(), target.project, stale_provider.provider());
     stale_runtime.pin_project_roots().await.unwrap();
     send(
         &stale_runtime,
@@ -398,14 +393,9 @@ async fn task_result_scan_continues_past_the_record_cap_to_find_assistant_text()
     let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
     write_long_task_transcript(root.path(), target, worker, lead_task).await;
 
-    let provider = Arc::new(TaskResultPageProvider::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::None,
-        None,
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let provider =
+        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
+    let runtime = runtime(root.path(), target.project, provider.provider());
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -433,14 +423,9 @@ async fn task_result_scan_rejects_forged_later_checkpoint_without_claiming_no_re
     let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
     write_long_task_transcript(root.path(), target, worker, lead_task).await;
 
-    let provider = Arc::new(TaskResultPageProvider::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::Scan,
-        None,
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let provider =
+        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::Scan, None);
+    let runtime = runtime(root.path(), target.project, provider.provider());
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -468,14 +453,14 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
     write_long_task_transcript(root.path(), target, worker, lead_task).await;
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let provider = Arc::new(TaskResultPageProvider::new(
+    let provider = TaskResultPageHarness::new(
         target.task,
         lead_task,
         None,
         CursorTampering::None,
         Some((started.clone(), release.clone())),
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    );
+    let runtime = runtime(root.path(), target.project, provider.provider());
     runtime.pin_project_roots().await.unwrap();
     let run = RunId::new();
     let delivery = runtime
@@ -535,14 +520,9 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     fs::set_permissions(&key_path, permissions).unwrap();
 
     write_long_task_transcript(root.path(), target, worker, lead_task).await;
-    let provider = Arc::new(TaskResultPageProvider::new(
-        target.task,
-        lead_task,
-        None,
-        CursorTampering::None,
-        None,
-    ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let provider =
+        TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
+    let runtime = runtime(root.path(), target.project, provider.provider());
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,

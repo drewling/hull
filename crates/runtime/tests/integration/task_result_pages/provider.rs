@@ -1,15 +1,11 @@
 use super::{ContentBlock, Message, MessageId, ProjectId, RunId, SeatId, TaskId, ToolOutcome};
-use futures_util::stream;
-use hull_providers::{
-    Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest, ProviderStream,
-};
-use hull_runtime::testing::{text_turn, tool_calls_turn, tool_turn};
+use hull_providers::{ProviderError, ProviderEvent};
+use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy)]
 pub(super) enum CursorTampering {
@@ -18,19 +14,12 @@ pub(super) enum CursorTampering {
     Text,
 }
 
-pub(super) struct TaskResultPageProvider {
-    task: TaskId,
-    other_task: TaskId,
-    initial_cursor: Option<serde_json::Value>,
-    cursor_tampering: CursorTampering,
-    tampering_sent: AtomicBool,
-    gate: Option<(Arc<Notify>, Arc<Notify>)>,
-    calls: AtomicUsize,
-    requests: Arc<Mutex<Vec<Vec<Message>>>>,
+pub(super) struct TaskResultPageHarness {
+    provider: Arc<ScriptedProvider>,
     first_cursor: Arc<Mutex<Option<serde_json::Value>>>,
 }
 
-impl TaskResultPageProvider {
+impl TaskResultPageHarness {
     pub(super) fn new(
         task: TaskId,
         other_task: TaskId,
@@ -38,17 +27,48 @@ impl TaskResultPageProvider {
         cursor_tampering: CursorTampering,
         gate: Option<(Arc<Notify>, Arc<Notify>)>,
     ) -> Self {
-        Self {
-            task,
-            other_task,
-            initial_cursor,
-            cursor_tampering,
-            tampering_sent: AtomicBool::new(false),
-            gate,
-            calls: AtomicUsize::new(0),
-            requests: Arc::new(Mutex::new(Vec::new())),
-            first_cursor: Arc::new(Mutex::new(None)),
+        let first_cursor = Arc::new(Mutex::new(None));
+        let observed_cursor = first_cursor.clone();
+        let tampering_sent = AtomicBool::new(false);
+        let responder = move |call_number: usize, messages: &[Message]| {
+            let response = latest_task_result_response(messages);
+            let next_cursor = response
+                .as_ref()
+                .and_then(|response| response.as_ref())
+                .and_then(|response| response.get("next_cursor"))
+                .cloned();
+            if let Some(cursor) = &next_cursor {
+                let mut first = observed_cursor.lock().unwrap();
+                if first.is_none() {
+                    *first = Some(cursor.clone());
+                }
+            }
+            if call_number == 0 {
+                return initial_turn(task, initial_cursor.clone());
+            }
+            if let Some(cursor) = next_cursor.clone() {
+                let tamper = matches!(
+                    (cursor_tampering, cursor["phase"].as_str()),
+                    (CursorTampering::Scan, Some("scan")) | (CursorTampering::Text, Some("text"))
+                );
+                if tamper && !tampering_sent.swap(true, Ordering::SeqCst) {
+                    return invalid_cursor_turn(task, other_task, cursor);
+                }
+            }
+            cursor_turn(task, call_number, next_cursor)
+        };
+        let mut provider = ScriptedProvider::new(Vec::new()).with_responder(responder);
+        if let Some((started, release)) = gate {
+            provider = provider.with_gate_at_call(1, started, release);
         }
+        Self {
+            provider: Arc::new(provider),
+            first_cursor,
+        }
+    }
+
+    pub(super) fn provider(&self) -> Arc<ScriptedProvider> {
+        self.provider.clone()
     }
 
     pub(super) fn first_cursor(&self) -> Option<serde_json::Value> {
@@ -56,76 +76,18 @@ impl TaskResultPageProvider {
     }
 
     pub(super) fn outcomes(&self) -> Vec<ToolOutcome> {
-        let messages = self
-            .requests
-            .lock()
-            .unwrap()
-            .last()
-            .cloned()
-            .unwrap_or_default();
-        messages
-            .iter()
-            .flat_map(Message::content)
-            .filter_map(|block| match block {
-                ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
-                _ => None,
+        self.provider.requests(|requests| {
+            requests.last().map_or_else(Vec::new, |request| {
+                request
+                    .messages
+                    .iter()
+                    .flat_map(Message::content)
+                    .filter_map(|block| match block {
+                        ContentBlock::ToolResult(result) => Some(result.outcome().clone()),
+                        _ => None,
+                    })
+                    .collect()
             })
-            .collect()
-    }
-}
-
-impl TaskResultPageProvider {
-    async fn response_turn(
-        &self,
-        call_number: usize,
-        messages: Vec<Message>,
-    ) -> Vec<Result<ProviderEvent, ProviderError>> {
-        self.requests.lock().unwrap().push(messages.clone());
-        let response = latest_task_result_response(&messages);
-        let next_cursor = response
-            .as_ref()
-            .and_then(|response| response.as_ref())
-            .and_then(|response| response.get("next_cursor"))
-            .cloned();
-        if let Some(cursor) = &next_cursor {
-            let mut first = self.first_cursor.lock().unwrap();
-            if first.is_none() {
-                *first = Some(cursor.clone());
-            }
-        }
-        if call_number == 0 {
-            return initial_turn(self.task, self.initial_cursor.clone());
-        }
-        if call_number == 1
-            && let Some((started, release)) = &self.gate
-        {
-            started.notify_one();
-            release.notified().await;
-        }
-        if let Some(cursor) = next_cursor.clone() {
-            let tamper = matches!(
-                (self.cursor_tampering, cursor["phase"].as_str()),
-                (CursorTampering::Scan, Some("scan")) | (CursorTampering::Text, Some("text"))
-            );
-            if tamper && !self.tampering_sent.swap(true, Ordering::SeqCst) {
-                return invalid_cursor_turn(self.task, self.other_task, cursor);
-            }
-        }
-        cursor_turn(self.task, call_number, next_cursor)
-    }
-}
-
-impl Provider for TaskResultPageProvider {
-    fn stream(
-        &self,
-        request: ProviderRequest,
-        _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
-        let call_number = self.calls.fetch_add(1, Ordering::SeqCst);
-        let messages = request.messages().to_vec();
-        Box::pin(async move {
-            let turn = self.response_turn(call_number, messages).await;
-            Ok(Box::pin(stream::iter(turn)) as ProviderStream)
         })
     }
 }
