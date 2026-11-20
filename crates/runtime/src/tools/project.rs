@@ -1,5 +1,6 @@
 use super::{PathBuf, ProjectId, ToolBackend, ToolRegistration, schema};
 
+mod task_result_cursor_schema;
 mod work_outcome;
 
 pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
@@ -494,19 +495,9 @@ impl ToolRegistration {
                     "task_id": {
                         "type": "string",
                         "minLength": 1,
-                        "description": "ID of a task in the current project. Returns its latest run state and final assistant text when that run completed."
+                        "description": "ID of a task in the current project. Returns its latest run state and assistant text in bounded pages. If scan_complete is false or next_cursor is present, pass next_cursor unchanged in the next call; an incomplete scan is not a no-result finding."
                     },
-                    "cursor": {
-                        "type": "object",
-                        "description": "The next_cursor from the preceding task result page, unchanged.",
-                        "properties": {
-                            "project": {"type":"string"}, "task": {"type":"string"},
-                            "run": {"type":"string"}, "message": {"type":"string"},
-                            "hash": {"type":"string", "minLength":64, "maxLength":64}, "offset": {"type":"integer"}
-                        },
-                        "required": ["project", "task", "run", "message", "hash", "offset"],
-                        "additionalProperties": false
-                    }
+                    "cursor": task_result_cursor_schema::cursor_schema()
                 },
                 "required": ["task_id"],
                 "additionalProperties": false
