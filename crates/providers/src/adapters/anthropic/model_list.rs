@@ -1,8 +1,16 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{AnthropicAdapter, AnthropicCredentials, AuthError, OAUTH_BETA_HEADERS};
-use crate::{FailureKind, ProviderError, Route};
+use crate::{FailureKind, ProviderError, Route, adapters::Secret};
+use url::Url;
+
+pub(super) struct ModelListPage {
+    pub(super) models: Vec<String>,
+    pub(super) next_cursor: Option<String>,
+}
 
 pub(super) async fn list_models(
     adapter: &AnthropicAdapter,
@@ -42,8 +50,47 @@ pub(super) async fn list_models(
             true,
         ),
     };
+    let mut cursors = HashSet::new();
+    let mut models = Vec::new();
+    let mut after_id = None;
+    loop {
+        if cancellation.is_cancelled() {
+            return Err(ProviderError::Cancelled);
+        }
+        let page = request_models_page(adapter, &secret, oauth, after_id.as_deref(), &cancellation)
+            .await?;
+        models.extend(page.models);
+        let Some(next_cursor) = page.next_cursor else {
+            return Ok(models);
+        };
+        if !cursors.insert(next_cursor.clone()) {
+            return Err(ProviderError::Protocol);
+        }
+        after_id = Some(next_cursor);
+    }
+}
+
+pub(super) async fn request_models_page(
+    adapter: &AnthropicAdapter,
+    secret: &Secret,
+    oauth: bool,
+    after_id: Option<&str>,
+    cancellation: &CancellationToken,
+) -> Result<ModelListPage, ProviderError> {
     let client = adapter.client.clone()?;
-    let url = AnthropicAdapter::endpoint_url(&adapter.base_url, "models?limit=1000", oauth);
+    let mut url = Url::parse(&AnthropicAdapter::endpoint_url(
+        &adapter.base_url,
+        "models",
+        oauth,
+    ))
+    .map_err(|_| ProviderError::Protocol)?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("limit", "1000");
+        if let Some(after_id) = after_id {
+            query.append_pair("after_id", after_id);
+        }
+    }
     let mut request = client.get(url).header("anthropic-version", "2023-06-01");
     request = if oauth {
         request
@@ -52,18 +99,48 @@ pub(super) async fn list_models(
     } else {
         request.header("x-api-key", secret.expose())
     };
-    let response = super::super::shared::send_cancellable(request, &cancellation).await?;
+    let response = super::super::shared::send_cancellable(request, cancellation).await?;
     let value = super::super::shared::response_json_bounded(
-        super::super::shared::checked_response(response, &cancellation).await?,
-        &cancellation,
+        super::super::shared::checked_response(response, cancellation).await?,
+        cancellation,
     )
     .await?;
-    let models = value
+    let page = value
         .get("data")
         .and_then(Value::as_array)
         .ok_or(ProviderError::Protocol)?;
-    Ok(models
+    let models = page
         .iter()
-        .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-        .collect())
+        .map(|model| {
+            model
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or(ProviderError::Protocol)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let has_more = value
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .ok_or(ProviderError::Protocol)?;
+    let next_cursor = if has_more {
+        if models.is_empty() {
+            return Err(ProviderError::Protocol);
+        }
+        Some(
+            value
+                .get("last_id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty())
+                .ok_or(ProviderError::Protocol)?
+                .to_owned(),
+        )
+    } else {
+        None
+    };
+    Ok(ModelListPage {
+        models,
+        next_cursor,
+    })
 }
