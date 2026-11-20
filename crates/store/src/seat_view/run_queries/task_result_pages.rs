@@ -1,13 +1,17 @@
 use crate::{RunRecord, StoreError, cursor_signing::CursorKeyFile, parse_id};
 use hull_core::{MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
 
 mod cursor;
 mod json;
 pub use cursor::TaskResultCursor;
 pub(super) use cursor::TaskResultScanCursor;
 pub(super) use json::TaskTextStreamCursor;
-use json::{TaskMessageMetadata, task_message_metadata, task_text_chunk};
+use json::{
+    TaskMessageMetadata, TaskMessageMetadataProgress, TaskMessageValidation,
+    TaskMessageValidationSource, task_message_metadata_page, task_text_chunk,
+};
 
 const TASK_RESULT_MAX_RECORDS: usize = 100;
 pub(super) const TASK_RESULT_MAX_BYTES: usize = 1_048_576;
@@ -67,6 +71,16 @@ pub(super) struct TaskTranscriptRow {
     pub(super) sequence: u64,
     pub(super) message: MessageId,
     pub(super) serialized_length: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskResultScanCandidate {
+    pub(super) sequence: u64,
+    pub(super) row_id: i64,
+    pub(super) message: MessageId,
+    pub(super) serialized_length: u64,
+    pub(super) validation_checkpoint: String,
 }
 
 pub(super) fn task_transcript_row(
@@ -199,52 +213,197 @@ pub(super) fn task_result_scan_page(
     run: &RunRecord,
     cursor: &mut TaskResultScanCursor,
 ) -> Result<TaskResultPage, StoreError> {
-    let mut records = 0_usize;
-    let mut bytes = 0_u64;
+    let mut budget = TaskResultScanBudget::default();
     while let Some(sequence) = cursor.next_sequence {
-        if records >= TASK_RESULT_MAX_RECORDS || bytes >= TASK_RESULT_MAX_BYTES as u64 {
+        if scan_budget_exhausted(cursor, &budget) {
             return Ok(scanning_page(run, cursor));
         }
-        let Some(row) = task_transcript_row(transaction, cursor.scope.target_run, sequence)? else {
-            return if sequence == 0 {
-                Ok(TaskResultPage::NoResult { run: run.clone() })
-            } else {
-                Err(StoreError::TranscriptGap)
-            };
-        };
-        let oversized = row.serialized_length > TASK_RESULT_MAX_BYTES as u64;
-        if should_defer_row(records, bytes, row.serialized_length, oversized) {
-            return Ok(scanning_page(run, cursor));
-        }
-        let metadata =
-            task_message_metadata(transaction, row.row_id, row.message, row.serialized_length)?;
-        records += 1;
-        bytes = if oversized {
-            TASK_RESULT_MAX_BYTES as u64
-        } else {
-            bytes
-                .checked_add(row.serialized_length)
-                .ok_or(StoreError::LimitExceeded)?
-        };
-        if is_task_result(&metadata) {
-            let stream = metadata.first_text.ok_or(StoreError::MalformedRecord)?;
-            let source = TaskResultTextSource {
-                scope: cursor.scope,
-                row,
-                text_length: metadata.text_length,
-            };
-            return task_result_text_page(transaction, run, &source, 0, stream);
-        }
-        cursor.next_sequence = row.sequence.checked_sub(1);
-        if oversized || cursor.next_sequence.is_none() {
-            return if cursor.next_sequence.is_some() {
-                Ok(scanning_page(run, cursor))
-            } else {
-                Ok(TaskResultPage::NoResult { run: run.clone() })
-            };
+        match scan_next_row(transaction, cursor, sequence, &budget)? {
+            TaskResultScanRow::Defer => return Ok(scanning_page(run, cursor)),
+            TaskResultScanRow::NoResult => {
+                return Ok(TaskResultPage::NoResult { run: run.clone() });
+            }
+            TaskResultScanRow::Complete(scanned) => {
+                if let Some(page) =
+                    finish_scanned_row(transaction, run, cursor, scanned, &mut budget)?
+                {
+                    return Ok(page);
+                }
+            }
         }
     }
     Ok(TaskResultPage::NoResult { run: run.clone() })
+}
+
+#[derive(Default)]
+struct TaskResultScanBudget {
+    records: usize,
+    bytes: u64,
+}
+
+enum TaskResultScanRow {
+    Defer,
+    NoResult,
+    Complete(ScannedTaskResultRow),
+}
+
+struct ScannedTaskResultRow {
+    row: TaskTranscriptRow,
+    oversized: bool,
+    metadata: TaskMessageMetadata,
+}
+
+fn scan_budget_exhausted(cursor: &TaskResultScanCursor, budget: &TaskResultScanBudget) -> bool {
+    cursor.candidate.is_none()
+        && (budget.records >= TASK_RESULT_MAX_RECORDS
+            || budget.bytes >= TASK_RESULT_MAX_BYTES as u64)
+}
+
+fn scan_next_row(
+    transaction: &Transaction<'_>,
+    cursor: &mut TaskResultScanCursor,
+    sequence: u64,
+    budget: &TaskResultScanBudget,
+) -> Result<TaskResultScanRow, StoreError> {
+    let Some(row) = task_transcript_row(transaction, cursor.scope.target_run, sequence)? else {
+        return missing_scan_row(cursor, sequence);
+    };
+    let oversized = row.serialized_length > TASK_RESULT_MAX_BYTES as u64;
+    if !prepare_validation(cursor, &row, sequence, budget)? {
+        return Ok(TaskResultScanRow::Defer);
+    }
+    let validation = current_validation(cursor)?;
+    let source = TaskMessageValidationSource {
+        row_id: row.row_id,
+        message: row.message,
+        serialized_length: row.serialized_length,
+    };
+    match task_message_metadata_page(transaction, source, validation, TASK_RESULT_MAX_BYTES)? {
+        TaskMessageMetadataProgress::Incomplete(validation) => {
+            update_validation(cursor, validation)?;
+            Ok(TaskResultScanRow::Defer)
+        }
+        TaskMessageMetadataProgress::Complete(metadata) => {
+            cursor.candidate = None;
+            Ok(TaskResultScanRow::Complete(ScannedTaskResultRow {
+                row,
+                oversized,
+                metadata,
+            }))
+        }
+    }
+}
+
+fn missing_scan_row(
+    cursor: &TaskResultScanCursor,
+    sequence: u64,
+) -> Result<TaskResultScanRow, StoreError> {
+    if cursor.candidate.is_some() {
+        Err(StoreError::InvalidTranscriptCursor)
+    } else if sequence == 0 {
+        Ok(TaskResultScanRow::NoResult)
+    } else {
+        Err(StoreError::TranscriptGap)
+    }
+}
+
+fn prepare_validation(
+    cursor: &mut TaskResultScanCursor,
+    row: &TaskTranscriptRow,
+    sequence: u64,
+    budget: &TaskResultScanBudget,
+) -> Result<bool, StoreError> {
+    if let Some(candidate) = &cursor.candidate {
+        return if candidate.sequence == sequence
+            && candidate.row_id == row.row_id
+            && candidate.message == row.message
+            && candidate.serialized_length == row.serialized_length
+        {
+            Ok(true)
+        } else {
+            Err(StoreError::InvalidTranscriptCursor)
+        };
+    }
+    let oversized = row.serialized_length > TASK_RESULT_MAX_BYTES as u64;
+    if should_defer_row(
+        budget.records,
+        budget.bytes,
+        row.serialized_length,
+        oversized,
+    ) {
+        return Ok(false);
+    }
+    let validation = TaskMessageValidation::new(row.message);
+    cursor.candidate = Some(TaskResultScanCandidate {
+        sequence,
+        row_id: row.row_id,
+        message: row.message,
+        serialized_length: row.serialized_length,
+        validation_checkpoint: serde_json::to_string(&validation)?,
+    });
+    Ok(true)
+}
+
+fn current_validation(cursor: &TaskResultScanCursor) -> Result<TaskMessageValidation, StoreError> {
+    let candidate = cursor
+        .candidate
+        .as_ref()
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    serde_json::from_str(&candidate.validation_checkpoint)
+        .map_err(|_| StoreError::InvalidTranscriptCursor)
+}
+
+fn update_validation(
+    cursor: &mut TaskResultScanCursor,
+    validation: TaskMessageValidation,
+) -> Result<(), StoreError> {
+    let candidate = cursor
+        .candidate
+        .as_mut()
+        .ok_or(StoreError::InvalidTranscriptCursor)?;
+    candidate.validation_checkpoint = serde_json::to_string(&validation)?;
+    Ok(())
+}
+
+fn finish_scanned_row(
+    transaction: &Transaction<'_>,
+    run: &RunRecord,
+    cursor: &mut TaskResultScanCursor,
+    scanned: ScannedTaskResultRow,
+    budget: &mut TaskResultScanBudget,
+) -> Result<Option<TaskResultPage>, StoreError> {
+    let ScannedTaskResultRow {
+        row,
+        oversized,
+        metadata,
+    } = scanned;
+    budget.records += 1;
+    budget.bytes = if oversized {
+        TASK_RESULT_MAX_BYTES as u64
+    } else {
+        budget
+            .bytes
+            .checked_add(row.serialized_length)
+            .ok_or(StoreError::LimitExceeded)?
+    };
+    if is_task_result(&metadata) {
+        let stream = metadata.first_text.ok_or(StoreError::MalformedRecord)?;
+        let source = TaskResultTextSource {
+            scope: cursor.scope,
+            row,
+            text_length: metadata.text_length,
+        };
+        return task_result_text_page(transaction, run, &source, 0, stream).map(Some);
+    }
+    cursor.next_sequence = row.sequence.checked_sub(1);
+    if oversized || cursor.next_sequence.is_none() {
+        return Ok(Some(if cursor.next_sequence.is_some() {
+            scanning_page(run, cursor)
+        } else {
+            TaskResultPage::NoResult { run: run.clone() }
+        }));
+    }
+    Ok(None)
 }
 
 fn should_defer_row(records: usize, bytes: u64, serialized_length: u64, oversized: bool) -> bool {

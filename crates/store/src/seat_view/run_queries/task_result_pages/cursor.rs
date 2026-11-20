@@ -1,4 +1,4 @@
-use super::{TaskResultScope, TaskTextStreamCursor, TaskTranscriptRow};
+use super::{TaskResultScanCandidate, TaskResultScope, TaskTextStreamCursor, TaskTranscriptRow};
 use crate::{StoreError, cursor_signing::CursorKeyFile};
 use hull_core::{MessageId, ProjectId, RunId, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,8 @@ pub enum TaskResultCursor {
         target_run: RunId,
         high_water_sequence: u64,
         next_sequence: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        candidate: Option<TaskResultScanCandidate>,
         #[serde(skip_serializing_if = "String::is_empty")]
         mac: String,
     },
@@ -45,6 +47,7 @@ pub enum TaskResultCursor {
 pub(crate) struct TaskResultScanCursor {
     pub(crate) scope: TaskResultScope,
     pub(crate) next_sequence: Option<u64>,
+    pub(crate) candidate: Option<TaskResultScanCandidate>,
 }
 
 impl TaskResultCursor {
@@ -59,6 +62,7 @@ impl TaskResultCursor {
             target_run: scope.target_run,
             high_water_sequence: scope.high_water_sequence,
             next_sequence: cursor.next_sequence,
+            candidate: cursor.candidate.clone(),
             mac: String::new(),
         }
     }
@@ -151,6 +155,7 @@ impl TaskResultCursor {
                 target_run,
                 high_water_sequence,
                 next_sequence,
+                candidate,
                 ..
             } => Ok(TaskResultScanCursor {
                 scope: TaskResultScope {
@@ -162,6 +167,7 @@ impl TaskResultCursor {
                     high_water_sequence: *high_water_sequence,
                 },
                 next_sequence: *next_sequence,
+                candidate: candidate.clone(),
             }),
             Self::Text { .. } => Err(StoreError::InvalidTranscriptCursor),
         }

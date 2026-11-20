@@ -1,16 +1,10 @@
 use super::reader::{JsonReader, JsonString};
-use crate::{StoreError, parse_id};
-use hull_core::{MessageId, Role};
+use crate::StoreError;
+use hull_core::Role;
 use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
 
-const ROOT_ID: u8 = 1 << 0;
-const ROOT_ROLE: u8 = 1 << 1;
-const ROOT_CONTENT: u8 = 1 << 2;
-const ROOT_SENDER: u8 = 1 << 3;
-const ROOT_DISPLAY: u8 = 1 << 4;
-const ROOT_COVERED: u8 = 1 << 5;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(crate) struct TaskTextStreamCursor {
     pub(crate) raw_offset: u64,
     pub(crate) string_end: u64,
@@ -50,18 +44,13 @@ impl TaskTextStreamCursor {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct TaskMessageMetadata {
     pub(crate) role: Role,
     pub(crate) text_length: u64,
     pub(crate) has_non_whitespace: bool,
     pub(crate) first_text: Option<TaskTextStreamCursor>,
-}
-
-struct ContentMetadata {
-    text_length: u64,
-    has_non_whitespace: bool,
-    first_text: Option<TaskTextStreamCursor>,
 }
 
 struct ContentValue {
@@ -75,80 +64,7 @@ struct ContentBlock {
     value: ContentValue,
 }
 
-pub(crate) fn task_message_metadata(
-    transaction: &Transaction<'_>,
-    row_id: i64,
-    message: MessageId,
-    serialized_length: u64,
-) -> Result<TaskMessageMetadata, StoreError> {
-    let mut reader = JsonReader::open(transaction, row_id, serialized_length, 0)?;
-    let metadata = parse_message(&mut reader, message)?;
-    reader.finish()?;
-    Ok(metadata)
-}
-
-fn parse_message(
-    reader: &mut JsonReader<'_>,
-    expected_message: MessageId,
-) -> Result<TaskMessageMetadata, StoreError> {
-    reader.expect(b'{')?;
-    reader.skip_whitespace()?;
-    if reader.consume_if(b'}')? {
-        return Err(StoreError::MalformedRecord);
-    }
-    let mut seen = 0_u8;
-    let mut id = None;
-    let mut role = None;
-    let mut content = None;
-    loop {
-        let key = read_key(reader)?;
-        reader.expect(b':')?;
-        match key.as_deref() {
-            Some("id") => {
-                mark_seen(&mut seen, ROOT_ID)?;
-                let value = read_captured_string(reader)?;
-                id = Some(parse_id::<MessageId>(&value)?);
-            }
-            Some("role") => {
-                mark_seen(&mut seen, ROOT_ROLE)?;
-                role = Some(parse_role(&read_captured_string(reader)?)?);
-            }
-            Some("content") => {
-                mark_seen(&mut seen, ROOT_CONTENT)?;
-                content = Some(parse_content_array(reader)?);
-            }
-            Some("sender_label") => {
-                mark_seen(&mut seen, ROOT_SENDER)?;
-                reader.skip_value(0)?;
-            }
-            Some("display_text") => {
-                mark_seen(&mut seen, ROOT_DISPLAY)?;
-                reader.skip_value(0)?;
-            }
-            Some("covered_up_to") => {
-                mark_seen(&mut seen, ROOT_COVERED)?;
-                reader.skip_value(0)?;
-            }
-            _ => reader.skip_value(0)?,
-        }
-        if object_member_done(reader)? {
-            break;
-        }
-    }
-    if id != Some(expected_message) {
-        return Err(StoreError::MalformedRecord);
-    }
-    let role = role.ok_or(StoreError::MalformedRecord)?;
-    let content = content.ok_or(StoreError::MalformedRecord)?;
-    Ok(TaskMessageMetadata {
-        role,
-        text_length: content.text_length,
-        has_non_whitespace: content.has_non_whitespace,
-        first_text: content.first_text,
-    })
-}
-
-fn parse_role(role: &str) -> Result<Role, StoreError> {
+pub(super) fn parse_role(role: &str) -> Result<Role, StoreError> {
     match role {
         "system" => Ok(Role::System),
         "hook_note" => Ok(Role::HookNote),
@@ -156,41 +72,6 @@ fn parse_role(role: &str) -> Result<Role, StoreError> {
         "assistant" => Ok(Role::Assistant),
         "tool" => Ok(Role::Tool),
         _ => Err(StoreError::MalformedRecord),
-    }
-}
-
-fn parse_content_array(reader: &mut JsonReader<'_>) -> Result<ContentMetadata, StoreError> {
-    reader.expect(b'[')?;
-    reader.skip_whitespace()?;
-    if reader.consume_if(b']')? {
-        return Ok(ContentMetadata {
-            text_length: 0,
-            has_non_whitespace: false,
-            first_text: None,
-        });
-    }
-    let mut text_length = 0_u64;
-    let mut has_non_whitespace = false;
-    let mut first_text = None;
-    loop {
-        let block = parse_content_block(reader)?;
-        if block.kind == "text" {
-            let text = block.value.text.ok_or(StoreError::MalformedRecord)?;
-            text_length = text_length
-                .checked_add(text.byte_length)
-                .ok_or(StoreError::LimitExceeded)?;
-            has_non_whitespace |= text.has_non_whitespace;
-            if first_text.is_none() && text.byte_length > 0 {
-                first_text = Some(TaskTextStreamCursor::from_span(&text, reader.position()));
-            }
-        }
-        if array_item_done(reader)? {
-            return Ok(ContentMetadata {
-                text_length,
-                has_non_whitespace,
-                first_text,
-            });
-        }
     }
 }
 
@@ -296,14 +177,6 @@ fn read_captured_string(reader: &mut JsonReader<'_>) -> Result<String, StoreErro
         .ok_or(StoreError::MalformedRecord)
 }
 
-fn mark_seen(seen: &mut u8, bit: u8) -> Result<(), StoreError> {
-    if *seen & bit != 0 {
-        return Err(StoreError::MalformedRecord);
-    }
-    *seen |= bit;
-    Ok(())
-}
-
 fn object_member_done(reader: &mut JsonReader<'_>) -> Result<bool, StoreError> {
     reader.skip_whitespace()?;
     if reader.consume_if(b'}')? {
@@ -312,19 +185,6 @@ fn object_member_done(reader: &mut JsonReader<'_>) -> Result<bool, StoreError> {
     reader.expect(b',')?;
     reader.skip_whitespace()?;
     if reader.peek_byte()? == Some(b'}') {
-        return Err(StoreError::MalformedRecord);
-    }
-    Ok(false)
-}
-
-fn array_item_done(reader: &mut JsonReader<'_>) -> Result<bool, StoreError> {
-    reader.skip_whitespace()?;
-    if reader.consume_if(b']')? {
-        return Ok(true);
-    }
-    reader.expect(b',')?;
-    reader.skip_whitespace()?;
-    if reader.peek_byte()? == Some(b']') {
         return Err(StoreError::MalformedRecord);
     }
     Ok(false)

@@ -24,6 +24,18 @@ fn scan_cursor_schema() -> serde_json::Value {
                     {"type":"integer"}
                 ]
             },
+            "candidate": {
+                "type":"object",
+                "properties": {
+                    "sequence": {"type":"integer"},
+                    "row_id": {"type":"integer"},
+                    "message": {"type":"string", "minLength":1},
+                    "serialized_length": {"type":"integer"},
+                    "validation_checkpoint": {"type":"string", "minLength":1}
+                },
+                "required": ["sequence", "row_id", "message", "serialized_length", "validation_checkpoint"],
+                "additionalProperties": false
+            },
             "mac": {"type":"string", "minLength":43, "maxLength":43}
         },
         "required": ["phase", "version", "project", "task", "caller_run", "caller_owner", "target_run", "high_water_sequence", "next_sequence", "mac"],

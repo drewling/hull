@@ -155,7 +155,7 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
     let fixture = Fixture::new();
     let expected = format!("{}🧵{}", "a".repeat(8_191), "b".repeat(1_100_000));
     fixture.append_assistant_result(expected.clone());
-    let first = fixture
+    let first_scan = fixture
         .store
         .latest_task_result_page_for_owner(
             fixture.caller_run,
@@ -166,13 +166,39 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
         )
         .unwrap()
         .unwrap();
+    let hull_store::TaskResultPage::Scanning { cursor, .. } = first_scan else {
+        panic!("oversized candidate must continue validation before publishing text");
+    };
+    let mut request = hull_store::TaskResultPageRequest::Continue(cursor);
+    let first_text_page = loop {
+        let page = fixture
+            .store
+            .latest_task_result_page_for_owner(
+                fixture.caller_run,
+                fixture.caller,
+                fixture.project,
+                fixture.target_task,
+                request,
+            )
+            .unwrap()
+            .unwrap();
+        match page {
+            hull_store::TaskResultPage::Scanning { cursor, .. } => {
+                request = hull_store::TaskResultPageRequest::Continue(cursor);
+            }
+            page @ hull_store::TaskResultPage::Text { .. } => break page,
+            hull_store::TaskResultPage::NoResult { .. } => {
+                panic!("validated oversized assistant result must be returned")
+            }
+        }
+    };
     let hull_store::TaskResultPage::Text {
         text: first_text,
         next_cursor: Some(cursor),
         ..
-    } = first
+    } = first_text_page
     else {
-        panic!("oversized assistant result should return a bounded first page");
+        panic!("oversized assistant result should return a bounded first text page");
     };
     assert_eq!(first_text.len(), 8_191);
     let mut cursor_json = serde_json::to_value(&cursor).unwrap();
@@ -573,4 +599,80 @@ fn task_result_rejects_cross_project_access() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn task_result_does_not_publish_text_until_oversized_json_is_fully_validated() {
+    let fixture = Fixture::new();
+    fixture.append_assistant_result("x".repeat(1_100_000));
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE transcripts SET message_json=message_json || '!' WHERE run_id=?1 AND sequence=1",
+            [fixture.target_run.to_string()],
+        )
+        .unwrap();
+
+    let mut request = hull_store::TaskResultPageRequest::Start;
+    let mut scan_pages = 0;
+    loop {
+        match fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            request,
+        ) {
+            Err(StoreError::MalformedRecord) => break,
+            Err(error) => panic!("unexpected task-result error: {error:?}"),
+            Ok(Some(hull_store::TaskResultPage::Scanning { cursor, .. })) => {
+                scan_pages += 1;
+                request = hull_store::TaskResultPageRequest::Continue(cursor);
+            }
+            Ok(Some(hull_store::TaskResultPage::Text { .. })) => {
+                panic!("unvalidated text must not be published")
+            }
+            Ok(Some(hull_store::TaskResultPage::NoResult { .. })) | Ok(None) => {
+                panic!("malformed task result must not be reported as absent")
+            }
+        }
+    }
+    assert!(
+        scan_pages > 0,
+        "validation must yield a bounded continuation"
+    );
+}
+
+#[test]
+fn task_result_rejects_a_forged_validation_checkpoint() {
+    let fixture = Fixture::new();
+    fixture.append_summary("x".repeat(1_100_000));
+    let page = fixture
+        .store
+        .latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let hull_store::TaskResultPage::Scanning { cursor, .. } = page else {
+        panic!("oversized validation must return a continuation");
+    };
+    let mut serialized = serde_json::to_value(cursor).unwrap();
+    serialized["candidate"]["validation_checkpoint"] = serde_json::json!("{}");
+    let forged = serde_json::from_value(serialized).unwrap();
+    assert!(matches!(
+        fixture.store.latest_task_result_page_for_owner(
+            fixture.caller_run,
+            fixture.caller,
+            fixture.project,
+            fixture.target_task,
+            hull_store::TaskResultPageRequest::Continue(forged),
+        ),
+        Err(StoreError::InvalidTranscriptCursor)
+    ));
 }

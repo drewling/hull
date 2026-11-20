@@ -244,6 +244,7 @@ impl Store {
         let mut cursor = TaskResultScanCursor {
             scope,
             next_sequence: Some(high_water_sequence),
+            candidate: None,
         };
         task_result_scan_page(transaction, &record, &mut cursor)
     }

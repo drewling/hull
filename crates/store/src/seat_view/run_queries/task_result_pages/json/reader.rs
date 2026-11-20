@@ -3,7 +3,7 @@ use rusqlite::Transaction;
 use std::io::{Read, Seek, SeekFrom};
 
 const INPUT_BUFFER_BYTES: usize = 8192;
-const JSON_DEPTH_LIMIT: usize = 128;
+pub(super) const JSON_DEPTH_LIMIT: usize = 128;
 const STRING_CAPTURE_BYTES: usize = 64;
 
 pub(super) struct JsonString {
@@ -11,7 +11,6 @@ pub(super) struct JsonString {
     pub(super) raw_start: u64,
     pub(super) raw_end: u64,
     pub(super) byte_length: u64,
-    pub(super) has_non_whitespace: bool,
 }
 
 pub(super) struct JsonReader<'connection> {
@@ -140,7 +139,6 @@ impl<'connection> JsonReader<'connection> {
         let mut captured = Vec::with_capacity(capture_limit.min(STRING_CAPTURE_BYTES));
         let mut capture_fits = true;
         let mut byte_length = 0_u64;
-        let mut has_non_whitespace = false;
         loop {
             let character_start = self.position;
             let first = self.required_byte()?;
@@ -155,7 +153,6 @@ impl<'connection> JsonReader<'connection> {
                     raw_start,
                     raw_end: character_start,
                     byte_length,
-                    has_non_whitespace,
                 });
             }
             let character = self.decode_string_character(first)?;
@@ -164,7 +161,6 @@ impl<'connection> JsonReader<'connection> {
             byte_length = byte_length
                 .checked_add(character_length)
                 .ok_or(StoreError::LimitExceeded)?;
-            has_non_whitespace |= !character.is_whitespace();
             let capture_length = captured
                 .len()
                 .checked_add(character.len_utf8())
@@ -208,7 +204,7 @@ impl<'connection> JsonReader<'connection> {
         Ok(text)
     }
 
-    fn decode_string_character(&mut self, first: u8) -> Result<char, StoreError> {
+    pub(super) fn decode_string_character(&mut self, first: u8) -> Result<char, StoreError> {
         match first {
             b'\\' => self.decode_escape(),
             0..=0x1f | b'"' => Err(StoreError::MalformedRecord),
@@ -426,14 +422,5 @@ impl<'connection> JsonReader<'connection> {
             self.take_byte()?;
         }
         Ok(())
-    }
-
-    pub(super) fn finish(&mut self) -> Result<(), StoreError> {
-        self.skip_whitespace()?;
-        if self.peek_byte()?.is_none() {
-            Ok(())
-        } else {
-            Err(StoreError::MalformedRecord)
-        }
     }
 }
