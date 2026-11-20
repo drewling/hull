@@ -39,6 +39,9 @@ Discovery keeps every route that finished. If any route failed or was not checke
 ## Keys and focus
 Tab moves through the sign-in rows' existing controls, then to the section heading (not focusable). Model rows and groups have no focus stop, because they have no action. Screen readers announce each model row as "{model}, offered by {provider}".
 
+## Completeness requirement
+The user acceptance for P3-28 is every available model from each configured provider. This screen's wording ("Returned by the last check") is honest display copy, not permission to show fewer models. Implementation must follow each adapter's pagination where the API supports it. Where pagination is unsupported or a page cannot be fetched, the group must show an explicit incomplete or error status, never a silent partial list. No static model catalogue and no credential may stand in for a discovered list.
+
 ## Data
 Only Runtime's `discover_route_models` results and the route summary fields (`provider_name`, `oauth_provider`, `credential_route`, `allows_keyless`, `has_credential_metadata`) are shown. No key, token, account, base URL or raw error appears. Each route is one `discover_route_models` call: a single model-list request. Pagination is not followed, so a group shows the models that one request returned, not a guaranteed full catalogue. An over-1 MiB response fails that route with no partial list. A route whose check fails, including a response over that cap, shows its failed status line; the spec does not claim a larger list is complete.
 The Providers subscription rows keep their existing "Refresh models" action (profile level, unchanged). This section has no per-route menu.
