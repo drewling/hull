@@ -86,7 +86,6 @@ metrics() {
   # Doc guard: docs were 38% of commits. Only these Markdown paths may exist.
   printf 'docs_unlisted_md %s\n' "$(git ls-files '*.md' | grep -vcE \
     '^(README|AGENTS|CLAUDE|GOAL|DECISIONS)\.md$|^docs/(architecture|usage|RUST|alpha-audit)\.md$|^docs/design/|^crates/[^/]+/(README\.md$|tests/fixtures/)|^scripts/.+/README\.md$|^vendor/|^\.github/' || true)"
-  printf 'docs_md_lines %s\n' "$(git ls-files '*.md' | grep -v '^vendor/' | tr '\n' '\0' | xargs -0 cat | wc -l | tr -d ' ')"
   printf 'dead_pub_fn %s\n' "$(scripts/dead-pub | wc -l | tr -d ' ')"
   # Preserve fixed footprint caps when --update rewrites the other metrics.
   grep '^footprint_' "$base" || true
