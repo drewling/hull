@@ -26,6 +26,22 @@ impl ProviderEffort {
     }
 }
 
+/// Whether an adapter's successful model response exhausts its provider pagination protocol.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelListCompleteness {
+    /// The adapter followed its pagination protocol until the provider reported no next page.
+    Complete,
+    /// The adapter cannot claim that its response contains every available model.
+    Incomplete,
+}
+
+/// Model identifiers returned by one configured provider route.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderModelList {
+    pub model_ids: Vec<String>,
+    pub completeness: ModelListCompleteness,
+}
+
 impl std::str::FromStr for ProviderEffort {
     type Err = ();
 
@@ -354,12 +370,13 @@ pub trait Provider: Send + Sync {
         Box::pin(async { Err(ProviderError::UnsupportedCapability) })
     }
 
-    /// Lists models exposed by this authenticated route. Unsupported adapters return an error.
+    /// Lists models exposed by this configured route and reports only guaranteed pagination
+    /// completeness. Unsupported adapters return an error.
     fn list_models(
         &self,
         _route: &Route,
         _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+    ) -> ProviderFuture<'_, Result<ProviderModelList, ProviderError>> {
         Box::pin(async { Err(ProviderError::UnsupportedCapability) })
     }
 

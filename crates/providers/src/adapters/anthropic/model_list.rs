@@ -4,7 +4,9 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::{AnthropicAdapter, AnthropicCredentials, AuthError, OAUTH_BETA_HEADERS};
-use crate::{FailureKind, ProviderError, Route, adapters::Secret};
+use crate::{
+    FailureKind, ModelListCompleteness, ProviderError, ProviderModelList, Route, adapters::Secret,
+};
 use url::Url;
 
 pub(super) struct ModelListPage {
@@ -16,7 +18,7 @@ pub(super) async fn list_models(
     adapter: &AnthropicAdapter,
     route: Route,
     cancellation: CancellationToken,
-) -> Result<Vec<String>, ProviderError> {
+) -> Result<ProviderModelList, ProviderError> {
     if route.provider != adapter.provider_id
         || route.endpoint().trim_end_matches('/') != adapter.base_url
     {
@@ -61,7 +63,10 @@ pub(super) async fn list_models(
             .await?;
         models.extend(page.models);
         let Some(next_cursor) = page.next_cursor else {
-            return Ok(models);
+            return Ok(ProviderModelList {
+                model_ids: models,
+                completeness: ModelListCompleteness::Complete,
+            });
         };
         if !cursors.insert(next_cursor.clone()) {
             return Err(ProviderError::Protocol);

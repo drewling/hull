@@ -124,7 +124,11 @@ async fn model_discovery_lists_models_offered_by_an_openai_compatible_route() {
     let request = received.recv().expect("request captured");
     server.join().expect("fixture joins");
 
-    assert_eq!(models, ["local-model"]);
+    assert_eq!(models.model_ids, ["local-model"]);
+    assert_eq!(
+        models.completeness,
+        crate::ModelListCompleteness::Incomplete
+    );
     assert!(request.starts_with("GET /v1/models HTTP/1.1"));
 }
 

@@ -2,7 +2,7 @@ use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{
     ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, SourceRevision,
 };
-use hull_providers::RouteId;
+use hull_providers::{ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
@@ -18,6 +18,14 @@ pub enum SeatModelRouteStatus {
     Unavailable {
         reason: SeatModelUnavailableReason,
     },
+}
+
+/// Result of explicit model discovery against one configured provider route.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RouteModelDiscovery {
+    Complete { model_ids: Vec<String> },
+    Incomplete { model_ids: Vec<String> },
+    Failed { reason: String },
 }
 
 /// Why a saved selection cannot be resolved from the Runtime's current host route snapshot.
@@ -77,30 +85,52 @@ impl Runtime {
         .await
     }
 
-    /// Lists model identifiers offered by one configured provider route.
+    /// Lists model identifiers and reports only provider-guaranteed pagination completeness.
+    /// Provider failures become sanitized `Failed` results; cancellation remains an error.
     ///
     /// # Errors
-    /// Returns an error when route configuration, authentication, or provider discovery fails.
+    /// Returns an error when Runtime cannot admit the operation or its route snapshot is unavailable.
     pub async fn discover_route_models(
         &self,
         route_id: RouteId,
         cancellation: CancellationToken,
-    ) -> Result<Vec<String>, RuntimeError> {
+    ) -> Result<RouteModelDiscovery, RuntimeError> {
+        if cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
         let _operation = self.begin_public_operation()?;
         let registry = self.route_registry_snapshot()?;
-        let route = registry
-            .routes
-            .get(&route_id)
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        let adapter = registry
-            .providers
-            .get(&route.provider)
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        adapter
+        let Some(route) = registry.routes.get(&route_id) else {
+            return Ok(RouteModelDiscovery::Failed {
+                reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
+            });
+        };
+        let Some(adapter) = registry.providers.get(&route.provider) else {
+            return Ok(RouteModelDiscovery::Failed {
+                reason: RuntimeError::SeatModelRouteUnavailable.to_string(),
+            });
+        };
+        let result = adapter
             .adapter
-            .list_models(route, cancellation)
-            .await
-            .map_err(RuntimeError::Provider)
+            .list_models(route, cancellation.clone())
+            .await;
+        if cancellation.is_cancelled() {
+            return Err(RuntimeError::Provider(ProviderError::Cancelled));
+        }
+        match result {
+            Ok(models) => Ok(match models.completeness {
+                ModelListCompleteness::Complete => RouteModelDiscovery::Complete {
+                    model_ids: models.model_ids,
+                },
+                ModelListCompleteness::Incomplete => RouteModelDiscovery::Incomplete {
+                    model_ids: models.model_ids,
+                },
+            }),
+            Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            Err(error) => Ok(RouteModelDiscovery::Failed {
+                reason: error.to_string(),
+            }),
+        }
     }
 
     /// Creates or reuses the catalog route, refreshes configuration, and saves the seat selection.

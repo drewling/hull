@@ -1,6 +1,6 @@
 use super::{
     ProviderKind, RouteEntry, RouteFile, configured_connect_timeout,
-    configured_stream_idle_timeout, valid_model_id,
+    configured_stream_idle_timeout, valid_endpoint, valid_model_id,
 };
 use std::time::Duration;
 
@@ -33,6 +33,53 @@ fn shared_credential_route_must_name_direct_matching_provider_and_auth() {
     let mut chained = base.clone();
     chained["credential_route"] = "alias".into();
     assert!(!validate(vec![chained, alias]));
+}
+
+#[test]
+fn compatible_endpoints_require_https_or_local_http_with_a_port() {
+    for endpoint in [
+        "https://example.com/v1",
+        "https://localhost",
+        "http://localhost:1234/v1",
+        "http://127.0.0.1:80",
+        "http://127.0.0.1:65535/v1",
+    ] {
+        assert!(valid_endpoint(endpoint), "rejected {endpoint}");
+    }
+    for endpoint in [
+        "http://example.com/v1",
+        "http://localhost/v1",
+        "http://localhost:/v1",
+        "http://localhost:0/v1",
+        "http://localhost:bad/v1",
+        "https://user@example.com/v1",
+        "https://example.com/v1?draft=1",
+        "https://example.com/v1#draft",
+        "https://example.com/a b",
+        "https://example.com/v1\n",
+    ] {
+        assert!(!valid_endpoint(endpoint), "accepted {endpoint:?}");
+    }
+    let overlong = format!("https://example.com/{}", "a".repeat(2048));
+    assert!(!valid_endpoint(&overlong));
+}
+
+#[test]
+fn opaque_credential_references_are_unique_and_api_key_only() {
+    let base = serde_json::json!({"id":"base","provider_id":"provider-base","credential_ref":"key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6"});
+    let duplicate = serde_json::json!({"id":"secondary","provider_id":"provider-secondary","credential_ref":"key-ref","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude-haiku-5-5"});
+    let valid = serde_json::json!({"id":"secondary","provider_id":"provider-secondary","credential_ref":"other-key-ref","provider":"anthropic","endpoint":"https://api.anthropic.com","model":"claude-haiku-5-5"});
+    let parse = |routes: Vec<serde_json::Value>| {
+        let mut file: RouteFile =
+            serde_json::from_value(serde_json::json!({"default_route":"base","routes":routes}))
+                .unwrap();
+        file.prepare().is_ok()
+    };
+    assert!(parse(vec![base.clone(), valid]));
+    assert!(!parse(vec![base.clone(), duplicate]));
+    let mut oauth = base;
+    oauth["auth"] = "openai_siwc".into();
+    assert!(!parse(vec![oauth]));
 }
 
 #[test]

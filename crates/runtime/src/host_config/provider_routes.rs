@@ -5,7 +5,7 @@ mod route_config;
 mod runtime_open;
 pub(crate) use catalog::ensure_catalog_route;
 pub(crate) use hull_providers::valid_endpoint;
-use hull_providers::{ProviderKind, RouteAuth, RouteSession, resolve_route};
+use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_route};
 use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
@@ -323,6 +323,8 @@ fn load_host_provider_routes_with_sources(
                 entry.credential_route.as_deref().unwrap_or(&entry.id),
             )
             .map_err(HostProviderConfigError::AuthMetadata)?
+        } else if let Some(reference) = entry.credential_ref.as_deref() {
+            Some(CredentialRef::from(reference))
         } else if !matches!(entry.provider, ProviderKind::ChatCompletions)
             || entry.api_key_env.is_some()
         {
@@ -393,9 +395,7 @@ fn load_host_provider_routes_with_sources(
         ));
         routes.push(route);
     }
-    let source_path = ProjectRelativePath::new(CONFIG_SOURCE)
-        .map_err(|_| HostProviderConfigError::Fingerprint)?;
-    let route_source = SourceRevision::new(source_path, ContentHash::sha256(&contents));
+    let route_source = route_source(&contents)?;
     Ok(HostProviderRoutes {
         routes,
         providers,
@@ -445,6 +445,30 @@ pub fn configured_oauth_profiles(
 #[must_use]
 pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CONFIG_FILE)
+}
+
+pub(crate) fn read_host_provider_route_file(
+    data_dir: &Path,
+) -> Result<Option<(RouteFile, SourceRevision)>, HostProviderConfigError> {
+    Ok(read_host_provider_route_document(data_dir)?
+        .map(|(file, _document, revision)| (file, revision)))
+}
+
+pub(crate) fn read_host_provider_route_document(
+    data_dir: &Path,
+) -> Result<Option<(RouteFile, serde_json::Value, SourceRevision)>, HostProviderConfigError> {
+    let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
+        return Ok(None);
+    };
+    let document =
+        serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
+    Ok(Some((file, document, route_source(&contents)?)))
+}
+
+fn route_source(contents: &[u8]) -> Result<SourceRevision, HostProviderConfigError> {
+    let path = ProjectRelativePath::new(CONFIG_SOURCE)
+        .map_err(|_| HostProviderConfigError::Fingerprint)?;
+    Ok(SourceRevision::new(path, ContentHash::sha256(contents)))
 }
 
 /// Creates the default OAuth routes for a new Hull data directory without replacing user config.

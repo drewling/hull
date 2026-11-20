@@ -222,7 +222,7 @@ impl Provider for AnthropicAdapter {
         &self,
         route: &Route,
         cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+    ) -> ProviderFuture<'_, Result<crate::ProviderModelList, ProviderError>> {
         Box::pin(model_list::list_models(self, route.clone(), cancellation))
     }
 

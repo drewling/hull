@@ -48,6 +48,7 @@ mod project_shell;
 pub mod prompt_context;
 mod provider_connection;
 mod provider_error_class;
+mod provider_route_management;
 mod provider_stream;
 mod provider_usage;
 mod route_access;
@@ -123,6 +124,11 @@ pub use provider_connection::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
     ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
+pub use provider_route_management::{
+    ProviderRouteAddOutcome, ProviderRouteCredentialMode, ProviderRouteDraftHandle,
+    ProviderRouteHandle, ProviderRouteModelPreview, ProviderRoutePreviewOutcome,
+    ProviderRouteSetupInput, ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
+};
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
@@ -131,8 +137,8 @@ pub use seat_credentials::{
     SeatModelCredentialUnknownReason,
 };
 pub use seat_model::{
-    CatalogModelRequest, SeatModelRouteStatus, SeatModelSelectionView, SeatModelUnavailableReason,
-    catalog_models,
+    CatalogModelRequest, RouteModelDiscovery, SeatModelRouteStatus, SeatModelSelectionView,
+    SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
     DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,

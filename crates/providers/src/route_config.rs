@@ -6,11 +6,13 @@ use std::{
 };
 use url::Url;
 
-const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
-const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+pub(super) const DEFAULT_CONNECT_TIMEOUT_SECONDS: u64 = 10;
+pub(super) const DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS: u64 = 600;
+pub const DEFAULT_OPENAI_API_ENDPOINT: &str = "https://api.openai.com/v1";
+pub const DEFAULT_ANTHROPIC_API_ENDPOINT: &str = "https://api.anthropic.com";
+pub const DEFAULT_OPENROUTER_API_ENDPOINT: &str = "https://openrouter.ai/api/v1";
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RouteFile {
     pub default_route: String,
     pub routes: Vec<RouteEntry>,
@@ -40,6 +42,7 @@ impl RouteFile {
 
         let mut route_ids = HashSet::new();
         let mut provider_ids = HashSet::new();
+        let mut credential_refs = HashSet::new();
         for route in &self.routes {
             if !valid_token(&route.id)
                 || !valid_token(&route.provider_id)
@@ -56,6 +59,16 @@ impl RouteFile {
             configured_stream_idle_timeout(route.stream_idle_timeout_seconds)?;
 
             let auth = route.auth.unwrap_or(RouteAuth::ApiKey);
+            let credential_ref_valid = match (route.credential_ref.as_deref(), auth) {
+                (None, _) => true,
+                (Some(reference), RouteAuth::ApiKey) => {
+                    valid_token(reference) && credential_refs.insert(reference)
+                }
+                (Some(_), _) => false,
+            };
+            if !credential_ref_valid {
+                return Err(crate::ProviderError::InvalidRequest);
+            }
             let endpoint_matches = match (route.provider, auth) {
                 (
                     ProviderKind::Openai | ProviderKind::Anthropic | ProviderKind::ChatCompletions,
@@ -115,10 +128,12 @@ impl RouteFile {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RouteEntry {
     pub id: String,
     pub provider_id: String,
+    /// Opaque Keychain account reference for user-managed API keys.
+    #[serde(default)]
+    pub credential_ref: Option<String>,
     /// Shares the credential profile of another route with the same provider and auth kind.
     #[serde(default)]
     pub credential_route: Option<String>,
@@ -290,29 +305,50 @@ fn is_openrouter_endpoint(value: &str, allow_loopback: bool) -> bool {
 }
 
 pub fn valid_endpoint(value: &str) -> bool {
-    let Some((scheme, remainder)) = value.split_once("://") else {
-        return false;
-    };
-    let local_http = scheme == "http"
-        && (remainder.starts_with("localhost:") || remainder.starts_with("127.0.0.1:"));
-    let secure_http = scheme == "https";
-    let authority = remainder.split('/').next().unwrap_or_default();
-    (secure_http || local_http)
-        && !authority.is_empty()
-        && !authority.contains('@')
-        && !value.contains(['?', '#'])
-        && value.len() <= 2048
-        && !value
+    if value.len() > 2048
+        || value
             .bytes()
             .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+    {
+        return false;
+    }
+    let Ok(endpoint) = Url::parse(value) else {
+        return false;
+    };
+    if !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+    {
+        return false;
+    }
+    match endpoint.scheme() {
+        "https" => endpoint.host_str().is_some(),
+        "http" => {
+            matches!(endpoint.host_str(), Some("localhost" | "127.0.0.1"))
+                && has_explicit_nonzero_port(value)
+        }
+        _ => false,
+    }
+}
+
+fn has_explicit_nonzero_port(value: &str) -> bool {
+    let Some((_, remainder)) = value.split_once("://") else {
+        return false;
+    };
+    let authority = remainder.split('/').next().unwrap_or_default();
+    let Some((_, port)) = authority.rsplit_once(':') else {
+        return false;
+    };
+    port.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
 fn is_openai_endpoint(value: &str) -> bool {
-    value.trim_end_matches('/') == "https://api.openai.com/v1"
+    value.trim_end_matches('/') == DEFAULT_OPENAI_API_ENDPOINT
 }
 
 fn is_anthropic_endpoint(value: &str) -> bool {
-    value.trim_end_matches('/') == "https://api.anthropic.com"
+    value.trim_end_matches('/') == DEFAULT_ANTHROPIC_API_ENDPOINT
 }
 
 #[cfg(test)]
