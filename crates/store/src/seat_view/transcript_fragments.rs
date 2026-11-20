@@ -25,7 +25,7 @@ pub(super) fn read_fragment(
     )?;
     let total = u64::try_from(blob.len()).map_err(|_| StoreError::MalformedRecord)?;
     if position.total_bytes != total || position.offset >= total {
-        return Err(StoreError::InvalidTranscriptCursor);
+        return Err(StoreError::InvalidCursor);
     }
     blob.seek(SeekFrom::Start(position.offset))
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 const MAX_TODO_TITLE_CHARS: usize = 256;
 const MAX_BLOCKED_REASON_CHARS: usize = 1_024;
 pub const MAX_TODO_PLAN_SERIALIZED_BYTES: usize = 1_000_000;
+pub const TODO_PLAN_PAGE_SIZE: usize = 8;
 
 /// Lifecycle state for one item in a seat's durable work plan.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -32,6 +33,27 @@ pub struct TodoPlan {
     pub seat: SeatId,
     pub revision: u64,
     pub items: Vec<TodoItem>,
+}
+
+/// A revision-bound checkpoint for reading one seat's todo plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TodoPlanCursor {
+    pub project: Option<ProjectId>,
+    pub seat: SeatId,
+    pub revision: u64,
+    pub offset: u64,
+}
+
+/// One bounded page from a durable todo plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct TodoPlanPage {
+    pub project: Option<ProjectId>,
+    pub seat: SeatId,
+    pub revision: u64,
+    pub offset: u64,
+    pub items: Vec<TodoItem>,
+    pub total_items: u64,
+    pub next_cursor: Option<TodoPlanCursor>,
 }
 
 /// A replacement request before Store assigns the next revision.

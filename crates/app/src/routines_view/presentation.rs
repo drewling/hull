@@ -1,8 +1,10 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
+mod declared_result;
 mod editor;
 mod labels;
-use crate::components::{empty_state_note, page_title};
+mod rows;
+use crate::components::page_title;
 pub(super) use editor::{
     EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
     recurrence_time, unchanged_one_off,
@@ -10,6 +12,10 @@ pub(super) use editor::{
 #[cfg(test)]
 pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
+use rows::{
+    RoutineRowContent, compact_routine_row_content, render_schedule_and_seat,
+    wide_routine_row_content,
+};
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -105,10 +111,18 @@ impl RoutinesView {
             cx,
         )
         .into_any_element();
+        let row_content = RoutineRowContent {
+            title,
+            schedule,
+            status,
+            next,
+            last_run,
+            actions,
+        };
         let content = if compact {
-            compact_routine_row_content(title, schedule, status, next, last_run, actions)
+            compact_routine_row_content(row_content)
         } else {
-            wide_routine_row_content(title, schedule, status, next, last_run, actions)
+            wide_routine_row_content(row_content)
         };
         let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id))
             .focusable()
@@ -126,7 +140,9 @@ impl RoutinesView {
             })
             .child(row.child(content));
         if let Some(detail) = detail {
-            item = item.child(self.render_declared_result_detail(routine.id, detail, cx));
+            item = item.child(declared_result::render_declared_result_detail(
+                routine.id, detail, cx,
+            ));
         }
         item
     }
@@ -169,97 +185,6 @@ impl RoutinesView {
                 .into_any_element()
         } else {
             div().flex_shrink_0().into_any_element()
-        }
-    }
-
-    fn render_declared_result_detail(
-        &self,
-        routine: RoutineId,
-        detail: &DeclaredResultDetail,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = cx.hull_theme();
-        let body = self.render_declared_result_body(routine, detail, cx);
-        div()
-            .id(format!("routine-result-detail-{routine}"))
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .bg(theme.surface)
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text_muted)
-                    .child("Result"),
-            )
-            .child(body)
-    }
-
-    fn render_declared_result_body(
-        &self,
-        routine: RoutineId,
-        detail: &DeclaredResultDetail,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
-        let last_run = detail.last_run;
-        match &detail.load {
-            DeclaredResultLoad::Loading => div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Loading result…")
-                .into_any_element(),
-            DeclaredResultLoad::Loaded(Err(_)) => div()
-                .flex()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Couldn't load result."),
-                )
-                .child(
-                    Button::new(format!("routine-result-retry-{routine}"))
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .accessibility_label("Retry declared result")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.retry_declared_result(routine, last_run, cx);
-                        })),
-                )
-                .into_any_element(),
-            DeclaredResultLoad::Loaded(Ok(snapshot)) => {
-                let completion = snapshot
-                    .completion
-                    .as_ref()
-                    .map(|completion| (completion.result.as_str(), completion.source_task));
-                match declared_result_value(
-                    self.selection.project(),
-                    routine,
-                    detail.last_run,
-                    snapshot.scope.project(),
-                    snapshot.task,
-                    completion,
-                ) {
-                    DeclaredResultValue::Text(result) => div()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text)
-                        .child(result)
-                        .into_any_element(),
-                    DeclaredResultValue::NoDeclaration => {
-                        empty_state_note("No declared result for this run.", cx).into_any_element()
-                    }
-                    DeclaredResultValue::DifferentSource | DeclaredResultValue::BindingMismatch => {
-                        empty_state_note("No result is linked to this run.", cx).into_any_element()
-                    }
-                }
-            }
         }
     }
 
@@ -627,118 +552,4 @@ impl Render for RoutinesView {
             .child(editor)
             .child(delete_confirmation)
     }
-}
-
-fn compact_routine_row_content(
-    title: gpui::AnyElement,
-    schedule: gpui::AnyElement,
-    status: gpui::AnyElement,
-    next: gpui::AnyElement,
-    last_run: gpui::AnyElement,
-    actions: gpui::AnyElement,
-) -> gpui::AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(spacing::XS))
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(title)
-                .child(actions),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(schedule)
-                .child(status)
-                .child(next),
-        )
-        .child(last_run)
-        .into_any_element()
-}
-
-fn render_schedule_and_seat(
-    schedule: String,
-    seat: String,
-    routine_id: RoutineId,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let full_schedule = schedule.clone();
-    h_flex()
-        .min_w_0()
-        .flex_1()
-        .gap(px(spacing::XS))
-        .child(
-            div()
-                .id(format!("routine-schedule-{routine_id}"))
-                .min_w_0()
-                .truncate()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(schedule)
-                .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_color(theme.text_faint)
-                .child("·"),
-        )
-        .child(
-            div()
-                .id(format!("routine-seat-{routine_id}"))
-                .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
-                .min_w_0()
-                .truncate()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(seat.clone())
-                .tooltip(move |window, cx| Tooltip::new(seat.clone()).build(window, cx)),
-        )
-}
-
-fn wide_routine_row_content(
-    title: gpui::AnyElement,
-    schedule: gpui::AnyElement,
-    status: gpui::AnyElement,
-    next: gpui::AnyElement,
-    last_run: gpui::AnyElement,
-    actions: gpui::AnyElement,
-) -> gpui::AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(spacing::SM))
-        .child(title)
-        .child(schedule)
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(status)
-                        .child(next)
-                        .child(last_run),
-                )
-                .child(actions),
-        )
-        .into_any_element()
 }

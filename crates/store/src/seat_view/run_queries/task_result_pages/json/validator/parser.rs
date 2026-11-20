@@ -26,7 +26,7 @@ impl TaskMessageValidation {
         byte_budget: usize,
     ) -> Result<Option<TaskMessageValidationResult>, StoreError> {
         if self.version != STATE_VERSION || self.frames.len() > JSON_DEPTH_LIMIT + 4 {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         let mut remaining = byte_budget;
         while remaining > 0 {

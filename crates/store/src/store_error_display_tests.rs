@@ -2,6 +2,14 @@ use super::StoreError;
 use std::error::Error as _;
 
 #[test]
+fn invalid_cursor_display_is_neutral_across_read_operations() {
+    assert_eq!(
+        StoreError::InvalidCursor.to_string(),
+        "cursor is invalid for the requested read"
+    );
+}
+
+#[test]
 fn storage_errors_hide_sql_json_and_filesystem_details_but_keep_sources() {
     let sqlite = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),

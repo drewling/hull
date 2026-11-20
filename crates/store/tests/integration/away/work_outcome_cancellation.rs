@@ -87,5 +87,13 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
     assert_eq!(cancellation.source_run, run);
     assert_eq!(cancellation.source_attempt, attempt);
     assert!(cancellation.current);
+    let page = reopened
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.kind, hull_core::WorkOutcomeKind::Cancellation);
+    assert_eq!(page.source_task, task);
+    assert_eq!(page.text, "Work is no longer needed");
+    assert!(page.next_cursor.is_none());
     Ok(())
 }

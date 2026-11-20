@@ -43,16 +43,16 @@ impl CursorKeyFile {
         let key = self.load_or_create_key()?;
         let supplied = URL_SAFE_NO_PAD
             .decode(encoded_mac)
-            .map_err(|_| StoreError::InvalidTranscriptCursor)?;
+            .map_err(|_| StoreError::InvalidCursor)?;
         if supplied.len() != KEY_LENGTH {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         let mut mac =
             CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
         mac.update(CURSOR_DOMAIN);
         mac.update(payload);
         mac.verify_slice(&supplied)
-            .map_err(|_| StoreError::InvalidTranscriptCursor)
+            .map_err(|_| StoreError::InvalidCursor)
     }
 
     fn load_or_create_key(&self) -> Result<[u8; KEY_LENGTH], StoreError> {

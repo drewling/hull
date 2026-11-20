@@ -657,6 +657,15 @@ impl Runtime {
                 cancellation,
             )
             .await
+        } else if let ToolBackend::ProjectReadWorkOutcome { project } = &registration.backend {
+            team_composition::read_project_work_outcome(
+                self,
+                *project,
+                tool_execution_context,
+                &call,
+                cancellation,
+            )
+            .await
         } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
             team_composition::list_project_missions(self, *project, cancellation).await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {

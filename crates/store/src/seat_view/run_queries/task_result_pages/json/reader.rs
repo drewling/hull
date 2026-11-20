@@ -89,7 +89,7 @@ impl<'connection> JsonReader<'connection> {
 
     fn seek(&mut self, offset: u64) -> Result<(), StoreError> {
         if offset > self.total {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         self.blob
             .seek(SeekFrom::Start(offset))
@@ -106,7 +106,7 @@ impl<'connection> JsonReader<'connection> {
         max_bytes: usize,
     ) -> Result<String, StoreError> {
         if string_end < self.position || string_end > self.total || max_bytes == 0 {
-            return Err(StoreError::InvalidTranscriptCursor);
+            return Err(StoreError::InvalidCursor);
         }
         let mut text = String::with_capacity(max_bytes);
         while self.position < string_end && text.len() < max_bytes {

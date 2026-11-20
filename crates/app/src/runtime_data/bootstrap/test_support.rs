@@ -290,3 +290,193 @@ impl RuntimeHostData {
         }
     }
 }
+
+struct ContinuationConflictFixture {
+    _root: tempfile::TempDir,
+    store: Store,
+    runtime: Runtime,
+    executor: tokio::runtime::Runtime,
+    context: hull_runtime::DecisionReadContext,
+    project: hull_core::ProjectId,
+    seat: hull_core::SeatId,
+    task: hull_core::TaskId,
+}
+
+impl ContinuationConflictFixture {
+    fn new() -> Self {
+        use hull_core::ProjectId;
+        use hull_runtime::DecisionReadContext;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+        let runtime =
+            Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (project, seat, task) = (
+            ProjectId::new(),
+            hull_core::SeatId::new(),
+            hull_core::TaskId::new(),
+        );
+        let fixture = Self {
+            _root: root,
+            store,
+            runtime,
+            executor,
+            context: DecisionReadContext::for_local_user(vec![project]).unwrap(),
+            project,
+            seat,
+            task,
+        };
+        fixture.create_completed_task();
+        fixture
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The fixture spells out the related create, run, and completion records for continuation conflict tests."
+    )]
+    fn create_completed_task(&self) {
+        use hull_core::{
+            ArtifactRef, AttemptId, CommandId, ContentHash, CreateWorkInput, ProjectRelativePath,
+            RunId, RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+        };
+        use hull_runtime::NewRun;
+
+        let run = RunId::new();
+        self.executor
+            .block_on(self.runtime.create_project(
+                self.project,
+                "Continuation conflict test".into(),
+                self._root.path().to_path_buf(),
+            ))
+            .unwrap();
+        self.executor
+            .block_on(self.runtime.create_seat(
+                CommandId::new(),
+                self.project,
+                self.seat,
+                "Worker".into(),
+                "worker".into(),
+            ))
+            .unwrap();
+        self.executor
+            .block_on(self.runtime.create_work(CreateWorkInput {
+                task: self.task,
+                scope: Scope::of_project(self.project),
+                title: "Current title".into(),
+                outcome: "Initial work".into(),
+                done_condition: "Record the result".into(),
+                owner: self.seat,
+                source_revision: None,
+            }))
+            .unwrap();
+        self.store
+            .begin_run(&NewRun {
+                id: run,
+                target: RunTarget::Project {
+                    project: self.project,
+                    task: self.task,
+                },
+                seat: self.seat,
+                route_id: "test-route".into(),
+                model: "test-model".into(),
+            })
+            .unwrap();
+        let evidence = (0..=WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
+            .map(|index| ArtifactRef {
+                path: ProjectRelativePath::new(format!("{}/evidence-{index}.txt", self.project))
+                    .unwrap(),
+                content_hash: ContentHash::sha256(format!("evidence {index}").as_bytes()),
+                media_type: Some("text/plain".into()),
+            })
+            .collect();
+        self.store
+            .declare_work_completed(
+                self.task,
+                run,
+                AttemptId::FIRST,
+                self.seat,
+                "Recorded work".into(),
+                evidence,
+            )
+            .unwrap();
+        self.store
+            .finish_run(run, RunState::Completed, self.seat, None)
+            .unwrap();
+    }
+
+    fn stale_title_error(&self) -> super::ProjectLoadError {
+        use hull_core::ProjectTaskTitleCursor;
+
+        let page = self
+            .executor
+            .block_on(self.runtime.project_task_title_page_for_user(
+                &self.context,
+                self.project,
+                self.task,
+                None,
+            ))
+            .unwrap();
+        let cursor = ProjectTaskTitleCursor {
+            project: self.project,
+            task: self.task,
+            task_revision: page.task_revision.saturating_add(1),
+            byte_offset: 0,
+        };
+        match self
+            .executor
+            .block_on(self.runtime.project_task_title_page_for_user(
+                &self.context,
+                self.project,
+                self.task,
+                Some(cursor),
+            )) {
+            Err(error) => super::ProjectLoadError::from(error),
+            Ok(_) => panic!("stale title continuation must conflict"),
+        }
+    }
+
+    fn stale_outcome_error(&self) -> super::ProjectLoadError {
+        let page = self
+            .executor
+            .block_on(self.runtime.work_outcome_page_for_user(
+                &self.context,
+                self.project,
+                self.task,
+                None,
+            ))
+            .unwrap()
+            .expect("the fixture has a canonical completion");
+        let mut cursor = page
+            .next_cursor
+            .expect("the fixture outcome has another page");
+        cursor.outcome_revision = cursor.outcome_revision.saturating_add(1);
+        match self
+            .executor
+            .block_on(self.runtime.work_outcome_page_for_user(
+                &self.context,
+                self.project,
+                self.task,
+                Some(cursor),
+            )) {
+            Err(error) => super::ProjectLoadError::from(error),
+            Ok(_) => panic!("stale outcome continuation must conflict"),
+        }
+    }
+}
+
+pub(crate) fn stale_continuation_conflicts() -> (super::ProjectLoadError, super::ProjectLoadError) {
+    use hull_runtime::ShutdownMode;
+
+    let fixture = ContinuationConflictFixture::new();
+    let title_error = fixture.stale_title_error();
+    let outcome_error = fixture.stale_outcome_error();
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    (title_error, outcome_error)
+}

@@ -15,4 +15,4 @@ pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeHostData, RuntimeProjectData,
 };
-pub(crate) use bootstrap::{RuntimeModelData, TodoPlanLoadState, TranscriptFragmentAssembly};
+pub(crate) use bootstrap::{RuntimeModelData, TranscriptFragmentAssembly};

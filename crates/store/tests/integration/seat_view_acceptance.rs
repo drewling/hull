@@ -294,7 +294,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     assert!(second.next_cursor.is_none());
     assert!(matches!(
         reopened.transcript_page(Some(other_project), run, Some(cursor), 1, 4096),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
     let rewind_cursor = TranscriptCursor::new(
         Some(project),
@@ -306,7 +306,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     );
     assert!(matches!(
         reopened.transcript_page(Some(project), run, Some(rewind_cursor), 1, 4096),
-        Err(StoreError::InvalidTranscriptCursor)
+        Err(StoreError::InvalidCursor)
     ));
     assert!(matches!(
         reopened.transcript_page(Some(project), run, None, 1, 1),

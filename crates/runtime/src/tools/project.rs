@@ -1,6 +1,7 @@
 use super::{PathBuf, ProjectId, ToolBackend, ToolRegistration, schema};
 
 mod task_result_cursor_schema;
+mod work_outcome;
 
 pub(super) fn seat_listing_schema() -> hull_core::ToolSchema {
     schema(
