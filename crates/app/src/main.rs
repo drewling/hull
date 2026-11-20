@@ -201,7 +201,8 @@ fn main() {
                 show = false;
             }
             eprintln!("hull: opening window");
-            let Some(window) = open_main_window(launch.clone(), window_size, show, cx) else {
+            let Some((window, _shell)) = open_main_window(launch.clone(), window_size, show, cx)
+            else {
                 return;
             };
             #[cfg(feature = "offscreen-capture")]
@@ -217,9 +218,9 @@ fn open_main_window(
     window_size: gpui::Size<gpui::Pixels>,
     show: bool,
     cx: &mut App,
-) -> Option<gpui::WindowHandle<AppShell>> {
+) -> Option<(gpui::AnyWindowHandle, gpui::Entity<AppShell>)> {
     let bounds = Bounds::centered(None, window_size, cx);
-    match cx.open_window(
+    match gpui_kit::open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
@@ -234,13 +235,14 @@ fn open_main_window(
             show,
             ..Default::default()
         },
+        cx,
         move |window, cx| {
             let shell = cx.new(|cx| AppShell::new(window, cx, launch));
             install_quit_guard(window, cx);
             shell
         },
     ) {
-        Ok(window) => Some(window),
+        Ok((window, shell)) => Some((window, shell)),
         Err(error) => {
             tracing::error!(%error, "failed to open Hull window");
             cx.quit();
