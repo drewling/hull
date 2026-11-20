@@ -104,6 +104,7 @@ pub use hull_core::{
     PodId, PresenceMode, SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput,
     WorkExecutionInputPin, WorkExecutionInputV1,
 };
+pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
 pub use hull_providers::{
