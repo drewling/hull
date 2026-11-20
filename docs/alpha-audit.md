@@ -367,8 +367,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - How: use the spring presets in `docs/design/animation.md`: smooth for large surfaces, snappy for small interactive changes, bouncy sparingly, and the interactive spring for direct manipulation. Shared components own the timing; no per-screen magic numbers. Reduced motion gets a short fade or an immediate change. Accept: intentional animations are owned by shared components and use these tokens; where immediate feedback is better, a change without animation is allowed. Reduced motion is respected.
 
-**P4-05 Use existing IDs; no separate root-trust or process-identity system; record refusals as they are**, medium, delete, S
-- Remove: any separate root-trust or process-identity mechanism added for matching. Use the IDs that already exist: pod name, seat name and process ID, only where genuinely applicable. Refusal labels are internal categories, not the provider's stated reason; record the exact refusal text and trigger only when they exist, and otherwise record "unknown". Refused MCP and registration work stays held as it is, not retried, rederived or relabelled. Accept: no new root or process-identity code; refused items record their evidence honestly and nothing else.
+**P4-05 Scope the root and process wording to the existing IDs; record refusals as they are**, small, delete, S
+- Source: operator relay of the user's direction in the operator conversation, not a verbatim user quotation. Recorded here so the team can check it.
+- Remove: any new root-trust or process-identity mechanism added only for matching in the refused MCP and registration path. Where matching is needed, use the IDs that already exist (pod name, seat name, process ID) and only where they genuinely apply. This does not set a global policy or a new gate for other work.
+- Refusal labels are internal category names. They are not the provider's stated reason. Record the exact refusal text and trigger only when they exist; otherwise record "trigger unknown".
+- Refused MCP and registration work stays held as it is: not retried, rederived or relabelled. Disjoint Skills file management is not held by this item.
+- Accept: no new root or process-identity code added for matching; refused items record their evidence as found, with unknown triggers marked unknown; disjoint Skills file management is unaffected.
 
 ## 4. What to keep
 
