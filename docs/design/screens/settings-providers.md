@@ -48,6 +48,6 @@ Only Runtime's `discover_route_models` results and the route summary fields (`pr
 The Providers subscription rows keep their existing "Refresh models" action (profile level, unchanged). This section has no per-route menu.
 
 ## Open for Runtime and App
-- Show only safe error classes to the user (for example "Could not check models for this provider."); never the raw provider error, source or response body.
+- Errors show only the generic per-route failure copy ("Could not check models for this provider."). No specific error class is shown: Runtime has no public classification API yet, and the raw error, source or response body is never shown. A specific error class needs its own assigned Runtime public API first.
 - Do not promise a full provider catalogue until pagination is implemented or the API responses are shown complete.
 - App wires the existing discovery deadline and status copy (`MODEL_DISCOVERY_FAILED`, `MODEL_DISCOVERY_TIMED_OUT`) to these states, using the exact existing strings in the section notice.
