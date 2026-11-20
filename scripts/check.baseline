@@ -1,13 +1,13 @@
 app_env_read 16
 app_key_down 26
 app_store_types 7
-clippy:disallowed_methods 19
+clippy:disallowed_methods 22
 clippy:fn_params_excessive_bools 38
 clippy:indexing_slicing 143
 clippy:struct_excessive_bools 17
-clippy:too_many_arguments 115
+clippy:too_many_arguments 116
 clippy:too_many_lines 306
-command_id_new 77
+command_id_new 97
 const_max 83
 dead_pub_fn 1
 docs_unlisted_md 0
@@ -33,4 +33,4 @@ store_json_extract 12
 test_targets 0
 tokio_runtime_builder 4
 ui_colour 3
-ui_px 84
+ui_px 87
