@@ -15,10 +15,10 @@ Subscription rows never show keys, endpoints or raw IDs.
 - OpenAI-compatible setup: Server URL (HTTPS, or HTTP on localhost or 127.0.0.1 with a port; no credentials, query or fragment), optional API key, Find models (sends the entered key to that server; saves nothing), then choose a returned model and Add.
 - Configured route rows and their Edit or Remove menu: target only.
 
-Frame references (live drafts, labelled target): list 64424512529, chooser 64424559746, setup 64424559963, detail 64424559784, remove 64424560056.
+Frame references (live drafts, labelled target): chooser 64424559746, setup 64424559963, detail 64424559784, remove 64424560056. Node 64424512529: App reports it as the approved Settings / Providers subscription frame (OpenAI and Anthropic); FigCraft earlier used the same id for a target list with configured-route rows. Unresolved: confirm with FigCraft which it is; until then no configured-route list is approved.
 
 ## Not available today
-Route creation, API-key entry, route edit, route removal, and a real per-route model list. There is no action that adds an OpenAI-compatible route. Ship none of the target controls until Runtime exposes the seam.
+Runtime setup, preview, add and remove types exist as an API contract (reported by App on 93f). They are not usable: backend fixes and review are pending, and App integration is not done. So today there is no working route creation, API-key entry, route edit, route removal, or per-route model list, and no action adds an OpenAI-compatible route. Ship none of the target controls until the contract is reviewed, integrated and usable.
 
 ## Open
 - Runtime typed contracts for setup, preview, commit and remove (pending).
