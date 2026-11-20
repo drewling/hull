@@ -233,16 +233,20 @@ impl Runtime {
     ///
     /// # Errors
     /// Returns an error when Runtime cannot admit the operation or the selected model is invalid.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Consuming the non-cloneable secret-bearing preview prevents reuse after an uncertain Add."
+    )]
     pub fn add_provider_route(
         &self,
         data_dir: &Path,
         draft: ProviderRouteDraftHandle,
-        selected_model_id: String,
+        selected_model_id: &str,
     ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
         let _operation = self
             .begin_public_operation()
             .map_err(HostProviderConfigError::Runtime)?;
-        if !draft.model_ids.contains(&selected_model_id) {
+        if !draft.model_ids.contains(selected_model_id) {
             return Err(HostProviderConfigError::Invalid);
         }
         let _writes = self
@@ -251,14 +255,31 @@ impl Runtime {
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         let Some((_file, document, revision)) = read_host_provider_route_document(data_dir)? else {
-            return Ok(ProviderRouteAddOutcome::NotApplied);
+            return Ok(if draft.source_revision.is_some() {
+                ProviderRouteAddOutcome::Stale {
+                    current_revision: None,
+                }
+            } else {
+                ProviderRouteAddOutcome::NotApplied
+            });
         };
         if draft.source_revision.as_ref() != Some(&revision) {
             return Ok(ProviderRouteAddOutcome::Stale {
                 current_revision: Some(revision),
             });
         }
-        let prepared = prepare_route_add(document, &draft, &selected_model_id)?;
+        self.apply_provider_route_add(data_dir, &draft, selected_model_id, (document, revision))
+    }
+
+    fn apply_provider_route_add(
+        &self,
+        data_dir: &Path,
+        draft: &ProviderRouteDraftHandle,
+        selected_model_id: &str,
+        document_and_revision: (serde_json::Value, SourceRevision),
+    ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
+        let (document, revision) = document_and_revision;
+        let prepared = prepare_route_add(document, draft, selected_model_id)?;
         let credentials = match persist_route_add_credential(
             prepared.credential_ref.as_ref(),
             draft.api_key.as_ref(),
@@ -273,7 +294,18 @@ impl Runtime {
                 });
             }
         };
-        match write_and_verify_route_add(data_dir, &prepared, &revision) {
+        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &revision);
+        self.finish_provider_route_add(data_dir, credentials, revision, write_outcome)
+    }
+
+    fn finish_provider_route_add(
+        &self,
+        data_dir: &Path,
+        credentials: Option<(KeychainCredentialStore, CredentialRef)>,
+        source_revision: SourceRevision,
+        write_outcome: RouteAddWriteOutcome,
+    ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
+        match write_outcome {
             RouteAddWriteOutcome::Saved { file, revision } => {
                 let refreshed = self.refresh_host_provider_routes_admitted(data_dir).is_ok();
                 let Ok(snapshot) = snapshot_from_file(file, Some(revision.clone())) else {
@@ -292,7 +324,7 @@ impl Runtime {
                     Ok(ProviderRouteAddOutcome::NotApplied)
                 } else {
                     Ok(ProviderRouteAddOutcome::Unknown {
-                        current_revision: Some(revision),
+                        current_revision: Some(source_revision),
                     })
                 }
             }
@@ -681,6 +713,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn add_provider_route_does_not_create_a_missing_route_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        let path = crate::host_provider_routes_path(data_dir);
+        let runtime = new_runtime(data_dir);
+        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        assert!(snapshot.routes.is_empty());
+        assert!(snapshot.revision.is_none());
+        assert!(!path.exists());
+
+        let draft = preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision).await;
+        let selected_model = draft.model_ids.iter().next().expect("one model").clone();
+        let outcome = runtime
+            .add_provider_route(data_dir, draft, &selected_model)
+            .unwrap();
+
+        assert!(matches!(outcome, ProviderRouteAddOutcome::NotApplied));
+        assert!(!path.exists());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_provider_route_reports_stale_when_previewed_file_disappears() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let path = crate::host_provider_routes_path(data_dir);
+        let runtime = new_runtime(data_dir);
+        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        let draft =
+            preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision.clone()).await;
+        std::fs::remove_file(&path).unwrap();
+        let selected_model = draft.model_ids.iter().next().expect("one model").clone();
+
+        let outcome = runtime
+            .add_provider_route(data_dir, draft, &selected_model)
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ProviderRouteAddOutcome::Stale {
+                current_revision: None
+            }
+        ));
+        assert!(!path.exists());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn add_provider_route_preserves_a_file_created_after_missing_preview() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        let path = crate::host_provider_routes_path(data_dir);
+        let runtime = new_runtime(data_dir);
+        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        let draft = preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision).await;
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let selected_model = draft.model_ids.iter().next().expect("one model").clone();
+
+        let outcome = runtime
+            .add_provider_route(data_dir, draft, &selected_model)
+            .unwrap();
+
+        assert!(matches!(
+            outcome,
+            ProviderRouteAddOutcome::Stale {
+                current_revision: Some(_)
+            }
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn add_provider_route_preserves_default_and_unknown_configuration() {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path();
@@ -701,7 +808,7 @@ mod tests {
         };
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, "selected-model".to_owned())
+            .add_provider_route(data_dir, draft, "selected-model")
             .unwrap();
         let ProviderRouteAddOutcome::Added { snapshot } = outcome else {
             panic!("valid draft should add the selected route");
@@ -754,7 +861,7 @@ mod tests {
         };
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, "selected-model".to_owned())
+            .add_provider_route(data_dir, draft, "selected-model")
             .unwrap();
         assert!(matches!(outcome, ProviderRouteAddOutcome::Stale { .. }));
         let saved: serde_json::Value =
@@ -821,17 +928,14 @@ mod tests {
 
         let runtime = new_runtime(data_dir);
         let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
-        let outcome = runtime.add_provider_route(
-            data_dir,
-            ProviderRouteDraftHandle {
-                provider: ProviderRouteSetupKind::OpenAiApiKey,
-                endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
-                api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
-                model_ids: HashSet::from(["selected-model".to_owned()]),
-                source_revision: snapshot.revision,
-            },
-            "selected-model".to_owned(),
-        );
+        let draft = ProviderRouteDraftHandle {
+            provider: ProviderRouteSetupKind::OpenAiApiKey,
+            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
+            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
+            model_ids: HashSet::from(["selected-model".to_owned()]),
+            source_revision: snapshot.revision,
+        };
+        let outcome = runtime.add_provider_route(data_dir, draft, "selected-model");
 
         assert!(matches!(outcome, Err(HostProviderConfigError::Invalid)));
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -886,6 +990,53 @@ mod tests {
         assert!(!diagnostic.contains("example.invalid"));
         assert!(!diagnostic.contains("synthetic-private-key"));
         assert!(diagnostic.contains("[REDACTED]"));
+    }
+
+    async fn preview_keyless_compatible_route(
+        runtime: &Runtime,
+        data_dir: &Path,
+        expected_revision: Option<SourceRevision>,
+    ) -> ProviderRouteDraftHandle {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let response_body = r#"{"data":[{"id":"test-model"}]}"#;
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request).await.unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let endpoint = format!("http://127.0.0.1:{port}/v1");
+        let outcome = runtime
+            .preview_provider_route_models(
+                data_dir,
+                expected_revision.clone(),
+                ProviderRouteSetupInput {
+                    provider: ProviderRouteSetupKind::OpenAiCompatible,
+                    server_url: Some(endpoint),
+                    api_key: None,
+                },
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        server.await.unwrap();
+        let ProviderRoutePreviewOutcome::Models(preview) = outcome else {
+            panic!("synthetic model endpoint should return a model list");
+        };
+        assert_eq!(preview.model_ids, ["test-model"]);
+        assert_eq!(preview.source_revision, expected_revision);
+        preview.handle
     }
 
     fn new_runtime(data_dir: &Path) -> Runtime {
