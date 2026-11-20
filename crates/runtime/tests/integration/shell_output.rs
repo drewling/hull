@@ -194,6 +194,19 @@ fn project_shell_message(
     }
 }
 
+async fn submit_project_shell_run(
+    runtime: &Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+) -> hull_runtime::SeatMessageDelivery {
+    runtime
+        .send_to_seat(project_shell_message(seat, project, task, run))
+        .await
+        .unwrap()
+}
+
 fn last_tool_text(request: &Value) -> &str {
     request["messages"]
         .as_array()
@@ -482,10 +495,8 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
     create_project_shell_seat(&runtime, project, owner, owner_task).await;
     create_project_shell_seat(&runtime, project, reader, reader_task).await;
 
-    let owner_delivery = runtime
-        .send_to_seat(project_shell_message(owner, project, owner_task, owner_run))
-        .await
-        .unwrap();
+    let owner_delivery =
+        submit_project_shell_run(&runtime, project, owner, owner_task, owner_run).await;
     let (started, completion) = match owner_delivery {
         hull_runtime::SeatMessageDelivery::Submitted {
             started,
@@ -503,17 +514,11 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
     let owner_outcome = last_tool_outcome(&runtime, Some(project), owner_run).await;
     *shell_task_id.lock().unwrap() = Some(shell_task_id_from(&owner_outcome));
 
-    let reader_result = runtime
-        .send_to_seat(project_shell_message(
-            reader,
-            project,
-            reader_task,
-            reader_run,
-        ))
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await;
+    let reader_result =
+        submit_project_shell_run(&runtime, project, reader, reader_task, reader_run)
+            .await
+            .wait_for_completion()
+            .await;
     release.notify_one();
     assert!(
         reader_result.is_ok(),
