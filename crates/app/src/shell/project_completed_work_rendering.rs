@@ -14,7 +14,9 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 
-use super::completed_results::{ContinuationError, OutcomeContinuation, TitleContinuation};
+use super::completed_results::{
+    ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
+};
 
 impl gpui::Render for CompletedResults {
     fn render(
@@ -249,7 +251,7 @@ fn render_title_action(
                 if refresh {
                     results.refresh(cx);
                 } else {
-                    results.load_full_title(task_item, cx);
+                    results.load_full_title(&task_item, cx);
                 }
             })
             .ok();
@@ -285,7 +287,7 @@ fn render_result(
         .as_deref()
         .unwrap_or("No result preview is available.");
     let result_text = detail
-        .filter(|detail| detail.loaded && !detail.missing)
+        .filter(|detail| detail.content == OutcomeContentState::Loaded)
         .map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
     let accessible = if detail.is_some_and(|detail| detail.next.is_some())
         || (detail.is_none() && item.result_preview_has_more)
@@ -309,7 +311,7 @@ fn render_result(
         .flex_col()
         .gap(px(spacing::XXXS))
         .child(summary);
-    if detail.is_some_and(|detail| detail.missing) {
+    if detail.is_some_and(|detail| detail.content == OutcomeContentState::Missing) {
         content = content.child(
             div()
                 .text_size(px(META_SIZE))
@@ -317,8 +319,8 @@ fn render_result(
                 .child("No outcome is available."),
         );
     }
-    if let Some(detail) =
-        detail.filter(|detail| detail.error.is_some() || (detail.loaded && !detail.missing))
+    if let Some(detail) = detail
+        .filter(|detail| detail.error.is_some() || detail.content == OutcomeContentState::Loaded)
     {
         content = content.child(render_outcome_status(detail, cx));
     }
@@ -336,7 +338,9 @@ fn render_outcome_status(detail: &OutcomeContinuation, cx: &gpui::App) -> gpui::
             Some("Couldn't load the next outcome page. Loaded text is preserved.")
         }
         None if detail.next.is_some() => Some("More outcome pages are available."),
-        None if detail.loaded => Some("Outcome pages are fully loaded."),
+        None if detail.content == OutcomeContentState::Loaded => {
+            Some("Outcome pages are fully loaded.")
+        }
         None => None,
     };
     let mut status = div().flex().flex_col().gap(px(spacing::XXXS));
@@ -393,7 +397,7 @@ fn render_outcome_action(
                 if refresh {
                     results.refresh(cx);
                 } else {
-                    results.load_full_outcome(task_item, cx);
+                    results.load_full_outcome(&task_item, cx);
                 }
             })
             .ok();
@@ -412,7 +416,7 @@ fn outcome_action_label(detail: Option<&OutcomeContinuation>) -> Option<&'static
             Some("Retry outcome page")
         }
         Some(detail) if detail.next.is_some() => Some("Load next outcome page"),
-        Some(detail) if detail.loaded => None,
+        Some(detail) if detail.content != OutcomeContentState::NotLoaded => None,
         Some(_) => Some("Load full outcome"),
     }
 }
@@ -486,8 +490,9 @@ fn render_paging_controls(
         ))
         .child(render_next_page_button(
             model.offset,
-            items.len() > hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
-            model.task.is_some() || model.accepting.is_some(),
+            items.len() > hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
+                && model.task.is_none()
+                && model.accepting.is_none(),
             shell.clone(),
         ))
         .into_any_element()
@@ -521,8 +526,7 @@ fn render_previous_page_button(
 
 fn render_next_page_button(
     offset: usize,
-    has_more: bool,
-    busy: bool,
+    can_load_more: bool,
     weak: gpui::WeakEntity<CompletedResults>,
 ) -> Button {
     Button::new("completed-results-next")
@@ -530,8 +534,8 @@ fn render_next_page_button(
         .label("More results")
         .small()
         .ghost()
-        .disabled(!has_more || busy)
-        .tab_stop(has_more && !busy)
+        .disabled(!can_load_more)
+        .tab_stop(can_load_more)
         .on_click(move |_, window, cx| {
             weak.update(cx, |results, cx| {
                 results.focus.focus(window, cx);

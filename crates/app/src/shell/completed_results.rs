@@ -35,6 +35,14 @@ pub(super) struct TitleContinuation {
     task: Option<Task<()>>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum OutcomeContentState {
+    #[default]
+    NotLoaded,
+    Loaded,
+    Missing,
+}
+
 #[derive(Default)]
 pub(super) struct OutcomeContinuation {
     pub(super) text: String,
@@ -43,8 +51,7 @@ pub(super) struct OutcomeContinuation {
     pub(super) total_evidence: Option<u64>,
     pub(super) next: Option<hull_core::WorkOutcomeCursor>,
     pub(super) loading: bool,
-    pub(super) loaded: bool,
-    pub(super) missing: bool,
+    pub(super) content: OutcomeContentState,
     pub(super) error: Option<ContinuationError>,
     task: Option<Task<()>>,
 }

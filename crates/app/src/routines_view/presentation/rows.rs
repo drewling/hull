@@ -7,14 +7,16 @@ use hull_core::RoutineId;
 
 use super::super::ROUTINE_SEAT_MAX_WIDTH;
 
-pub(super) fn compact_routine_row_content(
-    title: gpui::AnyElement,
-    schedule: gpui::AnyElement,
-    status: gpui::AnyElement,
-    next: gpui::AnyElement,
-    last_run: gpui::AnyElement,
-    actions: gpui::AnyElement,
-) -> gpui::AnyElement {
+pub(super) struct RoutineRowContent {
+    pub(super) title: gpui::AnyElement,
+    pub(super) schedule: gpui::AnyElement,
+    pub(super) status: gpui::AnyElement,
+    pub(super) next: gpui::AnyElement,
+    pub(super) last_run: gpui::AnyElement,
+    pub(super) actions: gpui::AnyElement,
+}
+
+pub(super) fn compact_routine_row_content(content: RoutineRowContent) -> gpui::AnyElement {
     div()
         .w_full()
         .min_w_0()
@@ -28,8 +30,8 @@ pub(super) fn compact_routine_row_content(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(title)
-                .child(actions),
+                .child(content.title)
+                .child(content.actions),
         )
         .child(
             h_flex()
@@ -37,11 +39,11 @@ pub(super) fn compact_routine_row_content(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(schedule)
-                .child(status)
-                .child(next),
+                .child(content.schedule)
+                .child(content.status)
+                .child(content.next),
         )
-        .child(last_run)
+        .child(content.last_run)
         .into_any_element()
 }
 
@@ -86,22 +88,15 @@ pub(super) fn render_schedule_and_seat(
         )
 }
 
-pub(super) fn wide_routine_row_content(
-    title: gpui::AnyElement,
-    schedule: gpui::AnyElement,
-    status: gpui::AnyElement,
-    next: gpui::AnyElement,
-    last_run: gpui::AnyElement,
-    actions: gpui::AnyElement,
-) -> gpui::AnyElement {
+pub(super) fn wide_routine_row_content(content: RoutineRowContent) -> gpui::AnyElement {
     div()
         .w_full()
         .min_w_0()
         .flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(title)
-        .child(schedule)
+        .child(content.title)
+        .child(content.schedule)
         .child(
             h_flex()
                 .flex_shrink_0()
@@ -112,11 +107,11 @@ pub(super) fn wide_routine_row_content(
                         .flex_shrink_0()
                         .items_center()
                         .gap(px(spacing::XS))
-                        .child(status)
-                        .child(next)
-                        .child(last_run),
+                        .child(content.status)
+                        .child(content.next)
+                        .child(content.last_run),
                 )
-                .child(actions),
+                .child(content.actions),
         )
         .into_any_element()
 }

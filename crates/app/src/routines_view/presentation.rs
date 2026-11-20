@@ -12,7 +12,10 @@ pub(super) use editor::{
 #[cfg(test)]
 pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
-use rows::{compact_routine_row_content, render_schedule_and_seat, wide_routine_row_content};
+use rows::{
+    RoutineRowContent, compact_routine_row_content, render_schedule_and_seat,
+    wide_routine_row_content,
+};
 
 impl RoutinesView {
     fn render_rows(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
@@ -108,10 +111,18 @@ impl RoutinesView {
             cx,
         )
         .into_any_element();
+        let row_content = RoutineRowContent {
+            title,
+            schedule,
+            status,
+            next,
+            last_run,
+            actions,
+        };
         let content = if compact {
-            compact_routine_row_content(title, schedule, status, next, last_run, actions)
+            compact_routine_row_content(row_content)
         } else {
-            wide_routine_row_content(title, schedule, status, next, last_run, actions)
+            wide_routine_row_content(row_content)
         };
         let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id))
             .focusable()
