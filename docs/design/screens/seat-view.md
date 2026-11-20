@@ -40,3 +40,10 @@ Secondary: the `...` menu holds only supported actions (Copy seat id); hover or 
 ## Keys
 Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: menu, plan strip, chat, recovery actions, composer. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
 Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
+
+## Target: breadcrumb and work-plan bar (not approved, not built)
+Status: target only. Frames 64424527503 (main), 64424527832 (expanded) and 64424528388 (breadcrumb) are unsaved live-guest references. The user's own words in thread 55834575529 ask to replace the old seat header with the work-plan bar. The visual states below are pending FigCraft's confirmed state list; this section does not claim approval or parity.
+- The old seat header is replaced, not stacked. One header only.
+- Breadcrumb: Project / Pod / Seat. The pod segment is the seat's project-local pod name, matched from SeatView.pod against ProjectRoster.pods. Omit the segment and its separator when the lookup fails or nothing matches; never show an opaque ID or placeholder.
+- Work-plan toggle: the existing "Work plan" collapsible with its count and popover. Tooltip and accessible name "Show work plan" when closed, "Hide work plan" when open. Uses the existing saved plan loader; no new plan state.
+- Model, usage and status chip stay visible where the frame shows them; no second header.
