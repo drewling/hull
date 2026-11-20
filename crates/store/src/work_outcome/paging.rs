@@ -1,11 +1,8 @@
 use super::{MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store};
-use crate::{
-    ProjectId, RunId, SeatId, StoreError, TaskId, validate_project_exists,
-    validate_run_attempt_owner,
-};
+use crate::{ProjectId, StoreError, TaskId, validate_project_exists, validate_run_attempt_owner};
 use hull_core::{
-    ArtifactRef, AttemptId, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
-    WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
+    ArtifactRef, AttemptId, RunContext, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+    WORK_OUTCOME_TEXT_PAGE_BYTES, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -16,15 +13,18 @@ struct OutcomeHeader {
     completion_text_bytes: Option<i64>,
     completion_evidence_json: Option<String>,
     completion_evidence_bytes: Option<i64>,
-    completion_has_fields: bool,
-    completion_is_complete: bool,
+    completion_flags: OutcomeFlags,
     cancellation_revision: Option<i64>,
     cancellation_source_task: Option<String>,
     cancellation_text_bytes: Option<i64>,
     cancellation_evidence_json: Option<String>,
     cancellation_evidence_bytes: Option<i64>,
-    cancellation_has_fields: bool,
-    cancellation_is_complete: bool,
+    cancellation_flags: OutcomeFlags,
+}
+
+struct OutcomeFlags {
+    has_fields: bool,
+    is_complete: bool,
 }
 
 struct Declaration {
@@ -65,16 +65,16 @@ impl Store {
     /// The run, attempt and owner are revalidated on every page; the cursor is not authority.
     pub fn get_work_outcome_page_for_run_owner(
         &self,
-        run: RunId,
+        context: &RunContext,
         attempt: AttemptId,
-        owner: SeatId,
         task: TaskId,
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project = validate_run_attempt_owner(&transaction, run, attempt, owner)?;
+            let project =
+                validate_run_attempt_owner(&transaction, context.run, attempt, context.owner)?;
             let page = load_page(&transaction, project, task, cursor)?;
             transaction.commit()?;
             Ok(page)
@@ -98,17 +98,17 @@ fn load_page(
     };
     validate_cursor_revision(cursor.as_ref(), kind, revision)?;
     let declaration = declaration_for(&header, kind, task)?;
-    build_page(transaction, project, task, declaration, cursor.as_ref()).map(Some)
+    build_page(transaction, project, task, &declaration, cursor.as_ref()).map(Some)
 }
 
 fn build_page(
     transaction: &Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-    declaration: Declaration,
+    declaration: &Declaration,
     cursor: Option<&WorkOutcomeCursor>,
 ) -> Result<WorkOutcomePage, StoreError> {
-    let (text_offset, evidence_offset) = cursor_offsets(cursor, project, task, &declaration)?;
+    let (text_offset, evidence_offset) = cursor_offsets(cursor, project, task, declaration)?;
     let (text, text_length) = load_text_page(
         transaction,
         task,
@@ -116,7 +116,7 @@ fn build_page(
         text_offset,
         declaration.text_bytes,
     )?;
-    let (evidence, total_evidence) = load_evidence_page(&declaration, evidence_offset)?;
+    let (evidence, total_evidence) = load_evidence_page(declaration, evidence_offset)?;
     let next_text_offset = text_offset
         .checked_add(text_length)
         .ok_or(StoreError::InvalidContinuationCursor)?;
@@ -198,15 +198,19 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
                     completion_text_bytes: row.get(3)?,
                     completion_evidence_json: row.get(4)?,
                     completion_evidence_bytes: row.get(5)?,
-                    completion_has_fields: row.get(6)?,
-                    completion_is_complete: row.get(7)?,
+                    completion_flags: OutcomeFlags {
+                        has_fields: row.get(6)?,
+                        is_complete: row.get(7)?,
+                    },
                     cancellation_revision: row.get(8)?,
                     cancellation_source_task: row.get(9)?,
                     cancellation_text_bytes: row.get(10)?,
                     cancellation_evidence_json: row.get(11)?,
                     cancellation_evidence_bytes: row.get(12)?,
-                    cancellation_has_fields: row.get(13)?,
-                    cancellation_is_complete: row.get(14)?,
+                    cancellation_flags: OutcomeFlags {
+                        has_fields: row.get(13)?,
+                        is_complete: row.get(14)?,
+                    },
                 })
             },
         )
@@ -224,16 +228,16 @@ fn declaration_identity(
     }
     let (kind, revision) = match (completion, cancellation) {
         (false, false) => {
-            if header.completion_has_fields || header.cancellation_has_fields {
+            if header.completion_flags.has_fields || header.cancellation_flags.has_fields {
                 return Err(StoreError::MalformedRecord);
             }
             return Ok(None);
         }
-        (true, false) if header.cancellation_has_fields => {
+        (true, false) if header.cancellation_flags.has_fields => {
             return Err(StoreError::MalformedRecord);
         }
         (true, false) => (WorkOutcomeKind::Completion, header.completion_revision),
-        (false, true) if header.completion_has_fields => {
+        (false, true) if header.completion_flags.has_fields => {
             return Err(StoreError::MalformedRecord);
         }
         (false, true) => (WorkOutcomeKind::Cancellation, header.cancellation_revision),
@@ -269,7 +273,7 @@ fn declaration_for(
             header.completion_text_bytes,
             header.completion_evidence_json.as_deref(),
             header.completion_evidence_bytes,
-            header.completion_is_complete,
+            header.completion_flags.is_complete,
         ),
         WorkOutcomeKind::Cancellation => (
             header.cancellation_revision,
@@ -277,7 +281,7 @@ fn declaration_for(
             header.cancellation_text_bytes,
             header.cancellation_evidence_json.as_deref(),
             header.cancellation_evidence_bytes,
-            header.cancellation_is_complete,
+            header.cancellation_flags.is_complete,
         ),
     };
     if !complete {
@@ -391,11 +395,11 @@ fn load_text_page(
     {
         return Err(StoreError::InvalidContinuationCursor);
     }
-    decode_text_page(bytes, offset, total_bytes)
+    decode_text_page(&bytes, offset, total_bytes)
 }
 
 fn decode_text_page(
-    bytes: Vec<u8>,
+    bytes: &[u8],
     offset: u64,
     total_bytes: u64,
 ) -> Result<(String, u64), StoreError> {
@@ -407,7 +411,7 @@ fn decode_text_page(
     if page_end > total_bytes {
         return Err(StoreError::MalformedRecord);
     }
-    match std::str::from_utf8(&bytes) {
+    match std::str::from_utf8(bytes) {
         Ok(text) => Ok((text.to_owned(), bytes_length)),
         Err(error) if error.error_len().is_none() => {
             if page_end >= total_bytes {

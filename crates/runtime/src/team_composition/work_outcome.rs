@@ -1,5 +1,8 @@
-use crate::{ProjectId, Runtime, RuntimeError, SeatId, StoreError, TaskId, ToolCall, ToolOutcome};
-use hull_core::{AttemptId, ContentBlock, RunId, WorkOutcomeCursor, WorkOutcomePage};
+use crate::{
+    ProjectId, Runtime, RuntimeError, StoreError, TaskId, ToolCall, ToolExecutionContext,
+    ToolOutcome,
+};
+use hull_core::{ContentBlock, WorkOutcomeCursor, WorkOutcomePage};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -13,9 +16,7 @@ struct ReadProjectWorkOutcomeArguments {
 pub(crate) async fn read_project_work_outcome(
     runtime: &Runtime,
     project: ProjectId,
-    owner: SeatId,
-    run: RunId,
-    attempt: AttemptId,
+    context: ToolExecutionContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
@@ -40,20 +41,12 @@ pub(crate) async fn read_project_work_outcome(
             "Use the work outcome cursor with its original project and task.",
         );
     }
-    let page = load_page(
-        runtime,
-        owner,
-        run,
-        attempt,
-        arguments.task_id,
-        arguments.cursor,
-    )
-    .await;
+    let page = load_page(runtime, &context, arguments.task_id, arguments.cursor).await;
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
     match page {
-        Ok(Some(page)) => page_response(page),
+        Ok(Some(page)) => page_response(&page),
         Ok(None) => tool_error(
             "work_outcome_unavailable",
             "The task has no recorded canonical work outcome.",
@@ -64,21 +57,21 @@ pub(crate) async fn read_project_work_outcome(
 
 async fn load_page(
     runtime: &Runtime,
-    owner: SeatId,
-    run: RunId,
-    attempt: AttemptId,
+    context: &ToolExecutionContext,
     task: TaskId,
     cursor: Option<WorkOutcomeCursor>,
 ) -> Result<Option<WorkOutcomePage>, ToolOutcome> {
+    let run = context.run.clone();
+    let attempt = context.attempt;
     let result = runtime
         .store_call(move |store| {
-            store.get_work_outcome_page_for_run_owner(run, attempt, owner, task, cursor)
+            store.get_work_outcome_page_for_run_owner(&run, attempt, task, cursor)
         })
         .await;
-    result.map_err(read_failure)
+    result.map_err(|error| read_failure(&error))
 }
 
-fn page_response(page: WorkOutcomePage) -> ToolOutcome {
+fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
     match serde_json::to_string(&page) {
         Ok(text) => ToolOutcome::Success {
             content: vec![ContentBlock::Text { text }],
@@ -90,7 +83,7 @@ fn page_response(page: WorkOutcomePage) -> ToolOutcome {
     }
 }
 
-fn read_failure(error: RuntimeError) -> ToolOutcome {
+fn read_failure(error: &RuntimeError) -> ToolOutcome {
     match error {
         RuntimeError::Store(StoreError::InvalidContinuationCursor) => tool_error(
             "invalid_cursor",

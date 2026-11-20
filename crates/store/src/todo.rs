@@ -50,6 +50,10 @@ impl Store {
     }
 
     /// Reads the first or next bounded page of an authorized seat's todo plan.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Authorization scope, target seat, and cursor are independent inputs to this read."
+    )]
     pub fn get_seat_todo_plan_page(
         &self,
         actor: Actor,
@@ -77,6 +81,10 @@ impl Store {
     }
 
     /// Reads a bounded target-seat plan page for a live run owner.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Run identity, attempt, owner, target seat, and cursor must remain explicit for reauthorization."
+    )]
     pub fn get_seat_todo_plan_page_for_run_owner(
         &self,
         run: RunId,
@@ -202,7 +210,7 @@ fn todo_plan_page(
 ) -> Result<TodoPlanPage, StoreError> {
     let total_items = u64::try_from(plan.items.len())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let offset = if let Some(cursor) = cursor {
+    let offset = if let Some(cursor) = cursor.as_ref() {
         if cursor.revision != plan.revision {
             return Err(StoreError::RevisionConflict);
         }

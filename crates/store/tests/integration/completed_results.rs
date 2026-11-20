@@ -152,6 +152,10 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store acceptance test covers bounded title and outcome pages, cursor scope/revision errors, and oversized evidence in one fixture."
+)]
 fn completed_result_and_task_title_are_explicitly_paged() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -394,6 +398,10 @@ fn completed_result_and_task_title_are_explicitly_paged() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store regression test verifies source-task binding for both user and live run-owner reads."
+)]
 fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("hull.sqlite3");
@@ -482,7 +490,19 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         Err(hull_store::StoreError::MalformedRecord)
     ));
     assert!(matches!(
-        store.get_work_outcome_page_for_run_owner(reader_run, AttemptId::FIRST, reader, task, None),
+        store.get_work_outcome_page_for_run_owner(
+            &hull_core::RunContext {
+                run: reader_run,
+                owner: reader,
+                target: hull_core::RunTarget::Project {
+                    project,
+                    task: reader_task,
+                },
+            },
+            AttemptId::FIRST,
+            task,
+            None,
+        ),
         Err(hull_store::StoreError::MalformedRecord)
     ));
 }

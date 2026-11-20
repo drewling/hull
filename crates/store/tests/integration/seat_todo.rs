@@ -367,6 +367,10 @@ fn host_plan_write(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store acceptance test exercises full todo paging, authorization, cursor validation, and revision conflicts."
+)]
 fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();

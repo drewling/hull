@@ -139,6 +139,10 @@ fn todo_items(count: usize) -> Vec<TodoItem> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This public Runtime acceptance test covers todo save receipts, bounded continuation, and authorization errors end to end."
+)]
 async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor_errors() {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
@@ -270,6 +274,10 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This public tool acceptance test verifies text and evidence continuation, run-owner scope, and forged-cursor rejection."
+)]
 async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope() {
     let root = tempfile::tempdir().unwrap();
     let (project, worker, reader) = (ProjectId::new(), SeatId::new(), SeatId::new());

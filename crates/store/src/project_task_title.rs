@@ -50,7 +50,7 @@ fn load_title_page(
     }
     let offset = cursor.as_ref().map_or(0, |cursor| cursor.byte_offset);
     let row = load_title_row(transaction, task, offset)?;
-    build_title_page(project, task, cursor, offset, row)
+    build_title_page(project, task, cursor.as_ref(), offset, row)
 }
 
 fn load_title_row(
@@ -87,7 +87,7 @@ fn load_title_row(
 fn build_title_page(
     project: ProjectId,
     task: TaskId,
-    cursor: Option<ProjectTaskTitleCursor>,
+    cursor: Option<&ProjectTaskTitleCursor>,
     offset: u64,
     row: ProjectTitleRow,
 ) -> Result<ProjectTaskTitlePage, StoreError> {
@@ -102,9 +102,9 @@ fn build_title_page(
     let total_title_bytes = total_bytes
         .and_then(|value| u64::try_from(value).ok())
         .ok_or(StoreError::MalformedRecord)?;
-    validate_title_cursor(cursor.as_ref(), task_revision, offset, total_title_bytes)?;
+    validate_title_cursor(cursor, task_revision, offset, total_title_bytes)?;
     let bytes = bytes.ok_or(StoreError::MalformedRecord)?;
-    let (title, consumed) = decode_title_chunk(bytes, offset, total_title_bytes, first_byte)?;
+    let (title, consumed) = decode_title_chunk(&bytes, offset, total_title_bytes, first_byte)?;
     let next_offset = offset
         .checked_add(consumed)
         .ok_or(StoreError::InvalidContinuationCursor)?;
@@ -148,7 +148,7 @@ fn validate_title_cursor(
 }
 
 fn decode_title_chunk(
-    bytes: Vec<u8>,
+    bytes: &[u8],
     offset: u64,
     total_bytes: u64,
     first_byte: Option<Vec<u8>>,
@@ -172,7 +172,7 @@ fn decode_title_chunk(
     if page_end > total_bytes {
         return Err(StoreError::MalformedRecord);
     }
-    match std::str::from_utf8(&bytes) {
+    match std::str::from_utf8(bytes) {
         Ok(title) => Ok((title.to_owned(), bytes_length)),
         Err(error) if error.error_len().is_none() => {
             if page_end >= total_bytes {

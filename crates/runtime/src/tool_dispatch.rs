@@ -661,9 +661,7 @@ impl Runtime {
             team_composition::read_project_work_outcome(
                 self,
                 *project,
-                context.owner,
-                context.run,
-                attempt,
+                tool_execution_context,
                 &call,
                 cancellation,
             )
