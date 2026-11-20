@@ -175,7 +175,7 @@ pub(super) fn task_result_text_page(
     } else {
         match find_next_text_page(transaction, source, offset, stream.raw_offset)? {
             TaskMessageMetadataProgress::Incomplete(state) => {
-                return Ok(scanning_page(run, &text_search_cursor(source, state)?));
+                return Ok(scanning_page(run, &text_search_cursor(source, &state)?));
             }
             TaskMessageMetadataProgress::TextFound(stream) => stream,
             TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => {
@@ -250,7 +250,7 @@ fn find_next_text_page(
 
 fn text_search_cursor(
     source: &TaskResultTextSource,
-    state: TaskMessageValidation,
+    state: &TaskMessageValidation,
 ) -> Result<TaskResultScanCursor, StoreError> {
     if !state.searching_content
         || state.search_text_length != Some(source.text_length)
@@ -268,7 +268,7 @@ fn text_search_cursor(
             row_id: source.row.row_id,
             message: source.row.message,
             serialized_length: source.row.serialized_length,
-            validation_checkpoint: serde_json::to_string(&state)?,
+            validation_checkpoint: serde_json::to_string(state)?,
         }),
     })
 }

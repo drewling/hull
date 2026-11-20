@@ -64,15 +64,17 @@ impl Fixture {
     }
 
     fn append_assistant_result(&self, text: String) {
-        self.append_assistant_result_blocks(vec![ContentBlock::Text { text }]);
+        let _ = self.append_assistant_result_blocks(vec![ContentBlock::Text { text }]);
     }
 
-    fn append_assistant_result_blocks(&self, blocks: Vec<ContentBlock>) {
+    fn append_assistant_result_blocks(&self, blocks: Vec<ContentBlock>) -> MessageId {
+        let message_id = MessageId::new();
         let message =
-            Message::new(MessageId::new(), Role::Assistant, blocks).with_covered_up_to(self.first);
+            Message::new(message_id, Role::Assistant, blocks).with_covered_up_to(self.first);
         self.store
             .append_transcript(self.target_run, AttemptId::FIRST, &message)
             .unwrap();
+        message_id
     }
 
     fn read(&self) -> Result<Option<String>, StoreError> {
@@ -227,8 +229,8 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
 #[test]
 fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
     let fixture = Fixture::new();
-    let later_text = "x".repeat(1_100_000);
-    fixture.append_assistant_result_blocks(vec![
+    let later_text = format!("{}🧵", "x".repeat(1_100_000));
+    let message = fixture.append_assistant_result_blocks(vec![
         ContentBlock::Text {
             text: "first block".into(),
         },
@@ -236,6 +238,24 @@ fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
             text: later_text.clone(),
         },
     ]);
+    let connection =
+        rusqlite::Connection::open(fixture.directory.path().join("hull.sqlite3")).unwrap();
+    let serialized: String = connection
+        .query_row(
+            "SELECT message_json FROM transcripts WHERE run_id=?1 AND message_id=?2",
+            rusqlite::params![fixture.target_run.to_string(), message.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(serialized.contains('🧵'));
+    let escaped = serialized.replace('🧵', r"\uD83E\uDDF5");
+    assert!(escaped.contains(r"\uD83E\uDDF5"));
+    connection
+        .execute(
+            "UPDATE transcripts SET message_json=?1 WHERE run_id=?2 AND message_id=?3",
+            rusqlite::params![escaped, fixture.target_run.to_string(), message.to_string()],
+        )
+        .unwrap();
     let mut request = hull_store::TaskResultPageRequest::Start;
     let first_page = loop {
         let page = fixture
@@ -318,10 +338,8 @@ fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
         "large next-block search must yield a bounded page"
     );
     assert_eq!(text, "x".repeat(8192));
-    assert_eq!(
-        fixture.read().unwrap().as_deref(),
-        Some(format!("first block{later_text}").as_str())
-    );
+    let expected = format!("first block{later_text}");
+    assert_eq!(fixture.read().unwrap().as_deref(), Some(expected.as_str()));
 }
 
 #[test]
