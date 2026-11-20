@@ -5,9 +5,9 @@ Primary action: "Check models". Discovery is a network request, so it runs only 
 ## Layout
 The Providers page has two sections, in this order:
 1. Subscription sign-in (Codex, Claude): the existing rows from [settings-shortcuts](settings-shortcuts.md). Unchanged by this spec.
-2. Available models: heading "Available models", a "Check models" button beside the heading, then one group per configured route. Each group has the provider name as its heading (for example "OpenRouter", or "OpenAI-compatible" with the route's model source as secondary text when several instances share the name), a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
+2. Available models: heading "Available models" with the line "Models from the last check.", a "Check models" button beside the heading (same label before and after a check), then one group per configured route. Each group has the provider name as its heading (for example "OpenRouter", or "OpenAI-compatible" with the route's model source as secondary text when several instances share the name), a muted status line, and the discovered model ids as plain rows in the order discovery returns them.
 
-Before the first check, every group reads "Not checked yet. Select Check models to list this provider's models." and has no model rows. "Check models" runs one discovery call per configured route, and is disabled while a check is running. Running it again replaces the groups' results.
+Before the first check, every group reads "Not checked yet. Select Check models to list this provider's models." and has no model rows. "Check models" runs one discovery call per configured route, and is disabled while a check is running. Running it again replaces the groups' results. The button never changes its label, so the timed-out notice "Try again" refers to the same control.
 
 A group's status line is one of:
 - "Checking models…" while discovery for that route is running.
