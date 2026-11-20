@@ -444,19 +444,30 @@ fn process_cpu_seconds(pid: i32) -> Result<f64, Box<dyn Error>> {
 }
 
 fn process_is_running(pid: i32) -> Result<bool, Box<dyn Error>> {
-    let output = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()?;
-    if !output.status.success() {
+    for attempt in 0..2 {
+        let output = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()?;
+        if output.status.success() {
+            let state = String::from_utf8(output.stdout)?;
+            let state = state.trim();
+            return Ok(!state.is_empty() && !matches!(state.chars().next(), Some('Z' | 'X')));
+        }
+        if output.status.code() == Some(1) && output.stdout.is_empty() && output.stderr.is_empty() {
+            // launchd can publish a new PID just before ps can see it.
+            if attempt == 0 {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            return Ok(false);
+        }
         return Err(format!(
             "could not inspect footprint process {pid}: {}",
             output.status
         )
         .into());
     }
-    let state = String::from_utf8(output.stdout)?;
-    let state = state.trim();
-    Ok(!state.is_empty() && !matches!(state.chars().next(), Some('Z' | 'X')))
+    Ok(false)
 }
 
 fn signal_process(pid: i32, signal: i32) -> Result<bool, Box<dyn Error>> {
@@ -508,7 +519,7 @@ fn median_u64(mut values: Vec<u64>) -> Result<u64, Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, signal_process, within_growth_limit};
+    use super::{Job, process_is_running, signal_process, within_growth_limit};
     use std::{
         fs,
         io::{BufRead, BufReader, Write},
@@ -521,6 +532,61 @@ mod tests {
     const FIXTURE_MODE: &str = "HULL_FOOTPRINT_TEARDOWN_MODE";
     const FIXTURE_REMOVED: &str = "HULL_FOOTPRINT_TEARDOWN_REMOVED";
     const FIXTURE_PS_COUNT: &str = "HULL_FOOTPRINT_PS_COUNT";
+    const PROCESS_PROBE_CHILD: &str = "HULL_FOOTPRINT_PROCESS_PROBE_CHILD";
+    const PROCESS_PROBE_COUNT: &str = "HULL_FOOTPRINT_PROCESS_PROBE_COUNT";
+
+    #[test]
+    fn footprint_process_probe_retries_a_transient_missing_pid() {
+        if std::env::var_os(PROCESS_PROBE_CHILD).is_some() {
+            let pid = i32::try_from(std::process::id()).expect("test PID fits i32");
+            assert!(process_is_running(pid).expect("retry process probe"));
+            return;
+        }
+
+        let scratch = tempfile::tempdir().expect("create process probe fixture");
+        let bin = scratch.path().join("bin");
+        fs::create_dir(&bin).expect("create process probe bin");
+        let ps = bin.join("ps");
+        fs::write(
+            &ps,
+            r#"#!/bin/sh
+if [ ! -f "$HULL_FOOTPRINT_PROCESS_PROBE_COUNT" ]; then
+  : > "$HULL_FOOTPRINT_PROCESS_PROBE_COUNT"
+  exit 1
+fi
+printf 'S\n'
+"#,
+        )
+        .expect("write transient process probe");
+        fs::set_permissions(&ps, fs::Permissions::from_mode(0o700))
+            .expect("make process probe executable");
+        let count = scratch.path().join("ps-count");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").expect("read PATH")
+        );
+        let output = Command::new(std::env::current_exe().expect("current test executable"))
+            .args([
+                "--exact",
+                "tests::footprint_process_probe_retries_a_transient_missing_pid",
+                "--nocapture",
+            ])
+            .env(PROCESS_PROBE_CHILD, "1")
+            .env(PROCESS_PROBE_COUNT, &count)
+            .env("PATH", path)
+            .output()
+            .expect("run isolated process probe fixture");
+        assert!(
+            output.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            count.is_file(),
+            "the first process probe should be transient"
+        );
+    }
 
     #[test]
     fn footprint_job_removes_its_label_before_signalling_its_tracked_pid() {
