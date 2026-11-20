@@ -1,5 +1,7 @@
 use super::*;
+use crate::sidebar::PROJECT_PAGE_SIZE;
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
+use hull_runtime::Store as ProjectStore;
 
 fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
     let launch = crate::launch::AppLaunch {
@@ -288,7 +290,7 @@ fn seat_fixture(
     crate::runtime_data::RuntimeProjectData,
     hull_core::SeatView,
 ) {
-    let store = hull_runtime::Store::open(root.join("hull.sqlite")).unwrap();
+    let store = ProjectStore::open(root.join("hull.sqlite")).unwrap();
     let runtime =
         hull_runtime::Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
     let project = hull_core::ProjectId::new();
@@ -796,13 +798,18 @@ async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppConte
         sidebar
     });
     window
-        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 2)
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
         .await;
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
+    scroll_switcher_to_bottom(window);
     click_switcher_item(window, "Load more projects");
     window
-        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 3)
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
+        })
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -858,15 +865,23 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         sidebar
     });
     window
-        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 2)
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
         .await;
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
+    scroll_switcher_to_bottom(window);
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
-    assert!(executor.block_on(runtime.list_projects(2, 2)).is_err());
+    assert!(
+        executor
+            .block_on(runtime.list_projects(PROJECT_PAGE_SIZE, PROJECT_PAGE_SIZE))
+            .is_err()
+    );
     let before = failures.get();
+    scroll_switcher_to_bottom(window);
     click_switcher_item(window, "Load more projects");
     window
         .condition(&shell, |_, _| failures.get() > before)
@@ -890,20 +905,63 @@ fn switcher_projects_fixture(
     crate::runtime_data::RuntimeProjectData,
     hull_core::SeatView,
 ) {
-    let (runtime, data, seat) = seat_fixture(root, executor);
-    for name in ["Alpha project", "Beta project"] {
-        let project_root = root.join(name);
-        std::fs::create_dir(&project_root).unwrap();
-        executor
-            .block_on(runtime.create_project(
+    // Match Runtime's canonical root spelling so Store finds the seeded project.
+    let root = root.canonicalize().unwrap();
+    let store = ProjectStore::open(root.join("hull.sqlite")).unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    store
+        .create_project(hull_core::CommandId::new(), project, "Project", &root)
+        .unwrap();
+    let filler_count = PROJECT_PAGE_SIZE - 2;
+    let names = std::iter::once("Alpha project".to_owned())
+        .chain((0..filler_count).map(|index| format!("Filler project {index:03}")))
+        .chain(std::iter::once("Beta project".to_owned()));
+    for name in names {
+        store
+            .create_project(
                 hull_core::CommandId::new(),
                 hull_core::ProjectId::new(),
-                name.into(),
-                project_root,
-            ))
+                &name,
+                &root.join(&name),
+            )
             .unwrap();
     }
-    (runtime, data, seat)
+    let runtime =
+        hull_runtime::Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
+    executor
+        .block_on(runtime.create_project(
+            hull_core::CommandId::new(),
+            project,
+            "Project".into(),
+            root.to_path_buf(),
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(
+            hull_core::CommandId::new(),
+            project,
+            seat,
+            "Lead".into(),
+            "lead".into(),
+        ))
+        .unwrap();
+    let snapshot = executor
+        .block_on(runtime.seat_view_snapshot(project, 20))
+        .unwrap();
+    let view = snapshot
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Project",
+        root.to_path_buf(),
+    );
+    (runtime, data, view)
 }
 
 async fn retry_failed_switcher(
@@ -913,11 +971,30 @@ async fn retry_failed_switcher(
     label: &str,
 ) {
     let before = failures.get();
+    scroll_switcher_to_bottom(window);
     click_switcher_item(window, "Retry loading projects");
     window
         .condition(shell, |_, _| failures.get() > before)
         .await;
     assert_switcher_failure(window, label);
+}
+
+fn scroll_switcher_to_bottom(window: &mut gpui::VisualTestContext) {
+    let project_row = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.role() == Some(gpui::Role::MenuItemRadio))
+            .expect("visible project switcher row")
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: project_row.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-20_000.))),
+        ..Default::default()
+    });
 }
 
 fn click_switcher_item(window: &mut gpui::VisualTestContext, label: &str) {
