@@ -45,5 +45,7 @@ Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
 Status: target only. Frames 64424527503 (main), 64424527832 (expanded) and 64424528388 (breadcrumb) are unsaved live-guest references. The user's own words in thread 55834575529 ask to replace the old seat header with the work-plan bar. The visual states below are pending FigCraft's confirmed state list; this section does not claim approval or parity.
 - The old seat header is replaced, not stacked. One header only.
 - Breadcrumb: Project / Pod / Seat. The pod segment is the seat's project-local pod name, matched from SeatView.pod against ProjectRoster.pods. Omit the segment and its separator when the lookup fails or nothing matches; never show an opaque ID or placeholder.
-- Work-plan toggle: the existing "Work plan" collapsible with its count and popover. Tooltip and accessible name "Show work plan" when closed, "Hide work plan" when open. Uses the existing saved plan loader; no new plan state.
+- Current on main: the plan is an inline collapsible labelled "Work plan"; its accessible labels are "Expand work plan" and "Collapse work plan" (seat_todo_view.rs). There is no popover on main.
+- Target (not built): the bar's toggle label and any popover are pending FigCraft's confirmed state list. Do not treat "Show work plan" or "Hide work plan" as implemented.
+- Data for either form: the existing saved plan loader; no new plan state.
 - Model, usage and status chip stay visible where the frame shows them; no second header.
