@@ -71,10 +71,11 @@ impl Store {
             return Err(StoreError::TodoNotAuthorized);
         }
         validate_cursor_scope(cursor.as_ref(), project, seat)?;
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction = connection.unchecked_transaction()?;
             crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
-            let page = todo_plan_page(load_plan(&transaction, project, seat)?, cursor)?;
+            let plan = load_plan(&transaction, project, seat)?;
+            let page = todo_plan_page(&plan, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
         })
@@ -93,11 +94,12 @@ impl Store {
         seat: SeatId,
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, StoreError> {
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction = connection.unchecked_transaction()?;
             let project = validate_target(&transaction, run, attempt, owner, seat)?;
             validate_cursor_scope(cursor.as_ref(), project, seat)?;
-            let page = todo_plan_page(load_plan(&transaction, project, seat)?, cursor)?;
+            let plan = load_plan(&transaction, project, seat)?;
+            let page = todo_plan_page(&plan, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
         })
@@ -205,12 +207,12 @@ fn validate_cursor_scope(
 }
 
 fn todo_plan_page(
-    plan: TodoPlan,
-    cursor: Option<TodoPlanCursor>,
+    plan: &TodoPlan,
+    cursor: Option<&TodoPlanCursor>,
 ) -> Result<TodoPlanPage, StoreError> {
     let total_items = u64::try_from(plan.items.len())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let offset = if let Some(cursor) = cursor.as_ref() {
+    let offset = if let Some(cursor) = cursor {
         if cursor.revision != plan.revision {
             return Err(StoreError::RevisionConflict);
         }

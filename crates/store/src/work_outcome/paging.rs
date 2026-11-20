@@ -50,11 +50,11 @@ impl Store {
         if !authorized_projects.contains(&project) {
             return Err(StoreError::WorkNotAuthorized);
         }
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let page = load_page(&transaction, project, task, cursor)?;
+            let page = load_page(&transaction, project, task, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
         })
@@ -70,12 +70,12 @@ impl Store {
         task: TaskId,
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, StoreError> {
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let project =
                 validate_run_attempt_owner(&transaction, context.run, attempt, context.owner)?;
-            let page = load_page(&transaction, project, task, cursor)?;
+            let page = load_page(&transaction, project, task, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
         })
@@ -86,9 +86,9 @@ fn load_page(
     transaction: &Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-    cursor: Option<WorkOutcomeCursor>,
+    cursor: Option<&WorkOutcomeCursor>,
 ) -> Result<Option<WorkOutcomePage>, StoreError> {
-    validate_cursor_scope(cursor.as_ref(), project, task)?;
+    validate_cursor_scope(cursor, project, task)?;
     let header = load_header(transaction, task)?;
     if crate::parse_id::<ProjectId>(&header.project)? != project {
         return Err(StoreError::ProjectNotFound);
@@ -96,9 +96,9 @@ fn load_page(
     let Some((kind, revision)) = declaration_identity(&header)? else {
         return Ok(None);
     };
-    validate_cursor_revision(cursor.as_ref(), kind, revision)?;
+    validate_cursor_revision(cursor, kind, revision)?;
     let declaration = declaration_for(&header, kind, task)?;
-    build_page(transaction, project, task, &declaration, cursor.as_ref()).map(Some)
+    build_page(transaction, project, task, &declaration, cursor).map(Some)
 }
 
 fn build_page(

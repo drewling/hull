@@ -25,11 +25,11 @@ impl Store {
         if !authorized_projects.contains(&project) {
             return Err(StoreError::WorkNotAuthorized);
         }
-        self.with_connection(|connection| {
+        self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let page = load_title_page(&transaction, project, task, cursor)?;
+            let page = load_title_page(&transaction, project, task, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
         })
@@ -40,17 +40,14 @@ fn load_title_page(
     transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-    cursor: Option<ProjectTaskTitleCursor>,
+    cursor: Option<&ProjectTaskTitleCursor>,
 ) -> Result<ProjectTaskTitlePage, StoreError> {
-    if cursor
-        .as_ref()
-        .is_some_and(|cursor| cursor.project != project || cursor.task != task)
-    {
+    if cursor.is_some_and(|cursor| cursor.project != project || cursor.task != task) {
         return Err(StoreError::InvalidCursor);
     }
-    let offset = cursor.as_ref().map_or(0, |cursor| cursor.byte_offset);
+    let offset = cursor.map_or(0, |cursor| cursor.byte_offset);
     let row = load_title_row(transaction, task, offset)?;
-    build_title_page(project, task, cursor.as_ref(), offset, row)
+    build_title_page(project, task, cursor, offset, row)
 }
 
 fn load_title_row(
