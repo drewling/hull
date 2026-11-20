@@ -1,6 +1,4 @@
-use super::oauth_file_lock::{
-    OAuthFileLock, ProfileLock, default_lock_root, profile_lock as shared_profile_lock,
-};
+use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_profile_lock};
 use super::{
     Secret,
     oauth_callback::wait_for_callback,
@@ -119,15 +117,6 @@ fn profile_lock(reference: &CredentialRef) -> Arc<ProfileLock> {
 }
 
 impl AnthropicOAuthSessionManager {
-    /// Creates the production session manager backed by Hull's Anthropic Keychain store.
-    ///
-    /// # Errors
-    /// Returns a redacted error if the Keychain or HTTP client cannot be initialized.
-    pub fn new() -> Result<Self, OAuthError> {
-        let lock_root = default_lock_root().map_err(OAuthError::with_source)?;
-        Self::new_with_lock_root(lock_root)
-    }
-
     /// Creates a production session manager whose refresh locks live under `lock_root`.
     ///
     /// # Errors
