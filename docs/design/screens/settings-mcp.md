@@ -13,11 +13,12 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 | No successful snapshot | "MCP servers haven't been read for this project yet." No list. |
 | Successful empty | "No MCP servers were configured at the last project open." Historical copy, never present tense. |
 | Unavailable (no snapshot) | "MCP servers couldn't be read for this project." Shown only when no earlier successful snapshot exists. No raw error, path or config. |
-| Earlier snapshot, latest open failed | The rows of the last successful snapshot, under the notice "The latest project open couldn't be read. These MCP servers are from the last successful open." The earlier rows stay distinct from a generic unavailable state and keep their own statuses. No raw error, timestamp or health. |
+| Earlier snapshot, latest open failed | The rows of the last successful registration, under the source label "Last successful registration", and a separate notice: "The latest project open couldn't be read, so these rows may be out of date." The rows keep their own statuses. The notice is generic; it never names the error. No raw error, timestamp or health. |
+| No snapshot, latest open failed | Same as Unavailable (no snapshot): "MCP servers couldn't be read for this project." No list. |
 | Populated | One row per entry: name (or "Unnamed server"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
 ## Rules
-- Label the whole page "as of the last project open". Timing: the snapshot is the last Runtime registration snapshot taken when the project was opened, not a fresh read on each selection. Selecting a project shows its stored snapshot; Loading appears only while that snapshot is being fetched. Show no timestamp, no health, and no "connected" wording.
+- Label the page with its historical source: "Last successful registration" when an earlier snapshot is shown, otherwise "As of the last project open". Timing: the snapshot is the last Runtime registration snapshot taken when the project was opened, not a fresh read on each selection. Selecting a project shows its stored snapshot; Loading appears only while that snapshot is being fetched. Show no timestamp, no health, and no "connected" wording.
 - Name and transport are optional in the snapshot. When the name is absent, show "Unnamed server" (a UI-only fallback label); when the transport is absent, show "Unknown transport". Never guess either from the status. Render name and transport as plain escaped text, never as markup or links.
 - Status words are fixed: Registered, Skipped, Unknown. Do not reword them per entry.
 - No raw error text, server command, URL, environment or config value appears on the page.
