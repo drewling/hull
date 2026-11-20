@@ -12,11 +12,11 @@ Target, not approved and not implemented. Live FigCraft frames are proposed refe
 | No successful snapshot | "MCP servers haven't been read for this project yet." No list. |
 | Successful empty | "No MCP servers are configured for this project." |
 | Unavailable or read error | "MCP servers couldn't be read for this project." No raw error, path or config. |
-| Populated | One row per entry: name (or "Unnamed server" when absent), transport (when known), and a status: Registered, Skipped or Unknown. |
+| Populated | One row per entry: name (or "Name unavailable"), transport (or "Unknown transport"), and a status: Registered, Skipped or Unknown. |
 
 ## Rules
 - Label the whole page "as of the last project open". Show no timestamp, no health, and no "connected" wording.
-- Name and transport are optional. Show them only when the snapshot provides them; never guess them from the status.
+- Name and transport are optional in the snapshot. When the name is absent, show "Name unavailable"; when the transport is absent, show "Unknown transport". Never guess either from the status. Render name and transport as plain escaped text, never as markup or links.
 - Status words are fixed: Registered, Skipped, Unknown. Do not reword them per entry.
 - No raw error text, server command, URL, environment or config value appears on the page.
 - No add, edit, remove, refresh or retry control, and no control that implies one.
