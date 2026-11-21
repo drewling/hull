@@ -32,6 +32,7 @@ fn sensitive_name(name: &str) -> bool {
         "apikey",
         "accesskey",
         "awsaccesskeyid",
+        "privatekey",
         "token",
         "password",
         "secret",
@@ -187,7 +188,49 @@ fn append_unassigned_plain_text(output: &mut String, text: &str) -> bool {
     bearer
 }
 
+fn is_private_key_pem_boundary(line: &str, boundary: &str) -> bool {
+    let line = line.trim().to_ascii_uppercase();
+    let prefix = if boundary == "BEGIN" {
+        "-----BEGIN "
+    } else {
+        "-----END "
+    };
+    line.strip_prefix(prefix)
+        .and_then(|label| label.strip_suffix("-----"))
+        .is_some_and(|label| label.contains("PRIVATE KEY"))
+}
+
+fn redact_private_key_pem(text: &str) -> Option<String> {
+    let mut output = String::with_capacity(text.len());
+    let mut inside_private_key = false;
+    let mut redacted = false;
+    for line in text.split_inclusive('\n') {
+        let content = line.strip_suffix('\n').unwrap_or(line);
+        let has_newline = line.ends_with('\n');
+        if !inside_private_key && is_private_key_pem_boundary(content, "BEGIN") {
+            output.push_str(REDACTED);
+            if has_newline {
+                output.push('\n');
+            }
+            inside_private_key = true;
+            redacted = true;
+        } else if inside_private_key {
+            if has_newline {
+                output.push('\n');
+            }
+            if is_private_key_pem_boundary(content, "END") {
+                inside_private_key = false;
+            }
+        } else {
+            output.push_str(line);
+        }
+    }
+    redacted.then_some(output)
+}
+
 fn redact_plain(text: &str) -> String {
+    let private_key_redacted = redact_private_key_pem(text);
+    let text = private_key_redacted.as_deref().unwrap_or(text);
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let content = line.strip_suffix('\n').unwrap_or(line);

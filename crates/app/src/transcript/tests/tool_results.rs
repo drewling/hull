@@ -111,8 +111,8 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 }
 
 #[test]
-fn tool_results_mask_recognizable_credentials_without_hiding_safe_output() {
-    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nAfter";
+fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
+    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nPRIVATE_KEY=private-key-fixture\n-----BEGIN OPENSSH PRIVATE KEY-----\npem-fixture-material\n-----END OPENSSH PRIVATE KEY-----\nAfter";
     let outcomes = [
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
@@ -130,16 +130,33 @@ fn tool_results_mask_recognizable_credentials_without_hiding_safe_output() {
     for outcome in outcomes {
         let result = ToolResult::new(ToolCallId::new(), outcome);
         let details = tool_result_details_text(Some(&result));
-        assert!(details.contains("Before") && details.contains("After"));
-        assert!(!details.contains("fixture-value-123"));
         let message = Message::new(
             MessageId::new(),
             Role::Tool,
             vec![ContentBlock::ToolResult(result)],
         );
         let copy = message_text(&message);
-        assert!(copy.contains("Before") && copy.contains("After"));
-        assert!(!copy.contains("fixture-value-123"));
+        let (_, display) =
+            transcript_display_message(&message).expect("standalone tool result is shown");
+        for visible in [&details, &copy, &display] {
+            assert!(visible.contains("Before") && visible.contains("After"));
+            assert!(!visible.contains("fixture-value-123"));
+            assert!(!visible.contains("private-key-fixture"));
+            assert!(!visible.contains("pem-fixture-material"));
+            assert!(!visible.contains("OPENSSH PRIVATE KEY"));
+        }
+        let stored_text = match message.content().first() {
+            Some(ContentBlock::ToolResult(result)) => match result.outcome() {
+                ToolOutcome::Success { content } => content.iter().any(
+                    |block| matches!(block, ContentBlock::Text { text } if text == unsafe_text),
+                ),
+                ToolOutcome::Error { message, .. } => message == unsafe_text,
+                ToolOutcome::Denied { reason } => reason == unsafe_text,
+                ToolOutcome::Cancelled => false,
+            },
+            _ => false,
+        };
+        assert!(stored_text, "redaction must not modify stored tool output");
     }
 }
 
@@ -454,6 +471,11 @@ fn tool_result_copy_masks_bearer_json_and_multiline_credentials() {
         (
             r#"{"status":"ready","apiKey":"camel-value-123","accessToken":"camel-value-456"}"#,
             "camel-value-456",
+            "ready",
+        ),
+        (
+            r#"{"status":"ready","privateKey":"private-key-json-fixture"}"#,
+            "private-key-json-fixture",
             "ready",
         ),
         (
