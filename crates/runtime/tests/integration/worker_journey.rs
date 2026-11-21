@@ -112,13 +112,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
         .seat
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     for (seat, route) in [(lead, "journey-lead"), (worker, "journey-worker")] {

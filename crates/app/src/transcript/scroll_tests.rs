@@ -3,9 +3,7 @@ use super::{
     TranscriptRow, TranscriptRowKind, TranscriptView,
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId,
-};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId};
 use hull_runtime::{Runtime, SeatTranscriptRun, Store};
 
 fn seed_loaded_transcript(
@@ -80,13 +78,7 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
         .block_on(runtime.create_project(project, "Scroll test".into(), std::env::temp_dir()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat_id, "Builder".into(), "implementer".into()))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))

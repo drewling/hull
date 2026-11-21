@@ -198,13 +198,7 @@ async fn two_seat_project(
     let alpha = SeatId::new();
     for (seat, name) in [(alpha, "Alpha"), (SeatId::new(), "Bravo")] {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                name.into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, name.into(), "worker".into())
             .await
             .unwrap();
     }
@@ -295,13 +289,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Recipient".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Recipient".into(), "worker".into())
         .await
         .unwrap();
     let store = runtime

@@ -10,7 +10,6 @@ async fn empty_cli_seat_send_creates_no_task() {
     let seat = SeatId::new();
     runtime
         .create_seat(
-            CommandId::new(),
             project,
             seat,
             "Empty send test".into(),
@@ -105,13 +104,7 @@ async fn compact_without_a_default_route_reports_the_compact_requirement() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Compact target".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Compact target".into(), "implementer".into())
         .await
         .unwrap();
     let artifact_root = directory.path().join("artifacts");
@@ -140,13 +133,7 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -203,13 +190,7 @@ async fn cli_seat_turn_limit_updates_and_clears_durable_setting() {
     let (runtime, project) = open_runtime(directory.path()).await.unwrap();
     let seat = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     let run = |value: &'static str| {
@@ -320,13 +301,7 @@ async fn cli_seat_send_reports_command_errors_before_creating_task() {
         .unwrap();
     let seat = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
 

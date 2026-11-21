@@ -40,13 +40,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "Proof worker".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, owner, "Proof worker".into(), "implementer".into())
         .await
         .unwrap();
     runtime
@@ -237,7 +231,6 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .unwrap();
     runtime
         .create_seat(
-            CommandId::new(),
             project,
             seat,
             "Queue-less worker".into(),

@@ -28,13 +28,7 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "assistant".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "assistant".into())
         .await
         .unwrap();
     let authored_input = runtime

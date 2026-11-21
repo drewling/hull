@@ -34,7 +34,6 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
         fixture
             .runtime
             .create_seat(
-                CommandId::new(),
                 fixture.project,
                 fixture.owner,
                 "Reviewer".into(),
@@ -196,7 +195,6 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
     fixture
         .executor
         .block_on(fixture.runtime.create_seat(
-            CommandId::new(),
             fixture.project,
             fixture.owner,
             "Compact test".into(),
@@ -243,7 +241,6 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
         fixture
             .runtime
             .create_seat(
-                CommandId::new(),
                 fixture.project,
                 requested_seat,
                 "Support triage".to_owned(),
@@ -343,7 +340,6 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
         fixture
             .runtime
             .create_seat(
-                CommandId::new(),
                 fixture.project,
                 fixture.owner,
                 "Builder".to_owned(),

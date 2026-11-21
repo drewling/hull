@@ -36,13 +36,7 @@ async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> 
 async fn configure_sender(garden: &Garden, sender: SeatId, name: String) {
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            sender,
-            name,
-            "worker".into(),
-        )
+        .create_seat(garden.project, sender, name, "worker".into())
         .await
         .unwrap();
     let revision = garden
@@ -365,7 +359,6 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     garden
         .runtime
         .create_seat(
-            CommandId::new(),
             garden.project,
             sender,
             "Sender\n\u{7}Injected".into(),

@@ -105,13 +105,7 @@ async fn create_fixture(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

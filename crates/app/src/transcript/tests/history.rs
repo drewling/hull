@@ -1,7 +1,7 @@
 use super::super::{TranscriptHistoryLoadState, TranscriptPageLoadState};
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
-use hull_core::{CommandId, ProjectId, RunTarget, SeatId, TranscriptCursor};
+use hull_core::{ProjectId, RunTarget, SeatId, TranscriptCursor};
 use hull_runtime::{NewRun, Runtime, Store};
 
 fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
@@ -352,13 +352,7 @@ async fn held_descriptor_read_reloads_new_run(
             .await
             .unwrap();
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, "Worker".into(), "worker".into())
             .await
             .unwrap();
         if with_prior_run {
@@ -596,13 +590,7 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat_id,
-                "Builder".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat_id, "Builder".into(), "worker".into())
             .await
             .unwrap();
         runtime

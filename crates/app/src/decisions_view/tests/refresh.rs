@@ -312,7 +312,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
 )]
 async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{Actor, CommandId, DecisionState, ProjectId, Scope, SeatId};
+    use hull_core::{Actor, DecisionState, ProjectId, Scope, SeatId};
     use hull_runtime::{CreateDecisionInput, DecisionInboxFilter, Runtime, Store};
 
     cx.executor().allow_parking();
@@ -332,13 +332,7 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
         .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
         .expect("project");
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
         .expect("seat");
     let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
     snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));

@@ -217,19 +217,12 @@ async fn unrelated_source_metadata_does_not_block_a_seats_valid_instructions() {
 
 async fn add_large_team(runtime: &Runtime, project: ProjectId, added: SeatId) {
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            added,
-            "Lead".into(),
-            "worker".into(),
-        )
+        .create_seat(project, added, "Lead".into(), "worker".into())
         .await
         .unwrap();
     for index in 0..499 {
         runtime
             .create_seat(
-                CommandId::new(),
                 project,
                 SeatId::new(),
                 format!("Teammate {index}"),

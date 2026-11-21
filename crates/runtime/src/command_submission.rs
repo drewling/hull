@@ -1,6 +1,5 @@
 use super::{
-    AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError, TaskId,
-    workflows,
+    AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
 };
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
@@ -217,7 +216,6 @@ impl Runtime {
     /// Returns an error if the seat cannot be saved.
     pub async fn create_seat(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: String,

@@ -81,13 +81,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     send(
@@ -206,13 +200,7 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     let selection = runtime.seat_model_selection(project, seat).await.unwrap();

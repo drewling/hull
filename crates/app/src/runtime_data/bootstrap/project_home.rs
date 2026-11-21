@@ -393,10 +393,6 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Exercises the real multi-page project Inbox count through Runtime."
-    )]
     fn project_home_inbox_count_includes_more_than_one_page() {
         use hull_core::{
             Actor, DecisionHopState, DecisionRevision, DecisionRouteHop, Scope, SeatId, Timestamp,
@@ -407,13 +403,7 @@ mod tests {
         let project = data.project();
         let seat = SeatId::new();
         executor
-            .block_on(runtime.create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Requester".into(),
-                "worker".into(),
-            ))
+            .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
             .unwrap();
         for _ in 0..101 {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();

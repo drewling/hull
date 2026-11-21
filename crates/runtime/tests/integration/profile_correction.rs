@@ -30,13 +30,7 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Requester".into(), "worker".into())
         .await
         .unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();

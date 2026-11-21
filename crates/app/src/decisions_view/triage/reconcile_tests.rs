@@ -161,13 +161,7 @@ async fn approval_survives_triage_only_update_but_not_a_real_answer(
     let project = data.project();
     let seat = SeatId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
         .unwrap();
     let (request, answer) = approval_request(project, seat);
     let decision = request.id;
