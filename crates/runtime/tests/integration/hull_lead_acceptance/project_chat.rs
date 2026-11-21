@@ -467,6 +467,10 @@ async fn unpinned_completed_project_chat_question_resumes_once_after_answer() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The Away answer and single project-chat continuation form one public Runtime journey."
+)]
 async fn project_chat_question_is_answered_and_continued_once_while_away() {
     let root = tempfile::tempdir().unwrap();
     let answer_ids = Arc::new(std::sync::Mutex::new(None));
@@ -502,10 +506,12 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
         garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
     let task = completed_unpinned_task(&garden).await;
     let question = ask_from_project_chat(&garden, task).await;
+    let selected_option = question.request.response_options[0].clone();
+    assert_eq!(selected_option.label, "North");
     *answer_ids.lock().unwrap() = Some((
         garden.project.to_string(),
         question.request.id.to_string(),
-        question.request.response_options[0].id.to_string(),
+        selected_option.id.to_string(),
     ));
     let mut changes = garden.runtime.subscribe_changes();
     let policy = garden.runtime.away_policy().await.unwrap();
@@ -537,10 +543,16 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
     })
     .await
     .unwrap();
-    assert!(matches!(
-        record.answer.unwrap().origin,
-        AnswerOrigin::Automatic { .. }
-    ));
+    let answer = record.answer.expect("automatic answer is persisted");
+    assert!(matches!(answer.origin, AnswerOrigin::Automatic { .. }));
+    assert_eq!(answer.selected_option, selected_option.id);
+    assert_eq!(
+        answer.payload,
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(selected_option.label.clone())
+        }
+    );
+    let expected_response = serde_json::to_value(&answer.payload).unwrap();
 
     let wakes = garden
         .runtime
@@ -559,7 +571,29 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
     assert_wake_consumed(&garden, input).await;
     lead_provider.requests(|requests| {
         assert_eq!(requests.len(), 2);
-        assert!(format!("{:?}", requests[1].messages).contains("North"));
+        let answer_message = requests[1]
+            .messages
+            .last()
+            .expect("one continuation follows the project-chat question");
+        assert_eq!(answer_message.role(), Role::User);
+        let answer_json = answer_message
+            .content()
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Text { text } => text.strip_prefix(
+                    "The user answered your earlier question for this task. Use this structured response to continue the same work:\n",
+                ),
+                _ => None,
+            })
+            .expect("continuation carries a separate structured answer message");
+        let answer_context: serde_json::Value = serde_json::from_str(answer_json).unwrap();
+        assert_eq!(answer_context["question"].as_str(), Some("Which direction?"));
+        assert_eq!(answer_context["selected_option"].as_str(), Some("North"));
+        assert_eq!(answer_context["response"], expected_response);
+        assert_eq!(
+            answer_context["note"].as_str(),
+            Some("North is the selected ordinary option")
+        );
     });
     garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
