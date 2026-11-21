@@ -432,7 +432,7 @@ fn recorded_seats_for_task(
 mod tests {
     use super::*;
     use hull_core::ProjectActiveWorkCandidate;
-    use hull_core::{CommandId, ProjectId, TaskId};
+    use hull_core::{ProjectId, TaskId};
     use hull_store::Store;
 
     #[test]
@@ -533,13 +533,7 @@ mod tests {
         for index in 0..=ACTIVE_WORK_SEAT_LIMIT {
             let seat = if index == 0 { owner } else { SeatId::new() };
             store
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    seat,
-                    &format!("Builder {index}"),
-                    "implementer",
-                )
+                .create_seat(project, seat, &format!("Builder {index}"), "implementer")
                 .unwrap();
         }
         let task = TaskId::new();

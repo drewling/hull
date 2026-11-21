@@ -222,7 +222,7 @@ async fn existing_unselected_seat_is_pinned_once_when_a_route_is_available() {
         .create_project(project, "Existing", root.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     drop(store);
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
