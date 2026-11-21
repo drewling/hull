@@ -18,7 +18,7 @@ fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
 }
 
 #[test]
-fn seat_header_uses_only_a_matching_project_pod_record() {
+fn seat_header_resolves_pod_from_the_matching_project_roster() {
     use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageSubject, UsageTotals};
 
     let project = ProjectId::new();
@@ -37,7 +37,7 @@ fn seat_header_uses_only_a_matching_project_pod_record() {
     let mut seat = SeatView {
         project,
         seat: seat_id,
-        pod: Ok(Some(pod_id)),
+        pod: Err(ViewError::Unsupported),
         display_name: "Builder".to_owned(),
         execution: ExecutionState::Idle,
         attention: SeatAttention::None,
@@ -47,20 +47,34 @@ fn seat_header_uses_only_a_matching_project_pod_record() {
         last_activity: LastActivity::Unknown,
         usage: UsageTotals::empty(UsageSubject::Seat(seat_id)),
     };
-
+    let mut home_seat = ProjectHomeSeat {
+        view: seat.clone(),
+        role: Some("worker".to_owned()),
+        pod: Some(pod_id),
+    };
+    home.seats = ProjectHomeSection::Ready(vec![home_seat.clone()]);
     assert_eq!(
         home.header_details_for_seat(&seat).1.as_deref(),
         Some("Delivery")
     );
-    seat.pod = Err(ViewError::Unknown);
+
+    home_seat.pod = Some(PodId::new());
+    home.seats = ProjectHomeSection::Ready(vec![home_seat.clone()]);
     assert_eq!(home.header_details_for_seat(&seat).1, None);
-    seat.pod = Ok(Some(PodId::new()));
+    home.seats = ProjectHomeSection::Loading;
     assert_eq!(home.header_details_for_seat(&seat).1, None);
-    seat.pod = Ok(Some(pod_id));
-    seat.project = ProjectId::new();
-    assert_eq!(home.header_details_for_seat(&seat).1, None);
-    seat.project = project;
+    home_seat.pod = Some(pod_id);
+    home.seats = ProjectHomeSection::Ready(vec![home_seat]);
     home.pods = ProjectHomeSection::Loading;
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+    home.pods = ProjectHomeSection::Ready(vec![PodRecord {
+        id: pod_id,
+        project: ProjectId::new(),
+        name: "Wrong project".to_owned(),
+        created_at: hull_core::Timestamp::now(),
+    }]);
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+    seat.project = ProjectId::new();
     assert_eq!(home.header_details_for_seat(&seat).1, None);
 }
 
