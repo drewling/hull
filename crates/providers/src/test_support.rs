@@ -1,14 +1,28 @@
 //! The one fake provider: replays scripted turns and records every request it receives.
 
+use crate::adapters::KeychainCredentialStore;
 use crate::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture, ProviderRequest,
-    ProviderSearchResult, ProviderStream, Route, RouteId,
+    ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderModelList, ProviderRequest, ProviderSearchResult, ProviderStream, Route, RouteId,
 };
 use futures_util::{StreamExt, stream};
 use hull_core::{Message, ProviderCallId, TokenUsage, ToolSchema};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
+/// Creates two in-memory views of one synthetic provider API-key Keychain.
+///
+/// # Errors
+/// Returns a safe diagnostic if the memory Keychain backend cannot be created.
+pub fn memory_provider_credential_store_pair()
+-> Result<(KeychainCredentialStore, KeychainCredentialStore), String> {
+    let backend: Arc<keyring_core::api::CredentialStore> =
+        keyring_core::mock::Store::new().map_err(|error| error.to_string())?;
+    Ok((
+        KeychainCredentialStore::with_store(Arc::clone(&backend)),
+        KeychainCredentialStore::with_store(backend),
+    ))
+}
 
 /// The events one `stream` call yields.
 pub type Turn = Vec<Result<ProviderEvent, ProviderError>>;
@@ -109,6 +123,7 @@ pub struct ScriptedProvider {
     gate: Option<Gate>,
     requests: Mutex<Vec<RecordedRequest>>,
     native_results: Option<Vec<ProviderSearchResult>>,
+    model_list: Result<ProviderModelList, ProviderError>,
     native_requests: Mutex<Vec<(RouteId, String)>>,
 }
 
@@ -122,6 +137,10 @@ impl ScriptedProvider {
             gate: None,
             requests: Mutex::new(Vec::new()),
             native_results: None,
+            model_list: Ok(ProviderModelList {
+                model_ids: vec!["scripted-model".to_owned()],
+                completeness: ModelListCompleteness::Complete,
+            }),
             native_requests: Mutex::new(Vec::new()),
         }
     }
@@ -190,6 +209,27 @@ impl ScriptedProvider {
         self
     }
 
+    /// Returns a fixed synthetic model list with explicit completeness.
+    #[must_use]
+    pub fn with_model_list(
+        mut self,
+        model_ids: Vec<String>,
+        completeness: ModelListCompleteness,
+    ) -> Self {
+        self.model_list = Ok(ProviderModelList {
+            model_ids,
+            completeness,
+        });
+        self
+    }
+
+    /// Returns a fixed synthetic model-discovery failure.
+    #[must_use]
+    pub fn with_model_list_error(mut self, error: ProviderError) -> Self {
+        self.model_list = Err(error);
+        self
+    }
+
     /// Reads the route and query for each native-search request.
     pub fn native_requests<T>(&self, read: impl FnOnce(&[(RouteId, String)]) -> T) -> T {
         read(
@@ -234,8 +274,9 @@ impl Provider for ScriptedProvider {
         &self,
         _route: &crate::Route,
         _cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
-        Box::pin(async { Ok(vec!["scripted-model".to_owned()]) })
+    ) -> ProviderFuture<'_, Result<ProviderModelList, ProviderError>> {
+        let result = self.model_list.clone();
+        Box::pin(async move { result })
     }
 
     fn count_input_tokens(

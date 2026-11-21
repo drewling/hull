@@ -25,7 +25,11 @@ mod tests;
 pub use anthropic::AnthropicAdapter;
 pub use anthropic_oauth::{AnthropicOAuthSessionManager, AnthropicOAuthSignInAttempt};
 pub use chat_completions::{ChatCompletionsAdapter, PRESETS, Preset};
-pub use credentials::{AuthError, CredentialSource, EnvCredentialSource, Secret};
+pub(crate) use credentials::KeychainCredentialSource;
+pub use credentials::{
+    AuthError, CredentialSource, DraftCredentialSource, EnvCredentialSource,
+    KeychainCredentialStore, Secret,
+};
 
 pub use oauth_common::OAuthError;
 pub use openai::OpenAiAdapter;

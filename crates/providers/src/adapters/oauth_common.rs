@@ -119,7 +119,7 @@ impl KeychainService {
         Ok(Self { store, service })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn with_store(store: Arc<CredentialStore>, service: &'static str) -> Self {
         Self {
             store,

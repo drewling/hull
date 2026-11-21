@@ -1,5 +1,5 @@
 use super::route_config::read_route_config;
-use super::{HostProviderConfigError, RouteId, read_routes, write_atomically};
+use super::{HostProviderConfigError, RouteId, read_routes, write_route_config_atomically};
 use hull_core::{ContentHash, SourceRevision};
 use std::path::Path;
 
@@ -55,7 +55,7 @@ pub(crate) fn ensure_catalog_route(
     if read_route_config(&path).map_err(HostProviderConfigError::Read)? != original {
         return Err(HostProviderConfigError::Invalid);
     }
-    write_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)?;
+    write_route_config_atomically(&path, &bytes).map_err(HostProviderConfigError::Read)?;
     Ok(id)
 }
 
@@ -98,6 +98,87 @@ fn append_catalog_route(
 mod tests {
     use super::*;
     use crate::host_config::{host_provider_routes_path, load_host_provider_routes};
+
+    #[test]
+    fn catalog_model_alias_preserves_the_source_keychain_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let models = hull_providers::models_for_provider("openai").collect::<Vec<_>>();
+        let base = models.first().expect("default model").id;
+        let candidate = models.get(1).expect("another model").id;
+        let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":base}]});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let source = load_host_provider_routes(root.path())
+            .unwrap()
+            .route_source
+            .unwrap();
+
+        let alias_id =
+            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, &source).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let alias = saved["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["id"] == alias_id.as_str())
+            .expect("new model alias is persisted");
+        assert_eq!(alias["credential_ref"], "synthetic-key-ref");
+        assert_eq!(alias["credential_route"], "base");
+
+        let loaded = load_host_provider_routes(root.path()).unwrap();
+        let loaded_alias = loaded
+            .routes
+            .iter()
+            .find(|route| route.id == alias_id)
+            .expect("model alias loads");
+        assert_eq!(
+            loaded_alias
+                .credential
+                .as_ref()
+                .map(hull_providers::CredentialRef::as_str),
+            Some("synthetic-key-ref")
+        );
+    }
+
+    #[test]
+    fn catalog_alias_write_preserves_a_near_limit_config_when_append_would_exceed_reader_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let path = host_provider_routes_path(root.path());
+        let models = hull_providers::models_for_provider("openai").collect::<Vec<_>>();
+        let base = models.first().expect("default model").id;
+        let candidate = models.get(1).expect("another model").id;
+        let base_id = RouteId::from("base");
+        let mut document = serde_json::json!({
+            "default_route": "base",
+            "routes": [{
+                "id": "base",
+                "provider_id": "provider",
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1",
+                "model": base
+            }],
+            "future_root": ""
+        });
+        let minimal = serde_json::to_vec_pretty(&document).unwrap();
+        let (_, minimal_alias) = append_catalog_route(&minimal, &base_id, candidate).unwrap();
+        let append_growth = minimal_alias.len() - minimal.len();
+        let filler_length = crate::MAX_PROJECT_FILE_BYTES - minimal.len() - append_growth / 2;
+        document["future_root"] = "x".repeat(filler_length).into();
+        let original = serde_json::to_vec_pretty(&document).unwrap();
+        let (_, oversized_alias) = append_catalog_route(&original, &base_id, candidate).unwrap();
+        assert!(original.len() <= crate::MAX_PROJECT_FILE_BYTES);
+        assert!(oversized_alias.len() > crate::MAX_PROJECT_FILE_BYTES);
+        std::fs::write(&path, &original).unwrap();
+        let source = load_host_provider_routes(root.path())
+            .unwrap()
+            .route_source
+            .unwrap();
+
+        assert!(ensure_catalog_route(root.path(), &base_id, candidate, &source).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(load_host_provider_routes(root.path()).is_ok());
+    }
 
     #[test]
     fn catalog_route_reuses_existing_alias_and_rejects_stale_configuration() {

@@ -6,9 +6,11 @@ use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
 
 mod completion;
+mod route_management;
 mod rows;
 
 use completion::{reconnect_completion, sign_in_error_completion};
+use route_management::RouteManagement;
 use rows::render_connection_list;
 
 use super::SettingsView;
@@ -29,6 +31,7 @@ pub(super) struct ProviderProfiles {
     active_actions: HashMap<String, u64>,
     next_action_id: u64,
     load_error: bool,
+    route_management: RouteManagement,
 }
 
 struct ProviderProfileRow {
@@ -98,12 +101,15 @@ impl ProviderProfiles {
         self.data.clone_from(&data);
         self.load_error = false;
         let Some(data) = data else {
+            self.route_management.set_data(None, cx);
             self.rows.clear();
             cx.notify();
             return;
         };
 
-        let Ok(options) = data.provider_connection_options() else {
+        let options = data.provider_connection_options();
+        self.route_management.set_data(Some(data.clone()), cx);
+        let Ok(options) = options else {
             self.rows.clear();
             self.load_error = true;
             cx.notify();
@@ -222,47 +228,56 @@ impl ProviderProfiles {
         cx: &mut Context<SettingsView>,
     ) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
+        let add_provider = self.route_management.render_add_dialog(cx);
+        let routes = self.route_management.routes().unwrap_or(&[]);
+        let has_route = routes.iter().any(|route| {
+            route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
+        });
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
 
         if self.data.is_none() {
             content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
-        } else if self.load_error {
-            content = content.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.status_error)
-                            .child("Provider profiles could not be loaded."),
-                    )
-                    .child(
-                        Button::new("settings-provider-profiles-retry-load")
-                            .label("Retry")
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let data = this.provider_profiles.data.clone();
-                                this.provider_profiles.set_data(data, cx);
-                            })),
-                    ),
-            );
-        } else if self.rows.is_empty() {
-            content = content.child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("No provider connections are set up. Add a provider to Hull's config, then reopen Settings."),
-            );
         } else {
-            content = content.child(render_connection_list(&self.rows, cx));
+            if self.load_error {
+                content = content.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .text_color(theme.status_error)
+                                .child("Subscription provider profiles could not be loaded."),
+                        )
+                        .child(
+                            Button::new("settings-provider-profiles-retry-load")
+                                .label("Retry")
+                                .small()
+                                .outline()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let data = this.provider_profiles.data.clone();
+                                    this.provider_profiles.set_data(data, cx);
+                                })),
+                        ),
+                );
+            }
+            if !self.rows.is_empty() || has_route {
+                content = content.child(render_connection_list(&self.rows, routes, cx));
+            } else if self.route_management.is_loaded() {
+                content = content.child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
+                );
+            }
+            content = content.child(self.route_management.render_status(cx));
         }
         settings_section(
             "Providers",
-            "Connect a provider to use your subscription in Hull.",
-            None,
+            "Connect providers and manage the models you use.",
+            Some(add_provider),
             content,
             cx,
         )

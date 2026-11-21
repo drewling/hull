@@ -16,10 +16,20 @@ impl AppShell {
         let key = event.keystroke.key.as_str();
         let normalized_key = key.to_ascii_lowercase();
         let content_enter = self.prepare_content_enter(event, window, cx);
+        // Content, Settings, and overlays own Enter; the roster target can be stale.
+        let shell_should_defer_enter = normalized_key == "enter"
+            && (!self.focus_handle.contains_focused(window, cx)
+                || self.main_content_focus.contains_focused(window, cx)
+                || (self.destination == AppDestination::Settings
+                    && self
+                        .settings_view
+                        .as_ref()
+                        .is_some_and(|settings| settings.read(cx).contains_focus(window, cx))));
         if (matches!(
             normalized_key.as_str(),
             "tab" | "up" | "down" | "left" | "right" | "enter"
-        ) && !content_enter)
+        ) && !content_enter
+            && !shell_should_defer_enter)
             || (event.keystroke.modifiers.platform && matches!(normalized_key.as_str(), "1" | "2"))
         {
             set_keyboard_navigation_active(&mut self.ui.roster, true);
@@ -115,7 +125,9 @@ impl AppShell {
             }
             return;
         }
-        self.handle_roster_key_down(event, window, cx);
+        if !shell_should_defer_enter {
+            self.handle_roster_key_down(event, window, cx);
+        }
         if can_dismiss_import_notice {
             self.portable_import_notice = None;
             window.prevent_default();

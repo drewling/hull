@@ -17,14 +17,17 @@ pub use catalog::{
     calculate_usage_cost, model_info, model_info_for, models_for_provider,
 };
 pub use provider::{
-    Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult, ProviderStream,
-    RateLimitWindowKind,
+    ModelListCompleteness, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
+    ProviderModelList, ProviderRateLimitWindow, ProviderRequest, ProviderSearchResult,
+    ProviderStream, RateLimitWindowKind,
 };
 pub(crate) use route::parse_retry_after;
 pub use route::{CredentialRef, FailureKind, ProviderId, Route, RouteId};
-pub use route_config::{ProviderKind, RouteAuth, RouteEntry, RouteFile, valid_endpoint};
-pub use route_resolver::{RouteSession, resolve_route};
+pub use route_config::{
+    DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT, DEFAULT_OPENROUTER_API_ENDPOINT,
+    ProviderKind, RouteAuth, RouteEntry, RouteFile, valid_endpoint,
+};
+pub use route_resolver::{RouteSession, resolve_model_discovery_probe, resolve_route};
 pub(crate) use sse::SseDecoder;
 #[cfg(feature = "test-support")]
 pub mod testing {
@@ -42,6 +45,26 @@ mod tests {
         assert!(routes.prepare().is_err());
         #[cfg(feature = "test-support")]
         assert!(routes.prepare_loopback_fixture().is_ok());
+    }
+
+    #[test]
+    fn route_files_ignore_unknown_fields_for_forward_compatibility() {
+        let model = super::DEFAULT_OPENAI_MODEL;
+        let config = serde_json::json!({
+            "default_route": "primary",
+            "future_root": {"kept": true},
+            "routes": [{
+                "id": "primary",
+                "provider_id": "alpha",
+                "provider": "openai",
+                "endpoint": "https://api.openai.com/v1",
+                "model": model,
+                "future_route": {"kept": true}
+            }]
+        });
+        let mut routes: super::RouteFile = serde_json::from_value(config).unwrap();
+        assert!(routes.prepare().is_ok());
+        assert_eq!(routes.routes.len(), 1);
     }
 
     #[test]

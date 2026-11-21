@@ -820,7 +820,109 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
         .await
         .unwrap();
 
-    assert_eq!(discovered, ["scripted-model"]);
+    assert_eq!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Complete {
+            model_ids: vec!["scripted-model".to_owned()]
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_preserves_incomplete_model_list_status() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]).with_model_list(
+        vec!["first-page-model".to_owned()],
+        hull_providers::ModelListCompleteness::Incomplete,
+    ));
+    let runtime = open_runtime(root.path(), provider);
+
+    let discovered = runtime
+        .discover_route_models(
+            RouteId::from("route-a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Incomplete {
+            model_ids: vec!["first-page-model".to_owned()]
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_maps_model_list_failure_without_partial_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![])
+            .with_model_list_error(hull_providers::ProviderError::Authentication),
+    );
+    let runtime = open_runtime(root.path(), provider);
+
+    let discovered = runtime
+        .discover_route_models(
+            RouteId::from("route-a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Failed {
+            reason: hull_providers::ProviderError::Authentication.to_string()
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_keeps_model_list_cancellation_as_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![])
+            .with_model_list_error(hull_providers::ProviderError::Cancelled),
+    );
+    let runtime = open_runtime(root.path(), provider);
+
+    let result = runtime
+        .discover_route_models(
+            RouteId::from("route-a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(hull_runtime::RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_returns_cancellation_when_discovery_token_is_already_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    let result = runtime
+        .discover_route_models(RouteId::from("route-a"), cancellation)
+        .await;
+
+    assert!(matches!(
+        result,
+        Err(hull_runtime::RuntimeError::Provider(
+            hull_providers::ProviderError::Cancelled
+        ))
+    ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

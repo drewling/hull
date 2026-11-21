@@ -15,6 +15,152 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
     AppShell::new(window, cx, launch)
 }
 
+fn populated_launch(data_dir: &std::path::Path) -> crate::launch::AppLaunch {
+    crate::launch::AppLaunch {
+        data_dir: Some(data_dir.to_path_buf()),
+        shell_path: None,
+        inherited_shell_environment: Vec::new(),
+        fixture: Some(crate::view_model::fixture_snapshot(
+            crate::view_model::CaptureState::Populated,
+        )),
+    }
+}
+
+async fn focus_visible_label(window: &mut gpui::VisualTestContext, label: &str) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let focused = window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.visible() && item.label() == Some(label) && item.focused() == Some(true)
+                })
+        });
+        if focused {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        window.run_until_parked();
+        window
+            .executor()
+            .timer(std::time::Duration::from_millis(16))
+            .await;
+    }
+}
+
+fn click_visible_label(window: &mut gpui::VisualTestContext, label: &str) -> bool {
+    let center = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some(label))
+            .map(|item| item.bounds().center())
+    });
+    let Some(center) = center else {
+        return false;
+    };
+    window.simulate_click(center, Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    true
+}
+
+fn press_offscreen_key(window: &mut gpui::VisualTestContext, key: &str) {
+    let keystroke = gpui::Keystroke::parse(key).expect("valid synthetic key");
+    window.update(|window, cx| {
+        let _ = window.dispatch_keystroke(keystroke.clone(), cx);
+        let _ = window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn open_settings_with_test_host(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+    host: &crate::runtime_data::RuntimeHost,
+) {
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(!shell.snapshot.seats.is_empty());
+            shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+            shell.open_settings(window, cx);
+            let settings = shell.settings_view.clone().expect("Settings view");
+            settings.update(cx, |view, cx| {
+                view.set_runtime_state(Some(host.data()), false, cx);
+            });
+        });
+    });
+}
+
+fn full_shell_window(
+    test_cx: &mut gpui::TestAppContext,
+) -> (
+    tempfile::TempDir,
+    gpui::Entity<AppShell>,
+    gpui::VisualTestContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let app_root = tempfile::tempdir().expect("scratch app data");
+    let launch = populated_launch(app_root.path());
+    let (window_handle, shell) = test_cx
+        .update(|cx| {
+            gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
+                cx.new(|cx| AppShell::new(window, cx, launch))
+            })
+        })
+        .expect("full Shell window opens");
+    let window = gpui::VisualTestContext::from_window(window_handle, test_cx);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    (app_root, shell, window)
+}
+
+fn full_shell_with_test_host(
+    test_cx: &mut gpui::TestAppContext,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    crate::runtime_data::RuntimeHost,
+    gpui::Entity<AppShell>,
+    gpui::VisualTestContext,
+) {
+    let (app_root, shell, mut window) = full_shell_window(test_cx);
+    let host_root = tempfile::tempdir().expect("scratch provider host data");
+    let host = crate::runtime_data::test_support::start_test_host(host_root.path().to_owned())
+        .expect("scratch provider host starts");
+    open_settings_with_test_host(&shell, &mut window, &host);
+    (app_root, host_root, host, shell, window)
+}
+
+fn dialog_state(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) -> (AppDestination, bool, Vec<String>) {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let destination = shell.read(cx).destination;
+        let open = gpui_component::WindowExt::has_active_dialog(window, cx);
+        let labels = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect();
+        (destination, open, labels)
+    })
+}
+
 #[gpui::test]
 fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
@@ -480,12 +626,7 @@ fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
 
 #[gpui::test]
 fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(1280.), px(800.)));
+    let (_app_root, shell, mut window) = full_shell_window(cx);
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.destination = AppDestination::Seats;
@@ -509,6 +650,95 @@ fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppCon
             "Enter on toggle must not select a seat"
         );
         assert!(shell.sidebar_toggle_focus.is_focused(window));
+    });
+}
+
+#[gpui::test]
+async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestAppContext) {
+    let (_app_root, _host_root, mut host, shell, mut window) = full_shell_with_test_host(test_cx);
+    assert!(focus_visible_label(&mut window, "Add provider").await);
+
+    press_offscreen_key(&mut window, "enter");
+    let (destination, open, labels) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(open, "Enter on Add provider opens its chooser");
+    assert!(labels.iter().any(|label| label == "Cancel"));
+    assert!(
+        focus_visible_label(
+            &mut window,
+            "OpenAI-compatible. Local servers and compatible APIs"
+        )
+        .await
+    );
+
+    press_offscreen_key(&mut window, "enter");
+    let (destination, open, labels) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(
+        open,
+        "Enter activates the focused choice without confirming the dialog"
+    );
+    assert!(labels.iter().any(|label| label == "Server URL"));
+    assert!(labels.iter().any(|label| label == "Back to providers"));
+    assert!(click_visible_label(&mut window, "Back to providers"));
+    assert!(
+        focus_visible_label(
+            &mut window,
+            "OpenAI-compatible. Local servers and compatible APIs"
+        )
+        .await
+    );
+    press_offscreen_key(&mut window, "escape");
+    let (destination, open, _) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(!open, "Escape closes the provider chooser");
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn provider_chooser_supports_escape_and_pointer_cancel(test_cx: &mut gpui::TestAppContext) {
+    let (_app_root, _host_root, mut host, shell, mut window) = full_shell_with_test_host(test_cx);
+    assert!(focus_visible_label(&mut window, "Add provider").await);
+
+    press_offscreen_key(&mut window, "enter");
+    let (destination, open, _) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(open);
+    press_offscreen_key(&mut window, "escape");
+    let (destination, open, _) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(!open, "Escape closes the chooser");
+
+    assert!(focus_visible_label(&mut window, "Add provider").await);
+    press_offscreen_key(&mut window, "enter");
+    let (destination, open, _) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(open);
+    assert!(click_visible_label(&mut window, "Cancel"));
+    let (destination, open, _) = dialog_state(&shell, &mut window);
+    assert_eq!(destination, AppDestination::Settings);
+    assert!(!open, "pointer Cancel closes the chooser");
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContext) {
+    let (_app_root, shell, mut window) = full_shell_window(test_cx);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, _cx| {
+            assert!(!shell.snapshot.seats.is_empty());
+            shell.destination = AppDestination::ProjectHome;
+            shell.selected_index = None;
+            shell.rail_index = 0;
+            shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.destination, AppDestination::Seats);
+        assert_eq!(shell.selected_index, Some(0));
     });
 }
 
