@@ -15,7 +15,7 @@ impl Runtime {
     /// Reads one authenticated page of an outcome's evidence for a local user.
     ///
     /// Store authorization and exact evidence-index membership are rechecked for every page.
-    /// Legacy or unsupported commitments return a typed unavailable result without file access.
+    /// Artifacts without a supported commitment return a typed unavailable result without file access.
     ///
     /// # Errors
     /// Returns a Store error for authorization, cursor, or outcome revision failures, or a generic
@@ -54,7 +54,7 @@ impl Runtime {
                 }
                 let Some(commitment) = artifact.integrity_commitment.as_ref() else {
                     return Ok(WorkEvidenceArtifactRead::Unavailable(
-                        WorkEvidenceArtifactUnavailableReason::LegacyWithoutCommitment,
+                        WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
                     ));
                 };
                 if commitment.version != merkle::COMMITMENT_VERSION {

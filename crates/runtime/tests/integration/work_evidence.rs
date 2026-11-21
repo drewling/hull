@@ -512,14 +512,14 @@ async fn artifact_pages_fail_closed_when_content_or_proof_index_is_missing() {
 }
 
 #[tokio::test]
-async fn legacy_evidence_stays_visible_but_is_unavailable() {
+async fn evidence_without_commitment_stays_visible_but_is_unavailable() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
-    let bytes = b"legacy evidence";
+    let bytes = b"uncommitted evidence";
     let artifact = ArtifactRef {
-        path: ProjectRelativePath::new(format!("{project}/legacy.txt")).unwrap(),
+        path: ProjectRelativePath::new(format!("{project}/uncommitted.txt")).unwrap(),
         content_hash: ContentHash::sha256(bytes),
         media_type: Some("text/plain".into()),
         integrity_commitment: None,
@@ -528,7 +528,10 @@ async fn legacy_evidence_stays_visible_but_is_unavailable() {
         tool_turn(
             "outcome",
             "project.complete_work",
-            serde_json::json!({"result":"Completed with legacy evidence", "evidence":[artifact.clone()]}),
+            serde_json::json!({
+                "result": "Completed with evidence without an integrity commitment",
+                "evidence": [artifact.clone()],
+            }),
         ),
         text_turn("Done"),
     ]));
@@ -557,7 +560,7 @@ async fn legacy_evidence_stays_visible_but_is_unavailable() {
             .work_evidence_artifact_page_for_user(&context, selection, None)
             .await,
         Ok(WorkEvidenceArtifactRead::Unavailable(
-            WorkEvidenceArtifactUnavailableReason::LegacyWithoutCommitment
+            WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment
         ))
     ));
     let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
