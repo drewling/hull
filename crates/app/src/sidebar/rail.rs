@@ -130,7 +130,7 @@ pub(super) fn seat_list(
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(rail_seat_row(seat, row_state, context));
+                .child(rail_seat_row(seat, &row_state, context));
             #[cfg(test)]
             let row = if index + 1 == seats.len() {
                 row.debug_selector(|| "rail-seat-last".to_owned())
@@ -169,10 +169,11 @@ pub(super) fn seat_avatar(
     let theme = cx.hull_theme();
     let (path, tone) = crate::seat_symbol::seat_symbol(seat.seat);
     let status = app_seat_status_for_view(seat);
+    #[cfg(test)]
+    let test_ordinal = collision_ordinal.unwrap_or_default();
 
-    div()
-        .size(px(size))
-        .relative()
+    let symbol = div()
+        .size(px(SEAT_SYMBOL_SIZE))
         .flex()
         .items_center()
         .justify_center()
@@ -181,34 +182,47 @@ pub(super) fn seat_avatar(
                 .path(path)
                 .size(px(SEAT_SYMBOL_SIZE))
                 .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
-        )
+        );
+    #[cfg(test)]
+    let symbol = symbol.debug_selector(move || format!("seat-avatar-symbol-{test_ordinal}"));
+
+    div()
+        .size(px(size))
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(symbol)
         .when(status == AppSeatStatus::Running, |avatar| {
-            avatar.child(
-                div()
-                    .absolute()
-                    .right(px(0.))
-                    .bottom(px(0.))
-                    .child(status_dot(status, cx)),
-            )
+            let running_dot = div()
+                .absolute()
+                .right(px(0.))
+                .bottom(px(0.))
+                .child(status_dot(status, cx));
+            #[cfg(test)]
+            let running_dot = running_dot
+                .debug_selector(move || format!("seat-avatar-running-dot-{test_ordinal}"));
+            avatar.child(running_dot)
         })
         .when_some(collision_ordinal, |avatar, ordinal| {
-            avatar.child(
-                div()
-                    .absolute()
-                    .top(px(spacing::XXS))
-                    .right(px(spacing::XXS))
-                    .min_w(px(spacing::SM))
-                    .h(px(spacing::SM))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme.text)
-                    .text_size(px(LABEL_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.surface)
-                    .child(ordinal.to_string()),
-            )
+            let badge = div()
+                .absolute()
+                .top(px(-spacing::XXS))
+                .right(px(-spacing::XS))
+                .min_w(px(spacing::SM))
+                .h(px(spacing::SM))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.text)
+                .text_size(px(LABEL_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.surface)
+                .child(ordinal.to_string());
+            #[cfg(test)]
+            let badge = badge.debug_selector(move || format!("seat-avatar-badge-{test_ordinal}"));
+            avatar.child(badge)
         })
 }
 
@@ -253,7 +267,7 @@ fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
 
 fn rail_seat_row(
     seat: &hull_core::SeatView,
-    state: RailSeatRowState,
+    state: &RailSeatRowState,
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
     let seat_id = seat.seat;

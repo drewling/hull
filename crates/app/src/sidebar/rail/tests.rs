@@ -1,4 +1,7 @@
-use super::{SIDEBAR_RAIL_BUTTON, rail_item, seat_rail_labels, seat_symbol_collision_ordinals};
+use super::{
+    SIDEBAR_RAIL_AVATAR_SIZE, SIDEBAR_RAIL_BUTTON, rail_item, seat_avatar, seat_rail_labels,
+    seat_symbol_collision_ordinals,
+};
 use gpui::{
     AppContext as _, InteractiveElement, IntoElement, ParentElement, Render, Styled, div, px,
 };
@@ -23,6 +26,41 @@ impl Render for RailItems {
     }
 }
 
+struct CollisionAvatars {
+    seats: Vec<hull_core::SeatView>,
+}
+
+impl Render for CollisionAvatars {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let ordinals = seat_symbol_collision_ordinals(&self.seats);
+        div()
+            .flex()
+            .flex_col()
+            .children(self.seats.iter().map(|seat| {
+                let seat_id = seat.seat;
+                div()
+                    .w(px(crate::sidebar::SIDEBAR_RAIL_WIDTH))
+                    .h(px(SIDEBAR_RAIL_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(rail_item(
+                        format!("collision-seat-rail-{seat_id}"),
+                        seat.display_name.clone(),
+                        false,
+                        false,
+                        seat_avatar(
+                            seat,
+                            SIDEBAR_RAIL_AVATAR_SIZE,
+                            ordinals.get(&seat_id).copied(),
+                            cx,
+                        ),
+                    ))
+                    .into_any_element()
+            }))
+    }
+}
+
 fn observed_item(id: &'static str, label: &'static str, selected: bool) -> impl IntoElement {
     div().debug_selector(move || id.to_owned()).child(rail_item(
         id,
@@ -31,6 +69,22 @@ fn observed_item(id: &'static str, label: &'static str, selected: bool) -> impl 
         false,
         div().size(px(16.)),
     ))
+}
+
+fn bounds_overlap(first: &gpui::Bounds<gpui::Pixels>, second: &gpui::Bounds<gpui::Pixels>) -> bool {
+    let first_left = f32::from(first.origin.x);
+    let first_top = f32::from(first.origin.y);
+    let first_right = first_left + f32::from(first.size.width);
+    let first_bottom = first_top + f32::from(first.size.height);
+    let second_left = f32::from(second.origin.x);
+    let second_top = f32::from(second.origin.y);
+    let second_right = second_left + f32::from(second.size.width);
+    let second_bottom = second_top + f32::from(second.size.height);
+
+    first_left < second_right
+        && second_left < first_right
+        && first_top < second_bottom
+        && second_top < first_bottom
 }
 
 fn seat_id_with_bits(high: u64, low: u64) -> SeatId {
@@ -119,6 +173,55 @@ fn collision_ordinals_leave_tooltip_and_accessible_name_unchanged() {
         ("Lead, idle status".to_owned(), "Lead".to_owned())
     );
     assert_eq!(seat_rail_labels(&first), original_labels);
+}
+
+#[gpui::test]
+fn collision_badges_do_not_cover_symbols_or_running_dots(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let project = ProjectId::new();
+    let mut first = synthetic_seat_view(project, seat_id_with_bits(7, 1), "Lead");
+    let mut second = synthetic_seat_view(project, seat_id_with_bits(99, 321), "Builder");
+    first.execution = ExecutionState::Running;
+    second.execution = ExecutionState::Running;
+    let seats = vec![first.clone(), second.clone()];
+    let (_view, window) = cx.add_window_view(move |window, cx| {
+        let content = cx.new(|_| CollisionAvatars { seats });
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(gpui::size(px(crate::sidebar::SIDEBAR_RAIL_WIDTH), px(72.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    for (symbol_selector, badge_selector, running_dot_selector) in [
+        (
+            "seat-avatar-symbol-1",
+            "seat-avatar-badge-1",
+            "seat-avatar-running-dot-1",
+        ),
+        (
+            "seat-avatar-symbol-2",
+            "seat-avatar-badge-2",
+            "seat-avatar-running-dot-2",
+        ),
+    ] {
+        let symbol = window
+            .debug_bounds(symbol_selector)
+            .expect("seat symbol bounds");
+        let badge = window
+            .debug_bounds(badge_selector)
+            .expect("collision badge bounds");
+        let running_dot = window
+            .debug_bounds(running_dot_selector)
+            .expect("running dot bounds");
+
+        assert!(
+            !bounds_overlap(&badge, &symbol),
+            "badge covers symbol: {badge_selector}"
+        );
+        assert!(
+            !bounds_overlap(&badge, &running_dot),
+            "badge covers running dot: {badge_selector}"
+        );
+    }
 }
 
 #[gpui::test]
