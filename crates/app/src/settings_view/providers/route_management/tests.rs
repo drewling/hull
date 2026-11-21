@@ -1,5 +1,5 @@
 use crate::settings_view::SettingsView;
-use gpui::{AppContext, TestAppContext, VisualTestContext};
+use gpui::{AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use hull_runtime::ProviderRouteCredentialMode;
 use std::{
     io::{Read, Write},
@@ -100,6 +100,67 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
         before,
         "cancel does not persist a route"
     );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let add_enabled = window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            view.provider_profiles.route_management.can_add_route()
+        })
+    });
+    assert!(add_enabled, "provider Add trigger is enabled");
+
+    for key in ["enter", "space"] {
+        let mut focused = false;
+        for _ in 0..32 {
+            window.update(|window, cx| {
+                window.focus_next(cx);
+                window.draw(cx).clear(cx);
+            });
+            focused = window.update(|window, _| {
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|snapshot| {
+                        snapshot.label() == Some("Add provider") && snapshot.focused() == Some(true)
+                    })
+            });
+            if focused {
+                break;
+            }
+        }
+        assert!(focused, "Add provider is keyboard focusable");
+        let keystroke = Keystroke::parse(key).expect("valid button activation key");
+        window.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(KeyUpEvent { keystroke });
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let labels = rendered_labels(&mut window);
+        let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
+        assert!(dialog_open, "{key} opens the Add provider dialog");
+        assert!(
+            labels
+                .iter()
+                .any(|label| label == "OpenAI. Connect with an API key"),
+            "{key} opens the provider chooser"
+        );
+        window.simulate_keystrokes("escape");
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
+        assert!(!dialog_open, "Escape closes the provider chooser");
+    }
+
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

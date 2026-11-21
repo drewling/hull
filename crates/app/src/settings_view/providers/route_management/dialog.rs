@@ -24,13 +24,44 @@ pub(super) fn render_add_dialog(
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
-    Dialog::new(cx)
-        .trigger(
-            Button::new("settings-provider-add")
-                .label("Add provider")
-                .small()
-                .disabled(!enabled),
-        )
+    let keyboard_display = display.clone();
+    let keyboard_content = weak_content.clone();
+    let keyboard_close = weak_close.clone();
+    let trigger = Button::new("settings-provider-add")
+        .label("Add provider")
+        .small()
+        .disabled(!enabled)
+        .on_click(move |event, window, app| {
+            if !matches!(event, gpui::ClickEvent::Keyboard(_))
+                || gpui_component::WindowExt::has_active_dialog(window, app)
+            {
+                return;
+            }
+            let display = keyboard_display.clone();
+            let weak_content = keyboard_content.clone();
+            let weak_close = keyboard_close.clone();
+            gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
+                configured_add_dialog(
+                    dialog,
+                    display.clone(),
+                    weak_content.clone(),
+                    weak_close.clone(),
+                )
+            });
+        });
+    configured_add_dialog(Dialog::new(cx), display, weak_content, weak_close)
+        .trigger(trigger)
+        .into_any_element()
+}
+
+fn configured_add_dialog(
+    dialog: Dialog,
+    display: AddDialogDisplay,
+    weak_content: gpui::WeakEntity<SettingsView>,
+    weak_close: gpui::WeakEntity<SettingsView>,
+) -> Dialog {
+    let content_entity = weak_content.clone();
+    dialog
         .title("Add provider")
         .width(px(crate::components::DIALOG_WIDTH))
         .content(move |content, _window, app| {
@@ -40,7 +71,7 @@ pub(super) fn render_add_dialog(
                 (route_management.dialog_display(), enabled)
             });
             let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
-            render_add_content(content, &display, enabled, weak_content.clone(), app)
+            render_add_content(content, &display, enabled, content_entity.clone(), app)
         })
         .footer(
             DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel"))),
@@ -54,7 +85,6 @@ pub(super) fn render_add_dialog(
                 })
                 .ok();
         })
-        .into_any_element()
 }
 
 fn submit_label(display: &AddDialogDisplay) -> &'static str {
