@@ -340,8 +340,8 @@ impl ContinuationConflictFixture {
     )]
     fn create_completed_task(&self) {
         use hull_core::{
-            ArtifactRef, AttemptId, CommandId, ContentHash, CreateWorkInput, ProjectRelativePath,
-            RunId, RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            ArtifactRef, AttemptId, ContentHash, CreateWorkInput, ProjectRelativePath, RunId,
+            RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
         use hull_runtime::NewRun;
 
@@ -355,7 +355,6 @@ impl ContinuationConflictFixture {
             .unwrap();
         self.executor
             .block_on(self.runtime.create_seat(
-                CommandId::new(),
                 self.project,
                 self.seat,
                 "Worker".into(),

@@ -2,8 +2,8 @@ use super::*;
 use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId,
-    Scope, SeatId, TaskId, TodoStatus, ToolCallId,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunContext, RunId, Scope, SeatId,
+    TaskId, TodoStatus, ToolCallId,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -394,13 +394,7 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Todo seat".into(),
-            "builder".into(),
-        )
+        .create_seat(project, seat, "Todo seat".into(), "builder".into())
         .await
         .unwrap();
     runtime

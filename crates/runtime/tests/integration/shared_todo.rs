@@ -129,13 +129,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
         .seat
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     let lead_task = TaskId::new();

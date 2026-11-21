@@ -380,13 +380,7 @@ pub(super) mod tests {
         let (mut snapshot, answer) = crate::decisions::test_support::fixture();
         let setup = data.executor.spawn(async move {
             runtime
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    seat,
-                    "Requester".into(),
-                    "worker".into(),
-                )
+                .create_seat(project, seat, "Requester".into(), "worker".into())
                 .await
                 .unwrap();
             runtime
@@ -525,13 +519,7 @@ pub(super) mod tests {
         let project = data.project();
         let seat = SeatId::new();
         executor
-            .block_on(runtime.create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker".into(),
-                "worker".into(),
-            ))
+            .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
             .unwrap();
         for _ in 0..101 {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();

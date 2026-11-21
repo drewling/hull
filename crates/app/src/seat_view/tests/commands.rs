@@ -72,13 +72,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
         .block_on(runtime.create_project(project, "Project".into(), root.path().to_owned()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Builder".into(), "worker".into()))
         .unwrap();
     let seat_view = executor
         .block_on(runtime.seat_view_snapshot(project, 10))

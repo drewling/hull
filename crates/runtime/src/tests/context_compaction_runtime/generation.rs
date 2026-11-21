@@ -28,13 +28,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "compaction-worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "compaction-worker".into(), "worker".into())
         .await
         .unwrap();
     let source_message = Message::new(

@@ -33,13 +33,7 @@ async fn fixture() -> (
         .unwrap();
     let seat = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

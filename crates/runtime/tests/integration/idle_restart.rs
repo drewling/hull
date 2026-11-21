@@ -126,13 +126,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime

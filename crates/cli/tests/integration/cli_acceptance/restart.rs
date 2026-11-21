@@ -82,7 +82,6 @@ async fn headless_run_reopens_the_store_and_keeps_seats_after_process_kill() {
     let seat = SeatId::new();
     runtime
         .create_seat(
-            CommandId::new(),
             project,
             seat,
             "Restart acceptance seat".into(),

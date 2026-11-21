@@ -63,13 +63,7 @@ fn project_with_work(
     let seat = SeatId::new();
     let task = TaskId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
         .unwrap();
     executor
         .block_on(runtime.create_task(project, task, "Work".into(), seat))
@@ -190,13 +184,7 @@ async fn unrelated_project_changes_do_not_restart_a_mounted_home_read(
     receive_with_window(&mut read_started, window).await;
     let held = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            other,
-            SeatId::new(),
-            "Other worker".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(other, SeatId::new(), "Other worker".into(), "worker".into()))
         .unwrap();
     release_read.send(()).unwrap();
     window

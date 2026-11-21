@@ -137,13 +137,7 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
 async fn create_seats(runtime: &Runtime, project: ProjectId, seats: [(SeatId, TaskId); 2]) {
     for (seat, task) in seats {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, "Worker".into(), "worker".into())
             .await
             .unwrap();
         runtime

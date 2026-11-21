@@ -139,13 +139,7 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         ))
         .expect("test project");
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".to_owned(),
-            "worker".to_owned(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
         .expect("test seat");
     let authored = executor
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))
@@ -221,7 +215,7 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
 async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
-    use hull_core::{CommandId, ProjectId, SeatId};
+    use hull_core::{ProjectId, SeatId};
     use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
@@ -250,13 +244,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
         ))
         .expect("test project");
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".to_owned(),
-            "worker".to_owned(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
         .expect("test seat");
 
     let data = crate::runtime_data::RuntimeProjectData::for_test(
@@ -345,13 +333,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         ))
         .expect("test project");
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".to_owned(),
-            "worker".to_owned(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
         .expect("test seat");
     let authored = executor
         .block_on(runtime.author_routine_input(project, "Complete the task".to_owned()))

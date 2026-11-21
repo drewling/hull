@@ -35,13 +35,7 @@ impl Fixture {
             )
             .await?;
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker".into(),
-                "implementer".into(),
-            )
+            .create_seat(project, seat, "Worker".into(), "implementer".into())
             .await?;
         Ok(Self {
             _directory: directory,

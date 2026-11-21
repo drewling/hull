@@ -257,13 +257,7 @@ async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, 
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     (project, seat)
@@ -899,13 +893,7 @@ async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -1018,13 +1006,7 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -1155,13 +1137,7 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime

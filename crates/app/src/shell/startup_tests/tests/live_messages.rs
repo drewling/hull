@@ -1,7 +1,7 @@
 use super::*;
 use crate::{runtime_data::test_support, seat_view::SeatViewTarget};
 use futures_util::FutureExt as _;
-use hull_core::{CommandId, LastActivity, SeatId};
+use hull_core::{LastActivity, SeatId};
 use hull_runtime::ShutdownMode;
 
 #[expect(
@@ -319,23 +319,11 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
     let project = data.project();
     let seat = SeatId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
         .unwrap();
     let lead = SeatId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            lead,
-            "Lead".into(),
-            "lead".into(),
-        ))
+        .block_on(runtime.create_seat(project, lead, "Lead".into(), "lead".into()))
         .unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

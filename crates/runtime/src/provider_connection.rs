@@ -520,13 +520,7 @@ mod tests {
             .await
             .unwrap();
         runtime
-            .create_seat(
-                hull_core::CommandId::new(),
-                project,
-                seat,
-                "Builder".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, "Builder".into(), "worker".into())
             .await
             .unwrap();
         (runtime, data_dir, settings, project, seat)

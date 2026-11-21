@@ -60,7 +60,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
         fixture
             .runtime
             .create_seat(
-                CommandId::new(),
                 other_project,
                 other_owner,
                 "Other owner".into(),

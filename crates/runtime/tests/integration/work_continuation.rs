@@ -51,13 +51,7 @@ async fn create_project_and_task(
 
 async fn create_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
 }

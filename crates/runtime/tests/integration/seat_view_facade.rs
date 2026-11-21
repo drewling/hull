@@ -22,13 +22,7 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
 }

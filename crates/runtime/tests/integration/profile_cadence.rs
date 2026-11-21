@@ -91,13 +91,7 @@ async fn profile_project(runtime: &Runtime, root: &std::path::Path) -> (ProjectI
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Requester".into(), "worker".into())
         .await
         .unwrap();
     (project, seat)

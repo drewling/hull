@@ -81,13 +81,7 @@ async fn seed_project_work(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -634,13 +628,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
     let (decision, option) = create_block(&store, project, requester, task, false);
     let worker = SeatId::new();
     setup
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Responder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Responder".into(), "worker".into())
         .await
         .unwrap();
     setup

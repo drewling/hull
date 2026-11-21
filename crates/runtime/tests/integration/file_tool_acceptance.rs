@@ -1,6 +1,4 @@
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, ShutdownMode, ToolRegistration,
@@ -266,13 +264,7 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
         .create_project(project, "external", &fs::canonicalize(&root).unwrap())
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -1093,13 +1085,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            owner,
-            "Owner".into(),
-            "worker".into(),
-        )
+        .create_seat(other_project, owner, "Owner".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -1140,7 +1126,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .unwrap();
     runtime
         .create_seat(
-            CommandId::new(),
             protected_project,
             own_seat,
             "Owner".into(),
@@ -1192,7 +1177,6 @@ async fn create_file_project_and_task(
         .unwrap();
     runtime
         .create_seat(
-            CommandId::new(),
             project,
             owner,
             "File tool owner".into(),

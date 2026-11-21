@@ -33,13 +33,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     let request = parse_args(&[
