@@ -100,7 +100,7 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "This Store acceptance test covers canonical evidence selection, scoped cursors, legacy behavior, and run-owner separation."
+    reason = "This Store acceptance test covers canonical evidence selection, scoped cursors, missing-commitment behavior, and run-owner separation."
 )]
 fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let directory = tempfile::tempdir().unwrap();
@@ -140,8 +140,8 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             }),
         },
         ArtifactRef {
-            path: ProjectRelativePath::new("outputs/legacy.json").unwrap(),
-            content_hash: ContentHash::sha256(b"legacy"),
+            path: ProjectRelativePath::new("outputs/uncommitted.json").unwrap(),
+            content_hash: ContentHash::sha256(b"uncommitted artifact"),
             media_type: Some("application/json".into()),
             integrity_commitment: None,
         },
@@ -231,7 +231,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     for (evidence_index, reason) in [
         (
             1,
-            hull_core::WorkEvidenceArtifactUnavailableReason::LegacyWithoutCommitment,
+            hull_core::WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
         ),
         (
             2,

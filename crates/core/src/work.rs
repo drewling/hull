@@ -232,7 +232,7 @@ pub struct WorkEvidenceArtifactPage {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkEvidenceArtifactUnavailableReason {
-    LegacyWithoutCommitment,
+    MissingIntegrityCommitment,
     UnsupportedCommitmentVersion,
 }
 
