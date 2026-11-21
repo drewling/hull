@@ -1,6 +1,6 @@
 use super::create_project;
 use hull_core::CreateWorkInput;
-use hull_core::{Actor, AttemptId, CommandId, RunId, RunTarget, SeatId, TaskId};
+use hull_core::{Actor, AttemptId, RunId, RunTarget, SeatId, TaskId};
 use hull_store::{NewRun, Store};
 use tempfile::TempDir;
 
@@ -13,7 +13,7 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
     let owner = SeatId::new();
     let task = TaskId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {

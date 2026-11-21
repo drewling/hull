@@ -1,8 +1,8 @@
 use super::{
-    Actor, ArtifactRef, CommandId, MAX_PROJECT_ROSTER_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS,
-    ProjectId, SeatId, Store, StoreError, TaskId, Timestamp, WorkSnapshot, increment_work_revision,
-    parse_id, timestamp_text, validate_evidence_obligation, validate_work_not_cancelled,
-    work_scope, work_snapshot,
+    Actor, ArtifactRef, MAX_PROJECT_ROSTER_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId,
+    SeatId, Store, StoreError, TaskId, Timestamp, WorkSnapshot, increment_work_revision, parse_id,
+    timestamp_text, validate_evidence_obligation, validate_work_not_cancelled, work_scope,
+    work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -52,7 +52,6 @@ impl Store {
     )]
     pub fn set_task_blocked(
         &self,
-        _command_id: CommandId,
         task: TaskId,
         owner: SeatId,
         reason: Option<String>,

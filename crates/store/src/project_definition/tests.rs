@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{CommandId, ContentHash, ProjectRelativePath, SourceRevision};
+use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 
 fn source(path: &str, bytes: &[u8]) -> SourceRevision {
     SourceRevision::new(
@@ -190,13 +190,7 @@ fn reimport_rejects_an_unexpected_existing_seat_without_deleting_it() {
     store.import_project_definition(input.clone()).unwrap();
     let extra = SeatId::new();
     store
-        .create_seat(
-            CommandId::new(),
-            input.project,
-            extra,
-            "Local seat",
-            "worker",
-        )
+        .create_seat(input.project, extra, "Local seat", "worker")
         .unwrap();
     assert!(matches!(
         store.import_project_definition(input.clone()),
@@ -461,13 +455,7 @@ fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
         )
         .expect("create unrelated project");
     store
-        .create_seat(
-            CommandId::new(),
-            existing_project,
-            colliding_seat,
-            "Existing seat",
-            "worker",
-        )
+        .create_seat(existing_project, colliding_seat, "Existing seat", "worker")
         .expect("create unrelated seat");
 
     let mut input = definition(root.path().join("workspace"));

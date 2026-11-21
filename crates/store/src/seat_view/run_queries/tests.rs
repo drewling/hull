@@ -1,18 +1,12 @@
 use super::*;
-use crate::{AttemptId, CommandId, NewRun};
+use crate::{AttemptId, NewRun};
 use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{sync::mpsc, time::Duration};
 
 fn start_run(store: &Store, project: ProjectId, owner: SeatId, task: TaskId) -> RunId {
     store
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            &owner.to_string(),
-            "worker",
-        )
+        .create_seat(project, owner, &owner.to_string(), "worker")
         .unwrap();
     store.create_task(project, task, "Work", owner).unwrap();
     let run = RunId::new();

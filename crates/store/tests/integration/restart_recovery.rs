@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState,
-    RunTarget, SeatId, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    AttemptId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, RunTarget,
+    SeatId, TaskId, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_store::Store;
 use serde_json::json;
@@ -18,7 +18,7 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
         )
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();

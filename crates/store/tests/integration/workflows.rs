@@ -1,7 +1,7 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    CommandId, CreateMissionInput, CreateSliceInput, MissionId, ProjectId, RunId, Scope, SeatId,
-    SliceId, TaskId,
+    CreateMissionInput, CreateSliceInput, MissionId, ProjectId, RunId, Scope, SeatId, SliceId,
+    TaskId,
 };
 use hull_store::{
     MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError,
@@ -23,7 +23,7 @@ fn create_project_and_owner(store: &Store) -> (ProjectId, SeatId) {
         )
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     (project, owner)
 }
@@ -127,7 +127,7 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
         .create_project(project, "Project", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     store
         .create_mission(CreateMissionInput {
@@ -198,22 +198,13 @@ fn foreign_scope_and_owner_rejections_leave_no_work() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The workflow proves a blocked obligation prevents run admission through the public Store API."
-)]
 fn blocker_gates_run_admission() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(database(&directory)).unwrap();
     let (project, owner) = create_project_and_owner(&store);
     let task = create_work(&store, project, owner);
     store
-        .set_task_blocked(
-            CommandId::new(),
-            task,
-            owner,
-            Some("Awaiting input".to_owned()),
-        )
+        .set_task_blocked(task, owner, Some("Awaiting input".to_owned()))
         .unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(snapshot.blocked_reason.as_deref(), Some("Awaiting input"));
@@ -243,16 +234,13 @@ fn blocker_gates_run_admission() {
         Err(StoreError::RunNotFound)
     ));
 
-    store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert_eq!(unblocked.blocked_reason, None);
 
     store.begin_run(&new_run).unwrap();
     store
         .set_task_blocked(
-            CommandId::new(),
             task,
             owner,
             Some("Pause before provider attempt".to_owned()),
@@ -271,7 +259,5 @@ fn blocker_gates_run_admission() {
         ),
         Err(StoreError::WorkBlocked)
     ));
-    store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
 }

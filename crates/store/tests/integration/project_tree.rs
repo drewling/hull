@@ -23,14 +23,14 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
             .unwrap();
     }
     store
-        .create_seat(CommandId::new(), foreign, foreign_seat, "Owner", "worker")
+        .create_seat(foreign, foreign_seat, "Owner", "worker")
         .unwrap();
     let foreign_task = TaskId::new();
     store
         .create_task(foreign, foreign_task, "Private work", foreign_seat)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     let mut ids = Vec::new();
     for name in ["First", "Second", "Third"] {
@@ -146,7 +146,7 @@ fn create_tree(
         .create_project(project, "Sidebar project", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
+        .create_seat(project, seat, "Builder", "implementer")
         .unwrap();
     for (mission, name) in [
         (first_mission, "First mission"),

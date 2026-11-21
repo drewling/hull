@@ -284,7 +284,7 @@ fn non_designated_member_can_create_a_pod() {
     create_lead_project(&store, directory.path(), project, lead);
     let worker = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .create_seat(project, worker, "Worker", "worker")
         .unwrap();
     let authority = lead_run_authority(&store, project, worker);
     store
@@ -311,7 +311,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     create_lead_project(&store, directory.path(), project, lead);
     let worker = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .create_seat(project, worker, "Worker", "worker")
         .unwrap();
     let authority = lead_run_authority(&store, project, worker);
     let new_seat = SeatId::new();

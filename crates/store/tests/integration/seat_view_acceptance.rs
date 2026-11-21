@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage,
-    Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
+    AttemptId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage, Role, RunId,
+    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -16,7 +16,7 @@ fn create_roster(
     store.create_project(project, "Roster", &root).unwrap();
     for seat in seats {
         store
-            .create_seat(CommandId::new(), project, *seat, "Seat", "builder")
+            .create_seat(project, *seat, "Seat", "builder")
             .unwrap();
     }
 }
