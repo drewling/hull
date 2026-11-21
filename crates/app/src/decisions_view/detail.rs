@@ -53,6 +53,9 @@ impl DecisionsView {
             .w_full()
             .key_context("Inbox")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
+                this.focus_inbox_choices(window, cx);
+            }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.handle_inbox_key(event, window, cx) {
                     cx.stop_propagation();

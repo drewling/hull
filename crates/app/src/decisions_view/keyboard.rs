@@ -1,6 +1,6 @@
 //! Keyboard routing for the native inbox.
 
-use super::{DecisionsView, INBOX_DETAIL_BREAKPOINT, detail};
+use super::{DecisionsView, FocusInboxChoices, INBOX_DETAIL_BREAKPOINT, detail};
 use gpui::{Context, Focusable, Window, px};
 
 impl DecisionsView {
@@ -43,7 +43,7 @@ impl DecisionsView {
             && !event.is_held
             && event.keystroke.modifiers == gpui::Modifiers::default()
         {
-            self.choice_focus_handle.focus(window, cx);
+            window.dispatch_action(Box::new(FocusInboxChoices), cx);
             window.prevent_default();
             return true;
         }
@@ -80,13 +80,11 @@ impl DecisionsView {
             && !self.inbox_detail_is_visible(window)
             && named_action == Some(InboxKeyAction::AcceptSelected)
         {
-            if !event.is_held
-                && let Some(id) = self.state.selected
-            {
-                self.select(id, true, window, cx);
+            if event.is_held {
+                window.prevent_default();
+                return true;
             }
-            window.prevent_default();
-            return true;
+            return self.dispatch_inbox_action(InboxKeyAction::AcceptSelected, window, cx);
         }
         let route = self.inbox_key_route_at_focus(named_action, focus, event, window);
         match route {
