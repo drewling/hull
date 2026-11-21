@@ -116,79 +116,95 @@ async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppCon
     assert!(add_enabled, "provider Add trigger is enabled");
 
     for key in ["enter", "space"] {
-        let mut focused = false;
-        for _ in 0..32 {
-            window.update(|window, cx| {
-                window.focus_next(cx);
-                window.draw(cx).clear(cx);
-            });
-            focused = window.update(|window, _| {
-                gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .any(|snapshot| {
-                        snapshot.label() == Some("Add provider") && snapshot.focused() == Some(true)
-                    })
-            });
-            if focused {
-                break;
-            }
-        }
-        assert!(focused, "Add provider is keyboard focusable");
-        let keystroke = Keystroke::parse(key).expect("valid button activation key");
-        window.simulate_event(KeyDownEvent {
-            keystroke: keystroke.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        window.simulate_event(KeyUpEvent { keystroke });
-        window.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        let labels = rendered_labels(&mut window);
-        let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
-        assert!(dialog_open, "{key} opens the Add provider dialog");
-        assert!(
-            labels
-                .iter()
-                .any(|label| label == "OpenAI. Connect with an API key"),
-            "{key} opens the provider chooser"
-        );
-        assert!(
-            labels.iter().any(|label| label == "Cancel"),
-            "{key} opens the configured dialog footer"
-        );
-        let minimum_choice_height =
-            px(crate::theme::LIST_ROW_HEIGHT + crate::theme::spacing::XXS * 2.0);
-        for label in [
-            "OpenAI. Connect with an API key",
-            "Anthropic. Connect with an API key",
-            "OpenRouter. Access models through OpenRouter",
-            "OpenAI-compatible. Local servers and compatible APIs",
-        ] {
-            let bounds = window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                gpui_kit::base::test_support::snapshots(window)
-                    .into_iter()
-                    .find(|snapshot| snapshot.label() == Some(label))
-                    .map(|snapshot| snapshot.bounds())
-            });
-            let bounds = bounds.expect("provider choice is laid out");
-            assert!(
-                bounds.size.height >= minimum_choice_height,
-                "{label} reserves enough height for its title, subtitle, and shared padding"
-            );
-        }
-        window.simulate_keystrokes("escape");
-        window.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-        });
-        let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
-        assert!(!dialog_open, "Escape closes the provider chooser");
+        focus_and_activate_add_provider(&mut window, key);
+        assert_provider_chooser_open(&mut window, key);
+        assert_provider_choices_have_minimum_height(&mut window);
+        close_provider_chooser_with_escape(&mut window);
     }
 
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+fn focus_and_activate_add_provider(window: &mut VisualTestContext, key: &str) {
+    let mut focused = false;
+    for _ in 0..32 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        focused = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| {
+                    snapshot.label() == Some("Add provider") && snapshot.focused() == Some(true)
+                })
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "Add provider is keyboard focusable");
+    let keystroke = Keystroke::parse(key).expect("valid button activation key");
+    window.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(KeyUpEvent { keystroke });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+}
+
+fn assert_provider_chooser_open(window: &mut VisualTestContext, key: &str) {
+    let labels = rendered_labels(window);
+    let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
+    assert!(dialog_open, "{key} opens the Add provider dialog");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "OpenAI. Connect with an API key"),
+        "{key} opens the provider chooser"
+    );
+    assert!(
+        labels.iter().any(|label| label == "Cancel"),
+        "{key} opens the configured dialog footer"
+    );
+}
+
+fn assert_provider_choices_have_minimum_height(window: &mut VisualTestContext) {
+    let minimum_choice_height =
+        px(crate::theme::LIST_ROW_HEIGHT + crate::theme::spacing::XXS * 2.0);
+    for label in [
+        "OpenAI. Connect with an API key",
+        "Anthropic. Connect with an API key",
+        "OpenRouter. Access models through OpenRouter",
+        "OpenAI-compatible. Local servers and compatible APIs",
+    ] {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|snapshot| snapshot.label() == Some(label))
+                .map(|snapshot| snapshot.bounds())
+        });
+        let bounds = bounds.expect("provider choice is laid out");
+        assert!(
+            bounds.size.height >= minimum_choice_height,
+            "{label} reserves enough height for its title, subtitle, and shared padding"
+        );
+    }
+}
+
+fn close_provider_chooser_with_escape(window: &mut VisualTestContext) {
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let dialog_open = window.update(gpui_component::WindowExt::has_active_dialog);
+    assert!(!dialog_open, "Escape closes the provider chooser");
 }
 
 #[gpui::test]
