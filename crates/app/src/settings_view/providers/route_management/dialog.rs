@@ -247,6 +247,8 @@ fn render_provider_choice(
     let keyboard_weak = weak.clone();
     let button = Button::new(format!("provider-choice-{}", provider_key(provider)))
         .w_full()
+        .h_auto()
+        .py(px(spacing::XXS))
         .outline()
         .accessibility_label(format!("{title}. {description}"))
         .child(
@@ -258,18 +260,21 @@ fn render_provider_choice(
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .items_start()
                         .gap(px(spacing::XXXS))
                         .child(
                             div()
+                                .whitespace_normal()
                                 .text_size(px(BODY_SIZE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(title),
                         )
                         .child(
                             div()
+                                .whitespace_normal()
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.text_muted)
                                 .child(description),

@@ -1,5 +1,7 @@
 use crate::settings_view::SettingsView;
-use gpui::{AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px,
+};
 use hull_runtime::ProviderRouteCredentialMode;
 use std::{
     io::{Read, Write},
@@ -156,6 +158,27 @@ async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppCon
             labels.iter().any(|label| label == "Cancel"),
             "{key} opens the configured dialog footer"
         );
+        let minimum_choice_height =
+            px(crate::theme::LIST_ROW_HEIGHT + crate::theme::spacing::XXS * 2.0);
+        for label in [
+            "OpenAI. Connect with an API key",
+            "Anthropic. Connect with an API key",
+            "OpenRouter. Access models through OpenRouter",
+            "OpenAI-compatible. Local servers and compatible APIs",
+        ] {
+            let bounds = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|snapshot| snapshot.label() == Some(label))
+                    .map(|snapshot| snapshot.bounds())
+            });
+            let bounds = bounds.expect("provider choice is laid out");
+            assert!(
+                bounds.size.height >= minimum_choice_height,
+                "{label} reserves enough height for its title, subtitle, and shared padding"
+            );
+        }
         window.simulate_keystrokes("escape");
         window.update(|window, cx| {
             window.simulate_next_frame(cx);
