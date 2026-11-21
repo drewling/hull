@@ -2,8 +2,8 @@ use super::*;
 use crate::runtime_data::RuntimeProjectData;
 use hull_core::CreateWorkInput;
 use hull_core::{
-    ArtifactRef, CommandId, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath,
-    Scope, SeatId, Timestamp,
+    ArtifactRef, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath, Scope,
+    SeatId, Timestamp,
 };
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
@@ -105,13 +105,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
             .await
             .unwrap();
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, "Worker".into(), "worker".into())
             .await
             .unwrap();
         runtime

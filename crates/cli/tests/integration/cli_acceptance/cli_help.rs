@@ -1,7 +1,7 @@
 //! Real binary help coverage: no provider bootstrap or work admission.
 
 use hull_cli as cli;
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{ProjectId, SeatId};
 use hull_runtime::ShutdownMode;
 use serde_json::Value;
 use std::{
@@ -291,13 +291,7 @@ async fn slash_help_seat_requires_project_ownership_without_model_configuration(
     let foreign_seat = SeatId::new();
     for (project, seat) in [(project, seat), (foreign_project, foreign_seat)] {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                "Worker seat".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, "Worker seat".into(), "worker".into())
             .await
             .unwrap();
     }

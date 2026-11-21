@@ -171,23 +171,11 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         .unwrap();
     runtime.pin_project_roots().await.unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            source,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(source, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            target,
-            target_seat,
-            "Target worker".into(),
-            "worker".into(),
-        )
+        .create_seat(target, target_seat, "Target worker".into(), "worker".into())
         .await
         .unwrap();
     let lead = runtime

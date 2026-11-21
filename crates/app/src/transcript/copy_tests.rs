@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, ToolCallId,
-    ToolOutcome, ToolResult,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, ToolCallId, ToolOutcome,
+    ToolResult,
 };
 use hull_runtime::{Runtime, Store};
 use std::time::Duration;
@@ -30,13 +30,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         .block_on(runtime.create_project(project, "Copy test".into(), std::env::temp_dir()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat_id, "Builder".into(), "implementer".into()))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))

@@ -53,7 +53,6 @@ async fn work_commands_report_queued_creation_and_status_from_binary() {
     let seat = SeatId::new();
     runtime
         .create_seat(
-            CommandId::new(),
             project,
             seat,
             "CLI acceptance seat".into(),

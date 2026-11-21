@@ -39,13 +39,7 @@ async fn seed(
     }
     for (project, seat, name) in seats {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                name.into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat, name.into(), "worker".into())
             .await
             .unwrap();
     }

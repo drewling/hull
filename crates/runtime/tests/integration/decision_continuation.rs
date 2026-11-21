@@ -33,13 +33,7 @@ async fn create_project_and_seat_at_root(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Requester".into(), "worker".into())
         .await
         .unwrap();
 }

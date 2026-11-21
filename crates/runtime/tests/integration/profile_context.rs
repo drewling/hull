@@ -62,13 +62,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .unwrap();
     let worker = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     let policy = runtime.away_policy().await.unwrap();

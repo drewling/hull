@@ -12,13 +12,7 @@ async fn completed_large_message(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
@@ -113,13 +107,7 @@ async fn completed_hook_warnings(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();

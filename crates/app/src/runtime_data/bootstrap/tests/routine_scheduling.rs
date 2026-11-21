@@ -56,13 +56,7 @@ impl RoutineProofFixture {
                 .await
                 .expect("scratch project");
             runtime
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    target,
-                    "Support triage".into(),
-                    "worker".into(),
-                )
+                .create_seat(project, target, "Support triage".into(), "worker".into())
                 .await
                 .expect("requested routine seat");
         });

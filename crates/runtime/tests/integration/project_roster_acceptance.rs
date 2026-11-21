@@ -45,13 +45,7 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     )
     .await;
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            recipient,
-            "Teammate".into(),
-            "worker".into(),
-        )
+        .create_seat(project, recipient, "Teammate".into(), "worker".into())
         .await
         .unwrap();
     let running = runtime.clone();
@@ -157,13 +151,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -321,13 +309,7 @@ async fn send_oversized_worker_message(
     route: RouteId,
 ) {
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -504,7 +486,6 @@ async fn active_work_tool_keeps_work_when_seat_projection_exceeds_limit() {
     for index in 0..500 {
         runtime
             .create_seat(
-                CommandId::new(),
                 project,
                 SeatId::new(),
                 format!("Worker {index}"),
@@ -700,13 +681,7 @@ async fn create_active_target(
         .unwrap();
     let owner = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "Target worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, owner, "Target worker".into(), "worker".into())
         .await
         .unwrap();
     for task in tasks {
@@ -879,13 +854,7 @@ async fn drain_fixture_at(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
@@ -963,13 +932,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     let lead = runtime
@@ -1056,10 +1019,6 @@ fn configured_tools_cannot_shadow_common_cross_project_tools() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise the project tool across the page boundary through a worker run."
-)]
 async fn project_listing_includes_projects_after_the_first_page() {
     let root = TempDir::new().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -1109,13 +1068,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
     runtime.pin_project_roots().await.unwrap();
     let worker = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     run_team_request(&runtime, project, worker, &route).await;
@@ -1301,13 +1254,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     run_team_request(&runtime, project, worker, &route).await;
@@ -1445,13 +1392,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            source,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(source, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     run_team_request(&runtime, source, worker, &route).await;
@@ -1600,23 +1541,11 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            source,
-            sender,
-            "Sender".into(),
-            "worker".into(),
-        )
+        .create_seat(source, sender, "Sender".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            target,
-            recipient,
-            "Recipient".into(),
-            "worker".into(),
-        )
+        .create_seat(target, recipient, "Recipient".into(), "worker".into())
         .await
         .unwrap();
     let revision = runtime
@@ -1734,7 +1663,6 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let create_seat = CommandId::new();
 
     let runtime = Runtime::new(
         Store::open(&database).unwrap(),
@@ -1748,13 +1676,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            create_seat,
-            project,
-            seat,
-            "Runtime seat".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Runtime seat".into(), "implementer".into())
         .await
         .unwrap();
     let before_restart = runtime.project_roster(project, 10).await.unwrap();

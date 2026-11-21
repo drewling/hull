@@ -23,13 +23,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     let seat_arg = seat.to_string();
