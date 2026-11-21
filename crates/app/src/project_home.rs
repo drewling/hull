@@ -299,8 +299,18 @@ impl ProjectHomeModel {
         seat: &SeatView,
     ) -> (Option<String>, Option<String>) {
         let role = self.header_role_for_seat(seat.project, seat.seat);
-        let pod_name = match (self.project == seat.project, seat.pod, &self.pods) {
-            (true, Ok(Some(pod)), ProjectHomeSection::Ready(pods)) => pods
+        // The chat snapshot does not carry pod assignments; use the selected project's roster.
+        let pod_id = match (self.project == seat.project, &self.seats) {
+            (true, ProjectHomeSection::Ready(seats)) => seats
+                .iter()
+                .find(|candidate| {
+                    candidate.view.project == seat.project && candidate.view.seat == seat.seat
+                })
+                .and_then(|candidate| candidate.pod),
+            _ => None,
+        };
+        let pod_name = match (pod_id, &self.pods) {
+            (Some(pod), ProjectHomeSection::Ready(pods)) => pods
                 .iter()
                 .find(|candidate| candidate.project == seat.project && candidate.id == pod)
                 .map(|candidate| candidate.name.clone()),
