@@ -3,7 +3,7 @@ use crate::runtime_data::test_support::{
     occupy_host_read_slots, shutdown_test_host, start_test_host,
 };
 use crate::seat_view::SeatViewTarget;
-use gpui::{Entity, Render, prelude::*};
+use gpui::{Entity, Focusable, Render, prelude::*};
 use std::time::Duration;
 
 struct ChatHarness {
@@ -13,6 +13,67 @@ struct ChatHarness {
 impl Render for ChatHarness {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().child(self.view.clone())
+    }
+}
+
+struct ScriptedHost {
+    _root: tempfile::TempDir,
+    runtime: hull_runtime::Runtime,
+    executor: tokio::runtime::Runtime,
+    data: crate::runtime_data::RuntimeHostData,
+}
+
+impl ScriptedHost {
+    fn new() -> Self {
+        use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
+
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let route_id = RouteId::from("host-wake-test");
+        let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![
+            hull_runtime::testing::text_turn("Hull replied"),
+        ]));
+        let runtime =
+            crate::runtime_data::test_support::scripted_host_runtime(root.path(), provider);
+        let route_settings = HostProviderRouteSettings {
+            default_route: Some(route_id.clone()),
+            configured_routes: vec![route_id.clone()],
+            route_summaries: vec![ConfiguredRouteSummary {
+                id: route_id,
+                provider_id: "host-wake-test".into(),
+                credential_route: None,
+                model: "test".into(),
+                provider_name: "Scripted",
+                oauth_provider: None,
+                allows_keyless: true,
+                has_credential_metadata: false,
+            }],
+            ..Default::default()
+        };
+        runtime
+            .set_initial_host_provider_route_settings(route_settings.clone())
+            .unwrap();
+        let data = crate::runtime_data::RuntimeHostData::for_test(
+            runtime.clone(),
+            executor.handle().clone(),
+            hull_core::ProjectId::new(),
+            route_settings,
+        );
+        Self {
+            _root: root,
+            runtime,
+            executor,
+            data,
+        }
+    }
+
+    fn shutdown(self) {
+        self.executor
+            .block_on(self.runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 }
 
@@ -41,6 +102,65 @@ fn assert_status(window: &mut gpui::VisualTestContext, label: &str) {
                 .any(|item| item.role() == Some(gpui::Role::Status) && item.label() == Some(label))
         );
     });
+}
+
+async fn wait_for_matching_suggestions(
+    view: &Entity<SeatView>,
+    window: &mut gpui::VisualTestContext,
+    expected: &str,
+) {
+    window
+        .condition(view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label().is_some_and(|label| label.contains(expected)))
+        },
+    )
+    .await;
+}
+
+fn assert_selected_command_visible(
+    window: &mut gpui::VisualTestContext,
+    view: &Entity<SeatView>,
+    previously_selected: Option<&str>,
+) -> String {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let selected = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.ends_with(", selected"))
+            })
+            .expect("a command remains selected in the accessibility tree");
+        let label = selected.label().expect("selected command has a label");
+        if let Some(previously_selected) = previously_selected {
+            assert_ne!(label, previously_selected);
+        }
+        let scroll_bounds = view.read(cx).command_scroll.bounds();
+        assert!(
+            selected.bounds().top() >= scroll_bounds.top()
+                && selected.bounds().bottom() <= scroll_bounds.bottom(),
+            "selected command was clipped: row={:?}, bounds={scroll_bounds:?}",
+            selected.bounds()
+        );
+        assert!(
+            view.read(cx)
+                .editor
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        label.to_owned()
+    })
 }
 
 fn assert_discovery_error(window: &mut gpui::VisualTestContext, view: &Entity<SeatView>) {
@@ -192,6 +312,203 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
         })
         .await;
     assert_status(window, "No commands or skills match.");
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/hull-team");
+    window
+        .condition(&view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label().is_some_and(|label| {
+                    label.contains("/hull-team") && label.contains("Hull skill")
+                })
+            })
+        },
+    )
+    .await;
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.simulate_keystrokes("down");
+    let selected = assert_selected_command_visible(window, &view, None);
+    assert!(selected.contains("/hull-team"));
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team ");
+        assert!(view.transcript.read(cx).is_empty_hull_chat());
+        assert!(matches!(view.current_run, Ok(None)));
+        assert!(!view.composer_sending);
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    host.shutdown();
+}
+
+#[gpui::test]
+async fn held_enter_cannot_send_a_selected_command_but_release_allows_fresh_enter(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.simulate_keystrokes("down");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: enter.clone(),
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team ");
+        assert!(view.transcript.read(cx).is_empty_hull_chat());
+        assert!(matches!(view.current_run, Ok(None)));
+        assert!(!view.composer_sending);
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| view.editor.read(cx).value().is_empty())
+        .await;
+    assert!(
+        admitted.try_recv().is_ok(),
+        "fresh Enter after release sends"
+    );
+    host.shutdown();
+}
+
+#[gpui::test]
+async fn plain_enter_sends_when_command_suggestions_are_not_open(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("Hello Hull");
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.composer_sending
+                && view.editor.read(cx).value().is_empty()
+        })
+        .await;
+    assert!(admitted.try_recv().is_ok(), "plain Enter sends");
+    host.shutdown();
+}
+
+#[gpui::test]
+async fn escape_dismisses_suggestions_without_changing_the_draft(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.simulate_keystrokes("down");
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(!items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.contains("/hull-team"))
+        }));
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team");
+        assert!(matches!(view.current_run, Ok(None)));
+        assert!(!view.composer_sending);
+    });
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let commands = root.path().join(".agents/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    for index in 0..16 {
+        std::fs::write(
+            commands.join(format!("scroll-{index:02}.md")),
+            format!("---\ndescription: Scroll command {index}\n---\nPrompt"),
+        )
+        .unwrap();
+    }
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/scroll");
+    wait_for_matching_suggestions(&view, window, "/scroll-15").await;
+    let count = window.update(|_, cx| {
+        let Some(Ok(registry)) = view.read(cx).command_registry.as_ref() else {
+            return 0;
+        };
+        command_suggestion_indices(registry, "scroll").len()
+    });
+    assert_eq!(count, 16, "the fixture provides sixteen matching commands");
+    for _ in 0..count {
+        window.simulate_keystrokes("down");
+    }
+    let selected_before_up = assert_selected_command_visible(window, &view, None);
+    window.simulate_keystrokes("up");
+    assert_selected_command_visible(window, &view, Some(&selected_before_up));
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);

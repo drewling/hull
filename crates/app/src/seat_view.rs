@@ -121,6 +121,9 @@ pub(crate) struct SeatView {
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
     >,
     command_dismissed: Option<String>,
+    command_enter_pending: bool,
+    command_selected_index: Option<usize>,
+    command_scroll: gpui::ScrollHandle,
     transcript: Entity<crate::transcript::TranscriptView>,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
@@ -347,6 +350,8 @@ impl SeatView {
                 view.composer_notice = None;
                 if view.command_dismissed.as_deref() != Some(raw_text.as_str()) {
                     view.command_dismissed = None;
+                    view.command_selected_index = None;
+                    view.command_scroll.scroll_to_item(0);
                 }
                 view.update_command_suggestions(cx);
                 if let Some(dictation) = view.dictation(cx) {
@@ -403,6 +408,9 @@ impl SeatView {
             command_task: None,
             command_registry: None,
             command_dismissed: None,
+            command_enter_pending: false,
+            command_selected_index: None,
+            command_scroll: gpui::ScrollHandle::new(),
             transcript,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
@@ -498,6 +506,8 @@ impl SeatView {
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
+            self.command_selected_index = None;
+            self.command_scroll.scroll_to_item(0);
             self.composer_sending = false;
             self.project_lead = None;
             self.stop_requested_for = None;
