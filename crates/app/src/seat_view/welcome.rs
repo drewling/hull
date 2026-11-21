@@ -278,6 +278,11 @@ impl Render for SeatView {
 impl SeatView {
     fn with_command_suggestion_actions(container: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         container
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key.eq_ignore_ascii_case("enter") {
+                    this.command_enter_pending = false;
+                }
+            }))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
                 if this.editor.read(cx).focus_handle(cx).is_focused(window)
                     && this.handle_command_suggestion_action(
@@ -315,7 +320,8 @@ impl SeatView {
                 }
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
-                if this.editor.read(cx).focus_handle(cx).is_focused(window)
+                let selected = !this.command_enter_pending
+                    && this.editor.read(cx).focus_handle(cx).is_focused(window)
                     && this.handle_command_suggestion_action(
                         CommandSuggestionKeyAction::Enter {
                             secondary: action.secondary,
@@ -323,8 +329,9 @@ impl SeatView {
                         },
                         window,
                         cx,
-                    )
-                {
+                    );
+                if this.command_enter_pending || selected {
+                    this.command_enter_pending = true;
                     window.prevent_default();
                     cx.stop_propagation();
                 }

@@ -227,20 +227,21 @@ impl SeatView {
         let Some(query) = command_query(&text) else {
             return false;
         };
-        if self.command_task.is_some()
-            || self.command_registry.is_none()
-            || self.command_dismissed.as_deref() == Some(text.as_str())
-        {
+        if self.command_task.is_some() || self.command_dismissed.as_deref() == Some(text.as_str()) {
+            return false;
+        }
+        let indices = self
+            .command_registry
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map_or_else(Vec::new, |registry| {
+                command_suggestion_indices(registry, &query)
+            });
+        if indices.is_empty() {
             return false;
         }
         match action {
             CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown => {
-                let Some(Ok(registry)) = self.command_registry.as_ref() else {
-                    return false;
-                };
-                if command_suggestion_indices(registry, &query).is_empty() {
-                    return false;
-                }
                 self.step_command_selection(
                     matches!(action, CommandSuggestionKeyAction::MoveDown),
                     &query,
@@ -249,12 +250,6 @@ impl SeatView {
                 true
             }
             CommandSuggestionKeyAction::Escape => {
-                let Some(Ok(registry)) = self.command_registry.as_ref() else {
-                    return false;
-                };
-                if command_suggestion_indices(registry, &query).is_empty() {
-                    return false;
-                }
                 self.command_dismissed = Some(text);
                 self.command_selected_index = None;
                 cx.notify();
@@ -264,19 +259,17 @@ impl SeatView {
                 if secondary || shift {
                     return false;
                 }
-                let Some(Ok(registry)) = self.command_registry.as_ref() else {
-                    return false;
-                };
-                let indices = command_suggestion_indices(registry, &query);
                 let Some(selected) = self
                     .command_selected_index
                     .filter(|selected| indices.contains(selected))
                 else {
                     return false;
                 };
-                let Some(name) = registry
-                    .entries()
-                    .get(selected)
+                let Some(name) = self
+                    .command_registry
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok())
+                    .and_then(|registry| registry.entries().get(selected))
                     .map(|entry| entry.name.clone())
                 else {
                     return false;
