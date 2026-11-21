@@ -54,6 +54,7 @@ use shell::AppShell;
 
 actions!(hull_app, [ShowAbout, Quit]);
 
+const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
 const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
 
@@ -231,7 +232,7 @@ fn open_main_window(
                     px(TITLEBAR_LIGHT_POSITION),
                 )),
             }),
-            window_min_size: Some(size(px(760.), px(480.))),
+            window_min_size: Some(size(px(MAIN_WINDOW_MIN_WIDTH), px(480.))),
             show,
             ..Default::default()
         },
