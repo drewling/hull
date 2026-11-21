@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CommandId, HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
+use crate::{HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, Scope, SeatId,
     SeatModelRoute, SeatModelTarget, TaskId,
@@ -95,17 +95,11 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let active_run = RunId::new();

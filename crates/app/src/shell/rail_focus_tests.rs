@@ -562,7 +562,6 @@ fn stored_lookalike_seats() -> Vec<hull_core::SeatView> {
             for name in ["A\nB", "A\\nB"] {
                 runtime
                     .create_seat(
-                        hull_core::CommandId::new(),
                         project,
                         hull_core::SeatId::new(),
                         name.into(),

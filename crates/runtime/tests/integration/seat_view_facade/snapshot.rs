@@ -54,11 +54,9 @@ async fn persisted_running_without_a_runtime_execution_is_not_observed_active() 
         .create_project(project, "Scratch", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     store
         .begin_run(&hull_store::NewRun {
             id: run,
@@ -349,21 +347,15 @@ async fn setup_observation_work(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, pending, "Pending".into(), seat)
+        .create_task(project, pending, "Pending".into(), seat)
         .await
         .unwrap();
 }

@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, ProjectLeadState, RunId, SeatId};
+use hull_core::{ProjectId, ProjectLeadState, RunId, SeatId};
 use hull_store::{NewRun, Store, StoreError};
 
 fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
@@ -12,11 +12,9 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
         .create_project(project, "Project", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", owner)
-        .unwrap();
+    store.create_task(project, task, "Work", owner).unwrap();
     store
         .begin_run(&NewRun {
             id: run,

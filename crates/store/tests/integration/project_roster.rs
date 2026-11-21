@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{ProjectId, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -11,7 +11,6 @@ fn project_and_seat_roster_persists_after_reopen() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
-    let create_seat = CommandId::new();
     let seat = SeatId::new();
 
     let store = Store::open(&database).unwrap();
@@ -19,7 +18,7 @@ fn project_and_seat_roster_persists_after_reopen() {
         .create_project(project, "Hull", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(create_seat, project, seat, "Builder", "implementer")
+        .create_seat(project, seat, "Builder", "implementer")
         .unwrap();
     let initial = store.project_roster(project, 10).unwrap();
     assert_eq!(initial.project.id, project);
@@ -48,41 +47,23 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
 
     let seat = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
+        .create_seat(project, seat, "Builder", "implementer")
         .unwrap();
     assert!(
         store
-            .create_seat(CommandId::new(), project, SeatId::new(), "Invalid", "  ")
+            .create_seat(project, SeatId::new(), "Invalid", "  ")
             .is_err()
     );
     assert!(matches!(
-        store.create_seat(
-            CommandId::new(),
-            project,
-            SeatId::new(),
-            "Invalid",
-            &"r".repeat(129)
-        ),
+        store.create_seat(project, SeatId::new(), "Invalid", &"r".repeat(129)),
         Err(StoreError::InvalidSeatRole)
     ));
     assert!(matches!(
-        store.create_seat(
-            CommandId::new(),
-            project,
-            SeatId::new(),
-            "Invalid",
-            "bad\nrole"
-        ),
+        store.create_seat(project, SeatId::new(), "Invalid", "bad\nrole"),
         Err(StoreError::InvalidSeatRole)
     ));
     assert!(matches!(
-        store.create_seat(
-            CommandId::new(),
-            ProjectId::new(),
-            SeatId::new(),
-            "Orphan",
-            "implementer"
-        ),
+        store.create_seat(ProjectId::new(), SeatId::new(), "Orphan", "implementer"),
         Err(StoreError::ProjectNotFound)
     ));
     let other_project = ProjectId::new();
@@ -92,13 +73,7 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
         .create_project(other_project, "Other", &other_root)
         .unwrap();
     assert!(matches!(
-        store.create_seat(
-            CommandId::new(),
-            other_project,
-            seat,
-            "Wrong project",
-            "implementer"
-        ),
+        store.create_seat(other_project, seat, "Wrong project", "implementer"),
         Err(StoreError::SeatAlreadyExists)
     ));
     assert!(
@@ -123,13 +98,7 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
         .unwrap();
     for index in 0..3 {
         store
-            .create_seat(
-                CommandId::new(),
-                project,
-                SeatId::new(),
-                &format!("Seat {index}"),
-                "worker",
-            )
+            .create_seat(project, SeatId::new(), &format!("Seat {index}"), "worker")
             .unwrap();
     }
     let page = store.project_roster(project, 2).unwrap();
@@ -158,13 +127,7 @@ fn roster_pages_cover_every_seat_once() {
         .unwrap();
     for index in 0..501 {
         store
-            .create_seat(
-                CommandId::new(),
-                project,
-                SeatId::new(),
-                &format!("Seat {index}"),
-                "worker",
-            )
+            .create_seat(project, SeatId::new(), &format!("Seat {index}"), "worker")
             .unwrap();
     }
 
@@ -178,6 +141,14 @@ fn roster_pages_cover_every_seat_once() {
         .next_cursor
         .clone()
         .expect("501st seat has another page");
+    let other_project = ProjectId::new();
+    store
+        .create_project(other_project, "Other", std::path::Path::new("/other"))
+        .unwrap();
+    assert!(matches!(
+        store.project_seat_page(other_project, Some(&cursor), 500),
+        Err(StoreError::InvalidCursor)
+    ));
     let second = store
         .project_seat_page(project, Some(&cursor), 500)
         .unwrap();
@@ -255,13 +226,7 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     store.create_project(project, "Target", &root).unwrap();
     let target_seat = SeatId::new();
     store
-        .create_seat(
-            CommandId::new(),
-            project,
-            target_seat,
-            "Target seat",
-            "worker",
-        )
+        .create_seat(project, target_seat, "Target seat", "worker")
         .unwrap();
     let run = hull_core::RunId::new();
     store

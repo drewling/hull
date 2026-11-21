@@ -86,8 +86,9 @@ impl Runtime {
     /// Stdio servers require the captured shell environment; HTTP servers do not.
     ///
     /// # Errors
-    /// Returns an error if a server cannot connect or discover tools, or if Runtime registrations
-    /// contain duplicate or invalid identities.
+    /// Returns an error if Runtime construction fails. A server that cannot connect or discover
+    /// tools is skipped and reported by [`Runtime::project_mcp_failures`]; it does not alone fail
+    /// construction or disable healthy servers.
     pub async fn new_with_mcp_servers(
         store: Store,
         artifact_root: impl Into<PathBuf>,

@@ -4,7 +4,10 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, ffi::OsString, fs, path::Path};
 use thiserror::Error;
 
-use crate::{McpServerFailure, McpServerRegistration};
+use crate::{
+    McpServerFailure, McpServerRegistration, ProjectMcpStartupOutcome, ProjectMcpStartupServer,
+    ProjectMcpStartupSnapshot, ProjectMcpTransportKind,
+};
 
 const PROJECT_MCP_CONFIG: &str = ".mcp.json";
 
@@ -41,16 +44,35 @@ struct ProjectMcpServer {
     headers: BTreeMap<String, String>,
 }
 
+/// Loaded Runtime registrations, per-entry failures, and their safe startup metadata.
+pub(crate) struct LoadedProjectMcpServers {
+    pub(crate) registrations: Vec<McpServerRegistration>,
+    pub(crate) failures: Vec<McpServerFailure>,
+    pub(crate) snapshot: ProjectMcpStartupSnapshot,
+}
+
 /// Loads every server that parses and returns named failures for entries that are skipped. Unknown keys are ignored, so configs written for other tools work.
 pub(crate) fn load_project_mcp_servers(
     project: ProjectId,
     project_root: &Path,
 ) -> Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>), HostMcpConfigError> {
+    let loaded = load_project_mcp_startup_data(project, project_root)?;
+    Ok((loaded.registrations, loaded.failures))
+}
+
+pub(crate) fn load_project_mcp_startup_data(
+    project: ProjectId,
+    project_root: &Path,
+) -> Result<LoadedProjectMcpServers, HostMcpConfigError> {
     let path = project_root.join(PROJECT_MCP_CONFIG);
     let contents = match fs::read(&path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(LoadedProjectMcpServers {
+                registrations: Vec::new(),
+                failures: Vec::new(),
+                snapshot: ProjectMcpStartupSnapshot::default(),
+            });
         }
         Err(error) => return Err(HostMcpConfigError::Read(error)),
     };
@@ -59,21 +81,52 @@ pub(crate) fn load_project_mcp_servers(
     let revision = ContentHash::sha256(&contents);
     let mut registrations = Vec::new();
     let mut failures = Vec::new();
+    let mut snapshot = ProjectMcpStartupSnapshot::default();
     for (name, value) in config.servers {
+        let entry = ProjectMcpStartupServer {
+            name: (!name.trim().is_empty()).then(|| name.clone()),
+            transport: project_mcp_transport_kind(&value),
+            outcome: ProjectMcpStartupOutcome::Unknown,
+        };
         let parsed = serde_json::from_value::<ProjectMcpServer>(value)
             .map_err(|_| HostMcpConfigError::Invalid)
             .and_then(|server| {
                 parse_project_server(project, project_root, &name, &server, &revision)
             });
         match parsed {
-            Ok(registration) => registrations.push(registration),
-            Err(error) => failures.push(McpServerFailure {
-                server: name,
-                reason: error.to_string(),
-            }),
+            Ok(registration) => {
+                registrations.push(registration);
+                snapshot.servers.push(entry);
+            }
+            Err(error) => {
+                failures.push(McpServerFailure {
+                    server: name,
+                    reason: error.to_string(),
+                });
+                snapshot.servers.push(ProjectMcpStartupServer {
+                    outcome: ProjectMcpStartupOutcome::Skipped,
+                    ..entry
+                });
+            }
         }
     }
-    Ok((registrations, failures))
+    Ok(LoadedProjectMcpServers {
+        registrations,
+        failures,
+        snapshot,
+    })
+}
+
+fn project_mcp_transport_kind(value: &serde_json::Value) -> Option<ProjectMcpTransportKind> {
+    let object = value.as_object()?;
+    match object.get("type") {
+        None => Some(ProjectMcpTransportKind::Stdio),
+        Some(kind) => match kind.as_str()? {
+            "stdio" => Some(ProjectMcpTransportKind::Stdio),
+            "http" => Some(ProjectMcpTransportKind::StreamableHttp),
+            _ => None,
+        },
+    }
 }
 
 fn parse_project_server(
@@ -198,7 +251,7 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
 
 #[cfg(test)]
 mod tests {
-    use super::load_project_mcp_servers;
+    use super::{load_project_mcp_servers, load_project_mcp_startup_data};
     use hull_core::ProjectId;
     use std::{fs, process::Command};
 
@@ -267,6 +320,32 @@ mod tests {
                 panic!("HTTP config should register a Streamable HTTP transport");
             }
         }
+    }
+
+    #[test]
+    fn startup_snapshot_keeps_http_transport_without_endpoint_or_headers() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join(".mcp.json"),
+            r#"{"mcpServers":{"remote":{"type":"http","url":"https://mcp.example/private","headers":{"Authorization":"Bearer snapshot-secret"}}}}"#,
+        )
+        .unwrap();
+
+        let loaded = load_project_mcp_startup_data(ProjectId::new(), directory.path()).unwrap();
+        let entry = &loaded.snapshot.servers[0];
+
+        assert_eq!(entry.name.as_deref(), Some("remote"));
+        assert_eq!(
+            entry.transport,
+            Some(super::super::ProjectMcpTransportKind::StreamableHttp)
+        );
+        assert_eq!(
+            entry.outcome,
+            super::super::ProjectMcpStartupOutcome::Unknown
+        );
+        let debug = format!("{:?}", loaded.snapshot);
+        assert!(!debug.contains("mcp.example"));
+        assert!(!debug.contains("snapshot-secret"));
     }
 
     #[test]

@@ -486,17 +486,11 @@ async fn create_capture_seats(
         let seat = SeatId::new();
         seat_ids.push((*name, seat));
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                (*name).into(),
-                (*role).into(),
-            )
+            .create_seat(project, seat, (*name).into(), (*role).into())
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();
-            store.create_task(CommandId::new(), project, task, title, seat)?;
+            store.create_task(project, task, title, seat)?;
             transcript_seat.get_or_insert((seat, task));
         }
     }

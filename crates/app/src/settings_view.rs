@@ -5,6 +5,7 @@ use gpui_component::{
     input::{InputEvent, InputState},
     switch::Switch,
 };
+use gpui_kit::TestSupportExt as _;
 
 use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
@@ -16,6 +17,7 @@ use std::collections::HashMap;
 
 pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
+mod mcp;
 mod navigation;
 mod pages;
 mod providers;
@@ -53,8 +55,10 @@ pub(crate) struct SettingsView {
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
+    runtime_data: Option<crate::runtime_data::RuntimeHostData>,
     learned: Option<gpui::Entity<crate::user_model_view::UserModelView>>,
     skills: Option<gpui::Entity<skills::SkillsView>>,
+    mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
@@ -104,8 +108,10 @@ impl SettingsView {
             provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
             runtime_starting: false,
+            runtime_data: None,
             learned: None,
             skills: Some(cx.new(|cx| skills::SkillsView::new(None, None, window, cx))),
+            mcp: cx.new(|cx| mcp::McpSettingsView::new(None, None, false, window, cx)),
             selected_project: None,
             #[cfg(feature = "voice")]
             voice_install: None,
@@ -124,6 +130,12 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.runtime_starting = runtime_starting;
+        self.runtime_data = data.clone();
+        let mcp_data = data.clone();
+        let project = self.selected_project;
+        self.mcp.update(cx, |view, cx| {
+            view.set_context(mcp_data, project, runtime_starting, cx)
+        });
         self.provider_profiles.set_data(data.clone(), cx);
         #[cfg(feature = "voice")]
         if self.voice_install.is_none()
@@ -198,6 +210,11 @@ impl SettingsView {
             if let Some(skills) = &self.skills {
                 skills.update(cx, |skills, cx| skills.set_project(project, cx));
             }
+            let data = self.runtime_data.clone();
+            let runtime_starting = self.runtime_starting;
+            self.mcp.update(cx, |view, cx| {
+                view.set_context(data, project, runtime_starting, cx)
+            });
         }
     }
 }
@@ -230,6 +247,7 @@ impl SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
         let page_body = match self.page {
             SettingsPage::Providers => self
                 .provider_profiles
@@ -244,6 +262,7 @@ impl Render for SettingsView {
                 },
                 |skills| skills.clone().into_any_element(),
             ),
+            SettingsPage::Mcp => self.mcp.clone().into_any_element(),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::Voice => div()
                 .w_full()
@@ -258,6 +277,10 @@ impl Render for SettingsView {
         };
         div()
             .id("settings-shortcuts-page")
+            .when(is_mcp_page, |page| {
+                page.role(gpui::Role::Group).aria_label("MCP settings")
+            })
+            .test_support()
             .track_focus(&self.focus)
             .flex_1()
             .h_full()
@@ -608,6 +631,16 @@ mod accessibility_tests {
             window,
             std::time::Duration::from_secs(5),
             |items| !has("Reconnect")(items),
+        )
+        .await;
+        let mcp = window
+            .debug_bounds("settings-nav-MCP")
+            .expect("MCP entry is laid out");
+        window.simulate_click(mcp.center(), gpui::Modifiers::default());
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            has("MCP settings"),
         )
         .await;
     }

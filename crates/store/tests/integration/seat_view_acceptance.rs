@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage,
-    Role, RunId, SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
+    AttemptId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage, Role, RunId,
+    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -16,7 +16,7 @@ fn create_roster(
     store.create_project(project, "Roster", &root).unwrap();
     for seat in seats {
         store
-            .create_seat(CommandId::new(), project, *seat, "Seat", "builder")
+            .create_seat(project, *seat, "Seat", "builder")
             .unwrap();
     }
 }
@@ -24,7 +24,7 @@ fn create_roster(
 fn start_usage_attempt(store: &Store, project: ProjectId, seat: SeatId) -> (RunId, AttemptId) {
     let task = TaskId::new();
     store
-        .create_task(CommandId::new(), project, task, "Usage projection", seat)
+        .create_task(project, task, "Usage projection", seat)
         .unwrap();
     let run = RunId::new();
     store
@@ -96,7 +96,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
 
 fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<RunId, StoreError> {
     let task = TaskId::new();
-    store.create_task(CommandId::new(), project, task, "Execution state", seat)?;
+    store.create_task(project, task, "Execution state", seat)?;
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {
         id: run,

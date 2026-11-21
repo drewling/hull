@@ -1,5 +1,5 @@
 use super::{
-    CommandId, MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
+    MAX_PROJECT_ROSTER_LIMIT, OptionalExtension, PodRecord, ProjectId, ProjectRecord,
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatId, SeatRecord, Store, StoreError,
     Timestamp, TransactionBehavior, params, parse_id, parse_timestamp, validate_project_exists,
 };
@@ -15,7 +15,6 @@ impl Store {
     /// role is invalid, or persistence fails.
     pub fn create_seat(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: &str,
@@ -251,7 +250,7 @@ impl Store {
             return Err(StoreError::LimitExceeded);
         }
         if after.is_some_and(|cursor| cursor.project != project) {
-            return Err(StoreError::InvalidProjectRosterCursor);
+            return Err(StoreError::InvalidCursor);
         }
         self.with_connection(|connection| {
             let transaction =

@@ -1,5 +1,4 @@
 use super::*;
-use hull_core::CommandId;
 use tempfile::TempDir;
 
 fn route(name: &str) -> SeatModelRoute {
@@ -56,7 +55,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         store.create_project(id, name, directory.path()).unwrap();
     }
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let target = SeatModelTarget::Explicit(route("selected"));
     assert!(matches!(
@@ -93,7 +92,7 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
         .create_project(project, "Selection test", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let initial = store.seat_model_selection(project, seat).unwrap();
     assert_eq!(initial.revision, 0);
@@ -144,7 +143,7 @@ fn stored_model_outcomes_remain_readable_without_rewriting_them() {
         .create_project(project, "Model", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let pending = SeatModelTarget::Explicit(route("pending"));
     for outcome in ["applied", "pending", "superseded", "cleared", "failed"] {
@@ -190,7 +189,7 @@ fn stale_model_selection_revision_cannot_repeat_a_committed_change() {
         .create_project(project, "Model", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let target = SeatModelTarget::Explicit(route("selected"));
     let first = store
@@ -217,7 +216,7 @@ fn selecting_current_route_clears_pending_route() {
         )
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
 
     let current = SeatModelTarget::Explicit(route("current"));
@@ -247,7 +246,7 @@ fn pending_reset_to_host_default_is_applied_by_fresh_admission() {
         .create_project(project, "Pending reset", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
 
     let selected = SeatModelTarget::Explicit(route("fast"));
@@ -310,7 +309,7 @@ fn pinning_reopened_host_default_current_route_is_durable() {
         .create_project(project, "Host default current", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let host_default = store
         .request_seat_model_change(project, seat, 0, SeatModelTarget::HostDefault)
@@ -348,7 +347,7 @@ fn pinning_reopened_host_default_pending_route_preserves_current() {
         .create_project(project, "Host default pending", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let current = store
         .request_seat_model_change(project, seat, 0, SeatModelTarget::Explicit(route("first")))
@@ -392,13 +391,7 @@ fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> h
     let task = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Boundary route fixture",
-            seat,
-        )
+        .create_task(project, task, "Boundary route fixture", seat)
         .unwrap();
     store
         .with_connection(|connection| {
@@ -433,7 +426,7 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
         )
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let current_target = SeatModelTarget::Explicit(route("valid"));
     let pending_target = SeatModelTarget::Explicit(route("unavailable"));

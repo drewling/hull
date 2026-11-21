@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
-    SeatId, TaskId, ToolOutcome,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -356,23 +356,11 @@ async fn fixture(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Create greeting".into(),
-            seat,
-        )
+        .create_task(project, task, "Create greeting".into(), seat)
         .await
         .unwrap();
     runtime

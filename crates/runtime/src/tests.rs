@@ -566,13 +566,7 @@ fn test_route_and_provider(adapter: Arc<dyn Provider>) -> (Route, ProviderRegist
 
 async fn create_test_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "fixture seat".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "fixture seat".into(), "worker".into())
         .await
         .unwrap();
 }
@@ -589,7 +583,7 @@ pub(crate) async fn create_project_and_task(
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
 }

@@ -154,17 +154,11 @@ async fn create_project_shell_seat(
     task: TaskId,
 ) {
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Shell task".into(), seat)
+        .create_task(project, task, "Shell task".into(), seat)
         .await
         .unwrap();
 }

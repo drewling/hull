@@ -356,11 +356,11 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         .unwrap();
     let worker = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .create_seat(project, worker, "Worker", "worker")
         .unwrap();
     let source_task = TaskId::new();
     store
-        .create_task(CommandId::new(), project, source_task, "Lead turn", lead)
+        .create_task(project, source_task, "Lead turn", lead)
         .unwrap();
     let run = RunId::new();
     store

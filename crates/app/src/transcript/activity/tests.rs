@@ -1,6 +1,6 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
 use crate::runtime_data::RuntimeProjectData;
-use hull_core::{AttemptId, CommandId, ProjectId, SeatId};
+use hull_core::{AttemptId, ProjectId, SeatId};
 use hull_runtime::{Runtime, Store};
 
 #[gpui::test]
@@ -20,13 +20,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat_id,
-                "Builder".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat_id, "Builder".into(), "worker".into())
             .await
             .unwrap();
         runtime
@@ -310,13 +304,7 @@ fn switching_transcript_drops_the_previous_activity_subscription(cx: &mut gpui::
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat_id,
-                "Builder".into(),
-                "worker".into(),
-            )
+            .create_seat(project, seat_id, "Builder".into(), "worker".into())
             .await
             .unwrap();
         runtime
@@ -386,13 +374,7 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
         .block_on(runtime.create_project(project, "Activity".into(), scratch.path().to_owned()))
         .expect("fixture project");
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat_id, "Builder".into(), "implementer".into()))
         .expect("fixture seat");
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))

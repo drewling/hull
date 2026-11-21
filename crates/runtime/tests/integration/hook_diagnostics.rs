@@ -1,6 +1,4 @@
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
@@ -98,13 +96,7 @@ async fn fixture() -> Fixture {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime.pin_project_roots().await.unwrap();
@@ -131,13 +123,7 @@ async fn start_turn(
     let task = TaskId::new();
     fixture
         .runtime
-        .create_task(
-            CommandId::new(),
-            fixture.project,
-            task,
-            "Read files".into(),
-            fixture.seat,
-        )
+        .create_task(fixture.project, task, "Read files".into(), fixture.seat)
         .await
         .unwrap();
     let runtime = fixture.runtime.clone();

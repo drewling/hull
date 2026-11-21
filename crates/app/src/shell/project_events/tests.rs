@@ -117,7 +117,6 @@ fn create_routed_decision(
     let requester = SeatId::new();
     executor
         .block_on(runtime.create_seat(
-            CommandId::new(),
             project,
             requester,
             format!("{name} requester"),
@@ -187,7 +186,6 @@ fn create_inbox_count_fixture_owner(
     let requester = SeatId::new();
     executor
         .block_on(runtime.create_seat(
-            CommandId::new(),
             project,
             requester,
             "Inbox count requester".to_owned(),
@@ -969,7 +967,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     let owner = SeatId::new();
     executor
         .block_on(runtime.create_seat(
-            CommandId::new(),
             project,
             owner,
             "Result owner".to_owned(),
@@ -1429,13 +1426,7 @@ fn create_race_result(
 ) -> hull_core::TaskId {
     let owner = SeatId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "Owner".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, owner, "Owner".into(), "worker".into()))
         .unwrap();
     let task = hull_core::TaskId::new();
     executor

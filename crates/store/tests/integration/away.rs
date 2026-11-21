@@ -137,43 +137,24 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     let project = create_project(&store, directory.path(), "Blocked project");
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, "Work", owner)
-        .unwrap();
+    store.create_task(project, task, "Work", owner).unwrap();
     let other_project = create_project(&store, directory.path(), "Other project");
     let other_owner = SeatId::new();
     store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_owner,
-            "Owner",
-            "worker",
-        )
+        .create_seat(other_project, other_owner, "Owner", "worker")
         .unwrap();
     let other_task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            other_project,
-            other_task,
-            "Other work",
-            other_owner,
-        )
+        .create_task(other_project, other_task, "Other work", other_owner)
         .unwrap();
     store
-        .set_task_blocked(
-            CommandId::new(),
-            other_task,
-            other_owner,
-            Some("private waiting".into()),
-        )
+        .set_task_blocked(other_task, other_owner, Some("private waiting".into()))
         .unwrap();
     store
-        .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
+        .set_task_blocked(task, owner, Some("waiting".into()))
         .unwrap();
     let interval = AwayIntervalId::new();
     for (expected_revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
@@ -187,9 +168,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
             })
             .unwrap();
     }
-    store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
     let start = store
         .latest_returned_away_interval()
         .unwrap()
@@ -235,15 +214,13 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
     let project = create_project(&store, directory.path(), "Many blockers");
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     for _ in 0..501 {
         let task = TaskId::new();
+        store.create_task(project, task, "Work", owner).unwrap();
         store
-            .create_task(CommandId::new(), project, task, "Work", owner)
-            .unwrap();
-        store
-            .set_task_blocked(CommandId::new(), task, owner, Some("Waiting".into()))
+            .set_task_blocked(task, owner, Some("Waiting".into()))
             .unwrap();
     }
     let interval = AwayIntervalId::new();

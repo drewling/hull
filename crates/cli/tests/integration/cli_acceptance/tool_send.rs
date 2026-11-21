@@ -49,13 +49,7 @@ async fn plain_seat_send_completes_a_project_tool_call() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
     let seat_argument = serde_json::to_value(seat)

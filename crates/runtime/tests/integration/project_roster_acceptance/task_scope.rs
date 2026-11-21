@@ -11,28 +11,16 @@ async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Existing".into(), seat)
+        .create_task(project, task, "Existing".into(), seat)
         .await
         .unwrap();
     let before = runtime.project_work_page(project, None, 10).await.unwrap();
     let result = runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            TaskId::new(),
-            "Invalid".into(),
-            SeatId::new(),
-        )
+        .create_task(project, TaskId::new(), "Invalid".into(), SeatId::new())
         .await;
     assert!(matches!(
         result,
@@ -54,7 +42,6 @@ async fn creating_a_task_reports_a_missing_project_before_missing_membership() {
     let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let result = runtime
         .create_task(
-            CommandId::new(),
             ProjectId::new(),
             TaskId::new(),
             "Invalid".into(),

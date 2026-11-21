@@ -1,6 +1,6 @@
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, ExecutionState, Message, MessageId, ProjectId, Role, RunId,
-    SeatId, TaskId,
+    AttemptId, ContentBlock, ExecutionState, Message, MessageId, ProjectId, Role, RunId, SeatId,
+    TaskId,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
@@ -22,13 +22,7 @@ async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: Se
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
         .await
         .unwrap();
 }

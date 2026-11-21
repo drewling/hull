@@ -347,13 +347,7 @@ fn project_seat_fixture(
         .block_on(runtime.create_project(project, project_name.to_owned(), root.to_path_buf()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Builder".into(), "worker".into()))
         .unwrap();
     let seat_view = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -1035,13 +1029,7 @@ fn pending_model_failure_fixture(
     let project = target.project.expect("project seat target");
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Notice failure".to_owned(),
-            target.seat,
-        ))
+        .block_on(runtime.create_task(project, task, "Notice failure".to_owned(), target.seat))
         .unwrap();
     executor
         .block_on(runtime.request_seat_model_change(

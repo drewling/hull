@@ -14,9 +14,7 @@ fn sender_frames_escape_legacy_project_controls_without_changing_labels() {
     store
         .create_project(project, "Garden", &directory.path().join("garden"))
         .unwrap();
-    store
-        .create_seat(CommandId::new(), project, sender, &name, "worker")
-        .unwrap();
+    store.create_seat(project, sender, &name, "worker").unwrap();
     let (host_frame, label) = store.message_sender_label(None, sender).unwrap();
     assert_eq!(host_frame, format!("{name} on Garden"));
     assert_eq!(label, name);
@@ -72,14 +70,14 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
         .create_project(target, "Target", &target_root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), source, sender, "Sender", "worker")
+        .create_seat(source, sender, "Sender", "worker")
         .unwrap();
     store
-        .create_seat(CommandId::new(), target, recipient, "Recipient", "worker")
+        .create_seat(target, recipient, "Recipient", "worker")
         .unwrap();
     let source_task = TaskId::new();
     store
-        .create_task(CommandId::new(), source, source_task, "Send", sender)
+        .create_task(source, source_task, "Send", sender)
         .unwrap();
     let new_run = |id| NewRun {
         id,
@@ -171,7 +169,7 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
     );
     let duplicate = SeatId::new();
     store
-        .create_seat(CommandId::new(), target, duplicate, "RECIPIENT", "worker")
+        .create_seat(target, duplicate, "RECIPIENT", "worker")
         .unwrap();
     assert!(matches!(
         store.insert_pending_message_for_run(
@@ -201,7 +199,7 @@ fn named_seat_lookup_uses_ascii_case_folding_without_unicode_folding() {
         .create_project(project, "Names", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "éCLAIR", "worker")
+        .create_seat(project, seat, "éCLAIR", "worker")
         .unwrap();
     assert_eq!(
         store.unique_project_seat(project, "éclair").unwrap(),
@@ -210,7 +208,7 @@ fn named_seat_lookup_uses_ascii_case_folding_without_unicode_folding() {
     assert_eq!(store.unique_project_seat(project, "Éclair").unwrap(), None);
     let nul_seat = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, nul_seat, "A\0x", "worker")
+        .create_seat(project, nul_seat, "A\0x", "worker")
         .unwrap();
     assert_eq!(
         store.unique_project_seat(project, "a\0x").unwrap(),
@@ -235,9 +233,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         .create_project(project, "Pending", directory.path())
         .unwrap();
     for (id, name) in [(sender, "Sender"), (seat, "Recipient")] {
-        store
-            .create_seat(CommandId::new(), project, id, name, "worker")
-            .unwrap();
+        store.create_seat(project, id, name, "worker").unwrap();
     }
     let pending = PendingMessage {
         id: MessageId::new(),

@@ -293,6 +293,32 @@ impl ProjectHomeModel {
         self.role_for_seat(project, seat).map(str::to_owned)
     }
 
+    /// Resolves header details from the current project-local roster, never from an opaque pod ID.
+    pub(crate) fn header_details_for_seat(
+        &self,
+        seat: &SeatView,
+    ) -> (Option<String>, Option<String>) {
+        let role = self.header_role_for_seat(seat.project, seat.seat);
+        // The chat snapshot does not carry pod assignments; use the selected project's roster.
+        let pod_id = match (self.project == seat.project, &self.seats) {
+            (true, ProjectHomeSection::Ready(seats)) => seats
+                .iter()
+                .find(|candidate| {
+                    candidate.view.project == seat.project && candidate.view.seat == seat.seat
+                })
+                .and_then(|candidate| candidate.pod),
+            _ => None,
+        };
+        let pod_name = match (pod_id, &self.pods) {
+            (Some(pod), ProjectHomeSection::Ready(pods)) => pods
+                .iter()
+                .find(|candidate| candidate.project == seat.project && candidate.id == pod)
+                .map(|candidate| candidate.name.clone()),
+            _ => None,
+        };
+        (role, pod_name)
+    }
+
     pub(crate) fn record_restored_lead(&mut self, designation: ProjectLeadDesignation) {
         self.lead_designation = ProjectHomeSection::Ready(designation);
         self.lead_restore = ProjectLeadRestoreState::Idle;

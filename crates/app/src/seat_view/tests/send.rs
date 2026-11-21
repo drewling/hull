@@ -22,13 +22,7 @@ fn send_test_fixture(
         .block_on(runtime.create_project(project, "Seat view test project".into(), root.to_owned()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat_id, "Builder".into(), "implementer".into()))
         .unwrap();
     let seat = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
@@ -1227,22 +1221,10 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         ))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat_id, "Builder".into(), "implementer".into()))
         .unwrap();
     tokio_runtime
-        .block_on(runtime.create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Active work".into(),
-            seat_id,
-        ))
+        .block_on(runtime.create_task(project, task, "Active work".into(), seat_id))
         .unwrap();
     let run = RunId::new();
     let initial_generate = {

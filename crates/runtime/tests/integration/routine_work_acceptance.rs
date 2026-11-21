@@ -152,13 +152,7 @@ async fn create_project_and_seat(
         )
         .await?;
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Routine owner".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, seat, "Routine owner".into(), "implementer".into())
         .await?;
     Ok(())
 }

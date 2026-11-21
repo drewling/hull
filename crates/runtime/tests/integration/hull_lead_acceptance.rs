@@ -742,25 +742,13 @@ async fn garden_for_change_hints(
     .await;
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            target,
-            "Old worker".into(),
-            "worker".into(),
-        )
+        .create_seat(garden.project, target, "Old worker".into(), "worker".into())
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Plan the garden".into(),
-            garden.lead,
-        )
+        .create_task(garden.project, task, "Plan the garden".into(), garden.lead)
         .await
         .unwrap();
     (garden, task)
@@ -1045,13 +1033,7 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
 async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId {
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(garden.project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     let revision = garden
@@ -1074,13 +1056,7 @@ async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Delegate".into(),
-            worker,
-        )
+        .create_task(garden.project, task, "Delegate".into(), worker)
         .await
         .unwrap();
     task
@@ -1656,9 +1632,7 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
     let store = Store::open(&path).unwrap();
     store.create_project(project, "Names", root.path()).unwrap();
     for (seat, name) in names {
-        store
-            .create_seat(CommandId::new(), project, seat, name, "worker")
-            .unwrap();
+        store.create_seat(project, seat, name, "worker").unwrap();
     }
     drop(store);
     let store = Store::open(&path).unwrap();
@@ -1727,13 +1701,7 @@ async fn rename_test_garden(
         garden_with_providers(root, Arc::new(ScriptedProvider::new(vec![])), provider).await;
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            target,
-            "Original".into(),
-            "worker".into(),
-        )
+        .create_seat(garden.project, target, "Original".into(), "worker".into())
         .await
         .unwrap();
     let other = ProjectId::new();
@@ -1746,13 +1714,7 @@ async fn rename_test_garden(
         .unwrap();
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            other,
-            foreign,
-            "Foreign".into(),
-            "worker".into(),
-        )
+        .create_seat(other, foreign, "Foreign".into(), "worker".into())
         .await
         .unwrap();
     (garden, other)
@@ -1762,13 +1724,7 @@ async fn send_rename_request(garden: &Garden) {
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Rename".into(),
-            garden.lead,
-        )
+        .create_task(garden.project, task, "Rename".into(), garden.lead)
         .await
         .unwrap();
     garden
@@ -1874,13 +1830,7 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
         ..
     } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Planter".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Planter".into(), "worker".into())
         .await
         .unwrap();
     let mut admitted = runtime.subscribe_run_admitted();
@@ -1915,13 +1865,7 @@ async fn add_extra_seats(runtime: &Runtime, projects: [ProjectId; 2]) {
     for _ in 0..500 {
         for project in projects {
             runtime
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    SeatId::new(),
-                    "Extra".into(),
-                    "worker".into(),
-                )
+                .create_seat(project, SeatId::new(), "Extra".into(), "worker".into())
                 .await
                 .unwrap();
         }
@@ -1941,34 +1885,16 @@ async fn prepare_scoped_recipients(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            worker,
-            "Planter".into(),
-            "worker".into(),
-        )
+        .create_seat(garden.project, worker, "Planter".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            other,
-            SeatId::new(),
-            "Planter".into(),
-            "worker".into(),
-        )
+        .create_seat(other, SeatId::new(), "Planter".into(), "worker".into())
         .await
         .unwrap();
     add_extra_seats(runtime, [garden.project, other]).await;
     runtime
-        .create_seat(
-            CommandId::new(),
-            other,
-            SeatId::new(),
-            "Planter".into(),
-            "worker".into(),
-        )
+        .create_seat(other, SeatId::new(), "Planter".into(), "worker".into())
         .await
         .unwrap();
     let revision = runtime
@@ -2057,13 +1983,7 @@ async fn hull_rename_garden(
     .await;
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Original".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Original".into(), "worker".into())
         .await
         .unwrap();
     let other_root = root.join("other");
@@ -2075,13 +1995,7 @@ async fn hull_rename_garden(
         .unwrap();
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            other,
-            foreign,
-            "Foreign".into(),
-            "worker".into(),
-        )
+        .create_seat(other, foreign, "Foreign".into(), "worker".into())
         .await
         .unwrap();
     garden
@@ -2158,13 +2072,7 @@ async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
     let worker = SeatId::new();
     garden
         .runtime
-        .create_seat(
-            CommandId::new(),
-            garden.project,
-            worker,
-            "Original".into(),
-            "worker".into(),
-        )
+        .create_seat(garden.project, worker, "Original".into(), "worker".into())
         .await
         .unwrap();
     let run = RunId::new();
@@ -2325,13 +2233,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         .seat
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     for (seat, route) in [(lead, "handoff-lead"), (worker, "handoff-worker")] {
@@ -2353,7 +2255,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     }
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Delegate".into(), lead)
+        .create_task(project, task, "Delegate".into(), lead)
         .await
         .unwrap();
     let lead_run = RunId::new();
@@ -2509,7 +2411,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         (tasks[1], "Second task".into()),
     ] {
         runtime
-            .create_task(CommandId::new(), project, task, title, lead)
+            .create_task(project, task, title, lead)
             .await
             .unwrap();
     }
@@ -2535,18 +2437,11 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
     let archived_seat = SeatId::new();
     let archived_task = hull_core::TaskId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            archived,
-            archived_seat,
-            "Other".into(),
-            "worker".into(),
-        )
+        .create_seat(archived, archived_seat, "Other".into(), "worker".into())
         .await
         .unwrap();
     runtime
         .create_task(
-            CommandId::new(),
             archived,
             archived_task,
             "Private work".into(),
@@ -2630,7 +2525,7 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
     .await;
     for (id, name) in [(first, "First"), (last, "Last")] {
         runtime
-            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .create_task(project, id, name.into(), lead)
             .await
             .unwrap();
     }
@@ -2651,7 +2546,7 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
         (middle, "Inserted after cursor"),
     ] {
         runtime
-            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .create_task(project, id, name.into(), lead)
             .await
             .unwrap();
     }
@@ -2785,7 +2680,7 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         }
         let task = hull_core::TaskId::new();
         runtime
-            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .create_task(project, task, "Decide".into(), lead)
             .await
             .unwrap();
         let running = runtime.clone();
@@ -2873,7 +2768,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     } = garden_with_providers(root.path(), host, lead_provider).await;
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+        .create_task(project, task, "Decide".into(), lead)
         .await
         .unwrap();
     runtime
@@ -3000,13 +2895,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
     } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
     let sender = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            sender,
-            "Sender".into(),
-            "worker".into(),
-        )
+        .create_seat(project, sender, "Sender".into(), "worker".into())
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
@@ -4222,7 +4111,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
 async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Decide".into(), seat)
+        .create_task(project, task, "Decide".into(), seat)
         .await
         .unwrap();
     runtime
@@ -4354,13 +4243,7 @@ async fn garden_with_two_ready_questions(
     } = &garden;
     let second = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            *project,
-            second,
-            "Second".into(),
-            "worker".into(),
-        )
+        .create_seat(*project, second, "Second".into(), "worker".into())
         .await
         .unwrap();
     for seat in [*lead, second] {
@@ -4525,7 +4408,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         }
         let task = hull_core::TaskId::new();
         runtime
-            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .create_task(project, task, "Decide".into(), lead)
             .await
             .unwrap();
         runtime

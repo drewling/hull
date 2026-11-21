@@ -185,13 +185,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             .block_on(runtime.create_project(project, name.into(), project_root))
             .expect("project");
         executor
-            .block_on(runtime.create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                name.into(),
-                "worker".into(),
-            ))
+            .block_on(runtime.create_seat(project, seat, name.into(), "worker".into()))
             .expect("seat");
     }
     for (project, seat, count) in [

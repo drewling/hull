@@ -222,7 +222,7 @@ async fn existing_unselected_seat_is_pinned_once_when_a_route_is_available() {
         .create_project(project, "Existing", root.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     drop(store);
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
@@ -257,13 +257,7 @@ async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, 
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Builder".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Builder".into(), "worker".into())
         .await
         .unwrap();
     (project, seat)
@@ -371,7 +365,7 @@ async fn sentinel_named_route_does_not_become_a_missing_host_default() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let view = runtime.seat_model_selection(project, seat).await.unwrap();
@@ -421,7 +415,7 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let saved = runtime
@@ -475,7 +469,7 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     assert_sentinel_selection(&runtime, project, seat).await;
@@ -556,7 +550,7 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Queue".into(), seat)
+        .create_task(project, task, "Queue".into(), seat)
         .await
         .unwrap();
     let first_run = RunId::new();
@@ -613,7 +607,7 @@ async fn pending_project_message_does_not_treat_placeholder_as_a_default() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Pending".into(), seat)
+        .create_task(project, task, "Pending".into(), seat)
         .await
         .unwrap();
     let pending = hull_store::PendingMessage {
@@ -719,7 +713,7 @@ async fn active_turn_keeps_catalog_change_pending() {
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let worker = runtime.clone();
@@ -1001,17 +995,11 @@ async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let worker = runtime.clone();
@@ -1120,17 +1108,11 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let active_run = RunId::new();
@@ -1257,17 +1239,11 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     let active_run = RunId::new();

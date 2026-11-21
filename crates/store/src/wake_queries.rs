@@ -116,7 +116,7 @@ impl Store {
                     "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE id=?1 AND project_id IS ?2)",
                     params![cursor.to_string(), project], |row| row.get(0),
                 )?;
-                if !exists { return Err(StoreError::WakeCursorInvalid); }
+                if !exists { return Err(StoreError::InvalidCursor); }
             }
             let mut statement = connection.prepare(
                 "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
@@ -203,7 +203,7 @@ mod tests {
     use hull_core::TaskId;
 
     #[test]
-    fn due_wake_pages_reach_later_rows_without_repeating_ids() {
+    fn due_wake_pages_are_project_scoped_and_reach_later_rows() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path().join("store.sqlite")).unwrap();
         let project = ProjectId::new();
@@ -212,11 +212,23 @@ mod tests {
             .unwrap();
         let task = TaskId::new();
         let target = hull_core::SeatId::new();
+        let cursor_project = ProjectId::new();
+        store
+            .create_project(
+                cursor_project,
+                "Cursor owner",
+                std::path::Path::new("/cursor-owner"),
+            )
+            .unwrap();
+        let cursor_task = TaskId::new();
+        let foreign_cursor = WakeId::new();
         store.with_connection(|connection| {
             connection.execute("INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, 'task')", rusqlite::params![task.to_string(), project.to_string()])?;
+            connection.execute("INSERT INTO tasks(id, project_id, title) VALUES (?1, ?2, 'task')", rusqlite::params![cursor_task.to_string(), cursor_project.to_string()])?;
             for _ in 0..=MAX_DUE_WAKE_PAGE_SIZE {
                 connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![WakeId::new().to_string(), project.to_string(), task.to_string(), target.to_string()])?;
             }
+            connection.execute("INSERT INTO wake_intents(id, project_id, task_id, target_seat, state) VALUES (?1, ?2, ?3, ?4, 'pending')", rusqlite::params![foreign_cursor.to_string(), cursor_project.to_string(), cursor_task.to_string(), target.to_string()])?;
             Ok(())
         }).unwrap();
         let now = Timestamp::now();
@@ -236,5 +248,9 @@ mod tests {
         collected.sort_unstable();
         collected.dedup();
         assert_eq!(collected.len(), MAX_DUE_WAKE_PAGE_SIZE + 1);
+        assert!(matches!(
+            store.pending_wakes_due_page(project, now, Some(foreign_cursor), 1),
+            Err(StoreError::InvalidCursor)
+        ));
     }
 }

@@ -83,13 +83,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         .unwrap();
     let seat = SeatId::new();
     executor
-        .block_on(runtime.create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
         .unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

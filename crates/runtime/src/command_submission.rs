@@ -1,6 +1,5 @@
 use super::{
-    AnswerDecisionInput, ArtifactRef, CommandId, ProjectId, Runtime, RuntimeError, TaskId,
-    workflows,
+    AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
 };
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
@@ -57,7 +56,6 @@ impl Runtime {
     /// Returns an error if the task cannot be saved.
     pub async fn create_task(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         title: String,
@@ -65,7 +63,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(Some(project), None, move |store| {
-            store.create_task(command_id, project, task, &title, owner)
+            store.create_task(project, task, &title, owner)
         })
         .await?;
         Ok(())
@@ -218,7 +216,6 @@ impl Runtime {
     /// Returns an error if the seat cannot be saved.
     pub async fn create_seat(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         seat: SeatId,
         name: String,

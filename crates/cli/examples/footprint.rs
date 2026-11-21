@@ -9,7 +9,7 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("the desktop footprint runner currently requires macOS");
 
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{ProjectId, SeatId};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
     error::Error,
@@ -263,7 +263,6 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
     for index in 1..seat_count {
         runtime
             .create_seat(
-                CommandId::new(),
                 project,
                 SeatId::new(),
                 format!("Footprint seat {index}"),

@@ -3,9 +3,9 @@ pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
-    Actor, ArtifactRef, AttemptId, CommandId, ContentHash, Message, MissionId, ProjectId,
-    ProjectRelativePath, RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute,
-    SeatModelSelection, SliceId, SourceRevision, TaskId, Timestamp, WakeId,
+    Actor, ArtifactRef, AttemptId, ContentHash, Message, MissionId, ProjectId, ProjectRelativePath,
+    RunContext, RunId, RunState, Scope, SeatId, SeatModelRoute, SeatModelSelection, SliceId,
+    SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 pub use seat_context::ChatHistory;
@@ -121,8 +121,6 @@ pub enum StoreError {
         #[source]
         source: Box<StoreError>,
     },
-    #[error("invalid project roster page limit or cursor")]
-    InvalidProjectRosterCursor,
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
@@ -231,8 +229,6 @@ pub enum StoreError {
     OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
-    #[error("due-wake cursor does not belong to the requested project")]
-    WakeCursorInvalid,
     #[error(
         "Hull could not read some saved project data. Check that the data folder is available, then try again."
     )]
@@ -265,8 +261,6 @@ pub enum StoreError {
     DecisionNotAuthorized,
     #[error("decision blocker pin is stale")]
     DecisionBlockerChanged,
-    #[error("decision inbox/history/outbox cursor is invalid for this query context")]
-    InvalidDecisionCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]

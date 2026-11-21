@@ -347,7 +347,7 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
 mod tests {
     use super::*;
     use crate::NewRun;
-    use hull_core::{CommandId, ProjectId, RunId, RunState, RunTarget, TaskId};
+    use hull_core::{ProjectId, RunId, RunState, RunTarget, TaskId};
 
     #[test]
     fn reopening_after_reset_keeps_the_preserved_data_notice() {
@@ -394,15 +394,14 @@ mod tests {
         let seat = SeatId::new();
         let task = TaskId::new();
         let run = RunId::new();
-        let command_id = CommandId::from_uuid(Default::default());
         store
             .create_project(project, "History", &project_root)
             .unwrap();
         store
-            .create_seat(command_id, project, seat, "Worker", "worker")
+            .create_seat(project, seat, "Worker", "worker")
             .unwrap();
         store
-            .create_task(command_id, project, task, "Saved task", seat)
+            .create_task(project, task, "Saved task", seat)
             .unwrap();
         store
             .begin_run(&NewRun {

@@ -86,13 +86,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                 .await
                 .unwrap();
             runtime
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    seat,
-                    "Worker".into(),
-                    "worker".into(),
-                )
+                .create_seat(project, seat, "Worker".into(), "worker".into())
                 .await
                 .unwrap();
             runtime

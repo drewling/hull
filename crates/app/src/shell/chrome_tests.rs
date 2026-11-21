@@ -445,13 +445,7 @@ fn seat_fixture(
         .block_on(runtime.create_project(project, "Project".into(), root.to_path_buf()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            hull_core::CommandId::new(),
-            project,
-            seat,
-            "Lead".into(),
-            "lead".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
         .unwrap();
     let snapshot = executor
         .block_on(runtime.seat_view_snapshot(project, 20))
@@ -1151,13 +1145,7 @@ fn switcher_projects_fixture(
         .block_on(runtime.create_project(project, "Project".into(), root.to_path_buf()))
         .unwrap();
     executor
-        .block_on(runtime.create_seat(
-            hull_core::CommandId::new(),
-            project,
-            seat,
-            "Lead".into(),
-            "lead".into(),
-        ))
+        .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
         .unwrap();
     let snapshot = executor
         .block_on(runtime.seat_view_snapshot(project, 20))

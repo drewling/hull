@@ -2,6 +2,7 @@
 
 mod command_suggestions;
 mod first_run;
+mod header;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -113,7 +114,7 @@ pub(crate) struct SeatView {
     run_state_task: Option<Task<()>>,
     refresh_project_home: Option<Listener>,
     target: SeatViewTarget,
-    role: Option<String>,
+    header_details: header::HeaderDetails,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     command_task: Option<Task<()>>,
@@ -121,6 +122,9 @@ pub(crate) struct SeatView {
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
     >,
     command_dismissed: Option<String>,
+    command_enter_pending: bool,
+    command_selected_index: Option<usize>,
+    command_scroll: gpui::ScrollHandle,
     transcript: Entity<crate::transcript::TranscriptView>,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
@@ -347,6 +351,8 @@ impl SeatView {
                 view.composer_notice = None;
                 if view.command_dismissed.as_deref() != Some(raw_text.as_str()) {
                     view.command_dismissed = None;
+                    view.command_selected_index = None;
+                    view.command_scroll.scroll_to_item(0);
                 }
                 view.update_command_suggestions(cx);
                 if let Some(dictation) = view.dictation(cx) {
@@ -397,12 +403,15 @@ impl SeatView {
             run_state_task: None,
             refresh_project_home: None,
             target,
-            role: None,
+            header_details: header::HeaderDetails::default(),
             overflow_focus,
             message_task: None,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
+            command_enter_pending: false,
+            command_selected_index: None,
+            command_scroll: gpui::ScrollHandle::new(),
             transcript,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
@@ -498,8 +507,11 @@ impl SeatView {
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
+            self.command_selected_index = None;
+            self.command_scroll.scroll_to_item(0);
             self.composer_sending = false;
             self.project_lead = None;
+            self.header_details = header::HeaderDetails::default();
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -716,13 +728,6 @@ impl SeatView {
             self.composer.update(cx, |composer, cx| {
                 composer.set_schedule_available(is_lead == Some(true), stale_draft, cx)
             });
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {
-        if self.role != role {
-            self.role = role;
             cx.notify();
         }
     }

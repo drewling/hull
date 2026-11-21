@@ -1,14 +1,11 @@
 use hull_core::{
-    Actor, CommandId, ProjectId, RunId, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent,
-    TodoStatus,
+    Actor, ProjectId, RunId, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
 fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -42,7 +39,7 @@ fn seat_todo_plan_survives_reopen() {
         .create_project(project, "Todos", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "builder")
+        .create_seat(project, seat, "Builder", "builder")
         .unwrap();
     let initial = store
         .get_seat_todo_plan(Actor::Seat(seat), &[], Some(project), seat)
@@ -140,16 +137,10 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
         .create_project(foreign_project, "Foreign plan", &foreign_root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .create_seat(project, worker, "Worker", "worker")
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            foreign_project,
-            foreign_seat,
-            "Foreign",
-            "worker",
-        )
+        .create_seat(foreign_project, foreign_seat, "Foreign", "worker")
         .unwrap();
     store.ensure_project_lead(project, lead, None).unwrap();
     let lead_run = active_run(&store, project, lead);
@@ -223,9 +214,7 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
         .create_project(project, "Shared", directory.path())
         .unwrap();
     for seat in [first, second] {
-        store
-            .create_seat(CommandId::new(), project, seat, "Seat", "worker")
-            .unwrap();
+        store.create_seat(project, seat, "Seat", "worker").unwrap();
     }
     let first_run = active_run(&store, project, first);
     let second_run = active_run(&store, project, second);
@@ -272,9 +261,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     store
         .create_project(project, "Shared", directory.path())
         .unwrap();
-    store
-        .create_seat(CommandId::new(), project, first, "Seat", "worker")
-        .unwrap();
+    store.create_seat(project, first, "Seat", "worker").unwrap();
     let first_run = active_run(&store, project, first);
     store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -380,7 +367,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
         .create_project(project, "Paged plan", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     let run = active_run(&store, project, seat);
     let mut items = vec![in_progress_todo("Active item".into())];
@@ -526,7 +513,7 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
         .create_project(project, "Target", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+        .create_seat(project, worker, "Worker", "worker")
         .unwrap();
     let saved = store
         .replace_seat_todo_plan(host_plan_write(worker, hull, run, "Worker plan"))

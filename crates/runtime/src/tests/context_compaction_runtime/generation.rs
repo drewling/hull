@@ -28,13 +28,7 @@ async fn public_generation_compacts_prompt_without_rewriting_durable_transcript(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "compaction-worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "compaction-worker".into(), "worker".into())
         .await
         .unwrap();
     let source_message = Message::new(
@@ -262,7 +256,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     let verify_task = TaskId::new();
     reopened
         .create_task(
-            CommandId::new(),
             project,
             verify_task,
             "verify the saved plan after restart".into(),

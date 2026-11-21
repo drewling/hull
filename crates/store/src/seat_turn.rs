@@ -97,7 +97,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::{SeatTurnLimit, Store};
-    use hull_core::{CommandId, ProjectId, SeatId};
+    use hull_core::{ProjectId, SeatId};
 
     #[test]
     fn seat_turn_limit_persists_across_store_reopen() {
@@ -112,16 +112,10 @@ mod tests {
                 .create_project(project, "Turn limits", std::path::Path::new("/project"))
                 .unwrap();
             store
-                .create_seat(CommandId::new(), project, limited_seat, "Limited", "worker")
+                .create_seat(project, limited_seat, "Limited", "worker")
                 .unwrap();
             store
-                .create_seat(
-                    CommandId::new(),
-                    project,
-                    unlimited_seat,
-                    "Unlimited",
-                    "worker",
-                )
+                .create_seat(project, unlimited_seat, "Unlimited", "worker")
                 .unwrap();
             assert_eq!(store.seat_turn_limit(limited_seat).unwrap(), None);
             assert_eq!(store.seat_turn_limit(SeatId::new()).unwrap(), None);

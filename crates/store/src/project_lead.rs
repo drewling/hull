@@ -290,7 +290,6 @@ fn validate_member(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::CommandId;
 
     #[test]
     fn project_lead_restore_creates_a_fresh_seat_after_sticky_revocation() {
@@ -302,7 +301,7 @@ mod tests {
             .expect("create project");
         let worker = SeatId::new();
         store
-            .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+            .create_seat(project, worker, "Worker", "worker")
             .expect("create worker");
 
         let lead = SeatId::new();

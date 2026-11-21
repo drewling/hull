@@ -228,7 +228,7 @@ fn failed_task_input_creation_does_not_replace_existing_task_input() {
     super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
     store
-        .create_task(CommandId::new(), project, task, "Existing task", owner)
+        .create_task(project, task, "Existing task", owner)
         .unwrap();
     let input = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/work-execution-inputs/{task}.json"))
@@ -353,13 +353,7 @@ fn seat_message_admission_commits_initial_transcript_with_run() {
     let task = TaskId::new();
     super::ensure_test_seat(&store, project, owner).unwrap();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Seat message admission",
-            owner,
-        )
+        .create_task(project, task, "Seat message admission", owner)
         .unwrap();
 
     let run = RunId::new();

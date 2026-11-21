@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{ProjectId, SeatId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
@@ -49,13 +49,7 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            seat,
-            "Requester".into(),
-            "worker".into(),
-        )
+        .create_seat(project, seat, "Requester".into(), "worker".into())
         .await
         .unwrap();
     for _ in 0..8 {

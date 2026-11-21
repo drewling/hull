@@ -70,13 +70,7 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
         .unwrap();
     let worker = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            source,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(source, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     let lead = runtime

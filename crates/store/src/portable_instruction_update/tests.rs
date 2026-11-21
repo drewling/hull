@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     ImportProjectDefinition, ImportProjectDefinitionSeat, NewRun, ProjectDefinitionImportOutcome,
 };
-use hull_core::{CommandId, ProjectRelativePath, RunTarget, SourceRevision, TaskId};
+use hull_core::{ProjectRelativePath, RunTarget, SourceRevision, TaskId};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::{
     Arc,
@@ -112,7 +112,6 @@ fn fixture() -> Fixture {
     let store = Store::open(directory.path().join("store.sqlite")).expect("open Store");
     let project = ProjectId::new();
     let owner = SeatId::new();
-    let command_id = CommandId::from_uuid(Default::default());
     let source = SourceRevision::new(
         ProjectRelativePath::new("lead.md").expect("valid source path"),
         ContentHash::sha256(BEFORE),
@@ -137,7 +136,7 @@ fn fixture() -> Fixture {
     assert_eq!(imported, ProjectDefinitionImportOutcome::Created);
     let task = TaskId::new();
     store
-        .create_task(command_id, project, task, "Update instructions", owner)
+        .create_task(project, task, "Update instructions", owner)
         .expect("create task");
     let run = RunId::new();
     store

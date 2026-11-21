@@ -1,9 +1,10 @@
 mod diagnostics;
 mod interrupted;
+mod startup_snapshot;
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
-    SeatId, TaskId, ToolOutcome,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    ToolOutcome,
 };
 use hull_mcp::StdioServer;
 use hull_providers::{ProviderError, ProviderId, Route, RouteId};
@@ -230,23 +231,11 @@ async fn create_project_and_task_at_root(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "MCP owner".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, owner, "MCP owner".into(), "implementer".into())
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "exercise MCP through Runtime".into(),
-            owner,
-        )
+        .create_task(project, task, "exercise MCP through Runtime".into(), owner)
         .await
         .unwrap();
     (task, owner)
@@ -256,23 +245,11 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
     let task = TaskId::new();
     let owner = SeatId::new();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "MCP owner".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, owner, "MCP owner".into(), "implementer".into())
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "exercise MCP session reuse".into(),
-            owner,
-        )
+        .create_task(project, task, "exercise MCP session reuse".into(), owner)
         .await
         .unwrap();
     (task, owner)

@@ -21,23 +21,11 @@ async fn project_worker(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            worker,
-            "Worker".into(),
-            "worker".into(),
-        )
+        .create_seat(project, worker, "Worker".into(), "worker".into())
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Answer question".into(),
-            worker,
-        )
+        .create_task(project, task, "Answer question".into(), worker)
         .await
         .unwrap();
     runtime

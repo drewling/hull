@@ -456,13 +456,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         .unwrap();
     for (seat, name, role) in [(seat_a, "Seat A", "lead"), (seat_b, "Seat B", "worker")] {
         runtime
-            .create_seat(
-                CommandId::new(),
-                project,
-                seat,
-                name.to_owned(),
-                role.to_owned(),
-            )
+            .create_seat(project, seat, name.to_owned(), role.to_owned())
             .await
             .unwrap();
     }

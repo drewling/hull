@@ -4,8 +4,8 @@ mod timeouts;
 
 use futures_util::{StreamExt, stream};
 use hull_core::{
-    AttemptId, CommandId, Message, MessageId, ProjectId, ProviderCallId, Role, RunId, Scope,
-    SeatId, TaskId, TokenUsage, ToolOutcome,
+    AttemptId, Message, MessageId, ProjectId, ProviderCallId, Role, RunId, Scope, SeatId, TaskId,
+    TokenUsage, ToolOutcome,
 };
 use hull_providers::{
     Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId, ProviderRequest,
@@ -232,23 +232,11 @@ async fn harness(
         .await
         .unwrap();
     runtime
-        .create_seat(
-            CommandId::new(),
-            project,
-            owner,
-            "Process owner".into(),
-            "implementer".into(),
-        )
+        .create_seat(project, owner, "Process owner".into(), "implementer".into())
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "run authorized process tool".into(),
-            owner,
-        )
+        .create_task(project, task, "run authorized process tool".into(), owner)
         .await
         .unwrap();
     Harness {

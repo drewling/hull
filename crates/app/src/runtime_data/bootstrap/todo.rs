@@ -38,9 +38,7 @@ impl RuntimeHostData {
 mod tests {
     use super::super::tests::block_on_without_tokio;
     use super::*;
-    use hull_core::{
-        CommandId, RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
-    };
+    use hull_core::{RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus};
     use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
     use std::{fs, path::PathBuf};
     use uuid::Uuid;
@@ -61,17 +59,11 @@ mod tests {
         let seat = SeatId::new();
         let store = Store::open(root.join("hull.sqlite")).unwrap();
         store
-            .create_seat(CommandId::new(), project, seat, "Builder", "implementer")
+            .create_seat(project, seat, "Builder", "implementer")
             .unwrap();
         let task = TaskId::new();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Finish the saved plan",
-                seat,
-            )
+            .create_task(project, task, "Finish the saved plan", seat)
             .unwrap();
         let run = RunId::new();
         store
