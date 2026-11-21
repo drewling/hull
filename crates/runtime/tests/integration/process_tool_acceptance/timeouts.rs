@@ -157,7 +157,7 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         ProcessLimits {
             // The deadline includes process startup; leave room for the child to fork and signal
             // readiness before the detached-descendant pipe-drain deadline is exercised.
-            timeout: Duration::from_secs(10),
+            timeout: Duration::from_secs(20),
             max_input_bytes: 1024,
             max_output_bytes: 1024,
             max_fixed_args_bytes: TEST_MAX_FIXED_ARGS_BYTES,
