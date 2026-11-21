@@ -1,7 +1,6 @@
 use super::{
-    Actor, ArtifactRef, CommandId, CreateWorkInput, ProjectId, RunId, Scope, SeatId, Store,
-    StoreError, TaskId, parse_id, validate_project_exists, validate_scope_parents,
-    validate_seat_membership,
+    Actor, ArtifactRef, CreateWorkInput, ProjectId, RunId, Scope, SeatId, Store, StoreError,
+    TaskId, parse_id, validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{CreateMissionInput, CreateSliceInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -183,7 +182,6 @@ impl Store {
     /// Returns an error if the project is missing, the seat is not a member, or persistence fails.
     pub fn create_task(
         &self,
-        _command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         title: &str,

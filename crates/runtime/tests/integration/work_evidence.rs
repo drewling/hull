@@ -366,13 +366,7 @@ async fn fixture(
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Create greeting".into(),
-            seat,
-        )
+        .create_task(project, task, "Create greeting".into(), seat)
         .await
         .unwrap();
     runtime

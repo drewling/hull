@@ -13,7 +13,7 @@ pub(super) async fn create_file_project_and_task(
         .unwrap();
     create_test_seat(runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
 }
@@ -219,7 +219,7 @@ async fn project_patch_accepts_paged_read_of_large_file() {
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
 

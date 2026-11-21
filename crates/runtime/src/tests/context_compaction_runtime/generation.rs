@@ -262,7 +262,6 @@ async fn saved_plan_ids_and_statuses_are_reloaded_after_compaction_and_restart()
     let verify_task = TaskId::new();
     reopened
         .create_task(
-            CommandId::new(),
             project,
             verify_task,
             "verify the saved plan after restart".into(),

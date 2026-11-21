@@ -27,13 +27,7 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
         .unwrap();
     let foreign_task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            foreign,
-            foreign_task,
-            "Private work",
-            foreign_seat,
-        )
+        .create_task(foreign, foreign_task, "Private work", foreign_seat)
         .unwrap();
     store
         .create_seat(CommandId::new(), project, seat, "Builder", "worker")
@@ -41,9 +35,7 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
     let mut ids = Vec::new();
     for name in ["First", "Second", "Third"] {
         let id = TaskId::new();
-        store
-            .create_task(CommandId::new(), project, id, name, seat)
-            .unwrap();
+        store.create_task(project, id, name, seat).unwrap();
         ids.push(id);
     }
     ids.sort();

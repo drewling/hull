@@ -241,13 +241,7 @@ async fn create_project_and_task_at_root(
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "exercise MCP through Runtime".into(),
-            owner,
-        )
+        .create_task(project, task, "exercise MCP through Runtime".into(), owner)
         .await
         .unwrap();
     (task, owner)
@@ -267,13 +261,7 @@ async fn create_task_for_project(runtime: &Runtime, project: ProjectId) -> (Task
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "exercise MCP session reuse".into(),
-            owner,
-        )
+        .create_task(project, task, "exercise MCP session reuse".into(), owner)
         .await
         .unwrap();
     (task, owner)

@@ -1035,13 +1035,7 @@ fn pending_model_failure_fixture(
     let project = target.project.expect("project seat target");
     let task = hull_core::TaskId::new();
     executor
-        .block_on(runtime.create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Notice failure".to_owned(),
-            target.seat,
-        ))
+        .block_on(runtime.create_task(project, task, "Notice failure".to_owned(), target.seat))
         .unwrap();
     executor
         .block_on(runtime.request_seat_model_change(

@@ -404,13 +404,7 @@ async fn create_todo_work(runtime: &Runtime, project: ProjectId, seat: SeatId, t
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Exercise todo tool".into(),
-            seat,
-        )
+        .create_task(project, task, "Exercise todo tool".into(), seat)
         .await
         .unwrap();
 }

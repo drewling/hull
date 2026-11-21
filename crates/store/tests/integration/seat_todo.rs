@@ -6,9 +6,7 @@ use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 
 fn active_run(store: &Store, project: ProjectId, seat: SeatId) -> RunId {
     let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {

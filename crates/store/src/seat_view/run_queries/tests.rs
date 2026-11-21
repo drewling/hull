@@ -14,9 +14,7 @@ fn start_run(store: &Store, project: ProjectId, owner: SeatId, task: TaskId) -> 
             "worker",
         )
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", owner)
-        .unwrap();
+    store.create_task(project, task, "Work", owner).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {

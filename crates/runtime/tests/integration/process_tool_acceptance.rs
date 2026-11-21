@@ -242,13 +242,7 @@ async fn harness(
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "run authorized process tool".into(),
-            owner,
-        )
+        .create_task(project, task, "run authorized process tool".into(), owner)
         .await
         .unwrap();
     Harness {

@@ -72,7 +72,7 @@ fn project_with_work(
         ))
         .unwrap();
     executor
-        .block_on(runtime.create_task(CommandId::new(), project, task, "Work".into(), seat))
+        .block_on(runtime.create_task(project, task, "Work".into(), seat))
         .unwrap();
     (project, seat, task)
 }

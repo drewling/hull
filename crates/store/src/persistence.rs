@@ -402,7 +402,7 @@ mod tests {
             .create_seat(command_id, project, seat, "Worker", "worker")
             .unwrap();
         store
-            .create_task(command_id, project, task, "Saved task", seat)
+            .create_task(project, task, "Saved task", seat)
             .unwrap();
         store
             .begin_run(&NewRun {

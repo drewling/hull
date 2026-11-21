@@ -147,7 +147,7 @@ async fn create_seats(runtime: &Runtime, project: ProjectId, seats: [(SeatId, Ta
             .await
             .unwrap();
         runtime
-            .create_task(CommandId::new(), project, task, "Work".into(), seat)
+            .create_task(project, task, "Work".into(), seat)
             .await
             .unwrap();
     }

@@ -392,13 +392,7 @@ fn create_running_test_run(store: &Store, project: ProjectId, seat: SeatId) -> h
     let task = hull_core::TaskId::new();
     let run = hull_core::RunId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Boundary route fixture",
-            seat,
-        )
+        .create_task(project, task, "Boundary route fixture", seat)
         .unwrap();
     store
         .with_connection(|connection| {

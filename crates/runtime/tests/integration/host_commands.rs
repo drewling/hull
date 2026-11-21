@@ -451,7 +451,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
     runtime
