@@ -1632,9 +1632,7 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
     let store = Store::open(&path).unwrap();
     store.create_project(project, "Names", root.path()).unwrap();
     for (seat, name) in names {
-        store
-            .create_seat(CommandId::new(), project, seat, name, "worker")
-            .unwrap();
+        store.create_seat(project, seat, name, "worker").unwrap();
     }
     drop(store);
     let store = Store::open(&path).unwrap();

@@ -25,7 +25,7 @@ fn fixture() -> Fixture {
         .create_project(project, "Routine project", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Routine seat", "worker")
+        .create_seat(project, seat, "Routine seat", "worker")
         .unwrap();
 
     let routine = RoutineId::new();
@@ -210,13 +210,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let other_seat = SeatId::new();
     fixture
         .store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_seat,
-            "Other",
-            "worker",
-        )
+        .create_seat(other_project, other_seat, "Other", "worker")
         .unwrap();
     let mut foreign_definition = definition.clone();
     foreign_definition.id = RoutineId::new();

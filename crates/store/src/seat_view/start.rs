@@ -62,7 +62,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, ProjectId, RunId, TaskId};
+    use hull_core::{ProjectId, RunId, TaskId};
     use rusqlite::Connection;
     use std::{
         sync::{
@@ -112,7 +112,7 @@ mod tests {
             )
             .unwrap();
         store
-            .create_seat(CommandId::new(), project, seat, "Existing", "assistant")
+            .create_seat(project, seat, "Existing", "assistant")
             .unwrap();
 
         let writer = Connection::open(&database).unwrap();

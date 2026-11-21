@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ProjectId, SeatId};
+use hull_core::{ProjectId, SeatId};
 use hull_store::{EnsureNativeSeatInput, Store};
 use tempfile::TempDir;
 
@@ -74,7 +74,7 @@ fn native_seat_start_returns_the_explicitly_selected_seat() {
         .create_project(project, "Ordinary seat", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "assistant")
+        .create_seat(project, seat, "Builder", "assistant")
         .unwrap();
     let started = store
         .ensure_native_seat_for_start(EnsureNativeSeatInput {

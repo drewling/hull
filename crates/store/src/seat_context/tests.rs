@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    AttemptId, CommandId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunState,
-};
+use crate::{AttemptId, ContentHash, CreateTaskWithInput, ProjectRelativePath, RunState};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tempfile::TempDir;
 
@@ -39,7 +37,7 @@ fn source_fixture_base() -> SourceFixtureBase {
         )
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
 
     let input = ArtifactRef {

@@ -207,9 +207,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         .create_project(project, "Pending", directory.path())
         .unwrap();
     for (seat, name) in [(sender, "Sender"), (owner, "Recipient")] {
-        store
-            .create_seat(CommandId::new(), project, seat, name, "worker")
-            .unwrap();
+        store.create_seat(project, seat, name, "worker").unwrap();
     }
     let pending = PendingMessage {
         id: MessageId::new(),
@@ -629,7 +627,7 @@ fn host_pending_message_is_consumed_only_by_its_host_run() {
         .create_project(project, "Source", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, sender, "Sender", "worker")
+        .create_seat(project, sender, "Sender", "worker")
         .unwrap();
     let pending = PendingMessage {
         id: MessageId::new(),

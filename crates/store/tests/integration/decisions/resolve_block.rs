@@ -9,12 +9,7 @@ fn blocked_decision(
     item: TaskId,
 ) -> (DecisionId, DecisionOptionId) {
     store
-        .set_task_blocked(
-            CommandId::new(),
-            task,
-            requester,
-            Some("Needs a decision".into()),
-        )
+        .set_task_blocked(task, requester, Some("Needs a decision".into()))
         .unwrap();
     let mut request = request(project, requester, task, item);
     request.question_kind = DecisionQuestionKind::ResolveBlock;
@@ -132,9 +127,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
             user_override_reason: None,
         })
         .unwrap();
-    store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let profile_before = store.user_profile().unwrap();
     let history_before = history(&store, project, decision);
@@ -155,12 +148,7 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     );
 
     store
-        .set_task_blocked(
-            CommandId::new(),
-            task,
-            owner,
-            Some("Needs a decision".into()),
-        )
+        .set_task_blocked(task, owner, Some("Needs a decision".into()))
         .unwrap();
     store.answer_decision(answer.clone()).unwrap();
     let profile_after = store.user_profile().unwrap();

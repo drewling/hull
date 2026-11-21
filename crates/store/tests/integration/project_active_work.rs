@@ -1,5 +1,5 @@
 use hull_core::CreateWorkInput;
-use hull_core::{CommandId, ProjectId, Scope, SeatId, TaskId};
+use hull_core::{ProjectId, Scope, SeatId, TaskId};
 use hull_store::{NewRun, Store};
 use tempfile::TempDir;
 
@@ -99,9 +99,7 @@ fn create_project(store: &Store, id: ProjectId, name: &str, root: &std::path::Pa
 }
 
 fn create_seat(store: &Store, project: ProjectId, seat: SeatId, name: &str, role: &str) {
-    store
-        .create_seat(CommandId::new(), project, seat, name, role)
-        .unwrap();
+    store.create_seat(project, seat, name, role).unwrap();
 }
 
 fn begin_run(store: &Store, target: hull_core::RunTarget, seat: SeatId) -> hull_core::RunId {

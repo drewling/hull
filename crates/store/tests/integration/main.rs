@@ -5,7 +5,7 @@ mod pending_pin;
 mod task_scope;
 mod user_profile_api;
 
-use hull_core::{CommandId, ProjectId, Scope, SeatId};
+use hull_core::{ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
@@ -16,7 +16,7 @@ fn open_store(directory: &TempDir) -> Store {
 fn ensure_test_seat(store: &Store, project: ProjectId, seat: SeatId) -> Result<(), StoreError> {
     let snapshot = store.seat_view_snapshot(project, 500)?;
     if !snapshot.seats.iter().any(|view| view.seat == seat) {
-        store.create_seat(CommandId::new(), project, seat, "Test worker", "worker")?;
+        store.create_seat(project, seat, "Test worker", "worker")?;
     }
     Ok(())
 }
@@ -342,13 +342,7 @@ fn project_list_reflects_cross_project_updates() {
     std::fs::create_dir_all(&third_root).unwrap();
     store.create_project(third, "Third", &third_root).unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            first,
-            SeatId::new(),
-            "Builder",
-            "implementer",
-        )
+        .create_seat(first, SeatId::new(), "Builder", "implementer")
         .unwrap();
     store.rename_project(second, "Renamed").unwrap();
     store.set_project_archived(first, true).unwrap();
@@ -404,7 +398,7 @@ fn pending_messages_keep_chronological_order_across_fractional_precision_and_reo
         .create_project(project, "Message order", std::path::Path::new("/project"))
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     for (text, timestamp) in [
         ("later", "2026-11-11T00:00:00.1Z"),

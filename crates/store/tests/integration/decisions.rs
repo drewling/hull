@@ -483,7 +483,7 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
         .create_project(project, "Decision project", &root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, requester, "Requester", "worker")
+        .create_seat(project, requester, "Requester", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {
@@ -927,13 +927,7 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         .create_project(foreign_project, "Foreign project", &foreign_root)
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            foreign_project,
-            foreign_seat,
-            "Foreign holder",
-            "worker",
-        )
+        .create_seat(foreign_project, foreign_seat, "Foreign holder", "worker")
         .unwrap();
     let mut request = request(project, requester, task, item);
     request.route[1].holder = Actor::Seat(foreign_seat);
@@ -1295,7 +1289,7 @@ fn create_inbox_project_scope(
         .create_project(project, &format!("Decision project {index}"), &root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, requester, "Requester", "worker")
+        .create_seat(project, requester, "Requester", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {

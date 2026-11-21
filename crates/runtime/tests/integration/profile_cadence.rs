@@ -256,7 +256,7 @@ pub(super) fn seed_profile(
         .create_project(project, "Profile fixture", root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Requester", "worker")
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
     store
         .answer_decision(create_question(store, project, seat))
