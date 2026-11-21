@@ -152,6 +152,10 @@ async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppCon
                 .any(|label| label == "OpenAI. Connect with an API key"),
             "{key} opens the provider chooser"
         );
+        assert!(
+            labels.iter().any(|label| label == "Cancel"),
+            "{key} opens the configured dialog footer"
+        );
         window.simulate_keystrokes("escape");
         window.update(|window, cx| {
             window.simulate_next_frame(cx);
@@ -168,7 +172,17 @@ async fn add_provider_dialog_opens_with_enter_and_space(test_cx: &mut TestAppCon
 async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     click_label(&mut window, "Add provider");
+    let labels = rendered_labels(&mut window);
+    assert!(
+        labels.iter().any(|label| label == "Cancel"),
+        "pointer activation opens the configured dialog footer"
+    );
     click_label(&mut window, "OpenAI. Connect with an API key");
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.flow.is_some()
+        })
+        .await;
     set_synthetic_api_key(&mut window, &settings);
     click_label(&mut window, "Close");
     window
@@ -179,6 +193,11 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
 
     click_label(&mut window, "Add provider");
     click_label(&mut window, "OpenAI. Connect with an API key");
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.flow.is_some()
+        })
+        .await;
     let key_was_cleared = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
             let input = &view

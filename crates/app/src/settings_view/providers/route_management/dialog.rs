@@ -24,9 +24,12 @@ pub(super) fn render_add_dialog(
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
-    let keyboard_display = display.clone();
-    let keyboard_content = weak_content.clone();
-    let keyboard_close = weak_close.clone();
+    let pointer_display = display.clone();
+    let pointer_content = weak_content.clone();
+    let pointer_close = weak_close.clone();
+    let keyboard_display = display;
+    let keyboard_content = weak_content;
+    let keyboard_close = weak_close;
     let trigger = Button::new("settings-provider-add")
         .label("Add provider")
         .small()
@@ -37,21 +40,44 @@ pub(super) fn render_add_dialog(
             {
                 return;
             }
-            let display = keyboard_display.clone();
-            let weak_content = keyboard_content.clone();
-            let weak_close = keyboard_close.clone();
-            gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
-                configured_add_dialog(
-                    dialog,
-                    display.clone(),
-                    weak_content.clone(),
-                    weak_close.clone(),
-                )
-            });
+            open_add_dialog(
+                window,
+                app,
+                keyboard_display.clone(),
+                keyboard_content.clone(),
+                keyboard_close.clone(),
+            );
         });
-    configured_add_dialog(Dialog::new(cx), display, weak_content, weak_close)
-        .trigger(trigger)
+    // The component trigger omits title/footer on pointer open. Use the full builder
+    // for both activation paths.
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_add_dialog(
+                window,
+                app,
+                pointer_display.clone(),
+                pointer_content.clone(),
+                pointer_close.clone(),
+            );
+        })
         .into_any_element()
+}
+
+fn open_add_dialog(
+    window: &mut gpui::Window,
+    app: &mut App,
+    display: AddDialogDisplay,
+    weak_content: gpui::WeakEntity<SettingsView>,
+    weak_close: gpui::WeakEntity<SettingsView>,
+) {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
+        configured_add_dialog(
+            dialog,
+            display.clone(),
+            weak_content.clone(),
+            weak_close.clone(),
+        )
+    });
 }
 
 fn configured_add_dialog(
