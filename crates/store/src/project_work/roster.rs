@@ -250,7 +250,7 @@ impl Store {
             return Err(StoreError::LimitExceeded);
         }
         if after.is_some_and(|cursor| cursor.project != project) {
-            return Err(StoreError::InvalidProjectRosterCursor);
+            return Err(StoreError::InvalidCursor);
         }
         self.with_connection(|connection| {
             let transaction =

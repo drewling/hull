@@ -97,7 +97,7 @@ async fn seat_page_outcome(
                 ) if caller.is_some() => {
                     ("project_unavailable", "The target project is unavailable.")
                 }
-                RuntimeError::Store(StoreError::InvalidProjectRosterCursor) => (
+                RuntimeError::Store(StoreError::InvalidCursor) => (
                     "invalid_project_roster_cursor",
                     "pass the previous project.list_seats next_cursor unchanged",
                 ),
