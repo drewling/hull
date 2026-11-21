@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hull_core::{SeatModelRoute, SeatModelTarget};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
@@ -36,16 +36,38 @@ pub(super) fn choices(
     } else {
         HashSet::new()
     };
-    let mut choices = provider_choices(settings, selected, include_catalog, &discovered_identities);
+    let route_display_names = route_display_names(settings);
+    let mut choices = provider_choices(
+        settings,
+        selected,
+        include_catalog,
+        &discovered_identities,
+        &route_display_names,
+    );
     if include_catalog {
         choices.extend(discovered_choices(
             settings,
             discovered_models,
             selected_discovered.as_ref(),
+            &route_display_names,
         ));
     }
     annotate_choices(&mut choices, settings, selection, selected, failed);
     choices
+}
+
+fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
+    let mut ordinals = BTreeMap::new();
+    let mut names = HashMap::with_capacity(settings.route_summaries.len());
+    for route in &settings.route_summaries {
+        let ordinal = ordinals.entry(route.provider_name).or_insert(0_usize);
+        *ordinal = ordinal.saturating_add(1);
+        names.insert(
+            route.id.as_str().to_owned(),
+            format!("{} {ordinal}", route.provider_name),
+        );
+    }
+    names
 }
 
 fn annotate_choices(
@@ -163,6 +185,7 @@ fn provider_choices(
     selected: Option<&SeatModelTarget>,
     include_catalog: bool,
     discovered: &HashSet<ModelIdentity>,
+    route_display_names: &HashMap<String, String>,
 ) -> Vec<ModelPickerChoice> {
     if include_catalog && settings.route_summaries.is_empty() {
         return ["OpenAI", "Anthropic"]
@@ -191,6 +214,7 @@ fn provider_choices(
                 &routes,
                 selected,
                 settings,
+                route_display_names,
             ));
             continue;
         }
@@ -209,6 +233,7 @@ fn provider_choices(
                 heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
                 label: route.model.clone(),
                 detail: route_detail(route),
+                route_label: route_display_names.get(route.id.as_str()).cloned(),
                 selected: selected.is_some_and(|selected| selected == &target),
                 target: Some(ModelChoiceTarget::Configured(target)),
                 disabled_reason: (route.oauth_provider.is_some() && !route.has_credential_metadata)
@@ -226,6 +251,7 @@ fn signed_out_choices(
     routes: &[&ConfiguredRouteSummary],
     selected: Option<&SeatModelTarget>,
     settings: &HostProviderRouteSettings,
+    route_display_names: &HashMap<String, String>,
 ) -> Vec<ModelPickerChoice> {
     let saved = routes.iter().find(|route| match selected {
         Some(SeatModelTarget::Explicit(saved)) => saved.route_id == route.id.as_str(),
@@ -238,6 +264,7 @@ fn signed_out_choices(
             heading: Some(provider.to_owned()),
             label: route.model.clone(),
             detail: route_detail(route),
+            route_label: route_display_names.get(route.id.as_str()).cloned(),
             target: Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
                 SeatModelRoute {
                     route_id: route.id.as_str().to_owned(),
@@ -268,6 +295,7 @@ fn discovered_choices(
     settings: &HostProviderRouteSettings,
     models: &[(hull_runtime::RouteId, String)],
     selected_discovered: Option<&ModelIdentity>,
+    route_display_names: &HashMap<String, String>,
 ) -> Vec<ModelPickerChoice> {
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
@@ -295,6 +323,7 @@ fn discovered_choices(
             heading: (!heading_shown).then(|| "Available models".to_owned()),
             label: model.clone(),
             detail: format!("Offered by {}", route.provider_name),
+            route_label: route_display_names.get(route.id.as_str()).cloned(),
             target: Some(ModelChoiceTarget::Catalog {
                 source_route,
                 model: model.clone(),
@@ -349,6 +378,7 @@ mod tests {
             }],
             ..HostProviderRouteSettings::default()
         };
+        let route_names = route_display_names(&settings);
         let offered = discovered_choices(
             &settings,
             &[
@@ -356,6 +386,7 @@ mod tests {
                 (route_id.clone(), "gpt-existing".to_owned()),
             ],
             None,
+            &route_names,
         );
         assert_eq!(offered.len(), 2);
         assert_eq!(offered[0].label, "gpt-offered");
@@ -376,9 +407,15 @@ mod tests {
             }],
             ..settings
         };
+        let route_names = route_display_names(&signed_out);
         assert!(
-            discovered_choices(&signed_out, &[(route_id, "not-connected".to_owned())], None)
-                .is_empty()
+            discovered_choices(
+                &signed_out,
+                &[(route_id, "not-connected".to_owned())],
+                None,
+                &route_names,
+            )
+            .is_empty()
         );
     }
 
@@ -427,6 +464,38 @@ mod tests {
             allows_keyless: false,
             has_credential_metadata: true,
         }
+    }
+
+    #[test]
+    fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
+        let first = RouteId::from("019a1b2c-0000-7000-8000-000000000001");
+        let second = RouteId::from("019a1b2c-0000-7000-8000-000000000002");
+        let settings = HostProviderRouteSettings {
+            route_summaries: vec![
+                configured_summary(first.clone(), "first-provider", None, "shared-model"),
+                configured_summary(second.clone(), "second-provider", None, "shared-model"),
+            ],
+            ..HostProviderRouteSettings::default()
+        };
+
+        let shown = choices(&settings, None, false, &[]);
+
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[0].route_label.as_deref(), Some("OpenAI-compatible 1"));
+        assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
+        assert!(matches!(
+            &shown[0].target,
+            Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)))
+                if route.route_id == first.as_str()
+        ));
+        assert!(matches!(
+            &shown[1].target,
+            Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)))
+                if route.route_id == second.as_str()
+        ));
+        assert!(shown.iter().all(|choice| {
+            !choice.label.contains("019a1b2c") && !choice.detail.contains("019a1b2c")
+        }));
     }
 
     fn selected_catalog_fixture() -> (

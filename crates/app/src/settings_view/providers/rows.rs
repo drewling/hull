@@ -14,18 +14,24 @@ const ROW_PAD_X: f32 = 20.0;
 const ROW_MIN_HEIGHT: f32 = 94.0;
 const NAME_SIZE: f32 = 14.0;
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
+};
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_kit::TestSupportExt;
 use hull_runtime::auth::{
     AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
     OAuthCredentialObservationState,
 };
+use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSummary};
 
 /// One rounded group, OpenAI then Anthropic; every connection is its own row, so a provider with several
 /// profiles keeps one row each. The note under it says when access is actually checked.
 pub(super) fn render_connection_list(
     profiles: &[ProviderProfileRow],
+    routes: &[ProviderRouteSummary],
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -46,6 +52,22 @@ pub(super) fn render_connection_list(
                 })
                 .child(render_profile_row(index, row, cx))
         })
+        .collect::<Vec<_>>();
+    let rows = rows
+        .into_iter()
+        .chain(
+            routes
+                .iter()
+                .filter(|route| route.credential_mode != ProviderRouteCredentialMode::Subscription)
+                .enumerate()
+                .map(|(index, route)| {
+                    div()
+                        .w_full()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .child(render_saved_route_row(index, route, cx))
+                }),
+        )
         .collect::<Vec<_>>();
     div()
         .w_full()
@@ -158,6 +180,80 @@ pub(super) fn render_profile_row(
         .child(actions);
 
     theme.list_row(content.id(row_id), false).into_any_element()
+}
+
+fn render_saved_route_row(
+    index: usize,
+    route: &ProviderRouteSummary,
+    cx: &mut Context<SettingsView>,
+) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let row_id = format!("settings-provider-route-{index}");
+    let mode = match route.credential_mode {
+        ProviderRouteCredentialMode::ApiKey => "API key route",
+        ProviderRouteCredentialMode::Keyless => "Keyless route",
+        ProviderRouteCredentialMode::Subscription => "Subscription route",
+    };
+    let content = div()
+        .w_full()
+        .min_h(px(ROW_MIN_HEIGHT))
+        .px(px(ROW_PAD_X))
+        .py(px(spacing::XS))
+        .flex()
+        .items_center()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXXS))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(NAME_SIZE))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(route.display_name.clone()),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(route.model_id.clone()),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Route saved")
+                        .child("·")
+                        .child(mode)
+                        .when(route.is_default, |row| row.child("· Default")),
+                ),
+        );
+    let label = if route.is_default {
+        format!(
+            "{}; {}; {}; default route",
+            route.display_name, route.model_id, mode
+        )
+    } else {
+        format!("{}; {}; {}", route.display_name, route.model_id, mode)
+    };
+    theme
+        .list_row(
+            content
+                .id(row_id)
+                .role(gpui::Role::Label)
+                .aria_label(label)
+                .test_support(),
+            false,
+        )
+        .into_any_element()
 }
 
 fn render_route_retry_action(

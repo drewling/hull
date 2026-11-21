@@ -4,6 +4,9 @@ use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext,
 
 mod loading_hit;
 
+const FIRST_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000001";
+const SECOND_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000002";
+
 fn explicit_target() -> ModelChoiceTarget {
     ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
         hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
@@ -602,17 +605,19 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
             this.props.model_choices[0].selected = true;
             this.props.model_choices[1].selected = false;
             this.props.model_choices[1].target = Some(ModelChoiceTarget::Catalog {
-                source_route: hull_runtime::RouteId::from("route-a"),
+                source_route: hull_runtime::RouteId::from(FIRST_ROUTE_ID),
                 model: "same-model".to_owned(),
             });
             this.props.model_choices[1].label = "same-model".to_owned();
             this.props.model_choices[1].detail = "Offered by OpenAI-compatible".to_owned();
+            this.props.model_choices[1].route_label = Some("OpenAI-compatible 1".to_owned());
             this.props.model_choices[2].target = Some(ModelChoiceTarget::Catalog {
-                source_route: hull_runtime::RouteId::from("route-b"),
+                source_route: hull_runtime::RouteId::from(SECOND_ROUTE_ID),
                 model: "same-model".to_owned(),
             });
             this.props.model_choices[2].label = "same-model".to_owned();
             this.props.model_choices[2].detail = "Offered by OpenAI-compatible".to_owned();
+            this.props.model_choices[2].route_label = Some("OpenAI-compatible 2".to_owned());
             cx.notify();
         });
     });
@@ -999,7 +1004,7 @@ fn search_highlight_distinguishes_equal_model_names_by_route(cx: &mut TestAppCon
                         && item.focused() == Some(true)
                         && item
                             .label()
-                            .is_some_and(|label| label.contains("route route-a"))
+                            .is_some_and(|label| label.contains("route OpenAI-compatible 1"))
                 })
         );
     });
@@ -1014,7 +1019,7 @@ fn search_highlight_distinguishes_equal_model_names_by_route(cx: &mut TestAppCon
                         && item.focused() == Some(true)
                         && item
                             .label()
-                            .is_some_and(|label| label.contains("route route-b"))
+                            .is_some_and(|label| label.contains("route OpenAI-compatible 2"))
                 })
         );
     });
@@ -1119,8 +1124,8 @@ fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         for label in [
-            "same-model, Offered by OpenAI-compatible, route route-a",
-            "same-model, Offered by OpenAI-compatible, route route-b",
+            "same-model, Offered by OpenAI-compatible, route OpenAI-compatible 1",
+            "same-model, Offered by OpenAI-compatible, route OpenAI-compatible 2",
         ] {
             assert_eq!(
                 snapshots.iter().filter(|item| {
@@ -1130,10 +1135,15 @@ fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
                 "each route should have one accessible item"
             );
         }
+        assert!(snapshots.iter().all(|item| {
+            item.label().is_none_or(|label| {
+                !label.contains(FIRST_ROUTE_ID) && !label.contains(SECOND_ROUTE_ID)
+            })
+        }));
         let unavailable = snapshots
             .iter()
             .find(|item| {
-                item.label() == Some("Unavailable route · Saved, Configuration changed, route unavailable, unavailable: Choose another model")
+                item.label() == Some("Unavailable route · Saved, Configuration changed, unavailable: Choose another model")
             })
             .expect("unavailable saved route has an accessible node");
         assert_eq!(unavailable.role(), Some(gpui::Role::MenuItemRadio));
@@ -1156,7 +1166,7 @@ fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext
         assert_eq!(
             view.read(cx).selected,
             Some(ModelChoiceTarget::Catalog {
-                source_route: hull_runtime::RouteId::from("route-b"),
+                source_route: hull_runtime::RouteId::from(SECOND_ROUTE_ID),
                 model: "same-model".to_owned(),
             })
         );
@@ -1170,9 +1180,10 @@ fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext
         gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| {
-                item.label() == Some("same-model, Offered by OpenAI-compatible, route route-a")
+                item.label()
+                    == Some("same-model, Offered by OpenAI-compatible, route OpenAI-compatible 1")
             })
-            .expect("route-a accessible item")
+            .expect("first configured route accessible item")
             .bounds()
             .center()
     });
@@ -1182,7 +1193,7 @@ fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext
         assert_eq!(
             view.read(cx).selected,
             Some(ModelChoiceTarget::Catalog {
-                source_route: hull_runtime::RouteId::from("route-a"),
+                source_route: hull_runtime::RouteId::from(FIRST_ROUTE_ID),
                 model: "same-model".to_owned(),
             })
         );

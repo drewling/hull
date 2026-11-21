@@ -101,7 +101,11 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
     let request = received.recv().expect("provider request captured");
     server.join().expect("fixture joins");
 
-    assert_eq!(models, ["gpt-offered", "gpt-next"]);
+    assert_eq!(models.model_ids, ["gpt-offered", "gpt-next"]);
+    assert_eq!(
+        models.completeness,
+        crate::ModelListCompleteness::Incomplete
+    );
     assert!(request.starts_with("GET /v1/models HTTP/1.1"));
     assert!(
         request

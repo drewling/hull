@@ -278,6 +278,36 @@ async fn host_runtime_starts_without_invalid_routes_and_preserves_the_file() {
 }
 
 #[test]
+fn default_route_write_rejects_near_limit_rewrite_without_corrupting_config() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    initialize_host_provider_routes(data_dir).unwrap();
+    let path = host_provider_routes_path(data_dir);
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    config["future_root"] = "".into();
+    let before_default = config["default_route"].as_str().unwrap().to_owned();
+    let next_default = "anthropic_subscription_oauth";
+    let minimal = serde_json::to_vec_pretty(&config).unwrap();
+    let mut next = config.clone();
+    next["default_route"] = next_default.into();
+    let growth = serde_json::to_vec_pretty(&next).unwrap().len() - minimal.len();
+    let filler_length = crate::MAX_PROJECT_FILE_BYTES - minimal.len() - growth / 2;
+    config["future_root"] = "x".repeat(filler_length).into();
+    let original = serde_json::to_vec_pretty(&config).unwrap();
+    next = config.clone();
+    next["default_route"] = next_default.into();
+    let updated = serde_json::to_vec_pretty(&next).unwrap();
+    assert_eq!(before_default, "openai_siwc");
+    assert!(original.len() <= crate::MAX_PROJECT_FILE_BYTES);
+    assert!(updated.len() > crate::MAX_PROJECT_FILE_BYTES);
+    fs::write(&path, &original).unwrap();
+
+    assert!(set_default_route(data_dir, &hull_providers::RouteId::from(next_default)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).is_ok());
+}
+
+#[test]
 fn default_route_write_refuses_invalid_config_without_rewriting_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = host_provider_routes_path(directory.path());

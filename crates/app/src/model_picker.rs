@@ -8,6 +8,7 @@ pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be
 pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking connected provider models…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
 pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Could not check one or more connected providers.";
+pub(crate) const MODEL_DISCOVERY_INCOMPLETE: &str = "Some provider models may be missing.";
 pub(crate) const MODEL_DISCOVERY_TIMED_OUT: &str =
     "Checking connected provider models timed out. Try again.";
 use tokio_util::sync::CancellationToken;
@@ -597,7 +598,7 @@ mod tests {
     #[gpui::test]
     async fn stalled_provider_discovery_surfaces_a_timeout_error() {
         let result = discovery::complete_before_timeout(
-            futures_util::future::pending::<bool>(),
+            futures_util::future::pending::<discovery::DiscoveryStatus>(),
             futures_util::future::ready(()),
         )
         .await;

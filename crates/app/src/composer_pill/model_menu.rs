@@ -132,6 +132,10 @@ impl ModelMenu {
             || !is_model(choice)
             || choice.label.to_lowercase().contains(&query)
             || choice.detail.to_lowercase().contains(&query)
+            || choice
+                .route_label
+                .as_ref()
+                .is_some_and(|label| label.to_lowercase().contains(&query))
     }
 
     fn select_visible(&mut self, cx: &App) {

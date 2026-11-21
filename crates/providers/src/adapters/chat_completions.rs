@@ -110,7 +110,7 @@ impl Provider for ChatCompletionsAdapter {
         &self,
         route: &crate::Route,
         cancellation: CancellationToken,
-    ) -> ProviderFuture<'_, Result<Vec<String>, ProviderError>> {
+    ) -> ProviderFuture<'_, Result<crate::ProviderModelList, ProviderError>> {
         let client = self.client.clone();
         let provider_id = self.provider_id.clone();
         let base_url = self.base_url.clone();
@@ -144,10 +144,14 @@ impl Provider for ChatCompletionsAdapter {
                 .get("data")
                 .and_then(Value::as_array)
                 .ok_or(ProviderError::Protocol)?;
-            Ok(models
-                .iter()
-                .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-                .collect())
+            Ok(crate::ProviderModelList {
+                model_ids: models
+                    .iter()
+                    .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect(),
+                // This adapter consumes one response and does not exhaust a pagination protocol.
+                completeness: crate::ModelListCompleteness::Incomplete,
+            })
         })
     }
 

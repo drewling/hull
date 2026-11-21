@@ -96,7 +96,8 @@ async fn model_discovery_follows_anthropic_model_list_pages() {
         .await
         .expect("all pages are discovered");
 
-    assert_eq!(models, ["claude-first", "claude-second"]);
+    assert_eq!(models.model_ids, ["claude-first", "claude-second"]);
+    assert_eq!(models.completeness, crate::ModelListCompleteness::Complete);
     server.join().expect("fixture joins");
 }
 

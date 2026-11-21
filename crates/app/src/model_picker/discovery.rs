@@ -5,7 +5,9 @@ use std::{
 
 use gpui::{AsyncApp, Context, WeakEntity};
 use hull_core::SeatId;
-use hull_runtime::{HostProviderRouteSettings, RouteId, SeatModelSelectionView};
+use hull_runtime::{
+    HostProviderRouteSettings, RouteId, RouteModelDiscovery, SeatModelSelectionView,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{MODEL_DISCOVERY_CHECKING, ModelPicker};
@@ -207,44 +209,57 @@ fn update_selection(
     observation_target
 }
 
-/// Lists each route's models in turn, with each wait bounded by `budget`. Models from routes that
-/// finished before the budget ran out are kept, so a timeout reports incomplete discovery instead
-/// of discarding what already succeeded. The result is `Ok(failed)` when every route finished, or
-/// `Err(())` when the budget ended the listing early.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DiscoveryStatus {
+    Complete,
+    Incomplete,
+    Failed,
+}
+
+/// Lists each route in turn, keeping models from completed routes if the shared budget expires.
+/// Provider failures are reduced to a safe aggregate status; their details never reach the UI.
 async fn list_routes_until<L, LFut, Budget, BudgetFut, Cancelled>(
     routes: &[RouteId],
     mut list_route: L,
     mut budget: Budget,
     cancelled: Cancelled,
-) -> (Vec<(RouteId, String)>, Result<bool, ()>)
+) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>)
 where
     L: FnMut(RouteId) -> LFut,
-    LFut: Future<Output = Result<Vec<String>, String>>,
+    LFut: Future<Output = Result<RouteModelDiscovery, String>>,
     Budget: FnMut() -> BudgetFut,
     BudgetFut: Future<Output = ()>,
     Cancelled: Fn() -> bool,
 {
     let mut discovered = Vec::new();
-    let mut failed = false;
+    let mut status = DiscoveryStatus::Complete;
     for route in routes {
         if cancelled() {
-            return (discovered, Ok(failed));
+            return (discovered, Ok(status));
         }
         match complete_before_timeout(list_route(route.clone()), budget()).await {
-            Ok(Ok(models)) => {
-                discovered.extend(models.into_iter().map(|model| (route.clone(), model)));
+            Ok(Ok(RouteModelDiscovery::Complete { model_ids })) => {
+                discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
             }
-            Ok(Err(_)) => failed = true,
+            Ok(Ok(RouteModelDiscovery::Incomplete { model_ids })) => {
+                discovered.extend(model_ids.into_iter().map(|model| (route.clone(), model)));
+                if status == DiscoveryStatus::Complete {
+                    status = DiscoveryStatus::Incomplete;
+                }
+            }
+            Ok(Ok(RouteModelDiscovery::Failed { .. })) | Ok(Err(_)) => {
+                status = DiscoveryStatus::Failed;
+            }
             Err(()) => return (discovered, Err(())),
         }
     }
-    (discovered, Ok(failed))
+    (discovered, Ok(status))
 }
 
 async fn discover_models(
     request: &ReloadRequest,
     cx: &mut AsyncApp,
-) -> (Vec<(RouteId, String)>, Result<bool, ()>) {
+) -> (Vec<(RouteId, String)>, Result<DiscoveryStatus, ()>) {
     let deadline = Instant::now() + DISCOVERY_TIMEOUT;
     let listed = list_routes_until(
         &request.discovery_routes,
@@ -299,10 +314,11 @@ async fn observe_credentials(
     }
 }
 
-pub(super) fn discovery_status(result: Result<bool, ()>) -> Option<&'static str> {
+pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
-        Ok(true) => Some(super::MODEL_DISCOVERY_FAILED),
-        Ok(false) => None,
+        Ok(DiscoveryStatus::Complete) => None,
+        Ok(DiscoveryStatus::Incomplete) => Some(super::MODEL_DISCOVERY_INCOMPLETE),
+        Ok(DiscoveryStatus::Failed) => Some(super::MODEL_DISCOVERY_FAILED),
         Err(()) => Some(super::MODEL_DISCOVERY_TIMED_OUT),
     }
 }

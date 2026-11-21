@@ -1,5 +1,7 @@
 use hull_core::{SeatId, SeatModelTarget};
-use hull_runtime::{HostProviderRouteSettings, SeatModelSelection, SeatModelSelectionView};
+use hull_runtime::{
+    HostProviderRouteSettings, RouteModelDiscovery, SeatModelSelection, SeatModelSelectionView,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{ReadAdmission, RuntimeHostData};
@@ -74,7 +76,7 @@ impl RuntimeModelData {
         &self,
         route: hull_runtime::RouteId,
         cancellation: CancellationToken,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<RouteModelDiscovery, String> {
         let guard = self
             .tracker
             .begin_operation()

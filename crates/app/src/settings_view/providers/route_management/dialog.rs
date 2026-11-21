@@ -1,0 +1,521 @@
+use gpui::{
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div, px,
+};
+use gpui_component::{
+    Disableable, Selectable, Sizable,
+    button::Button,
+    dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
+    h_flex,
+    input::{Input, InputContentType},
+    scroll::ScrollableElement,
+};
+use hull_runtime::ProviderRouteSetupKind;
+
+use crate::{
+    settings_view::SettingsView,
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+};
+
+use super::{AddDialogDisplay, RouteManagement};
+
+pub(super) fn render_add_dialog(
+    route_management: &RouteManagement,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let enabled = route_management.can_add_route();
+    let display = route_management.dialog_display();
+    let weak_content = cx.weak_entity();
+    let weak_close = weak_content.clone();
+    let pointer_display = display.clone();
+    let pointer_content = weak_content.clone();
+    let pointer_close = weak_close.clone();
+    let keyboard_display = display;
+    let keyboard_content = weak_content;
+    let keyboard_close = weak_close;
+    let trigger = Button::new("settings-provider-add")
+        .label("Add provider")
+        .small()
+        .disabled(!enabled)
+        .on_click(move |event, window, app| {
+            if !matches!(event, gpui::ClickEvent::Keyboard(_))
+                || gpui_component::WindowExt::has_active_dialog(window, app)
+            {
+                return;
+            }
+            open_add_dialog(
+                window,
+                app,
+                keyboard_display.clone(),
+                keyboard_content.clone(),
+                keyboard_close.clone(),
+            );
+        });
+    // The component trigger omits title/footer on pointer open. Use the full builder
+    // for both activation paths.
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_add_dialog(
+                window,
+                app,
+                pointer_display.clone(),
+                pointer_content.clone(),
+                pointer_close.clone(),
+            );
+        })
+        .into_any_element()
+}
+
+fn open_add_dialog(
+    window: &mut gpui::Window,
+    app: &mut App,
+    display: AddDialogDisplay,
+    weak_content: gpui::WeakEntity<SettingsView>,
+    weak_close: gpui::WeakEntity<SettingsView>,
+) {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
+        configured_add_dialog(
+            dialog,
+            display.clone(),
+            weak_content.clone(),
+            weak_close.clone(),
+        )
+    });
+}
+
+fn configured_add_dialog(
+    dialog: Dialog,
+    display: AddDialogDisplay,
+    weak_content: gpui::WeakEntity<SettingsView>,
+    weak_close: gpui::WeakEntity<SettingsView>,
+) -> Dialog {
+    let content_entity = weak_content.clone();
+    dialog
+        .title("Add provider")
+        .width(px(crate::components::DIALOG_WIDTH))
+        .content(move |content, _window, app| {
+            let current = weak_content.update(app, |view, _cx| {
+                let route_management = &view.provider_profiles.route_management;
+                let enabled = route_management.can_add_route();
+                (route_management.dialog_display(), enabled)
+            });
+            let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
+            render_add_content(content, &display, enabled, content_entity.clone(), app)
+        })
+        // Enter activates the focused provider choice; it must not confirm-close this chooser.
+        .on_ok(|_, _, _| false)
+        .footer(
+            DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel"))),
+        )
+        .on_close(move |_, window, app| {
+            weak_close
+                .update(app, |view, cx| {
+                    view.provider_profiles
+                        .route_management
+                        .close_add(window, cx)
+                })
+                .ok();
+        })
+}
+
+fn submit_label(display: &AddDialogDisplay) -> &'static str {
+    if !display.models.is_empty() {
+        "Add provider"
+    } else if display.previewing {
+        "Checking…"
+    } else {
+        "Find models"
+    }
+}
+
+fn setup_fields_present(display: &AddDialogDisplay, cx: &App) -> bool {
+    let has_key = display
+        .api_key
+        .as_ref()
+        .is_some_and(|input| !input.read(cx).value().trim().is_empty());
+    let has_server = display
+        .server_url
+        .as_ref()
+        .is_some_and(|input| !input.read(cx).value().trim().is_empty());
+    match display.provider {
+        Some(ProviderRouteSetupKind::OpenAiCompatible) => has_server,
+        Some(_) => has_key,
+        None => false,
+    }
+}
+
+fn render_add_content(
+    content: DialogContent,
+    display: &AddDialogDisplay,
+    enabled: bool,
+    weak: gpui::WeakEntity<SettingsView>,
+    cx: &mut App,
+) -> DialogContent {
+    let body = if let Some(provider) = display.provider {
+        render_setup(&provider, display, &weak, cx)
+    } else {
+        render_provider_choices(&weak, cx)
+    };
+    let content = content.child(div().w_full().flex_1().overflow_y_scrollbar().child(body));
+    if display.provider.is_some() {
+        content.child(render_submit_action(display, enabled, weak, cx))
+    } else {
+        content
+    }
+}
+
+fn render_submit_action(
+    display: &AddDialogDisplay,
+    enabled: bool,
+    weak: gpui::WeakEntity<SettingsView>,
+    cx: &mut App,
+) -> Button {
+    let can_submit = if display.models.is_empty() {
+        setup_fields_present(display, cx)
+    } else {
+        display.selected_model_id.is_some()
+    };
+    Button::new("provider-add-submit")
+        .label(submit_label(display))
+        .accessibility_label(if display.models.is_empty() {
+            "Check provider models"
+        } else {
+            "Add selected provider route"
+        })
+        .disabled(!enabled || display.previewing || !can_submit)
+        .on_click(move |_, window, app| {
+            let should_close = weak
+                .update(app, |view, cx| {
+                    view.provider_profiles
+                        .route_management
+                        .submit_add_step(window, cx)
+                })
+                .unwrap_or(false);
+            if should_close {
+                gpui_component::WindowExt::close_dialog(window, app);
+            }
+        })
+}
+
+fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
+    let theme = cx.hull_theme();
+    let choices = [
+        (
+            ProviderRouteSetupKind::OpenAiApiKey,
+            "OpenAI",
+            "Connect with an API key",
+        ),
+        (
+            ProviderRouteSetupKind::AnthropicApiKey,
+            "Anthropic",
+            "Connect with an API key",
+        ),
+        (
+            ProviderRouteSetupKind::OpenRouterApiKey,
+            "OpenRouter",
+            "Access models through OpenRouter",
+        ),
+        (
+            ProviderRouteSetupKind::OpenAiCompatible,
+            "OpenAI-compatible",
+            "Local servers and compatible APIs",
+        ),
+    ];
+    let rows = choices.into_iter().map(|(provider, title, description)| {
+        render_provider_choice(provider, title, description, weak.clone(), theme)
+    });
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .text_color(theme.text_muted)
+                .child("Choose an API-key or keyless route. Subscription sign-in stays separate."),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+fn render_provider_choice(
+    provider: ProviderRouteSetupKind,
+    title: &'static str,
+    description: &'static str,
+    weak: gpui::WeakEntity<SettingsView>,
+    theme: crate::theme::Theme,
+) -> AnyElement {
+    let keyboard_weak = weak.clone();
+    let button = Button::new(format!("provider-choice-{}", provider_key(provider)))
+        .w_full()
+        .h_auto()
+        .py(px(spacing::XXS))
+        .outline()
+        .accessibility_label(format!("{title}. {description}"))
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap(px(spacing::SM))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(spacing::XXXS))
+                        .child(
+                            div()
+                                .whitespace_normal()
+                                .text_size(px(BODY_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .whitespace_normal()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(description),
+                        ),
+                )
+                .child(div().text_size(px(BODY_SIZE)).child("›")),
+        )
+        .on_click(move |_, window, app| {
+            weak.update(app, |view, cx| {
+                view.provider_profiles
+                    .route_management
+                    .choose_provider(provider, window, cx);
+            })
+            .ok();
+        });
+    // The dialog's Confirm action consumes Enter, so route it to the focused choice first.
+    div()
+        .w_full()
+        .on_action(move |_: &Confirm, window, app| {
+            keyboard_weak
+                .update(app, |view, cx| {
+                    view.provider_profiles
+                        .route_management
+                        .choose_provider(provider, window, cx);
+                })
+                .ok();
+            app.stop_propagation();
+        })
+        .child(button)
+        .into_any_element()
+}
+
+fn render_setup(
+    provider: &ProviderRouteSetupKind,
+    display: &AddDialogDisplay,
+    weak: &gpui::WeakEntity<SettingsView>,
+    cx: &mut App,
+) -> AnyElement {
+    let busy = display.previewing;
+    let back = render_back_button((*weak).clone(), busy);
+    let mut form = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::MD))
+        .child(back)
+        .child(render_setup_title(*provider));
+    if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
+        form = form.child(server_fields);
+    }
+    if let Some(key_fields) = render_api_key_fields(*provider, display, busy, cx) {
+        form = form.child(key_fields);
+    }
+    if let Some(model_list) = render_model_list(display, weak) {
+        form = form.child(model_list);
+    }
+    if let Some(message) = render_preview_message(display, cx) {
+        form = form.child(message);
+    }
+    form.into_any_element()
+}
+
+fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Button {
+    Button::new("provider-add-back")
+        .label("Back to providers")
+        .small()
+        .outline()
+        .disabled(busy)
+        .on_click(move |_, window, app| {
+            weak.update(app, |view, cx| {
+                view.provider_profiles
+                    .route_management
+                    .back_to_choices(window, cx);
+            })
+            .ok();
+        })
+}
+
+fn render_setup_title(provider: ProviderRouteSetupKind) -> AnyElement {
+    div()
+        .text_size(px(BODY_SIZE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(setup_title(provider))
+        .into_any_element()
+}
+
+fn render_server_fields(
+    provider: ProviderRouteSetupKind,
+    display: &AddDialogDisplay,
+    busy: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if !matches!(provider, ProviderRouteSetupKind::OpenAiCompatible) {
+        return None;
+    }
+    let server = display.server_url.as_ref()?;
+    let theme = cx.hull_theme();
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(div().text_size(px(META_SIZE)).child("Server URL"))
+            .child(
+                Input::new(server)
+                    .w_full()
+                    .aria_label("Server URL")
+                    .content_type(InputContentType::Url)
+                    .disabled(busy),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Use HTTPS, or HTTP on localhost or 127.0.0.1 with a port. No credentials, query, or fragment."),
+            )
+            .into_any_element(),
+    )
+}
+
+fn render_api_key_fields(
+    provider: ProviderRouteSetupKind,
+    display: &AddDialogDisplay,
+    busy: bool,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let key = display.api_key.as_ref()?;
+    let required = !matches!(provider, ProviderRouteSetupKind::OpenAiCompatible);
+    let theme = cx.hull_theme();
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(div().text_size(px(META_SIZE)).child(if required {
+                "API key"
+            } else {
+                "API key (optional)"
+            }))
+            .child(
+                Input::new(key)
+                    .w_full()
+                    .aria_label("API key")
+                    .content_type(InputContentType::Password)
+                    .disabled(busy),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(if required {
+                        "Finding models sends the key to the provider API. The key is not saved until you add a model."
+                    } else {
+                        "Finding models sends the key to this server. The key is not saved until you add a model."
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
+fn render_model_list(
+    display: &AddDialogDisplay,
+    weak: &gpui::WeakEntity<SettingsView>,
+) -> Option<AnyElement> {
+    if display.models.is_empty() {
+        return None;
+    }
+    let rows = display
+        .models
+        .iter()
+        .enumerate()
+        .map(|(index, model)| render_model_choice(index, model, display, weak.clone()));
+    Some(
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS))
+            .child(div().text_size(px(BODY_SIZE)).child("Model"))
+            .children(rows)
+            .into_any_element(),
+    )
+}
+
+fn render_preview_message(display: &AddDialogDisplay, cx: &mut App) -> Option<AnyElement> {
+    let message = display.preview_message?;
+    let theme = cx.hull_theme();
+    Some(
+        div()
+            .text_size(px(META_SIZE))
+            .text_color(if display.preview_message_is_error {
+                theme.status_error
+            } else {
+                theme.text_muted
+            })
+            .child(message)
+            .into_any_element(),
+    )
+}
+
+fn render_model_choice(
+    index: usize,
+    model: &str,
+    display: &AddDialogDisplay,
+    weak: gpui::WeakEntity<SettingsView>,
+) -> AnyElement {
+    let selected = display.selected_model_id.as_deref() == Some(model);
+    let model_id = model.to_owned();
+    Button::new(format!("provider-model-{index}"))
+        .w_full()
+        .outline()
+        .selected(selected)
+        .disabled(display.previewing)
+        .label(model)
+        .on_click(move |_, _, app| {
+            weak.update(app, |view, cx| {
+                view.provider_profiles
+                    .route_management
+                    .select_model(model_id.clone(), cx);
+            })
+            .ok();
+        })
+        .into_any_element()
+}
+
+fn provider_key(provider: ProviderRouteSetupKind) -> &'static str {
+    match provider {
+        ProviderRouteSetupKind::OpenAiApiKey => "openai",
+        ProviderRouteSetupKind::AnthropicApiKey => "anthropic",
+        ProviderRouteSetupKind::OpenRouterApiKey => "openrouter",
+        ProviderRouteSetupKind::OpenAiCompatible => "compatible",
+    }
+}
+
+fn setup_title(provider: ProviderRouteSetupKind) -> &'static str {
+    match provider {
+        ProviderRouteSetupKind::OpenAiApiKey => "Add OpenAI with an API key",
+        ProviderRouteSetupKind::AnthropicApiKey => "Add Anthropic with an API key",
+        ProviderRouteSetupKind::OpenRouterApiKey => "Add OpenRouter with an API key",
+        ProviderRouteSetupKind::OpenAiCompatible => "Add an OpenAI-compatible provider",
+    }
+}

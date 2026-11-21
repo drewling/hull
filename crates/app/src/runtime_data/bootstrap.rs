@@ -11,6 +11,7 @@ mod portable_project;
 mod project_contexts;
 mod project_home;
 mod provider_connection;
+mod provider_route_management;
 mod read_admission;
 pub(crate) mod routines;
 mod runtime_host;

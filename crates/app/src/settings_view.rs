@@ -180,6 +180,13 @@ impl SettingsView {
         }
     }
 
+    /// Includes page rows rendered beside the main Settings focus scope.
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.focus.contains_focused(window, cx)
+            || self.nav_focus.iter().any(|focus| focus.is_focused(window))
+            || self.back_focus.is_focused(window)
+    }
+
     pub(crate) fn show_learned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_page(SettingsPage::Learned, cx);
         cx.on_next_frame(window, |this, window, cx| {
