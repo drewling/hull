@@ -7,12 +7,13 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName};
+use std::collections::HashMap;
 
 use super::rows::status_dot;
 use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 use crate::sidebar::{SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH};
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -104,6 +105,7 @@ pub(super) fn seat_list(
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
+    let collision_ordinals = seat_symbol_collision_ordinals(&seats);
     let focus_handles = seat_focus_handles(&seats, window, context);
     let rows = seats
         .iter()
@@ -113,19 +115,26 @@ pub(super) fn seat_list(
             let selected = selected_seat == Some(seat.seat);
             let focused = ring && in_seats && rail_index == index;
             let focus = focus.clone();
-            if focus.is_focused(window) {
+            let is_focused = focus.is_focused(window);
+            if is_focused {
                 scroll.scroll_to_item(index);
             }
+            let row_state = RailSeatRowState {
+                selected,
+                keyboard_focused: focused,
+                focus,
+                collision_ordinal: collision_ordinals.get(&seat.seat).copied(),
+            };
             let row = div()
                 .id(format!("rail-seat-wrapper-{index}"))
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(rail_seat_row(seat, selected, focused, &focus, context));
+                .child(rail_seat_row(seat, row_state, context));
             #[cfg(test)]
             let row = if index + 1 == seats.len() {
                 row.debug_selector(|| "rail-seat-last".to_owned())
-            } else if focus.is_focused(window) {
+            } else if is_focused {
                 row.debug_selector(|| "focused-rail-seat".to_owned())
             } else {
                 row
@@ -149,11 +158,12 @@ pub(super) fn seat_list(
     (list.into_any_element(), focus_handles)
 }
 
-/// The seat's symbol, unboxed, in its own hue. Selection and keyboard focus are drawn by the row that
-/// holds it, so the symbol itself only carries identity and the running dot.
+/// Renders a seat symbol, a list-local collision ordinal when needed, and the running dot.
+/// The containing row retains SeatId selection, keyboard focus, tooltip, and accessibility identity.
 pub(super) fn seat_avatar(
     seat: &hull_core::SeatView,
     size: f32,
+    collision_ordinal: Option<usize>,
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
@@ -181,29 +191,83 @@ pub(super) fn seat_avatar(
                     .child(status_dot(status, cx)),
             )
         })
+        .when_some(collision_ordinal, |avatar, ordinal| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .top(px(spacing::XXS))
+                    .right(px(spacing::XXS))
+                    .min_w(px(spacing::SM))
+                    .h(px(spacing::SM))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(theme.text)
+                    .text_size(px(LABEL_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.surface)
+                    .child(ordinal.to_string()),
+            )
+        })
+}
+
+struct RailSeatRowState {
+    selected: bool,
+    keyboard_focused: bool,
+    focus: FocusHandle,
+    collision_ordinal: Option<usize>,
+}
+
+/// Assigns display-only ordinals to equal symbol-and-tone pairs in this loaded seat list.
+/// SeatId order makes the list-local labels deterministic without treating them as identity.
+fn seat_symbol_collision_ordinals(
+    seats: &[hull_core::SeatView],
+) -> HashMap<hull_core::SeatId, usize> {
+    let mut groups = HashMap::<(String, usize), Vec<hull_core::SeatId>>::new();
+    for seat in seats {
+        groups
+            .entry(crate::seat_symbol::seat_symbol(seat.seat))
+            .or_default()
+            .push(seat.seat);
+    }
+
+    let mut ordinals = HashMap::new();
+    for mut group in groups.into_values().filter(|group| group.len() > 1) {
+        group.sort_unstable_by_key(|seat| seat.as_uuid().as_u128());
+        for (index, seat) in group.into_iter().enumerate() {
+            ordinals.insert(seat, index + 1);
+        }
+    }
+    ordinals
+}
+
+fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
+    let name = seat.display_name.as_str();
+    let status = app_seat_status_for_view(seat);
+    (
+        format!("{name}, {} status", status.label().to_lowercase()),
+        name.to_owned(),
+    )
 }
 
 fn rail_seat_row(
     seat: &hull_core::SeatView,
-    selected: bool,
-    keyboard_focused: bool,
-    focus: &FocusHandle,
+    state: RailSeatRowState,
     cx: &Context<Sidebar>,
 ) -> impl IntoElement + 'static {
-    let name = seat.display_name.as_str();
-    let status = app_seat_status_for_view(seat);
     let seat_id = seat.seat;
-    let label = format!("{name}, {} status", status.label().to_lowercase());
+    let (label, tooltip) = seat_rail_labels(seat);
     let open = cx.weak_entity();
     rail_item(
         format!("seat-rail-{seat_id}"),
         label,
-        selected || keyboard_focused,
-        keyboard_focused,
-        seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
+        state.selected || state.keyboard_focused,
+        state.keyboard_focused,
+        seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, state.collision_ordinal, cx),
     )
-    .track_focus(focus)
-    .tooltip(name.to_owned())
+    .track_focus(&state.focus)
+    .tooltip(tooltip)
     .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
 }
 
