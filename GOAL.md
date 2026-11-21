@@ -122,6 +122,8 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
 21. **The operator.** One operator is the staffing agent and helper. It adds seats from the lead's definition,
     repairs team problems and can restart the app, and interrupted tasks are marked on the next start.
     - A stuck team is repaired without the user touching seats.
+22. **File/upload entry in both Hull and seat composers.** Each composer offers a way to add files. Show a
+    choice menu only when more than one upload choice is available; use the single available choice directly.
 
 ## Secrets and safety
 
