@@ -1,12 +1,12 @@
 use super::*;
 use hull_runtime::DecisionInboxFilter;
 
-async fn mount_waiting_inbox<'a>(
-    test_cx: &'a mut gpui::TestAppContext,
+async fn mount_waiting_inbox(
+    test_cx: &mut gpui::TestAppContext,
     data: crate::runtime_data::RuntimeProjectData,
 ) -> (
     gpui::Entity<DecisionsView>,
-    &'a mut gpui::VisualTestContext,
+    &mut gpui::VisualTestContext,
     hull_core::DecisionId,
     hull_core::DecisionId,
 ) {
@@ -93,13 +93,13 @@ async fn enter_activates_the_selected_item_and_escape_restores_row_focus(
     });
 }
 
-async fn mount_inline_answer<'a>(
-    test_cx: &'a mut gpui::TestAppContext,
+async fn mount_inline_answer(
+    test_cx: &mut gpui::TestAppContext,
     data: crate::runtime_data::RuntimeProjectData,
     project: hull_core::ProjectId,
     seat: hull_core::SeatId,
     decision: hull_core::DecisionId,
-) -> (gpui::Entity<DecisionsView>, &'a mut gpui::VisualTestContext) {
+) -> (gpui::Entity<DecisionsView>, &mut gpui::VisualTestContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
