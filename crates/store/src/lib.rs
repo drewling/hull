@@ -121,8 +121,6 @@ pub enum StoreError {
         #[source]
         source: Box<StoreError>,
     },
-    #[error("invalid project roster page limit or cursor")]
-    InvalidProjectRosterCursor,
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
@@ -231,8 +229,6 @@ pub enum StoreError {
     OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
-    #[error("due-wake cursor does not belong to the requested project")]
-    WakeCursorInvalid,
     #[error(
         "Hull could not read some saved project data. Check that the data folder is available, then try again."
     )]
@@ -265,8 +261,6 @@ pub enum StoreError {
     DecisionNotAuthorized,
     #[error("decision blocker pin is stale")]
     DecisionBlockerChanged,
-    #[error("decision inbox/history/outbox cursor is invalid for this query context")]
-    InvalidDecisionCursor,
     #[error("decision payload is invalid")]
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
