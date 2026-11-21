@@ -101,6 +101,83 @@ impl SeatView {
                 })
                 .into_any_element();
         };
+        self.render_active_header(seat, window, cx)
+            .into_any_element()
+    }
+
+    fn render_active_header(
+        &self,
+        seat: &RuntimeSeatView,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = self.render_breadcrumb(seat, cx);
+        let seat_status = crate::view_model::app_seat_status_for_view(seat);
+        let status = div()
+            .flex()
+            .justify_center()
+            .child(crate::components::status_chip(
+                seat_status,
+                format!("seat-view-status-{}", self.target.seat),
+                cx,
+            ))
+            .into_any_element();
+        let stop_action = self.stop_action(cx);
+        let overflow = self.render_seat_overflow(window, cx);
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .border_b_1()
+            .border_color(cx.hull_theme().border)
+            .child(
+                div()
+                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
+                    .max_w_full()
+                    .min_w_0()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .child(title)
+                            .child(status)
+                            .when_some(stop_action, gpui::ParentElement::child)
+                            .child(overflow),
+                    )
+                    .child(self.render_header_metadata(seat, cx)),
+            )
+    }
+
+    fn render_header_metadata(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
+        let metadata = [
+            self.header_details
+                .role
+                .as_deref()
+                .and_then(|role| header_role(role, &seat.display_name)),
+            model_label(seat).map(str::to_owned),
+            crate::format::usage_label(&seat.usage),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        div()
+            .w_full()
+            .overflow_hidden()
+            .text_ellipsis()
+            .text_size(px(META_SIZE))
+            .text_color(cx.hull_theme().text_muted)
+            .child(metadata)
+    }
+
+    fn render_breadcrumb(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
         let project_name = self
             .project_seat
             .as_ref()
@@ -160,68 +237,7 @@ impl SeatView {
                     .child(seat_name),
             );
         }
-        let metadata = [
-            self.header_details
-                .role
-                .as_deref()
-                .and_then(|role| header_role(role, &seat.display_name)),
-            model_label(seat).map(str::to_owned),
-            crate::format::usage_label(&seat.usage),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        let seat_status = crate::view_model::app_seat_status_for_view(seat);
-        let status = div()
-            .flex()
-            .justify_center()
-            .child(crate::components::status_chip(
-                seat_status,
-                format!("seat-view-status-{}", self.target.seat),
-                cx,
-            ))
-            .into_any_element();
-        let stop_action = self.stop_action(cx);
-        let overflow = self.render_seat_overflow(window, cx);
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .border_b_1()
-            .border_color(cx.hull_theme().border)
-            .child(
-                div()
-                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                    .max_w_full()
-                    .min_w_0()
-                    .px(px(spacing::MD))
-                    .py(px(spacing::SM))
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
-                            .child(title)
-                            .child(status)
-                            .when_some(stop_action, gpui::ParentElement::child)
-                            .child(overflow),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
-                            .child(metadata),
-                    ),
-            )
-            .into_any_element()
+        title
     }
 }
 
