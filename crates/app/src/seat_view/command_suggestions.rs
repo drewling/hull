@@ -1,9 +1,12 @@
 use gpui::{
     Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::{
+    Selectable,
+    button::{Button, ButtonVariants},
+};
 use gpui_kit::TestSupportExt;
-use hull_runtime::commands::{CommandEntry, CommandKind, CommandScope};
+use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, LIST_ROW_HEIGHT, META_SIZE, spacing};
@@ -15,6 +18,14 @@ pub(super) struct CommandDiscoveryError {
     query: String,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CommandSuggestionKeyAction {
+    MoveUp,
+    MoveDown,
+    Escape,
+    Enter { secondary: bool, shift: bool },
+}
+
 fn command_query(text: &str) -> Option<String> {
     Some(
         text.strip_prefix('/')?
@@ -24,6 +35,16 @@ fn command_query(text: &str) -> Option<String> {
             .to_lowercase(),
     )
 }
+
+const COMMAND_SOURCES: [&str; 7] = [
+    "Hull",
+    "Hull skill",
+    "Project command",
+    "User command",
+    "Project skill",
+    "User skill",
+    "Command",
+];
 
 impl SeatView {
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
@@ -87,6 +108,7 @@ impl SeatView {
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .max_h(px(LIST_ROW_HEIGHT * 8.0))
             .overflow_y_scroll()
+            .track_scroll(&self.command_scroll)
             .flex()
             .flex_col()
             .gap(px(spacing::XS));
@@ -105,14 +127,7 @@ impl SeatView {
             }
             Ok(registry) => {
                 let mut found = false;
-                for source in [
-                    "Hull",
-                    "Project command",
-                    "User command",
-                    "Project skill",
-                    "User skill",
-                    "Command",
-                ] {
+                for source in COMMAND_SOURCES {
                     let mut heading = false;
                     for (index, entry) in
                         registry.entries().iter().enumerate().filter(|(_, entry)| {
@@ -134,7 +149,12 @@ impl SeatView {
                             heading = true;
                         }
                         found = true;
-                        panel = panel.child(Self::render_command_entry(index, entry, cx));
+                        panel = panel.child(Self::render_command_entry(
+                            index,
+                            entry,
+                            self.command_selected_index == Some(index),
+                            cx,
+                        ));
                     }
                 }
                 if !found {
@@ -166,10 +186,20 @@ impl SeatView {
         Some(panel)
     }
 
-    fn render_command_entry(index: usize, entry: &CommandEntry, cx: &mut Context<Self>) -> Button {
+    fn render_command_entry(
+        index: usize,
+        entry: &CommandEntry,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Button {
         let source = command_source(entry);
         let value = format!("/{} ", entry.name);
         let label = format!("/{} · {} · {}", entry.name, source, entry.description);
+        let accessibility_label = if selected {
+            format!("{label}, selected")
+        } else {
+            label.clone()
+        };
         let source_path = entry.source.as_ref().map_or_else(
             || "Hull built-in".to_owned(),
             |path| path.display().to_string(),
@@ -178,11 +208,103 @@ impl SeatView {
             .w_full()
             .justify_start()
             .ghost()
+            .selected(selected)
             .label(label)
+            .accessibility_label(accessibility_label)
             .tooltip(source_path)
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.select_command_suggestion(&value, window, cx)
             }))
+    }
+
+    pub(super) fn handle_command_suggestion_action(
+        &mut self,
+        action: CommandSuggestionKeyAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let text = self.editor.read(cx).value().to_string();
+        let Some(query) = command_query(&text) else {
+            return false;
+        };
+        if self.command_task.is_some()
+            || self.command_registry.is_none()
+            || self.command_dismissed.as_deref() == Some(text.as_str())
+        {
+            return false;
+        }
+        match action {
+            CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown => {
+                let Some(Ok(registry)) = self.command_registry.as_ref() else {
+                    return false;
+                };
+                if command_suggestion_indices(registry, &query).is_empty() {
+                    return false;
+                }
+                self.step_command_selection(
+                    matches!(action, CommandSuggestionKeyAction::MoveDown),
+                    &query,
+                    cx,
+                );
+                true
+            }
+            CommandSuggestionKeyAction::Escape => {
+                let Some(Ok(registry)) = self.command_registry.as_ref() else {
+                    return false;
+                };
+                if command_suggestion_indices(registry, &query).is_empty() {
+                    return false;
+                }
+                self.command_dismissed = Some(text);
+                self.command_selected_index = None;
+                cx.notify();
+                true
+            }
+            CommandSuggestionKeyAction::Enter { secondary, shift } => {
+                if secondary || shift {
+                    return false;
+                }
+                let Some(Ok(registry)) = self.command_registry.as_ref() else {
+                    return false;
+                };
+                let indices = command_suggestion_indices(registry, &query);
+                let Some(selected) = self
+                    .command_selected_index
+                    .filter(|selected| indices.contains(selected))
+                else {
+                    return false;
+                };
+                let Some(name) = registry
+                    .entries()
+                    .get(selected)
+                    .map(|entry| entry.name.clone())
+                else {
+                    return false;
+                };
+                self.select_command_suggestion(&format!("/{name} "), window, cx);
+                true
+            }
+        }
+    }
+
+    fn step_command_selection(&mut self, forward: bool, query: &str, cx: &mut Context<Self>) {
+        let Some(Ok(registry)) = self.command_registry.as_ref() else {
+            return;
+        };
+        let indices = command_suggestion_indices(registry, query);
+        let current = self
+            .command_selected_index
+            .and_then(|selected| indices.iter().position(|index| *index == selected));
+        let Some(position) = crate::list_nav::step_wrapping(current, indices.len(), forward) else {
+            return;
+        };
+        self.command_selected_index = indices.get(position).copied();
+        if let Some(selected) = self.command_selected_index
+            && let Some(scroll_index) = command_suggestion_scroll_index(registry, query, selected)
+        {
+            self.command_scroll.scroll_to_item(scroll_index);
+        }
+        cx.notify();
     }
 
     fn select_command_suggestion(
@@ -192,6 +314,8 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         self.command_dismissed = Some(value.to_owned());
+        self.command_selected_index = None;
+        self.command_scroll.scroll_to_item(0);
         self.editor.update(cx, |editor, cx| {
             editor.replace_all(value, window, cx);
             editor.set_selected_range(value.len()..value.len(), cx);
@@ -199,6 +323,47 @@ impl SeatView {
         self.focus_composer(window, cx);
         cx.notify();
     }
+}
+
+fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<usize> {
+    COMMAND_SOURCES
+        .iter()
+        .flat_map(|source| {
+            registry
+                .entries()
+                .iter()
+                .enumerate()
+                .filter_map(move |(index, entry)| {
+                    (command_source(entry) == *source
+                        && entry.name.to_lowercase().starts_with(query))
+                    .then_some(index)
+                })
+        })
+        .collect()
+}
+
+fn command_suggestion_scroll_index(
+    registry: &CommandRegistry,
+    query: &str,
+    selected: usize,
+) -> Option<usize> {
+    let mut item_index = 0;
+    for source in COMMAND_SOURCES {
+        let mut has_heading = false;
+        for (index, _) in registry.entries().iter().enumerate().filter(|(_, entry)| {
+            command_source(entry) == source && entry.name.to_lowercase().starts_with(query)
+        }) {
+            if !has_heading {
+                item_index += 1;
+                has_heading = true;
+            }
+            if index == selected {
+                return Some(item_index);
+            }
+            item_index += 1;
+        }
+    }
+    None
 }
 
 fn command_source(entry: &CommandEntry) -> &'static str {

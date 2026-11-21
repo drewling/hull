@@ -1,10 +1,12 @@
 //! Empty Hull chat and its draft-only example prompts.
 
 use super::SeatView;
+use super::command_suggestions::CommandSuggestionKeyAction;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
 use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
@@ -86,11 +88,19 @@ impl SeatView {
                                 .test_support(),
                         )
                     })
-                    .when_some(
-                        self.render_command_suggestions(cx),
-                        gpui::ParentElement::child,
-                    )
-                    .child(self.composer.clone())
+                    .child(Self::with_command_suggestion_actions(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::XL))
+                            .when_some(
+                                self.render_command_suggestions(cx),
+                                gpui::ParentElement::child,
+                            )
+                            .child(self.composer.clone()),
+                        cx,
+                    ))
                     .when(show_examples, |column| {
                         column.child(self.render_welcome_examples(cx))
                     }),
@@ -266,25 +276,83 @@ impl Render for SeatView {
 }
 
 impl SeatView {
+    fn with_command_suggestion_actions(container: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        container
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.editor.read(cx).focus_handle(cx).is_focused(window)
+                    && this.handle_command_suggestion_action(
+                        CommandSuggestionKeyAction::MoveUp,
+                        window,
+                        cx,
+                    )
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                if this.editor.read(cx).focus_handle(cx).is_focused(window)
+                    && this.handle_command_suggestion_action(
+                        CommandSuggestionKeyAction::MoveDown,
+                        window,
+                        cx,
+                    )
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.editor.read(cx).focus_handle(cx).is_focused(window)
+                    && this.handle_command_suggestion_action(
+                        CommandSuggestionKeyAction::Escape,
+                        window,
+                        cx,
+                    )
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                if this.editor.read(cx).focus_handle(cx).is_focused(window)
+                    && this.handle_command_suggestion_action(
+                        CommandSuggestionKeyAction::Enter {
+                            secondary: action.secondary,
+                            shift: action.shift,
+                        },
+                        window,
+                        cx,
+                    )
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
     /// The composer with its command suggestions above it, shared by every non-welcome layout.
     fn render_composer_area(
         &self,
         initial_history_pending: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .px(px(spacing::MD))
-            .py(px(spacing::SM))
-            .when_some(
-                (!initial_history_pending)
-                    .then(|| self.render_command_suggestions(cx))
-                    .flatten(),
-                gpui::ParentElement::child,
-            )
-            .child(self.composer.clone())
+        Self::with_command_suggestion_actions(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(spacing::MD))
+                .py(px(spacing::SM))
+                .when_some(
+                    (!initial_history_pending)
+                        .then(|| self.render_command_suggestions(cx))
+                        .flatten(),
+                    gpui::ParentElement::child,
+                )
+                .child(self.composer.clone()),
+            cx,
+        )
     }
 }
