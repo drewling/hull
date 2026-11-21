@@ -205,10 +205,16 @@ pub(super) fn seat_avatar(
             avatar.child(running_dot)
         })
         .when_some(collision_ordinal, |avatar, ordinal| {
+            // Keep exact ordinals; only three-digit labels use the smaller fallback.
+            let badge_text_size = match ordinal {
+                0..10 => LABEL_SIZE,
+                10..100 => LABEL_SIZE - spacing::XXXS,
+                _ => LABEL_SIZE - spacing::XXS + spacing::XXXS / 2.,
+            };
             let badge = div()
                 .absolute()
                 .top(px(-spacing::XXS))
-                .right(px(-spacing::XS))
+                .right(px(-spacing::SM))
                 .min_w(px(spacing::SM))
                 .h(px(spacing::SM))
                 .rounded_full()
@@ -216,7 +222,7 @@ pub(super) fn seat_avatar(
                 .items_center()
                 .justify_center()
                 .bg(theme.text)
-                .text_size(px(LABEL_SIZE))
+                .text_size(px(badge_text_size))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.surface)
                 .child(ordinal.to_string());
@@ -273,7 +279,8 @@ fn rail_seat_row(
     let seat_id = seat.seat;
     let (label, tooltip) = seat_rail_labels(seat);
     let open = cx.weak_entity();
-    rail_item(
+    let row_open = open.clone();
+    let row = rail_item(
         format!("seat-rail-{seat_id}"),
         label,
         state.selected || state.keyboard_focused,
@@ -282,7 +289,43 @@ fn rail_seat_row(
     )
     .track_focus(&state.focus)
     .tooltip(tooltip)
-    .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
+    .on_click(move |_, _, cx| Sidebar::send(&row_open, SidebarEvent::OpenSeat(seat_id), cx));
+    if state.collision_ordinal.is_some() {
+        let left_open = open.clone();
+        let right_open = open;
+        let left_hit = div()
+            .id(format!("seat-rail-hit-left-{seat_id}"))
+            .absolute()
+            .left(px(0.))
+            .w(px(spacing::XS))
+            .h_full()
+            .on_click(move |_, _, cx| {
+                Sidebar::send(&left_open, SidebarEvent::OpenSeat(seat_id), cx);
+            });
+        let right_hit = div()
+            .id(format!("seat-rail-hit-right-{seat_id}"))
+            .absolute()
+            .right(px(0.))
+            .w(px(spacing::XS))
+            .h_full()
+            .on_click(move |_, _, cx| {
+                Sidebar::send(&right_open, SidebarEvent::OpenSeat(seat_id), cx);
+            });
+        // The badge can extend beyond the 32px row surface; transparent edges keep it clickable.
+        div()
+            .relative()
+            .w(px(SIDEBAR_RAIL_WIDTH))
+            .h(px(SIDEBAR_RAIL_BUTTON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(row)
+            .child(left_hit)
+            .child(right_hit)
+            .into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 pub(super) fn footer(

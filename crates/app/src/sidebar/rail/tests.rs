@@ -3,12 +3,14 @@ use super::{
     seat_symbol_collision_ordinals,
 };
 use gpui::{
-    AppContext as _, InteractiveElement, IntoElement, ParentElement, Render, Styled, div, px,
+    AppContext as _, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use hull_core::{
     ExecutionState, LastActivity, ProjectId, SeatAttention, SeatId, UsageSubject, UsageTotals,
     ViewError,
 };
+use std::{cell::Cell, rc::Rc};
 use uuid::Uuid;
 
 struct RailItems;
@@ -28,6 +30,7 @@ impl Render for RailItems {
 
 struct CollisionAvatars {
     seats: Vec<hull_core::SeatView>,
+    clicked_ordinal: Rc<Cell<usize>>,
 }
 
 impl Render for CollisionAvatars {
@@ -38,24 +41,49 @@ impl Render for CollisionAvatars {
             .flex_col()
             .children(self.seats.iter().map(|seat| {
                 let seat_id = seat.seat;
+                let ordinal = ordinals.get(&seat_id).copied().unwrap_or_default();
+                let button_selector = format!("collision-button-{ordinal}");
+                let target_selector = format!("collision-hit-target-{ordinal}");
+                let button_click = self.clicked_ordinal.clone();
+                let left_click = self.clicked_ordinal.clone();
+                let right_click = self.clicked_ordinal.clone();
+                let row = rail_item(
+                    format!("collision-seat-rail-{seat_id}"),
+                    seat.display_name.clone(),
+                    false,
+                    false,
+                    seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, Some(ordinal), cx),
+                )
+                .on_click(move |_, _, _| button_click.set(ordinal));
+                let button = div()
+                    .size(px(SIDEBAR_RAIL_BUTTON))
+                    .debug_selector(move || button_selector.clone())
+                    .child(row);
+                let left_hit = div()
+                    .id(format!("collision-hit-left-{seat_id}"))
+                    .absolute()
+                    .left(px(0.))
+                    .w(px(crate::theme::spacing::XS))
+                    .h_full()
+                    .on_click(move |_, _, _| left_click.set(ordinal));
+                let right_hit = div()
+                    .id(format!("collision-hit-right-{seat_id}"))
+                    .absolute()
+                    .right(px(0.))
+                    .w(px(crate::theme::spacing::XS))
+                    .h_full()
+                    .on_click(move |_, _, _| right_click.set(ordinal));
                 div()
+                    .relative()
                     .w(px(crate::sidebar::SIDEBAR_RAIL_WIDTH))
                     .h(px(SIDEBAR_RAIL_BUTTON))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(rail_item(
-                        format!("collision-seat-rail-{seat_id}"),
-                        seat.display_name.clone(),
-                        false,
-                        false,
-                        seat_avatar(
-                            seat,
-                            SIDEBAR_RAIL_AVATAR_SIZE,
-                            ordinals.get(&seat_id).copied(),
-                            cx,
-                        ),
-                    ))
+                    .debug_selector(move || target_selector.clone())
+                    .child(button)
+                    .child(left_hit)
+                    .child(right_hit)
                     .into_any_element()
             }))
     }
@@ -85,6 +113,25 @@ fn bounds_overlap(first: &gpui::Bounds<gpui::Pixels>, second: &gpui::Bounds<gpui
         && second_left < first_right
         && first_top < second_bottom
         && second_top < first_bottom
+}
+
+fn bounds_contain(
+    container: &gpui::Bounds<gpui::Pixels>,
+    item: &gpui::Bounds<gpui::Pixels>,
+) -> bool {
+    let container_left = f32::from(container.origin.x);
+    let container_top = f32::from(container.origin.y);
+    let container_right = container_left + f32::from(container.size.width);
+    let container_bottom = container_top + f32::from(container.size.height);
+    let item_left = f32::from(item.origin.x);
+    let item_top = f32::from(item.origin.y);
+    let item_right = item_left + f32::from(item.size.width);
+    let item_bottom = item_top + f32::from(item.size.height);
+
+    item_left >= container_left
+        && item_top >= container_top
+        && item_right <= container_right
+        && item_bottom <= container_bottom
 }
 
 fn seat_id_with_bits(high: u64, low: u64) -> SeatId {
@@ -184,8 +231,12 @@ fn collision_badges_do_not_cover_symbols_or_running_dots(cx: &mut gpui::TestAppC
     first.execution = ExecutionState::Running;
     second.execution = ExecutionState::Running;
     let seats = vec![first.clone(), second.clone()];
+    let clicked_ordinal = Rc::new(Cell::new(0));
     let (_view, window) = cx.add_window_view(move |window, cx| {
-        let content = cx.new(|_| CollisionAvatars { seats });
+        let content = cx.new(|_| CollisionAvatars {
+            seats,
+            clicked_ordinal,
+        });
         gpui_kit::base::Root::new(content, window, cx)
     });
     window.simulate_resize(gpui::size(px(crate::sidebar::SIDEBAR_RAIL_WIDTH), px(72.)));
@@ -221,6 +272,150 @@ fn collision_badges_do_not_cover_symbols_or_running_dots(cx: &mut gpui::TestAppC
             !bounds_overlap(&badge, &running_dot),
             "badge covers running dot: {badge_selector}"
         );
+    }
+}
+
+const COLLISION_BADGE_CASES: [(usize, [&str; 5]); 4] = [
+    (
+        1,
+        [
+            "collision-button-1",
+            "collision-hit-target-1",
+            "seat-avatar-badge-1",
+            "seat-avatar-symbol-1",
+            "seat-avatar-running-dot-1",
+        ],
+    ),
+    (
+        10,
+        [
+            "collision-button-10",
+            "collision-hit-target-10",
+            "seat-avatar-badge-10",
+            "seat-avatar-symbol-10",
+            "seat-avatar-running-dot-10",
+        ],
+    ),
+    (
+        100,
+        [
+            "collision-button-100",
+            "collision-hit-target-100",
+            "seat-avatar-badge-100",
+            "seat-avatar-symbol-100",
+            "seat-avatar-running-dot-100",
+        ],
+    ),
+    (
+        500,
+        [
+            "collision-button-500",
+            "collision-hit-target-500",
+            "seat-avatar-badge-500",
+            "seat-avatar-symbol-500",
+            "seat-avatar-running-dot-500",
+        ],
+    ),
+];
+
+fn assert_collision_badge_hit_bounds(
+    window: &mut gpui::VisualTestContext,
+    ordinal: usize,
+    selectors: [&'static str; 5],
+    clicked_ordinal: &Cell<usize>,
+) {
+    let [
+        button_selector,
+        target_selector,
+        badge_selector,
+        symbol_selector,
+        dot_selector,
+    ] = selectors;
+    let button = window.debug_bounds(button_selector).expect("button bounds");
+    let target = window
+        .debug_bounds(target_selector)
+        .expect("hit target bounds");
+    let badge = window.debug_bounds(badge_selector).expect("badge bounds");
+    let symbol = window.debug_bounds(symbol_selector).expect("symbol bounds");
+    let dot = window
+        .debug_bounds(dot_selector)
+        .expect("running dot bounds");
+    assert_eq!(f32::from(button.size.width), SIDEBAR_RAIL_BUTTON);
+    assert_eq!(f32::from(button.size.height), SIDEBAR_RAIL_BUTTON);
+    assert_eq!(
+        f32::from(target.size.width),
+        crate::sidebar::SIDEBAR_RAIL_WIDTH
+    );
+    assert_eq!(f32::from(target.size.height), SIDEBAR_RAIL_BUTTON);
+    assert_eq!(
+        f32::from(button.origin.x) - f32::from(target.origin.x),
+        crate::theme::spacing::XS,
+        "visible row remains centered and inset"
+    );
+    assert!(
+        bounds_contain(&target, &badge),
+        "badge {badge:?} escapes ordinal {ordinal} hit target {target:?}"
+    );
+    assert!(
+        !bounds_overlap(&badge, &symbol),
+        "badge {badge:?} covers ordinal {ordinal} symbol {symbol:?}"
+    );
+    assert!(
+        !bounds_overlap(&badge, &dot),
+        "badge {badge:?} covers ordinal {ordinal} dot {dot:?}"
+    );
+
+    for click in [
+        button.center(),
+        gpui::point(px(f32::from(target.origin.x) + 1.), target.center().y),
+        gpui::point(
+            px(f32::from(badge.origin.x) + f32::from(badge.size.width) - 1.),
+            px(f32::from(badge.origin.y) + f32::from(badge.size.height) - 1.),
+        ),
+    ] {
+        clicked_ordinal.set(0);
+        window.simulate_click(click, gpui::Modifiers::default());
+        assert_eq!(
+            clicked_ordinal.get(),
+            ordinal,
+            "button and transparent rail edges select the seat"
+        );
+    }
+}
+
+#[gpui::test]
+fn collision_badge_bounds_and_hit_behavior_for_multi_digit_ordinals(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let project = ProjectId::new();
+    let seat_count = 500_u64;
+    let seats = (0_u64..seat_count)
+        .map(|index| {
+            let mut seat = synthetic_seat_view(
+                project,
+                seat_id_with_bits(7, 1 + 320 * index),
+                &format!("Seat {}", index + 1),
+            );
+            seat.execution = ExecutionState::Running;
+            seat
+        })
+        .collect();
+    let clicked_ordinal = Rc::new(Cell::new(0));
+    let clicked_for_view = clicked_ordinal.clone();
+    let (_view, window) = cx.add_window_view(move |window, cx| {
+        let content = cx.new(|_| CollisionAvatars {
+            seats,
+            clicked_ordinal: clicked_for_view,
+        });
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(gpui::size(
+        px(crate::sidebar::SIDEBAR_RAIL_WIDTH),
+        px(seat_count as f32 * SIDEBAR_RAIL_BUTTON),
+    ));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    for (ordinal, selectors) in COLLISION_BADGE_CASES {
+        assert_collision_badge_hit_bounds(window, ordinal, selectors, &clicked_ordinal);
     }
 }
 
