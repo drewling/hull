@@ -54,7 +54,7 @@ async fn persisted_running_without_a_runtime_execution_is_not_observed_active() 
         .create_project(project, "Scratch", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
     store

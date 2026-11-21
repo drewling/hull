@@ -158,7 +158,7 @@ fn load_working_directory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{CommandId, Scope};
+    use hull_core::Scope;
     use tempfile::TempDir;
 
     #[test]
@@ -180,7 +180,7 @@ mod tests {
             )
             .unwrap();
         store
-            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .create_seat(project, seat, "Worker", "worker")
             .unwrap();
         store
             .create_work(super::super::CreateWorkInput {

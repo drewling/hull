@@ -70,9 +70,7 @@ fn insert_run_owner_work_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{
-        CommandId, ContentHash, ProjectId, ProjectRelativePath, RunId, Scope, SeatId, TaskId,
-    };
+    use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunId, Scope, SeatId, TaskId};
 
     #[test]
     fn member_delegation_pins_input_and_rejects_wrong_run_owner() {
@@ -88,7 +86,7 @@ mod tests {
             .unwrap();
         store.ensure_project_lead(project, lead, None).unwrap();
         store
-            .create_seat(CommandId::new(), project, worker, "Worker", "worker")
+            .create_seat(project, worker, "Worker", "worker")
             .unwrap();
         store
             .create_task(project, lead_task, "Worker task", worker)

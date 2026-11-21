@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CommandId, NewRun};
+use crate::NewRun;
 use hull_core::{RunState, RunTarget};
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use std::{sync::mpsc, time::Duration};
@@ -26,7 +26,7 @@ impl Fixture {
         let owner = SeatId::new();
         let source_task = TaskId::new();
         store
-            .create_seat(CommandId::new(), source, owner, "Worker", "worker")
+            .create_seat(source, owner, "Worker", "worker")
             .unwrap();
         store
             .create_task(source, source_task, "Source work", owner)
@@ -47,7 +47,7 @@ impl Fixture {
         let target_owner = SeatId::new();
         let task = TaskId::new();
         store
-            .create_seat(CommandId::new(), target, target_owner, "Target", "worker")
+            .create_seat(target, target_owner, "Target", "worker")
             .unwrap();
         store
             .create_task(target, task, "Target work", target_owner)

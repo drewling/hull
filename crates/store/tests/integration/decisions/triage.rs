@@ -77,7 +77,7 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_seat(CommandId::new(), project, seat, "Second", "worker")
+        .create_seat(project, seat, "Second", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {
@@ -802,7 +802,7 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
     let seat = SeatId::new();
     let task = TaskId::new();
     store
-        .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {

@@ -1,5 +1,5 @@
 use hull_core::CreateWorkInput;
-use hull_core::{Actor, AttemptId, CommandId, ProjectId, RunId, Scope, SeatId, TaskId};
+use hull_core::{Actor, AttemptId, ProjectId, RunId, Scope, SeatId, TaskId};
 use hull_store::{PROJECT_COMPLETED_WORK_PAGE_SIZE, Store};
 
 #[test]
@@ -12,7 +12,7 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
         .create_project(project, "Results", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     let tasks: Vec<_> = (0..7)
         .map(|index| {
@@ -103,7 +103,7 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
         .create_project(project, "Result", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {
@@ -168,7 +168,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
         .create_project(project, "Paged result", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     store
         .create_work(CreateWorkInput {
@@ -414,11 +414,11 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         .create_project(project, "Source binding", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     let reader = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, reader, "Reader", "worker")
+        .create_seat(project, reader, "Reader", "worker")
         .unwrap();
     for (id, title) in [(task, "Task"), (other_task, "Other task")] {
         store
@@ -528,16 +528,10 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
         .create_project(foreign_project, "Foreign", &foreign_root)
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Worker", "worker")
+        .create_seat(project, owner, "Worker", "worker")
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            foreign_project,
-            foreign_owner,
-            "Foreign worker",
-            "worker",
-        )
+        .create_seat(foreign_project, foreign_owner, "Foreign worker", "worker")
         .unwrap();
     for (project_id, seat, id, title) in [
         (project, owner, task, "Task without result"),

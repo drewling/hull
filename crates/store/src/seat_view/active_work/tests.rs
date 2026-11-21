@@ -1,5 +1,5 @@
 use super::*;
-use crate::{CommandId, NewRun, RunState};
+use crate::{NewRun, RunState};
 use hull_core::RunTarget;
 use tempfile::TempDir;
 
@@ -22,7 +22,7 @@ impl Fixture {
             .unwrap();
         let seat = SeatId::new();
         store
-            .create_seat(CommandId::new(), project, seat, "Worker", "worker")
+            .create_seat(project, seat, "Worker", "worker")
             .unwrap();
         let task = TaskId::new();
         store.create_task(project, task, "Work", seat).unwrap();
@@ -79,7 +79,7 @@ fn seat_projection_keeps_existing_roster_order() {
     let second = SeatId::new();
     fixture
         .store
-        .create_seat(CommandId::new(), fixture.project, second, "Other", "worker")
+        .create_seat(fixture.project, second, "Other", "worker")
         .unwrap();
     let narrow = fixture.store.active_work_seats(fixture.project).unwrap();
     let complete = fixture
@@ -178,13 +178,7 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
     let other_seat = SeatId::new();
     fixture
         .store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_seat,
-            "Other",
-            "worker",
-        )
+        .create_seat(other_project, other_seat, "Other", "worker")
         .unwrap();
     let other_task = TaskId::new();
     fixture

@@ -18,7 +18,7 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
 
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "Briefing seat", "Worker")
+        .create_seat(project, owner, "Briefing seat", "Worker")
         .unwrap();
     let completed_task = create_work(&store, project, owner);
     let newer_completed_task = create_work(&store, project, owner);
@@ -100,7 +100,7 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
         .create_project(project, "Completion", directory.path())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "worker")
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let evidence = ArtifactRef {
@@ -135,7 +135,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
         .unwrap();
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let before = store.work_snapshot(project, task, 100).unwrap();
@@ -167,7 +167,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
         .unwrap();
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let before = store.work_snapshot(project, task, 100).unwrap();
@@ -200,7 +200,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
         .create_project(project, "evidence bounds", "/project".as_ref())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Evidence seat", "Worker")
+        .create_seat(project, owner, "Evidence seat", "Worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
@@ -265,7 +265,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         .create_project(project, "evidence", "/project".as_ref())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = TaskId::new();
     store
@@ -328,7 +328,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
         .create_project(project, "waiting", "/project".as_ref())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let interval = AwayIntervalId::new();
@@ -339,7 +339,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
         PresenceMode::Away,
     );
     store
-        .set_task_blocked(CommandId::new(), task, owner, Some("x".repeat(700)))
+        .set_task_blocked(task, owner, Some("x".repeat(700)))
         .unwrap();
     set_interval_presence(
         &store,
@@ -347,9 +347,7 @@ fn returned_briefing_marks_truncated_blocker_and_keeps_its_interval_preview() {
         AwayPolicyRevision::new(2).unwrap(),
         PresenceMode::Present,
     );
-    store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
     drop(store);
     let store = Store::open(&database).unwrap();
     let briefing = store
@@ -380,27 +378,20 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
         .unwrap();
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "owner", "worker")
+        .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let later_task = create_work(&store, project, owner);
     let interval_task = create_work(&store, project, owner);
     store
-        .set_task_blocked(
-            CommandId::new(),
-            interval_task,
-            owner,
-            Some("waiting during interval".into()),
-        )
+        .set_task_blocked(interval_task, owner, Some("waiting during interval".into()))
         .unwrap();
     store
-        .set_task_blocked(CommandId::new(), task, owner, Some("waiting".into()))
+        .set_task_blocked(task, owner, Some("waiting".into()))
         .unwrap();
+    store.set_task_blocked(task, owner, None).unwrap();
     store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
-    store
-        .set_task_blocked(CommandId::new(), task, owner, Some("waiting again".into()))
+        .set_task_blocked(task, owner, Some("waiting again".into()))
         .unwrap();
     let interval = AwayIntervalId::new();
     set_interval_presence(
@@ -429,25 +420,16 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     let carried_id = carried.id.clone();
     let carried_at = carried.occurred_at;
 
-    store
-        .set_task_blocked(CommandId::new(), interval_task, owner, None)
-        .unwrap();
+    store.set_task_blocked(interval_task, owner, None).unwrap();
     set_interval_presence(
         &store,
         interval,
         AwayPolicyRevision::new(2).unwrap(),
         PresenceMode::Present,
     );
+    store.set_task_blocked(task, owner, None).unwrap();
     store
-        .set_task_blocked(CommandId::new(), task, owner, None)
-        .unwrap();
-    store
-        .set_task_blocked(
-            CommandId::new(),
-            later_task,
-            owner,
-            Some("blocked later".into()),
-        )
+        .set_task_blocked(later_task, owner, Some("blocked later".into()))
         .unwrap();
     drop(store);
     let store = Store::open(directory.path().join("waiting.sqlite3")).unwrap();
@@ -493,7 +475,7 @@ fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
         .create_project(project, "evidence bounds", "/project".as_ref())
         .unwrap();
     store
-        .create_seat(CommandId::new(), project, owner, "Owner", "Worker")
+        .create_seat(project, owner, "Owner", "Worker")
         .unwrap();
     let task = create_work(&store, project, owner);
     let connection = rusqlite::Connection::open(&path).unwrap();

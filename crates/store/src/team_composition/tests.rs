@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{CommandId, CreateMissionInput, CreateSliceInput, PodId};
+use hull_core::{CreateMissionInput, CreateSliceInput, PodId};
 
 fn create_project_with_seat(
     store: &Store,
@@ -13,9 +13,7 @@ fn create_project_with_seat(
     let root = root_parent.join(format!("project-{project}"));
     std::fs::create_dir_all(&root).unwrap();
     store.create_project(project, project_name, &root).unwrap();
-    store
-        .create_seat(CommandId::new(), project, seat, seat_name, role)
-        .unwrap();
+    store.create_seat(project, seat, seat_name, role).unwrap();
     (project, seat)
 }
 
@@ -73,16 +71,10 @@ fn pod_membership_commands_persist_project_local_assignments() {
     let seat = SeatId::new();
     let other_seat = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "builder")
+        .create_seat(project, seat, "Builder", "builder")
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_seat,
-            "Other",
-            "builder",
-        )
+        .create_seat(other_project, other_seat, "Other", "builder")
         .unwrap();
 
     let first_pod = PodId::new();

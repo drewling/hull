@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
-    AttemptId, CommandId, ProjectId, RunId, RunState, SeatId, TaskId, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus,
+    AttemptId, ProjectId, RunId, RunState, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent,
+    TodoStatus,
 };
 use hull_runtime::{NewRun, ReplaceSeatTodoPlanInput, Store};
 use std::sync::atomic::Ordering;
@@ -15,11 +15,11 @@ fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
     let run = RunId::new();
     store.create_project(project, "Plan test", root).unwrap();
     store
-        .create_seat(CommandId::new(), project, seat, "Builder", "worker")
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     for name in ["Reviewer", "Designer", "Researcher", "Lead"] {
         store
-            .create_seat(CommandId::new(), project, SeatId::new(), name, "worker")
+            .create_seat(project, SeatId::new(), name, "worker")
             .unwrap();
     }
     store.create_task(project, task, "Test task", seat).unwrap();

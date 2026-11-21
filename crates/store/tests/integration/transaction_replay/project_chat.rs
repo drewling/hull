@@ -150,7 +150,7 @@ fn project_chat_setup() -> ProjectChatSetup {
     let project = create_project(&store, &directory, "Project chat");
     let owner = SeatId::new();
     store
-        .create_seat(CommandId::new(), project, owner, "Chat seat", "worker")
+        .create_seat(project, owner, "Chat seat", "worker")
         .unwrap();
     let task = create_cancelled_task(&store, &database, project, owner);
     let source_run = RunId::new();
@@ -436,13 +436,7 @@ fn project_chat_admission_rejects_a_forged_seat_atomically() {
     let wrong_seat = SeatId::new();
     fixture
         .store
-        .create_seat(
-            CommandId::new(),
-            fixture.project,
-            wrong_seat,
-            "Other seat",
-            "worker",
-        )
+        .create_seat(fixture.project, wrong_seat, "Other seat", "worker")
         .unwrap();
     assert_rejected_atomically(
         &fixture,
@@ -471,13 +465,7 @@ fn project_chat_admission_rejects_a_forged_project_atomically() {
     let other_seat = SeatId::new();
     fixture
         .store
-        .create_seat(
-            CommandId::new(),
-            other_project,
-            other_seat,
-            "Other seat",
-            "worker",
-        )
+        .create_seat(other_project, other_seat, "Other seat", "worker")
         .unwrap();
     let task = create_cancelled_task(
         &fixture.store,

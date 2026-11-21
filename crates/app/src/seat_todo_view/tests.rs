@@ -1,6 +1,6 @@
 use super::*;
 use gpui::Modifiers;
-use hull_core::{CommandId, RunId, RunState};
+use hull_core::{RunId, RunState};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: &str) {
@@ -196,9 +196,7 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
     let first = hull_core::SeatId::new();
     let second = hull_core::SeatId::new();
     for (seat, title) in [(first, "First saved plan"), (second, "Second saved plan")] {
-        store
-            .create_seat(CommandId::new(), project, seat, title, "worker")
-            .unwrap();
+        store.create_seat(project, seat, title, "worker").unwrap();
         let task = hull_core::TaskId::new();
         store.create_task(project, task, title, seat).unwrap();
         let run = RunId::new();
@@ -298,13 +296,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .create_project(project, "Todo plan", root.path())
         .unwrap();
     store
-        .create_seat(
-            CommandId::new(),
-            project,
-            target.seat,
-            "Builder",
-            "implementer",
-        )
+        .create_seat(project, target.seat, "Builder", "implementer")
         .unwrap();
     let task = hull_core::TaskId::new();
     store
