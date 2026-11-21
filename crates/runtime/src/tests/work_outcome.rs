@@ -121,6 +121,7 @@ async fn completion_fixture(
         path: ProjectRelativePath::new(format!("{project}/completion.txt")).unwrap(),
         content_hash: ContentHash::sha256(b"completed output"),
         media_type: Some("text/plain".into()),
+        integrity_commitment: None,
     };
     let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
     std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
@@ -200,6 +201,7 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
         path: ProjectRelativePath::new(format!("{project}/cancellation.txt")).unwrap(),
         content_hash: ContentHash::sha256(b"source unavailable"),
         media_type: Some("text/plain".into()),
+        integrity_commitment: None,
     };
     let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
     std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
@@ -395,6 +397,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
                 .unwrap(),
                 content_hash: ContentHash::sha256(b"lead-authored input"),
                 media_type: Some("application/json".into()),
+                integrity_commitment: None,
             },
             run,
             owner: lead,

@@ -121,6 +121,8 @@ pub enum RuntimeError {
     ArtifactWrite,
     #[error("provider stream output could not be durably written")]
     ArtifactWriteCause(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("work evidence could not be read or authenticated")]
+    WorkEvidenceArtifactRead,
     #[error("blocking Store worker failed")]
     StoreWorkerFailed,
     #[error("blocking Store worker could not be admitted")]

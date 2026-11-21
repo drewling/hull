@@ -90,6 +90,7 @@ mod turn_loop;
 mod user_profile;
 mod web_fetch;
 mod web_search;
+mod work_evidence_pages;
 mod workflows;
 pub use generation_activation::is_default_seat_system_message;
 pub use hooks::session_start_context_display_copy;
@@ -101,10 +102,12 @@ pub use host_config::{
     open_host_runtime, open_project_free_host_runtime,
 };
 pub use hull_core::{
-    AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision, CommandId, DecisionHistoryPage,
-    PodId, PresenceMode, ProjectCompletedWorkItem, ProjectTaskTitleCursor, ProjectTaskTitlePage,
-    SeatModelRoute, SeatModelSelection, SeatModelTarget, SetPresenceInput, WorkExecutionInputPin,
-    WorkExecutionInputV1, WorkOutcomeCursor, WorkOutcomePage,
+    ArtifactIntegrityCommitment, AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision,
+    CommandId, DecisionHistoryPage, PodId, PresenceMode, ProjectCompletedWorkItem,
+    ProjectTaskTitleCursor, ProjectTaskTitlePage, SeatModelRoute, SeatModelSelection,
+    SeatModelTarget, SetPresenceInput, WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage,
+    WorkEvidenceArtifactRead, WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason,
+    WorkExecutionInputPin, WorkExecutionInputV1, WorkOutcomeCursor, WorkOutcomePage,
 };
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
