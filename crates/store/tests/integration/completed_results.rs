@@ -1,6 +1,11 @@
 use hull_core::CreateWorkInput;
-use hull_core::{Actor, AttemptId, ProjectId, RunId, Scope, SeatId, TaskId};
-use hull_store::{PROJECT_COMPLETED_WORK_PAGE_SIZE, Store};
+use hull_core::{
+    Actor, ArtifactIntegrityCommitment, ArtifactRef, AttemptId, ContentHash, ProjectId,
+    ProjectRelativePath, RunId, Scope, SeatId, TaskId, WorkEvidenceArtifactSelection,
+};
+use hull_store::{
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, Store, StoreError, WorkEvidenceArtifactPageAuthorization,
+};
 
 #[test]
 fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
@@ -90,6 +95,209 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
     let mut expected = tasks;
     expected.sort();
     assert_eq!(observed, expected);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "This Store acceptance test covers canonical evidence selection, scoped cursors, legacy behavior, and run-owner separation."
+)]
+fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let project = ProjectId::new();
+    let foreign_project = ProjectId::new();
+    let owner = SeatId::new();
+    let reader = SeatId::new();
+    let task = TaskId::new();
+    let project_root = directory.path().join("project");
+    let foreign_root = directory.path().join("foreign");
+    std::fs::create_dir_all(&project_root).unwrap();
+    std::fs::create_dir_all(&foreign_root).unwrap();
+    store
+        .create_project(project, "Artifact pages", &project_root)
+        .unwrap();
+    store
+        .create_project(foreign_project, "Foreign", &foreign_root)
+        .unwrap();
+    store
+        .create_seat(project, owner, "Worker", "worker")
+        .unwrap();
+    store
+        .create_seat(project, reader, "Reader", "worker")
+        .unwrap();
+    let evidence = vec![
+        ArtifactRef {
+            path: ProjectRelativePath::new("outputs/large.json").unwrap(),
+            content_hash: ContentHash::sha256(b"raw artifact bytes"),
+            media_type: Some("application/json".into()),
+            integrity_commitment: Some(ArtifactIntegrityCommitment {
+                version: 1,
+                chunk_size_bytes: hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES,
+                total_bytes: u64::from(hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES) * 2,
+                merkle_root: ContentHash::sha256(b"merkle root"),
+            }),
+        },
+        ArtifactRef {
+            path: ProjectRelativePath::new("outputs/legacy.json").unwrap(),
+            content_hash: ContentHash::sha256(b"legacy"),
+            media_type: Some("application/json".into()),
+            integrity_commitment: None,
+        },
+        ArtifactRef {
+            path: ProjectRelativePath::new("outputs/future.json").unwrap(),
+            content_hash: ContentHash::sha256(b"future"),
+            media_type: Some("application/json".into()),
+            integrity_commitment: Some(ArtifactIntegrityCommitment {
+                version: 2,
+                chunk_size_bytes: hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES,
+                total_bytes: 1,
+                merkle_root: ContentHash::sha256(b"future root"),
+            }),
+        },
+    ];
+    store
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Result".into(),
+            outcome: "Complete".into(),
+            done_condition: "Recorded".into(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&hull_store::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat: owner,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
+        .unwrap();
+    store
+        .declare_work_completed(
+            task,
+            run,
+            AttemptId::FIRST,
+            owner,
+            "Completed".into(),
+            evidence.clone(),
+        )
+        .unwrap();
+    let outcome = store
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.total_evidence, 3);
+    let selection = WorkEvidenceArtifactSelection {
+        project,
+        task,
+        outcome_revision: outcome.outcome_revision,
+        evidence_index: 0,
+    };
+    let first = store
+        .get_work_evidence_artifact_page_for_user(&[project], selection, None)
+        .unwrap();
+    let (returned_artifact, cursor) = match first {
+        WorkEvidenceArtifactPageAuthorization::Page {
+            artifact,
+            byte_offset,
+            next_cursor: Some(cursor),
+        } => {
+            assert_eq!(byte_offset, 0);
+            (artifact, cursor)
+        }
+        other => panic!("expected first artifact page, got {other:?}"),
+    };
+    assert_eq!(returned_artifact, evidence[0]);
+    let mut forged_cursor = cursor.clone();
+    forged_cursor.mac.clear();
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(forged_cursor)),
+        Err(StoreError::InvalidCursor)
+    ));
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor.clone())),
+        Ok(WorkEvidenceArtifactPageAuthorization::Page {
+            byte_offset: 65_536,
+            next_cursor: None,
+            ..
+        })
+    ));
+    for (evidence_index, reason) in [
+        (
+            1,
+            hull_core::WorkEvidenceArtifactUnavailableReason::LegacyWithoutCommitment,
+        ),
+        (
+            2,
+            hull_core::WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion,
+        ),
+    ] {
+        let selection = WorkEvidenceArtifactSelection {
+            evidence_index,
+            ..selection
+        };
+        assert_eq!(
+            store
+                .get_work_evidence_artifact_page_for_user(&[project], selection, None)
+                .unwrap(),
+            WorkEvidenceArtifactPageAuthorization::Unavailable(reason)
+        );
+    }
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[], selection, None),
+        Err(StoreError::WorkNotAuthorized)
+    ));
+    let cross_project = WorkEvidenceArtifactSelection {
+        project: foreign_project,
+        evidence_index: 0,
+        ..selection
+    };
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(
+            &[project, foreign_project],
+            cross_project,
+            None
+        ),
+        Err(StoreError::ProjectNotFound)
+    ));
+    let invalid_index = WorkEvidenceArtifactSelection {
+        evidence_index: u64::MAX,
+        ..selection
+    };
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[project], invalid_index, None),
+        Err(StoreError::WorkEvidenceMismatch)
+    ));
+    assert!(matches!(
+        store.get_work_outcome_page_for_run_owner(
+            &hull_core::RunContext {
+                run,
+                owner: reader,
+                target: hull_core::RunTarget::Project { project, task },
+            },
+            AttemptId::FIRST,
+            task,
+            None,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
+            [task.to_string()],
+        )
+        .unwrap();
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor)),
+        Err(StoreError::RevisionConflict)
+    ));
 }
 
 #[test]
@@ -196,6 +404,7 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             path: hull_core::ProjectRelativePath::new(format!("evidence/{index}.txt")).unwrap(),
             content_hash: hull_core::ContentHash::sha256(index.to_string().as_bytes()),
             media_type: Some("text/plain".into()),
+            integrity_commitment: None,
         })
         .collect();
     store

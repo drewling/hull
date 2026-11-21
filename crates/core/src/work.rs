@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, ProjectId, RunId, Scope, SeatId, SourceRevision, TaskId,
-    Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, ContentHash, ProjectId, RunId, Scope, SeatId, SourceRevision,
+    TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +101,7 @@ pub struct ProjectWorkPage {
 pub const PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT: usize = 256;
 pub const WORK_OUTCOME_TEXT_PAGE_BYTES: usize = 8 * 1024;
 pub const WORK_OUTCOME_EVIDENCE_PAGE_SIZE: usize = 8;
+pub const WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES: u32 = 64 * 1024;
 
 /// Bounded Project Home row. Full outcome content is read through WorkOutcomePage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -195,6 +196,55 @@ pub struct WorkOutcomePage {
     pub total_evidence: u64,
     pub evidence_has_more: bool,
     pub next_cursor: Option<WorkOutcomeCursor>,
+}
+
+/// Absolute canonical reference selection for a bounded Project Home artifact read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkEvidenceArtifactSelection {
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub outcome_revision: u64,
+    pub evidence_index: u64,
+}
+
+/// Authenticated continuation for one selected work-evidence artifact.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkEvidenceArtifactCursor {
+    pub version: u8,
+    pub selection: WorkEvidenceArtifactSelection,
+    pub byte_offset: u64,
+    pub artifact_content_hash: ContentHash,
+    pub merkle_root: ContentHash,
+    pub mac: String,
+}
+
+/// One bounded page of a proof-verified work-evidence artifact.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkEvidenceArtifactPage {
+    pub selection: WorkEvidenceArtifactSelection,
+    pub byte_offset: u64,
+    pub total_bytes: u64,
+    pub bytes: Vec<u8>,
+    pub next_cursor: Option<WorkEvidenceArtifactCursor>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkEvidenceArtifactUnavailableReason {
+    LegacyWithoutCommitment,
+    UnsupportedCommitmentVersion,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Keep bounded pages inline instead of allocating for every successful artifact read."
+)]
+pub enum WorkEvidenceArtifactRead {
+    Page(WorkEvidenceArtifactPage),
+    Unavailable(WorkEvidenceArtifactUnavailableReason),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId, Role,
-    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath,
+    ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
 };
 use serde_json::json;
 
@@ -112,6 +112,25 @@ fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
     assert!(serde_json::from_str::<ProjectRelativePath>(&invalid_path).is_err());
     let invalid_hash = serde_json::to_string("not-a-sha256").unwrap();
     assert!(serde_json::from_str::<ContentHash>(&invalid_hash).is_err());
+}
+
+#[test]
+fn legacy_artifact_refs_decode_and_keep_their_original_json_shape() {
+    let artifact: ArtifactRef = serde_json::from_value(json!({
+        "path": "outputs/legacy.json",
+        "content_hash": ContentHash::sha256(b"legacy"),
+        "media_type": "application/json"
+    }))
+    .unwrap();
+
+    assert_eq!(artifact.path.as_str(), "outputs/legacy.json");
+    assert_eq!(artifact.content_hash, ContentHash::sha256(b"legacy"));
+    assert_eq!(artifact.integrity_commitment, None);
+    let expected = format!(
+        r#"{{"path":"outputs/legacy.json","content_hash":"{}","media_type":"application/json"}}"#,
+        ContentHash::sha256(b"legacy")
+    );
+    assert_eq!(serde_json::to_string(&artifact).unwrap(), expected);
 }
 
 #[test]

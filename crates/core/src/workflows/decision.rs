@@ -602,6 +602,7 @@ mod tests {
             path: crate::ProjectRelativePath::new("proposals/answer.md").unwrap(),
             content_hash: crate::ContentHash::sha256(b"suggested answer"),
             media_type: Some("text/markdown".to_owned()),
+            integrity_commitment: None,
         };
         request.proposal = Some(PinnedProposal {
             source_revision: SourceRevision::new(
@@ -619,6 +620,7 @@ mod tests {
                 path: crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
                 content_hash: crate::ContentHash::sha256(b"other proposal"),
                 media_type: Some("text/markdown".to_owned()),
+                integrity_commitment: None,
             },
             source_revision: SourceRevision::new(
                 crate::ProjectRelativePath::new("proposals/other.md").unwrap(),
@@ -691,6 +693,7 @@ mod tests {
             path: crate::ProjectRelativePath::new("build/report.txt").unwrap(),
             content_hash: crate::ContentHash::sha256(b"verified report"),
             media_type: Some("text/plain".to_owned()),
+            integrity_commitment: None,
         };
         request.evidence.push(artifact.clone());
         request.review_links = vec![
