@@ -541,7 +541,7 @@ async fn inbox_rejects_invalid_page_limits_and_cursors() {
         runtime
             .decision_inbox_page(&context, filter, Some(DecisionId::new()), 10)
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidDecisionCursor))
+        Err(RuntimeError::Store(StoreError::InvalidCursor))
     ));
 }
 

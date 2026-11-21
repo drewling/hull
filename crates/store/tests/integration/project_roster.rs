@@ -141,6 +141,14 @@ fn roster_pages_cover_every_seat_once() {
         .next_cursor
         .clone()
         .expect("501st seat has another page");
+    let other_project = ProjectId::new();
+    store
+        .create_project(other_project, "Other", std::path::Path::new("/other"))
+        .unwrap();
+    assert!(matches!(
+        store.project_seat_page(other_project, Some(&cursor), 500),
+        Err(StoreError::InvalidCursor)
+    ));
     let second = store
         .project_seat_page(project, Some(&cursor), 500)
         .unwrap();

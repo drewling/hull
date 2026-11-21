@@ -239,7 +239,7 @@ fn host_inbox_cursor_requires_host_authorization() {
             Some(cursor),
             1,
         ),
-        Err(StoreError::InvalidDecisionCursor)
+        Err(StoreError::InvalidCursor)
     ));
 }
 

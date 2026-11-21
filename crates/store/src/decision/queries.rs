@@ -115,7 +115,7 @@ impl Store {
                     params![id, serde_json::to_string(&projects)?, include_host],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 ).optional()?;
-                let (urgency, created_at) = row.ok_or(StoreError::InvalidDecisionCursor)?;
+                let (urgency, created_at) = row.ok_or(StoreError::InvalidCursor)?;
                 Some((urgency, created_at, id))
             } else {
                 None
@@ -170,7 +170,7 @@ impl Store {
             )?;
             if !exists {
                 if before_id.is_some() {
-                    return Err(StoreError::InvalidDecisionCursor);
+                    return Err(StoreError::InvalidCursor);
                 }
                 transaction.commit()?;
                 return Ok(DecisionHistoryPage {
@@ -178,7 +178,7 @@ impl Store {
                     next_before_id: None,
                 });
             }
-            let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidDecisionCursor)?;
+            let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidCursor)?;
             if let Some(before) = before {
                 let exists: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?1 AND project_id IS ?2 AND ref_id=?3 AND kind LIKE 'decision_%')",
@@ -186,7 +186,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if !exists {
-                    return Err(StoreError::InvalidDecisionCursor);
+                    return Err(StoreError::InvalidCursor);
                 }
             }
             let query_limit = i64::try_from(limit + 1)
