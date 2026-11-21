@@ -140,9 +140,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
         .create_seat(CommandId::new(), project, owner, "Owner", "worker")
         .unwrap();
     let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, "Work", owner)
-        .unwrap();
+    store.create_task(project, task, "Work", owner).unwrap();
     let other_project = create_project(&store, directory.path(), "Other project");
     let other_owner = SeatId::new();
     store
@@ -156,13 +154,7 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
         .unwrap();
     let other_task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            other_project,
-            other_task,
-            "Other work",
-            other_owner,
-        )
+        .create_task(other_project, other_task, "Other work", other_owner)
         .unwrap();
     store
         .set_task_blocked(
@@ -239,9 +231,7 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
         .unwrap();
     for _ in 0..501 {
         let task = TaskId::new();
-        store
-            .create_task(CommandId::new(), project, task, "Work", owner)
-            .unwrap();
+        store.create_task(project, task, "Work", owner).unwrap();
         store
             .set_task_blocked(CommandId::new(), task, owner, Some("Waiting".into()))
             .unwrap();

@@ -79,7 +79,7 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
         .unwrap();
     let source_task = TaskId::new();
     store
-        .create_task(CommandId::new(), source, source_task, "Send", sender)
+        .create_task(source, source_task, "Send", sender)
         .unwrap();
     let new_run = |id| NewRun {
         id,

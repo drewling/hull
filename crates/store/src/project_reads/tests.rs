@@ -29,7 +29,7 @@ impl Fixture {
             .create_seat(CommandId::new(), source, owner, "Worker", "worker")
             .unwrap();
         store
-            .create_task(CommandId::new(), source, source_task, "Source work", owner)
+            .create_task(source, source_task, "Source work", owner)
             .unwrap();
         let run = RunId::new();
         store
@@ -50,7 +50,7 @@ impl Fixture {
             .create_seat(CommandId::new(), target, target_owner, "Target", "worker")
             .unwrap();
         store
-            .create_task(CommandId::new(), target, task, "Target work", target_owner)
+            .create_task(target, task, "Target work", target_owner)
             .unwrap();
         Self {
             root,

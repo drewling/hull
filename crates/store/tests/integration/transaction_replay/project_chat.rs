@@ -100,7 +100,7 @@ fn create_cancelled_task(
 ) -> TaskId {
     let task = TaskId::new();
     store
-        .create_task(CommandId::new(), project, task, "Project chat", owner)
+        .create_task(project, task, "Project chat", owner)
         .unwrap();
     let connection = rusqlite::Connection::open(database).unwrap();
     assert_eq!(

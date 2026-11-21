@@ -25,9 +25,7 @@ impl Fixture {
             .create_seat(CommandId::new(), project, seat, "Worker", "worker")
             .unwrap();
         let task = TaskId::new();
-        store
-            .create_task(CommandId::new(), project, task, "Work", seat)
-            .unwrap();
+        store.create_task(project, task, "Work", seat).unwrap();
         let run = RunId::new();
         store
             .begin_run(&NewRun {
@@ -191,13 +189,7 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
     let other_task = TaskId::new();
     fixture
         .store
-        .create_task(
-            CommandId::new(),
-            other_project,
-            other_task,
-            "Other",
-            other_seat,
-        )
+        .create_task(other_project, other_task, "Other", other_seat)
         .unwrap();
     connection
         .execute(

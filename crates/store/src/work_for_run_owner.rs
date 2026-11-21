@@ -91,7 +91,7 @@ mod tests {
             .create_seat(CommandId::new(), project, worker, "Worker", "worker")
             .unwrap();
         store
-            .create_task(CommandId::new(), project, lead_task, "Worker task", worker)
+            .create_task(project, lead_task, "Worker task", worker)
             .unwrap();
         assert_eq!(
             store.task_execution_input(project, lead_task).unwrap(),
