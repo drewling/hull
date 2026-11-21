@@ -2,6 +2,7 @@
 
 mod command_suggestions;
 mod first_run;
+mod header;
 mod presentation;
 mod provider_recovery;
 mod send;
@@ -113,7 +114,7 @@ pub(crate) struct SeatView {
     run_state_task: Option<Task<()>>,
     refresh_project_home: Option<Listener>,
     target: SeatViewTarget,
-    role: Option<String>,
+    header_details: header::HeaderDetails,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     command_task: Option<Task<()>>,
@@ -402,7 +403,7 @@ impl SeatView {
             run_state_task: None,
             refresh_project_home: None,
             target,
-            role: None,
+            header_details: header::HeaderDetails::default(),
             overflow_focus,
             message_task: None,
             command_task: None,
@@ -510,6 +511,7 @@ impl SeatView {
             self.command_scroll.scroll_to_item(0);
             self.composer_sending = false;
             self.project_lead = None;
+            self.header_details = header::HeaderDetails::default();
             self.stop_requested_for = None;
             self.stop_error = None;
             self.provider_recovery_busy = false;
@@ -726,13 +728,6 @@ impl SeatView {
             self.composer.update(cx, |composer, cx| {
                 composer.set_schedule_available(is_lead == Some(true), stale_draft, cx)
             });
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn set_role(&mut self, role: Option<String>, cx: &mut Context<Self>) {
-        if self.role != role {
-            self.role = role;
             cx.notify();
         }
     }
