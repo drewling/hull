@@ -188,7 +188,11 @@ fn append_unassigned_plain_text(output: &mut String, text: &str) -> bool {
     bearer
 }
 
-fn private_key_pem_boundary(line: &str, boundary: &str) -> Option<(usize, usize)> {
+fn private_key_pem_boundary(
+    line: &str,
+    boundary: &str,
+    expected_label: Option<&str>,
+) -> Option<(usize, usize, String)> {
     let normalized = line.to_ascii_uppercase();
     let prefix = if boundary == "BEGIN" {
         "-----BEGIN "
@@ -204,11 +208,12 @@ fn private_key_pem_boundary(line: &str, boundary: &str) -> Option<(usize, usize)
         else {
             continue;
         };
-        let Some(label) = normalized.get(label_start..label_end) else {
+        let Some(label) = normalized.get(label_start..label_end).map(str::trim) else {
             continue;
         };
-        if label.contains("PRIVATE KEY") {
-            return Some((start, label_end + "-----".len()));
+        if label.contains("PRIVATE KEY") && expected_label.is_none_or(|expected| label == expected)
+        {
+            return Some((start, label_end + "-----".len(), label.to_owned()));
         }
     }
     None
@@ -216,21 +221,24 @@ fn private_key_pem_boundary(line: &str, boundary: &str) -> Option<(usize, usize)
 
 fn redact_private_key_pem(text: &str) -> Option<String> {
     let mut output = String::with_capacity(text.len());
-    let mut inside_private_key = false;
+    let mut inside_private_key: Option<String> = None;
     let mut redacted = false;
     for line in text.split_inclusive('\n') {
         let content = line.strip_suffix('\n').unwrap_or(line);
         let mut remainder = content;
         loop {
-            if inside_private_key {
-                let Some((_, boundary_end)) = private_key_pem_boundary(remainder, "END") else {
+            if let Some(expected_label) = inside_private_key.as_deref() {
+                let Some((_, boundary_end, _)) =
+                    private_key_pem_boundary(remainder, "END", Some(expected_label))
+                else {
                     break;
                 };
                 remainder = remainder.get(boundary_end..)?;
-                inside_private_key = false;
+                inside_private_key = None;
                 continue;
             }
-            let Some((boundary_start, boundary_end)) = private_key_pem_boundary(remainder, "BEGIN")
+            let Some((boundary_start, boundary_end, label)) =
+                private_key_pem_boundary(remainder, "BEGIN", None)
             else {
                 output.push_str(remainder);
                 break;
@@ -239,7 +247,7 @@ fn redact_private_key_pem(text: &str) -> Option<String> {
             output.push_str(REDACTED);
             redacted = true;
             remainder = remainder.get(boundary_end..)?;
-            inside_private_key = true;
+            inside_private_key = Some(label);
         }
         if line.ends_with('\n') {
             output.push('\n');

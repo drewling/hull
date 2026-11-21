@@ -112,7 +112,7 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 
 #[test]
 fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
-    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nPRIVATE_KEY=private-key-fixture\n-----BEGIN OPENSSH PRIVATE KEY-----\nbare-pem-fixture-material\n-----END OPENSSH PRIVATE KEY-----\nAfter\nBetween\nA certificate follows: -----BEGIN CERTIFICATE----- benign-certificate-material -----END CERTIFICATE-----; key -----BEGIN PRIVATE KEY-----\ncertificate-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter certificate-prefixed block\nPrivate key: -----BEGIN PRIVATE KEY-----\nlabel-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter prefixed block\nPrivate key: -----BEGIN OPENSSH PRIVATE KEY-----\nunterminated-pem-fixture-material\ntrailing-untrusted-fixture-material";
+    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nPRIVATE_KEY=private-key-fixture\n-----BEGIN OPENSSH PRIVATE KEY-----\nbare-pem-fixture-material\n-----END OPENSSH PRIVATE KEY-----\nAfter\nBetween\nA certificate follows: -----BEGIN CERTIFICATE----- benign-certificate-material -----END CERTIFICATE-----; key -----BEGIN PRIVATE KEY-----\ncertificate-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter certificate-prefixed block\nPrivate key: -----BEGIN PRIVATE KEY-----\nlabel-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter prefixed block\nPrivate key: -----BEGIN PRIVATE KEY-----\nmismatched-before-fixture\n-----END RSA PRIVATE KEY-----\nmismatched-after-fixture\n-----END PRIVATE KEY-----\nAfter mismatched block\nPrivate key: -----BEGIN OPENSSH PRIVATE KEY-----\nunterminated-pem-fixture-material\n-----END PRIVATE KEY-----\nmismatched-unterminated-fixture-material\ntrailing-untrusted-fixture-material";
     let outcomes = [
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
@@ -141,6 +141,7 @@ fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
         for visible in [&details, &copy, &display] {
             assert!(visible.contains("Before") && visible.contains("After"));
             assert!(visible.contains("After prefixed block") && visible.contains("Between"));
+            assert!(visible.contains("After mismatched block"));
             assert!(visible.contains("After certificate-prefixed block"));
             assert!(visible.contains("benign-certificate-material"));
             assert!(visible.contains("-----BEGIN CERTIFICATE-----"));
@@ -151,8 +152,14 @@ fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
                 "bare-pem-fixture-material",
                 "label-prefixed-pem-fixture-material",
                 "certificate-prefixed-pem-fixture-material",
+                "mismatched-before-fixture",
+                "mismatched-after-fixture",
                 "unterminated-pem-fixture-material",
+                "mismatched-unterminated-fixture-material",
                 "trailing-untrusted-fixture-material",
+                "-----BEGIN PRIVATE KEY-----",
+                "-----END RSA PRIVATE KEY-----",
+                "-----END PRIVATE KEY-----",
                 "OPENSSH PRIVATE KEY",
             ] {
                 assert!(!visible.contains(secret), "visible output leaked {secret}");
