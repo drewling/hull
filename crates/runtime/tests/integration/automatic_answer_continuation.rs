@@ -730,13 +730,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
         }
         let work = TaskId::new();
         runtime
-            .create_task(
-                CommandId::new(),
-                project,
-                work,
-                "Answer a decision".into(),
-                worker,
-            )
+            .create_task(project, work, "Answer a decision".into(), worker)
             .await
             .unwrap();
         let run = RunId::new();
@@ -974,13 +968,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     let (decision, option) = create_routed_block(&store, project, seat, task);
     let other_task = TaskId::new();
     setup
-        .create_task(
-            CommandId::new(),
-            project,
-            other_task,
-            "Other question".into(),
-            seat,
-        )
+        .create_task(project, other_task, "Other question".into(), seat)
         .await
         .unwrap();
     let (other_decision, _) = create_routed_block(&store, project, seat, other_task);

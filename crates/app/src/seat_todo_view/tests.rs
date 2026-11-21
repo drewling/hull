@@ -200,9 +200,7 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
             .create_seat(CommandId::new(), project, seat, title, "worker")
             .unwrap();
         let task = hull_core::TaskId::new();
-        store
-            .create_task(CommandId::new(), project, task, title, seat)
-            .unwrap();
+        store.create_task(project, task, title, seat).unwrap();
         let run = RunId::new();
         store
             .begin_run(&hull_runtime::NewRun {
@@ -310,13 +308,7 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
     let task = hull_core::TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Refresh the visible todo plan",
-            target.seat,
-        )
+        .create_task(project, task, "Refresh the visible todo plan", target.seat)
         .unwrap();
     let run = RunId::new();
     store

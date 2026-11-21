@@ -52,7 +52,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
     let generation = generate_command(
@@ -638,7 +638,7 @@ async fn source_project_hook_vetoes_a_write_to_an_explicit_target_project() {
         .unwrap();
     create_test_seat(&runtime, source, seat).await;
     runtime
-        .create_task(CommandId::new(), source, task, "Test".into(), seat)
+        .create_task(source, task, "Test".into(), seat)
         .await
         .unwrap();
     generate_command(
@@ -734,7 +734,7 @@ async fn pre_tool_hook_cannot_redirect_an_explicit_project_target() {
         .unwrap();
     create_test_seat(&runtime, source, seat).await;
     runtime
-        .create_task(CommandId::new(), source, task, "Test".into(), seat)
+        .create_task(source, task, "Test".into(), seat)
         .await
         .unwrap();
     generate_command(
@@ -795,7 +795,7 @@ async fn team_creation_hooks_cannot_redirect_project_but_can_change_name() {
     }
     create_test_seat(&runtime, source, seat).await;
     runtime
-        .create_task(CommandId::new(), source, task, "Test".into(), seat)
+        .create_task(source, task, "Test".into(), seat)
         .await
         .unwrap();
     let run = RunId::new();
@@ -918,7 +918,7 @@ async fn post_tool_use_failure_keeps_the_written_file_and_recorded_result() {
         .unwrap();
     create_test_seat(&runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "generate".into(), seat)
+        .create_task(project, task, "generate".into(), seat)
         .await
         .unwrap();
 

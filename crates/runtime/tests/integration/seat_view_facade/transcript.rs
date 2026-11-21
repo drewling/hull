@@ -24,9 +24,7 @@ async fn transcript_fixture(title: &str) -> TranscriptFixture {
     .unwrap();
     create_project_and_seat(&runtime, project, seat).await;
     let task = TaskId::new();
-    store
-        .create_task(CommandId::new(), project, task, title, seat)
-        .unwrap();
+    store.create_task(project, task, title, seat).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {
@@ -201,9 +199,7 @@ async fn complete_record_page_includes_framing_in_its_serialized_budget() {
     .unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_seat(&runtime, project, seat).await;
-    store
-        .create_task(CommandId::new(), project, task, "Budget", seat)
-        .unwrap();
+    store.create_task(project, task, "Budget", seat).unwrap();
     store
         .begin_run(&hull_store::NewRun {
             id: run,
@@ -315,13 +311,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     create_project_and_seat(&runtime, project, seat).await;
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Transcript page facade",
-            seat,
-        )
+        .create_task(project, task, "Transcript page facade", seat)
         .unwrap();
     let run = RunId::new();
     let attempt = AttemptId::FIRST;

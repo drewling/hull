@@ -167,7 +167,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
     store
@@ -331,13 +331,7 @@ async fn send_oversized_worker_message(
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Worker task".into(),
-            worker,
-        )
+        .create_task(project, task, "Worker task".into(), worker)
         .await
         .unwrap();
     runtime
@@ -484,7 +478,7 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         .seat
         .unwrap();
     runtime
-        .create_task(CommandId::new(), source, task, "Lead work".into(), lead)
+        .create_task(source, task, "Lead work".into(), lead)
         .await
         .unwrap();
     generate_work_inspection(&runtime, source, task, lead, route).await;
@@ -717,13 +711,7 @@ async fn create_active_target(
         .unwrap();
     for task in tasks {
         runtime
-            .create_task(
-                CommandId::new(),
-                project,
-                *task,
-                "Inspect this task".into(),
-                owner,
-            )
+            .create_task(project, *task, "Inspect this task".into(), owner)
             .await
             .unwrap();
     }
@@ -901,7 +889,7 @@ async fn drain_fixture_at(
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
     (runtime, project, route)
@@ -1228,13 +1216,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     let runtime = make_runtime();
     let follow_up = TaskId::new();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            follow_up,
-            "Follow up".into(),
-            helper,
-        )
+        .create_task(project, follow_up, "Follow up".into(), helper)
         .await
         .unwrap();
     runtime
@@ -1721,7 +1703,7 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
 async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {
     let task = TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Manage team".into(), seat)
+        .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
     runtime

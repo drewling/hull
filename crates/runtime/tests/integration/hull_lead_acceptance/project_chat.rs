@@ -33,13 +33,7 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
     let task = TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Review work".into(),
-            garden.lead,
-        )
+        .create_task(garden.project, task, "Review work".into(), garden.lead)
         .await
         .unwrap();
     garden

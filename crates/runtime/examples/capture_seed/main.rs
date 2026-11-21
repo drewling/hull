@@ -496,7 +496,7 @@ async fn create_capture_seats(
             .await?;
         if let Some(title) = task_title {
             let task = TaskId::new();
-            store.create_task(CommandId::new(), project, task, title, seat)?;
+            store.create_task(project, task, title, seat)?;
             transcript_seat.get_or_insert((seat, task));
         }
     }

@@ -142,7 +142,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     let worker_task = TaskId::new();
     for (seat, task) in [(lead, lead_task), (worker, worker_task)] {
         runtime
-            .create_task(CommandId::new(), project, task, "Plan work".into(), seat)
+            .create_task(project, task, "Plan work".into(), seat)
             .await
             .unwrap();
     }

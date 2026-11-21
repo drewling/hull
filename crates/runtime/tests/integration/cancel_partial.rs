@@ -399,7 +399,7 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
         .unwrap();
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), lead)
+        .create_task(project, task, "Work".into(), lead)
         .await
         .unwrap();
     let run = RunId::new();

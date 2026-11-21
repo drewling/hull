@@ -111,7 +111,7 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     for seat in [lead, worker] {
         let task = TaskId::new();
         runtime
-            .create_task(CommandId::new(), project, task, "Test".into(), seat)
+            .create_task(project, task, "Test".into(), seat)
             .await
             .unwrap();
         runtime

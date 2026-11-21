@@ -544,7 +544,7 @@ mod tests {
         }
         let task = TaskId::new();
         store
-            .create_task(CommandId::new(), project, task, "Ship feature", owner)
+            .create_task(project, task, "Ship feature", owner)
             .unwrap();
         let runtime =
             Runtime::new(store, root.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();
