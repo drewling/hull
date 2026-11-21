@@ -29,6 +29,18 @@ fn not_dispatched(
     Ok((call.clone(), hull_core::ToolResult::new(call.id(), outcome)))
 }
 
+async fn dispatch_host_tool(
+    runtime: &Runtime,
+    context: ToolExecutionContext,
+    call: ToolCall,
+    cancellation: CancellationToken,
+    native_search: Option<NativeSearchContext>,
+) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+    let (call, outcome) =
+        crate::tools::host::dispatch(runtime, context, call, cancellation, native_search).await?;
+    not_dispatched(&call, outcome)
+}
+
 impl Runtime {
     #[expect(
         clippy::too_many_arguments,
@@ -106,15 +118,8 @@ impl Runtime {
             }
         }
         if call.name() == "todo" {
-            let (call, outcome) = crate::tools::host::dispatch(
-                self,
-                execution_context,
-                call,
-                cancellation,
-                native_search,
-            )
-            .await?;
-            return not_dispatched(&call, outcome);
+            return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
+                .await;
         }
         let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
@@ -128,15 +133,14 @@ impl Runtime {
                 );
             }
             None => {
-                let (call, outcome) = crate::tools::host::dispatch(
+                return dispatch_host_tool(
                     self,
                     execution_context,
                     call,
                     cancellation,
                     native_search,
                 )
-                .await?;
-                return not_dispatched(&call, outcome);
+                .await;
             }
         };
         let root_independent_file_tool = match call.name() {
@@ -182,15 +186,8 @@ impl Runtime {
                 | "project.create_slice"
                 | "project.rename_seat"
         ) {
-            let (call, outcome) = crate::tools::host::dispatch(
-                self,
-                execution_context,
-                call,
-                cancellation,
-                native_search,
-            )
-            .await?;
-            return not_dispatched(&call, outcome);
+            return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
+                .await;
         }
         let project_registration =
             self.inner
