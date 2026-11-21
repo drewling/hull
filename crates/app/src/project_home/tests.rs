@@ -18,6 +18,53 @@ fn mission_usage_line_reads_unknown_price_as_tokens_only_never_zero() {
 }
 
 #[test]
+fn seat_header_uses_only_a_matching_project_pod_record() {
+    use hull_core::{ExecutionState, LastActivity, SeatAttention, UsageSubject, UsageTotals};
+
+    let project = ProjectId::new();
+    let seat_id = SeatId::new();
+    let pod_id = PodId::new();
+    let mut home = ProjectHomeModel::new(
+        ProjectSelection::new(project, hull_core::CommandId::new()),
+        "Project",
+    );
+    home.pods = ProjectHomeSection::Ready(vec![PodRecord {
+        id: pod_id,
+        project,
+        name: "Delivery".to_owned(),
+        created_at: hull_core::Timestamp::now(),
+    }]);
+    let mut seat = SeatView {
+        project,
+        seat: seat_id,
+        pod: Ok(Some(pod_id)),
+        display_name: "Builder".to_owned(),
+        execution: ExecutionState::Idle,
+        attention: SeatAttention::None,
+        current_task: Ok(None),
+        current_run: Ok(None),
+        route_label: Err(ViewError::Unknown),
+        last_activity: LastActivity::Unknown,
+        usage: UsageTotals::empty(UsageSubject::Seat(seat_id)),
+    };
+
+    assert_eq!(
+        home.header_details_for_seat(&seat).1.as_deref(),
+        Some("Delivery")
+    );
+    seat.pod = Err(ViewError::Unknown);
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+    seat.pod = Ok(Some(PodId::new()));
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+    seat.pod = Ok(Some(pod_id));
+    seat.project = ProjectId::new();
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+    seat.project = project;
+    home.pods = ProjectHomeSection::Loading;
+    assert_eq!(home.header_details_for_seat(&seat).1, None);
+}
+
+#[test]
 fn stale_mission_usage_from_a_previous_selection_does_not_replace_loading_state() {
     let project = ProjectId::new();
     let mission = hull_core::MissionId::new();
