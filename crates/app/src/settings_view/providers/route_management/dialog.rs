@@ -1,8 +1,10 @@
-use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div, px,
+};
 use gpui_component::{
     Disableable, Selectable, Sizable,
     button::Button,
-    dialog::{Dialog, DialogClose, DialogContent, DialogFooter},
+    dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
     scroll::ScrollableElement,
@@ -99,6 +101,8 @@ fn configured_add_dialog(
             let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
             render_add_content(content, &display, enabled, content_entity.clone(), app)
         })
+        // Enter activates the focused provider choice; it must not confirm-close this chooser.
+        .on_ok(|_, _, _| false)
         .footer(
             DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel"))),
         )
@@ -239,8 +243,9 @@ fn render_provider_choice(
     description: &'static str,
     weak: gpui::WeakEntity<SettingsView>,
     theme: crate::theme::Theme,
-) -> Button {
-    Button::new(format!("provider-choice-{}", provider_key(provider)))
+) -> AnyElement {
+    let keyboard_weak = weak.clone();
+    let button = Button::new(format!("provider-choice-{}", provider_key(provider)))
         .w_full()
         .outline()
         .accessibility_label(format!("{title}. {description}"))
@@ -279,7 +284,22 @@ fn render_provider_choice(
                     .choose_provider(provider, window, cx);
             })
             .ok();
+        });
+    // The dialog's Confirm action consumes Enter, so route it to the focused choice first.
+    div()
+        .w_full()
+        .on_action(move |_: &Confirm, window, app| {
+            keyboard_weak
+                .update(app, |view, cx| {
+                    view.provider_profiles
+                        .route_management
+                        .choose_provider(provider, window, cx);
+                })
+                .ok();
+            app.stop_propagation();
         })
+        .child(button)
+        .into_any_element()
 }
 
 fn render_setup(
