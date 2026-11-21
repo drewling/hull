@@ -13,7 +13,7 @@ dead_pub_fn 1
 docs_unlisted_md 0
 fake_provider 13
 files_over_600 28
-footprint_app_binary_bytes 99468624
+footprint_app_binary_bytes 99839456
 footprint_idle_rss_per_seat_kib 267
 for_test_fn 0
 foreign_identity 1
