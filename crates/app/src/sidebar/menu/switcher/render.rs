@@ -15,7 +15,7 @@ use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing,
 };
 
-const MENU_WIDTH: f32 = 259.0;
+const MENU_WIDTH: f32 = 240.0;
 const APPEARANCE_WIDTH: f32 = 160.0;
 const ROW_HEIGHT: f32 = 30.0;
 const CHECK_WIDTH: f32 = 22.0;
@@ -209,6 +209,7 @@ impl SwitcherMenu {
         let bounds = self.appearance_bounds.clone();
         div()
             .id("project-appearance-menu")
+            .debug_selector(|| "project-appearance-menu".into())
             .track_focus(&self.appearance_focus)
             .map(|panel| navigation(panel, menu.clone()))
             .w(px(APPEARANCE_WIDTH))
@@ -353,6 +354,7 @@ impl SwitcherMenu {
         let theme = cx.hull_theme();
         div()
             .id("project-switcher-menu")
+            .debug_selector(|| "project-switcher-menu".into())
             .role(gpui::Role::Menu)
             .aria_label("Switch project")
             .track_focus(&self.focus)

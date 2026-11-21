@@ -875,6 +875,61 @@ fn project_switcher_bounds(
 }
 
 #[gpui::test]
+fn project_switcher_menu_fits_at_minimum_window_width_in_light_and_dark(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| {
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.simulate_resize(size(px(crate::MAIN_WINDOW_MIN_WIDTH), px(800.)));
+
+    let open_menu = |window: &mut gpui::VisualTestContext| {
+        let switcher = project_switcher_bounds(window)[0];
+        window.simulate_click(switcher.center(), Modifiers::default());
+        let window_width = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            window.bounds().size.width
+        });
+        let menu_bounds = window
+            .debug_bounds("project-switcher-menu")
+            .expect("project switcher menu bounds");
+        (menu_bounds, window_width)
+    };
+    let assert_fits = |bounds: gpui::Bounds<gpui::Pixels>, window_width: gpui::Pixels| {
+        assert_eq!(bounds.size.width, px(240.));
+        assert!(bounds.origin.x >= px(0.));
+        assert!(bounds.origin.x + bounds.size.width <= window_width);
+    };
+
+    let (light_bounds, light_window_width) = open_menu(window);
+    assert_fits(light_bounds, light_window_width);
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            shell
+                .read(cx)
+                .sidebar_switcher_focus
+                .contains_focused(window, cx)
+        );
+    });
+
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_appearance_override(Some(gpui::WindowAppearance::Dark), cx);
+            cx.notify();
+        });
+    });
+    let (dark_bounds, dark_window_width) = open_menu(window);
+    assert_fits(dark_bounds, dark_window_width);
+}
+
+#[gpui::test]
 fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -882,7 +937,7 @@ fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAp
         cx.set_global(KeymapState::default());
     });
     let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(1280.), px(800.)));
+    window.simulate_resize(size(px(crate::MAIN_WINDOW_MIN_WIDTH), px(800.)));
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
     window.update(|window, cx| {
@@ -905,6 +960,12 @@ fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAp
         })
     };
     assert!(visible(window, "System"));
+    let submenu = window
+        .debug_bounds("project-appearance-menu")
+        .expect("appearance submenu bounds");
+    let window_width = window.update(|window, _| window.bounds().size.width);
+    assert!(submenu.origin.x >= px(0.));
+    assert!(submenu.origin.x + submenu.size.width <= window_width);
     window.simulate_keystrokes("escape");
     assert!(!visible(window, "System"));
     assert!(visible(window, "Appearance"));
