@@ -112,7 +112,7 @@ fn ordinary_tool_result_details_redact_and_summarize_sensitive_output() {
 
 #[test]
 fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
-    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nPRIVATE_KEY=private-key-fixture\n-----BEGIN OPENSSH PRIVATE KEY-----\npem-fixture-material\n-----END OPENSSH PRIVATE KEY-----\nAfter";
+    let unsafe_text = "Before\nOPENAI_API_KEY=fixture-value-123\nPRIVATE_KEY=private-key-fixture\n-----BEGIN OPENSSH PRIVATE KEY-----\nbare-pem-fixture-material\n-----END OPENSSH PRIVATE KEY-----\nAfter\nBetween\nA certificate follows: -----BEGIN CERTIFICATE----- benign-certificate-material -----END CERTIFICATE-----; key -----BEGIN PRIVATE KEY-----\ncertificate-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter certificate-prefixed block\nPrivate key: -----BEGIN PRIVATE KEY-----\nlabel-prefixed-pem-fixture-material\n-----END PRIVATE KEY-----\nAfter prefixed block\nPrivate key: -----BEGIN OPENSSH PRIVATE KEY-----\nunterminated-pem-fixture-material\ntrailing-untrusted-fixture-material";
     let outcomes = [
         ToolOutcome::Success {
             content: vec![ContentBlock::Text {
@@ -140,10 +140,24 @@ fn tool_results_mask_private_keys_and_pem_without_changing_stored_output() {
             transcript_display_message(&message).expect("standalone tool result is shown");
         for visible in [&details, &copy, &display] {
             assert!(visible.contains("Before") && visible.contains("After"));
-            assert!(!visible.contains("fixture-value-123"));
-            assert!(!visible.contains("private-key-fixture"));
-            assert!(!visible.contains("pem-fixture-material"));
-            assert!(!visible.contains("OPENSSH PRIVATE KEY"));
+            assert!(visible.contains("After prefixed block") && visible.contains("Between"));
+            assert!(visible.contains("After certificate-prefixed block"));
+            assert!(visible.contains("benign-certificate-material"));
+            assert!(visible.contains("-----BEGIN CERTIFICATE-----"));
+            assert!(visible.contains("-----END CERTIFICATE-----"));
+            for secret in [
+                "fixture-value-123",
+                "private-key-fixture",
+                "bare-pem-fixture-material",
+                "label-prefixed-pem-fixture-material",
+                "certificate-prefixed-pem-fixture-material",
+                "unterminated-pem-fixture-material",
+                "trailing-untrusted-fixture-material",
+                "OPENSSH PRIVATE KEY",
+            ] {
+                assert!(!visible.contains(secret), "visible output leaked {secret}");
+            }
+            assert!(visible.contains("Private key: [credential redacted]"));
         }
         let stored_text = match message.content().first() {
             Some(ContentBlock::ToolResult(result)) => match result.outcome() {
