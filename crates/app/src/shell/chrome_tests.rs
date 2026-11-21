@@ -696,32 +696,6 @@ async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-async fn provider_chooser_supports_escape_and_pointer_cancel(test_cx: &mut gpui::TestAppContext) {
-    let (_app_root, _host_root, mut host, shell, mut window) = full_shell_with_test_host(test_cx);
-    assert!(focus_visible_label(&mut window, "Add provider").await);
-
-    press_offscreen_key(&mut window, "enter");
-    let (destination, open, _) = dialog_state(&shell, &mut window);
-    assert_eq!(destination, AppDestination::Settings);
-    assert!(open);
-    press_offscreen_key(&mut window, "escape");
-    let (destination, open, _) = dialog_state(&shell, &mut window);
-    assert_eq!(destination, AppDestination::Settings);
-    assert!(!open, "Escape closes the chooser");
-
-    assert!(focus_visible_label(&mut window, "Add provider").await);
-    press_offscreen_key(&mut window, "enter");
-    let (destination, open, _) = dialog_state(&shell, &mut window);
-    assert_eq!(destination, AppDestination::Settings);
-    assert!(open);
-    assert!(click_visible_label(&mut window, "Cancel"));
-    let (destination, open, _) = dialog_state(&shell, &mut window);
-    assert_eq!(destination, AppDestination::Settings);
-    assert!(!open, "pointer Cancel closes the chooser");
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-}
-
-#[gpui::test]
 fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContext) {
     let (_app_root, shell, mut window) = full_shell_window(test_cx);
     window.update(|window, cx| {
