@@ -508,6 +508,7 @@ impl DecisionsView {
         if choices.is_empty() {
             return content;
         }
+        let theme = cx.hull_theme();
         let decision_id = request.id;
         let active = self.choice_focus_handle.is_focused(window);
         let focus_index = self
