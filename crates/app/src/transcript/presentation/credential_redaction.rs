@@ -32,7 +32,6 @@ fn sensitive_name(name: &str) -> bool {
         "apikey",
         "accesskey",
         "awsaccesskeyid",
-        "privatekey",
         "token",
         "password",
         "secret",
@@ -188,77 +187,7 @@ fn append_unassigned_plain_text(output: &mut String, text: &str) -> bool {
     bearer
 }
 
-fn private_key_pem_boundary(
-    line: &str,
-    boundary: &str,
-    expected_label: Option<&str>,
-) -> Option<(usize, usize, String)> {
-    let normalized = line.to_ascii_uppercase();
-    let prefix = if boundary == "BEGIN" {
-        "-----BEGIN "
-    } else {
-        "-----END "
-    };
-    for (start, _) in normalized.match_indices(prefix) {
-        let label_start = start + prefix.len();
-        let Some(label_end) = normalized
-            .get(label_start..)
-            .and_then(|label| label.find("-----"))
-            .map(|offset| label_start + offset)
-        else {
-            continue;
-        };
-        let Some(label) = normalized.get(label_start..label_end).map(str::trim) else {
-            continue;
-        };
-        if label.contains("PRIVATE KEY") && expected_label.is_none_or(|expected| label == expected)
-        {
-            return Some((start, label_end + "-----".len(), label.to_owned()));
-        }
-    }
-    None
-}
-
-fn redact_private_key_pem(text: &str) -> Option<String> {
-    let mut output = String::with_capacity(text.len());
-    let mut inside_private_key: Option<String> = None;
-    let mut redacted = false;
-    for line in text.split_inclusive('\n') {
-        let content = line.strip_suffix('\n').unwrap_or(line);
-        let mut remainder = content;
-        loop {
-            if let Some(expected_label) = inside_private_key.as_deref() {
-                let Some((_, boundary_end, _)) =
-                    private_key_pem_boundary(remainder, "END", Some(expected_label))
-                else {
-                    break;
-                };
-                remainder = remainder.get(boundary_end..)?;
-                inside_private_key = None;
-                continue;
-            }
-            let Some((boundary_start, boundary_end, label)) =
-                private_key_pem_boundary(remainder, "BEGIN", None)
-            else {
-                output.push_str(remainder);
-                break;
-            };
-            output.push_str(remainder.get(..boundary_start)?);
-            output.push_str(REDACTED);
-            redacted = true;
-            remainder = remainder.get(boundary_end..)?;
-            inside_private_key = Some(label);
-        }
-        if line.ends_with('\n') {
-            output.push('\n');
-        }
-    }
-    redacted.then_some(output)
-}
-
 fn redact_plain(text: &str) -> String {
-    let private_key_redacted = redact_private_key_pem(text);
-    let text = private_key_redacted.as_deref().unwrap_or(text);
     let mut output = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let content = line.strip_suffix('\n').unwrap_or(line);
