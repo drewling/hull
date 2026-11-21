@@ -255,6 +255,18 @@ impl Render for DecisionsView {
             window.prevent_default();
             cx.notify();
         }))
+        .on_action(cx.listener(|this, _: &MoveNextInboxItem, window, cx| {
+            this.handle_inbox_selection_move(1, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &MovePreviousInboxItem, window, cx| {
+            this.handle_inbox_selection_move(-1, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ActivateInboxItem, window, cx| {
+            this.activate_inbox_item(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
+            this.focus_inbox_choices(window, cx);
+        }))
         .capture_key_down(cx.listener(|this, event, window, cx| {
             if this.handle_inbox_key(event, window, cx) {
                 cx.stop_propagation();

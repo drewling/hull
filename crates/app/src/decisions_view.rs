@@ -64,7 +64,17 @@ use crate::{
     },
 };
 
-actions!(hull_inbox, [ShowInbox, CloseInboxDetail]);
+actions!(
+    hull_inbox,
+    [
+        ShowInbox,
+        CloseInboxDetail,
+        MoveNextInboxItem,
+        MovePreviousInboxItem,
+        ActivateInboxItem,
+        FocusInboxChoices,
+    ]
+);
 const INBOX_FILTER_ORDER: [&str; 2] = ["Needs you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 350.0;

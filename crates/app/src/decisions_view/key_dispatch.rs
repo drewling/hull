@@ -92,15 +92,16 @@ impl DecisionsView {
                 true
             }
             InboxKeyAction::MoveSelection(direction) => {
-                if let Some(id) = self.state.move_selection(direction) {
-                    self.reveal_selected_row.set(true);
-                    self.select(id, self.inbox_detail_is_visible(window), window, cx);
+                match direction {
+                    1 => window.dispatch_action(Box::new(MoveNextInboxItem), cx),
+                    -1 => window.dispatch_action(Box::new(MovePreviousInboxItem), cx),
+                    _ => return false,
                 }
                 window.prevent_default();
                 true
             }
             InboxKeyAction::AcceptSelected => {
-                self.accept_selected(window, cx);
+                window.dispatch_action(Box::new(ActivateInboxItem), cx);
                 window.prevent_default();
                 true
             }
@@ -118,6 +119,39 @@ impl DecisionsView {
             }
             InboxKeyAction::Unhandled => false,
         }
+    }
+
+    pub(super) fn handle_inbox_selection_move(
+        &mut self,
+        direction: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.inline
+            && let Some(id) = self.state.move_selection(direction)
+        {
+            self.reveal_selected_row.set(true);
+            self.select(id, self.inbox_detail_is_visible(window), window, cx);
+        }
+        window.prevent_default();
+    }
+
+    pub(super) fn activate_inbox_item(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.row_focus_handle.is_focused(window) && !self.inbox_detail_is_visible(window) {
+            if let Some(id) = self.state.selected {
+                self.select(id, true, window, cx);
+            }
+        } else {
+            self.accept_selected(window, cx);
+        }
+        window.prevent_default();
+    }
+
+    pub(super) fn focus_inbox_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline {
+            self.choice_focus_handle.focus(window, cx);
+        }
+        window.prevent_default();
     }
 
     pub(super) fn handle_confirmation_key(

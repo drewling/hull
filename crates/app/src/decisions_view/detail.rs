@@ -53,6 +53,9 @@ impl DecisionsView {
             .w_full()
             .key_context("Inbox")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
+                this.focus_inbox_choices(window, cx);
+            }))
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.handle_inbox_key(event, window, cx) {
                     cx.stop_propagation();
@@ -501,11 +504,11 @@ impl DecisionsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let theme = cx.hull_theme();
         let choices = answer_choices(request, "");
         if choices.is_empty() {
             return content;
         }
+        let theme = cx.hull_theme();
         let decision_id = request.id;
         let active = self.choice_focus_handle.is_focused(window);
         let focus_index = self
@@ -521,18 +524,10 @@ impl DecisionsView {
                 let row = HullRow::new(("answer-choice", index))
                     .selected(checked)
                     .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(if checked {
-                        theme.selected
-                    } else {
-                        theme.raised
-                    })
                     .radio(checked)
                     .keyboard_focused(keyboard_focused)
                     .accessibility_label(label.clone())
                     .min_h(px(CONTROL_HEIGHT))
-                    .px_3()
                     .py(px(spacing::XS))
                     .flex()
                     .items_start()
