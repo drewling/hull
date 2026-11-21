@@ -754,13 +754,7 @@ async fn garden_for_change_hints(
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Plan the garden".into(),
-            garden.lead,
-        )
+        .create_task(garden.project, task, "Plan the garden".into(), garden.lead)
         .await
         .unwrap();
     (garden, task)
@@ -1074,13 +1068,7 @@ async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Delegate".into(),
-            worker,
-        )
+        .create_task(garden.project, task, "Delegate".into(), worker)
         .await
         .unwrap();
     task
@@ -1762,13 +1750,7 @@ async fn send_rename_request(garden: &Garden) {
     let task = hull_core::TaskId::new();
     garden
         .runtime
-        .create_task(
-            CommandId::new(),
-            garden.project,
-            task,
-            "Rename".into(),
-            garden.lead,
-        )
+        .create_task(garden.project, task, "Rename".into(), garden.lead)
         .await
         .unwrap();
     garden
@@ -2353,7 +2335,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     }
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Delegate".into(), lead)
+        .create_task(project, task, "Delegate".into(), lead)
         .await
         .unwrap();
     let lead_run = RunId::new();
@@ -2509,7 +2491,7 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         (tasks[1], "Second task".into()),
     ] {
         runtime
-            .create_task(CommandId::new(), project, task, title, lead)
+            .create_task(project, task, title, lead)
             .await
             .unwrap();
     }
@@ -2546,7 +2528,6 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
         .unwrap();
     runtime
         .create_task(
-            CommandId::new(),
             archived,
             archived_task,
             "Private work".into(),
@@ -2630,7 +2611,7 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
     .await;
     for (id, name) in [(first, "First"), (last, "Last")] {
         runtime
-            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .create_task(project, id, name.into(), lead)
             .await
             .unwrap();
     }
@@ -2651,7 +2632,7 @@ async fn hull_active_work_pages_reflect_concurrent_inserts_without_repeating_ite
         (middle, "Inserted after cursor"),
     ] {
         runtime
-            .create_task(CommandId::new(), project, id, name.into(), lead)
+            .create_task(project, id, name.into(), lead)
             .await
             .unwrap();
     }
@@ -2785,7 +2766,7 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         }
         let task = hull_core::TaskId::new();
         runtime
-            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .create_task(project, task, "Decide".into(), lead)
             .await
             .unwrap();
         let running = runtime.clone();
@@ -2873,7 +2854,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     } = garden_with_providers(root.path(), host, lead_provider).await;
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+        .create_task(project, task, "Decide".into(), lead)
         .await
         .unwrap();
     runtime
@@ -4222,7 +4203,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
 async fn ask_for_triage(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Decide".into(), seat)
+        .create_task(project, task, "Decide".into(), seat)
         .await
         .unwrap();
     runtime
@@ -4525,7 +4506,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
         }
         let task = hull_core::TaskId::new();
         runtime
-            .create_task(CommandId::new(), project, task, "Decide".into(), lead)
+            .create_task(project, task, "Decide".into(), lead)
             .await
             .unwrap();
         runtime

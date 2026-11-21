@@ -178,7 +178,7 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "Web".into(), seat)
+        .create_task(project, task, "Web".into(), seat)
         .await
         .unwrap();
     runtime

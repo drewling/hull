@@ -21,9 +21,7 @@ async fn completed_large_message(
         )
         .await
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     store
         .begin_run(&hull_store::NewRun {
             id: run,
@@ -124,9 +122,7 @@ async fn completed_hook_warnings(
         )
         .await
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     store
         .begin_run(&hull_store::NewRun {
             id: run,

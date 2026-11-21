@@ -14,9 +14,7 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
     store
         .create_seat(CommandId::new(), project, owner, "Worker", "worker")
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", owner)
-        .unwrap();
+    store.create_task(project, task, "Work", owner).unwrap();
     store
         .begin_run(&NewRun {
             id: run,

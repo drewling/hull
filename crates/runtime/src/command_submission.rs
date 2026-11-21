@@ -57,7 +57,6 @@ impl Runtime {
     /// Returns an error if the task cannot be saved.
     pub async fn create_task(
         &self,
-        command_id: CommandId,
         project: ProjectId,
         task: TaskId,
         title: String,
@@ -65,7 +64,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(Some(project), None, move |store| {
-            store.create_task(command_id, project, task, &title, owner)
+            store.create_task(project, task, &title, owner)
         })
         .await?;
         Ok(())

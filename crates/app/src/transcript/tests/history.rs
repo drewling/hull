@@ -363,13 +363,7 @@ async fn held_descriptor_read_reloads_new_run(
             .unwrap();
         if with_prior_run {
             runtime
-                .create_task(
-                    CommandId::new(),
-                    project,
-                    prior_task,
-                    "Earlier work".into(),
-                    seat,
-                )
+                .create_task(project, prior_task, "Earlier work".into(), seat)
                 .await
                 .unwrap();
             runtime
@@ -412,7 +406,7 @@ async fn held_descriptor_read_reloads_new_run(
             .expect("prior scripted run completes before the next response");
         }
         runtime
-            .create_task(CommandId::new(), project, task, "Work".into(), seat)
+            .create_task(project, task, "Work".into(), seat)
             .await
             .unwrap();
         runtime

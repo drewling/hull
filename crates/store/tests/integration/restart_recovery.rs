@@ -20,9 +20,7 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
     store
         .create_seat(CommandId::new(), project, seat, "Worker", "worker")
         .unwrap();
-    store
-        .create_task(CommandId::new(), project, task, "Work", seat)
-        .unwrap();
+    store.create_task(project, task, "Work", seat).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_store::NewRun {

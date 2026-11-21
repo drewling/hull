@@ -455,13 +455,7 @@ fn cancelled_task_store(database: &std::path::Path) -> (Store, ProjectId, SeatId
     super::super::ensure_test_seat(&store, project, owner).unwrap();
     let task = TaskId::new();
     store
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Cancelled ad-hoc task",
-            owner,
-        )
+        .create_task(project, task, "Cancelled ad-hoc task", owner)
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(database).unwrap();

@@ -65,13 +65,7 @@ mod tests {
             .unwrap();
         let task = TaskId::new();
         store
-            .create_task(
-                CommandId::new(),
-                project,
-                task,
-                "Finish the saved plan",
-                seat,
-            )
+            .create_task(project, task, "Finish the saved plan", seat)
             .unwrap();
         let run = RunId::new();
         store

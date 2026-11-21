@@ -65,7 +65,7 @@ async fn create_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
 async fn create_seat_and_task(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId) {
     create_seat(runtime, project, seat).await;
     runtime
-        .create_task(CommandId::new(), project, task, "Work".into(), seat)
+        .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
 }
@@ -507,7 +507,7 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         .unwrap();
     create_seat(&title_runtime, project, seat).await;
     title_runtime
-        .create_task(CommandId::new(), project, task, expected.clone(), seat)
+        .create_task(project, task, expected.clone(), seat)
         .await
         .unwrap();
 

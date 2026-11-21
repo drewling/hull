@@ -31,13 +31,7 @@ async fn project_worker(
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "Answer question".into(),
-            worker,
-        )
+        .create_task(project, task, "Answer question".into(), worker)
         .await
         .unwrap();
     runtime

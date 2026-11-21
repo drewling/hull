@@ -7,10 +7,6 @@ use hull_runtime::{NewRun, ReplaceSeatTodoPlanInput, Store};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The persisted seat and transcript fixture is one setup unit for the mounted shell journey."
-)]
 fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
     let store = Store::open(root.join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
@@ -26,9 +22,7 @@ fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
             .create_seat(CommandId::new(), project, SeatId::new(), name, "worker")
             .unwrap();
     }
-    store
-        .create_task(CommandId::new(), project, task, "Test task", seat)
-        .unwrap();
+    store.create_task(project, task, "Test task", seat).unwrap();
     store
         .begin_run(&NewRun {
             id: run,

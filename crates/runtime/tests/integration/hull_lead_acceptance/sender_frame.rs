@@ -3,7 +3,7 @@ use super::*;
 async fn start_worker(runtime: &Runtime, project: ProjectId, sender: SeatId) -> RunId {
     let task = hull_core::TaskId::new();
     runtime
-        .create_task(CommandId::new(), project, task, "Report".into(), sender)
+        .create_task(project, task, "Report".into(), sender)
         .await
         .unwrap();
     let run = RunId::new();

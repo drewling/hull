@@ -131,13 +131,7 @@ async fn start_turn(
     let task = TaskId::new();
     fixture
         .runtime
-        .create_task(
-            CommandId::new(),
-            fixture.project,
-            task,
-            "Read files".into(),
-            fixture.seat,
-        )
+        .create_task(fixture.project, task, "Read files".into(), fixture.seat)
         .await
         .unwrap();
     let runtime = fixture.runtime.clone();

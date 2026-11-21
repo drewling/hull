@@ -276,7 +276,7 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "read".into(), seat)
+        .create_task(project, task, "read".into(), seat)
         .await
         .unwrap();
     generate_project_read(&runtime, project, seat, task, route)
@@ -320,7 +320,7 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
         .unwrap()
         .unwrap();
     runtime
-        .create_task(CommandId::new(), project, task, "read".into(), lead)
+        .create_task(project, task, "read".into(), lead)
         .await
         .unwrap();
     fs::rename(&root, scratch.path().join("original-project")).unwrap();
@@ -796,13 +796,7 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
         .unwrap();
     let task = TaskId::new();
     runtime
-        .create_task(
-            CommandId::new(),
-            project,
-            task,
-            "update instructions".into(),
-            lead,
-        )
+        .create_task(project, task, "update instructions".into(), lead)
         .await
         .unwrap();
     let run = RunId::new();
@@ -1109,7 +1103,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .await
         .unwrap();
     runtime
-        .create_task(CommandId::new(), other_project, task, "List".into(), owner)
+        .create_task(other_project, task, "List".into(), owner)
         .await
         .unwrap();
     runtime
@@ -1155,13 +1149,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         .await
         .unwrap();
     runtime
-        .create_task(
-            CommandId::new(),
-            protected_project,
-            own_task,
-            "list files".into(),
-            own_seat,
-        )
+        .create_task(protected_project, own_task, "list files".into(), own_seat)
         .await
         .unwrap();
     runtime
@@ -1214,7 +1202,6 @@ async fn create_file_project_and_task(
         .unwrap();
     runtime
         .create_task(
-            CommandId::new(),
             project,
             task,
             "exercise public project file write".into(),
