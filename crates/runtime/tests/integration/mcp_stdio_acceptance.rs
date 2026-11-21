@@ -1,5 +1,6 @@
 mod diagnostics;
 mod interrupted;
+mod startup_snapshot;
 
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope,
