@@ -362,6 +362,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - How: use the spring presets in `docs/design/animation.md`: smooth for large surfaces, snappy for small interactive changes, bouncy sparingly, and the interactive spring for direct manipulation. Shared components own the timing; no per-screen magic numbers. Reduced motion gets a short fade or an immediate change. Accept: intentional animations are owned by shared components and use these tokens; where immediate feedback is better, a change without animation is allowed. Reduced motion is respected.
 
+**P3-31 File/upload entry in Hull and seat composers**, medium, build, M
+- Evidence: Tayo approved the shared capability in FigCraft thread 55834575536 (refs 64424529685, 64424560558, 64424560601 and 64424560534). The Hull and seat screen specs currently keep attachment controls hidden pending Runtime support; current end-to-end support is not established here.
+- How: implement a real file/upload entry in both composers. Show a choice menu only when multiple choices are available; invoke the sole available choice directly. Coordinate App and Runtime around the existing implementation owner row `qitem-20261121043850-050bd0ac05b7f815`, then update its scope to match this approval before implementation proceeds. Do not infer file types or persistence guarantees from the approval.
+- Accept: both composers expose the working entry, each available choice can be selected, a single choice does not show a menu, and the selected file reaches the intended send path. Compare the interaction with the approved frames and report unobserved states; do not claim native parity without observation. Implementation and tests state their supported file behavior and provider limits without silent truncation or dead controls.
+- Owner: `dev-app@hull`. Next: coordinate with Runtime and reconcile the existing owner row's narrower text-file scope with the approved shared capability; date 2026-11-21.
+
 ## 4. What to keep
 
 **Architecture and runtime**
