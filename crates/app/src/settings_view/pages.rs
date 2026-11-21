@@ -23,15 +23,17 @@ pub(crate) enum SettingsPage {
     Skills,
     Shortcuts,
     Voice,
+    Mcp,
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 5] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::Providers,
         Self::Learned,
         Self::Shortcuts,
         Self::Voice,
         Self::Skills,
+        Self::Mcp,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -41,6 +43,7 @@ impl SettingsPage {
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
             Self::Voice => "Voice",
+            Self::Mcp => "MCP",
         }
     }
 
@@ -51,6 +54,7 @@ impl SettingsPage {
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
+            Self::Mcp => Icon::new(gpui_kit::assets::IconName::Plug),
         }
     }
 }
