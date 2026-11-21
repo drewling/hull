@@ -214,9 +214,14 @@ async fn public_runtime_process_drain_deadline_reports_detached_descendant_as_an
         result.is_ok(),
         "unfinished descendant pipes are returned as a tool result"
     );
-    assert!(matches!(
-        h.provider.observed_result.lock().unwrap().as_ref(),
-        Some(ToolOutcome::Error { .. })
-    ));
+    let observed = h.provider.observed_result.lock().unwrap();
+    let Some(ToolOutcome::Error { code, message }) = observed.as_ref() else {
+        panic!("detached descendant pipe drain should return an error");
+    };
+    assert_eq!(code, "outcome_unknown");
+    assert_eq!(
+        message,
+        "process pipe drain exceeded the deadline; outcome unknown; it may have partly run. Inspect state before retrying."
+    );
     drop(cleanup);
 }
