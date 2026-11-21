@@ -1,4 +1,4 @@
-use gpui::{ClipboardItem, Context, Window, div, prelude::*, px};
+use gpui::{ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -101,27 +101,17 @@ impl SeatView {
                 })
                 .into_any_element();
         };
-        let project_name = self
-            .project_seat
-            .as_ref()
-            .map(|(project, _)| project.project_name());
-        let title = breadcrumb_title(
-            project_name,
-            self.header_details.pod_name.as_deref(),
-            &seat.display_name,
-        );
-        let metadata = [
-            self.header_details
-                .role
-                .as_deref()
-                .and_then(|role| header_role(role, &seat.display_name)),
-            model_label(seat).map(str::to_owned),
-            crate::format::usage_label(&seat.usage),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
+        self.render_active_header(seat, window, cx)
+            .into_any_element()
+    }
+
+    fn render_active_header(
+        &self,
+        seat: &RuntimeSeatView,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let title = self.render_breadcrumb(seat, cx);
         let seat_status = crate::view_model::app_seat_status_for_view(seat);
         let status = div()
             .flex()
@@ -156,46 +146,114 @@ impl SeatView {
                             .flex()
                             .items_center()
                             .gap(px(spacing::SM))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .text_size(px(TITLE_SIZE))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(cx.hull_theme().text)
-                                    .child(title),
-                            )
+                            .child(title)
                             .child(status)
                             .when_some(stop_action, gpui::ParentElement::child)
                             .child(overflow),
                     )
-                    .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
-                            .child(metadata),
-                    ),
+                    .child(self.render_header_metadata(seat, cx)),
             )
-            .into_any_element()
+    }
+
+    fn render_header_metadata(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
+        let metadata = [
+            self.header_details
+                .role
+                .as_deref()
+                .and_then(|role| header_role(role, &seat.display_name)),
+            model_label(seat).map(str::to_owned),
+            crate::format::usage_label(&seat.usage),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        div()
+            .w_full()
+            .overflow_hidden()
+            .text_ellipsis()
+            .text_size(px(META_SIZE))
+            .text_color(cx.hull_theme().text_muted)
+            .child(metadata)
+    }
+
+    fn render_breadcrumb(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
+        let project_name = self
+            .project_seat
+            .as_ref()
+            .map(|(project, _)| project.project_name());
+        let (project_name, pod_name, seat_name) = breadcrumb_parts(
+            project_name,
+            self.header_details.pod_name.as_deref(),
+            &seat.display_name,
+        );
+        let mut title = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .text_size(px(TITLE_SIZE))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(cx.hull_theme().text);
+        let mut has_segment = false;
+        if let Some(project_name) = project_name {
+            title = title.child(
+                div()
+                    .flex_initial()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(project_name),
+            );
+            has_segment = true;
+        }
+        if let Some(pod_name) = pod_name {
+            if has_segment {
+                title = title.child(div().flex_shrink_0().child(" / "));
+            }
+            title = title.child(
+                div()
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .max_w(relative(0.3))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(pod_name),
+            );
+            has_segment = true;
+        }
+        if let Some(seat_name) = seat_name {
+            if has_segment {
+                title = title.child(div().flex_shrink_0().child(" / "));
+            }
+            title = title.child(
+                div()
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .max_w(relative(0.4))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(seat_name),
+            );
+        }
+        title
     }
 }
 
-fn breadcrumb_title(project: Option<&str>, pod: Option<&str>, seat: &str) -> String {
-    let mut segments = Vec::with_capacity(3);
-    for label in [project, pod].into_iter().flatten() {
-        if !label.trim().is_empty() {
-            segments.push(label);
-        }
-    }
-    if !seat.trim().is_empty() {
-        segments.push(seat);
-    }
-    segments.join(" / ")
+fn breadcrumb_parts(
+    project: Option<&str>,
+    pod: Option<&str>,
+    seat: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let project = project
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_owned);
+    let pod = pod
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_owned);
+    let seat = (!seat.trim().is_empty()).then(|| seat.to_owned());
+    (project, pod, seat)
 }
 
 fn header_role(role: &str, seat_name: &str) -> Option<String> {
@@ -220,7 +278,7 @@ fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{breadcrumb_title, header_role, model_label};
+    use super::{breadcrumb_parts, header_role, model_label};
     use hull_core::{
         ExecutionState, LastActivity, SeatAttention, SeatView as RuntimeSeatView, UsageSubject,
         UsageTotals, ViewError,
@@ -244,18 +302,34 @@ mod tests {
     }
 
     #[test]
-    fn seat_breadcrumb_omits_an_unresolved_pod_without_a_placeholder() {
+    fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
+        let project = "A long project name that must not hide the active seat";
+        let (project, pod, seat) = breadcrumb_parts(Some(project), Some("Review team"), "Reviewer");
         assert_eq!(
-            breadcrumb_title(Some("Project"), Some("Design"), "Builder"),
-            "Project / Design / Builder"
+            project.as_deref(),
+            Some("A long project name that must not hide the active seat")
+        );
+        assert_eq!(pod.as_deref(), Some("Review team"));
+        assert_eq!(seat.as_deref(), Some("Reviewer"));
+    }
+
+    #[test]
+    fn seat_breadcrumb_omits_unresolved_pods_without_placeholders() {
+        assert_eq!(
+            breadcrumb_parts(Some("Project"), Some("Design"), "Builder"),
+            (
+                Some("Project".to_owned()),
+                Some("Design".to_owned()),
+                Some("Builder".to_owned())
+            )
         );
         assert_eq!(
-            breadcrumb_title(Some("Project"), None, "Builder"),
-            "Project / Builder"
+            breadcrumb_parts(Some("Project"), None, "Builder"),
+            (Some("Project".to_owned()), None, Some("Builder".to_owned()))
         );
         assert_eq!(
-            breadcrumb_title(Some("Project"), Some("  "), "Builder"),
-            "Project / Builder"
+            breadcrumb_parts(Some("Project"), Some("  "), "Builder"),
+            (Some("Project".to_owned()), None, Some("Builder".to_owned()))
         );
     }
 
