@@ -358,6 +358,17 @@ pub mod spacing {
     pub const XXXL: f32 = 64.0;
 }
 
+/// Geometry measured from the approved Learned Settings frame (64424513795).
+pub(crate) mod learned_layout {
+    pub const COLUMN_SHIFT: f32 = 13.0;
+    pub const BODY_TOP_SHIFT: f32 = 19.0;
+    pub const RESET_BUTTON_WIDTH: f32 = 100.0;
+    pub const RESET_BUTTON_HEIGHT: f32 = 24.0;
+    pub const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
+    pub const FOOTER_BOTTOM_INSET: f32 = 43.0;
+    pub const FOOTER_ROW_SHIFT: f32 = 8.0;
+}
+
 impl gpui::Global for AppearanceOverrides {}
 
 /// The appearance every view renders with, so release grades can cover dark mode.

@@ -11,7 +11,7 @@ use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, META_SIZE, spacing},
+    theme::{BODY_SIZE, META_SIZE, learned_layout, spacing},
 };
 use std::collections::HashMap;
 
@@ -235,11 +235,22 @@ impl SettingsView {
                         })
                         .into_any_element()
                 },
-                |view| view.clone().into_any_element(),
+                |view| {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .child(view.clone())
+                        .into_any_element()
+                },
             ),
             cx,
         )
         .id("settings-learned-section")
+        .ml(px(-learned_layout::COLUMN_SHIFT))
+        .flex_1()
+        .flex()
+        .flex_col()
         .into_any_element()
     }
 }
@@ -299,9 +310,13 @@ impl Render for SettingsView {
                     .px(px(spacing::LG))
                     .pt(px(SETTINGS_PAGE_TOP))
                     .pb(px(spacing::XL))
+                    .when(self.page == SettingsPage::Learned, |page| {
+                        page.pb(px(learned_layout::FOOTER_BOTTOM_INSET))
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
+                    .when(self.page == SettingsPage::Learned, |page| page.min_h_full())
                     .when(self.inline_nav, |page| page.child(self.inline_nav_row(cx)))
                     .child(page_body),
             )

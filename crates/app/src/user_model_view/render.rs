@@ -5,7 +5,8 @@ use hull_core::UserProfileSnapshot;
 
 use super::{Confirmation, ProfileChange, UserModelView};
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
+    ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, META_SIZE, SURFACE_RADIUS,
+    learned_layout, spacing,
 };
 
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
@@ -35,7 +36,12 @@ impl Render for UserModelView {
                 }
             });
         }
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
+        let mut content = div()
+            .w_full()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM));
         if let Some(notice) = &self.notice {
             content = content.child(
                 div()
@@ -135,6 +141,9 @@ impl Render for UserModelView {
                 cx.stop_propagation();
             }))
             .w_full()
+            .flex_1()
+            .flex()
+            .flex_col()
             .bg(theme.bg)
             .text_color(theme.text)
             .child(content)
@@ -150,8 +159,10 @@ impl UserModelView {
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
         let learning = profile.learning_enabled;
-        let mut content = div()
+        let mut body = div()
             .w_full()
+            .mt(px(-learned_layout::BODY_TOP_SHIFT))
+            .flex_1()
             .flex()
             .flex_col()
             .gap(px(spacing::LG))
@@ -162,7 +173,7 @@ impl UserModelView {
             } else {
                 "Learning is paused. Update now is unavailable until learning resumes."
             };
-            content = content.child(
+            body = body.child(
                 div()
                     .id("profile-learning-status")
                     .role(gpui::Role::Status)
@@ -173,13 +184,19 @@ impl UserModelView {
             );
         }
         if profile.text.is_empty() && profile.evidence.is_empty() {
-            content = content.child(self.render_empty_state(cx));
+            body = body.child(self.render_empty_state(cx));
         } else {
-            content = content
+            body = body
                 .child(self.render_summary(profile, window, cx))
                 .child(self.render_evidence(profile, window, cx));
         }
-        content = content.child(self.render_reset(profile, window, cx));
+        let mut content = div()
+            .w_full()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(body)
+            .child(self.render_reset(profile, window, cx));
         if matches!(self.confirmation, Some(Confirmation::Reset)) {
             content = content.child(self.render_confirmation(Confirmation::Reset, window, cx));
         }
@@ -324,6 +341,10 @@ impl UserModelView {
         let reset = Button::new("profile-reset")
             .label("Reset profile")
             .small()
+            .w(px(learned_layout::RESET_BUTTON_WIDTH))
+            .h(px(learned_layout::RESET_BUTTON_HEIGHT))
+            .relative()
+            .top(px(-learned_layout::RESET_BUTTON_Y_SHIFT))
             .tab_stop(false)
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
@@ -341,10 +362,12 @@ impl UserModelView {
         };
         h_flex()
             .w_full()
+            .relative()
+            .top(px(-learned_layout::FOOTER_ROW_SHIFT))
             .justify_between()
             .items_center()
             .gap(px(spacing::MD))
-            .pt(px(spacing::LG))
+            .pt(px(spacing::MD))
             .border_t_1()
             .border_color(theme.border)
             .child(
