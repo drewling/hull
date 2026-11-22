@@ -1,9 +1,21 @@
-use std::{cell::Cell, future::Future, pin::Pin};
+use std::{
+    cell::Cell,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use gpui::{AppContext, TestAppContext};
 
 use futures_util::FutureExt as _;
 use hull_runtime::{RouteId, RouteModelDiscovery};
 
+use super::super::ModelPicker;
 use super::{DiscoveryStatus, discovery_status, list_routes_until};
+use crate::runtime_data::RuntimeModelData;
 
 type Listing = Pin<Box<dyn Future<Output = Result<RouteModelDiscovery, String>>>>;
 type Budget = Pin<Box<dyn Future<Output = ()>>>;
@@ -144,4 +156,40 @@ fn a_cancelled_listing_starts_no_route() {
     let (found, status) = run(&routes, |_| models(&["m1"]), budget_never, true);
     assert!(found.is_empty());
     assert_eq!(status, Ok(DiscoveryStatus::Complete));
+}
+
+#[gpui::test]
+async fn starting_a_new_reload_cancels_the_previous_reload_task(test_cx: &mut TestAppContext) {
+    struct DropSignal(Arc<AtomicBool>);
+
+    impl Drop for DropSignal {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let (_root, _store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let picker = test_cx.update(|cx| {
+        let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(model_data))
+    });
+
+    picker.update(test_cx, |picker, cx| {
+        let signal = DropSignal(dropped.clone());
+        picker.reload_task = Some(cx.spawn(async move |_, _| {
+            let _signal = signal;
+            futures_util::future::pending::<()>().await;
+        }));
+    });
+    test_cx.run_until_parked();
+    picker.update(test_cx, |picker, cx| picker.reload_selection(false, cx));
+    test_cx.run_until_parked();
+
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(test_cx.update(|cx| picker.read(cx).reload_task.is_none()));
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
 }
