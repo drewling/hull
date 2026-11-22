@@ -1309,7 +1309,7 @@ fn create_inbox_project_scope(
 }
 
 #[test]
-fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows() {
+fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
     let (directory, store, project, requester, task, item, owner) = setup();
     let run = hull_core::RunId::new();
     store
@@ -1346,7 +1346,7 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
     let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
     connection
         .execute(
-            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<25)
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
          INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
          SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
             rusqlite::params![
@@ -1357,31 +1357,18 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
             ],
         )
         .unwrap();
-    let count: i64 = connection
+    let matching: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM activity WHERE ref_id=?1",
-            [decision.to_string()],
+            "SELECT COUNT(*) FROM activity WHERE project_id IS ?1 AND ref_id=?2 AND kind LIKE 'decision_%'",
+            rusqlite::params![project.to_string(), decision.to_string()],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(count, 26);
-    connection
-        .execute(
-            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<50000)
-         INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
-         SELECT ?1,?2,?3,'decision_routed',?4,'{}' FROM n",
-            rusqlite::params![
-                Timestamp::now().to_string(),
-                project.to_string(),
-                requester.to_string(),
-                DecisionId::new().to_string()
-            ],
-        )
-        .unwrap();
+    assert_eq!(matching, 50_001);
     let total: i64 = connection
         .query_row("SELECT COUNT(*) FROM activity", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(total, 50_026);
+    assert_eq!(total, matching);
     let query = format!(
         "EXPLAIN QUERY PLAN {}",
         include_str!("../../src/decision/history_page.sql")
@@ -1411,7 +1398,7 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
     }
     drop(connection);
 
-    // Timings are informational only; scheduler load must not decide correctness.
+    // Timing is diagnostic only; each full call interval bounds mutex hold.
     let started = std::time::Instant::now();
     let transcript = store
         .transcript_page(Some(project), run, None, 20, 4096)
@@ -1434,7 +1421,7 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
         .unwrap();
     let history_elapsed = started.elapsed();
     eprintln!(
-        "50k activity: transcript {transcript_elapsed:?}, chat {chat_elapsed:?}, away {away_elapsed:?}, decision history {history_elapsed:?}"
+        "50,001 matching decision events: transcript wall {transcript_elapsed:?}, chat wall {chat_elapsed:?}, away wall {away_elapsed:?}, history-page wall {history_elapsed:?}"
     );
     assert_eq!(page.items.len(), 20);
     assert!(page.next_before_id.is_some());
@@ -1449,6 +1436,77 @@ fn bounded_reads_use_indexed_paging_with_fifty_thousand_unrelated_activity_rows(
             20,
         )
         .unwrap();
-    assert_eq!(older.items.len(), 6);
+    assert_eq!(older.items.len(), 20);
     assert!(older.items.last().unwrap().id < page.items.first().unwrap().id);
+
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+    let transcript_store = store.clone();
+    let transcript_barrier = barrier.clone();
+    let transcript_reader = std::thread::spawn(move || {
+        transcript_barrier.wait();
+        let mut longest = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            let started = std::time::Instant::now();
+            let page = transcript_store
+                .transcript_page(Some(project), run, None, 20, 4096)
+                .unwrap();
+            assert_eq!(page.records.len(), 1);
+            longest = longest.max(started.elapsed());
+        }
+        longest
+    });
+    let chat_store = store.clone();
+    let chat_barrier = barrier.clone();
+    let chat_reader = std::thread::spawn(move || {
+        chat_barrier.wait();
+        let mut longest = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            let started = std::time::Instant::now();
+            let history = chat_store
+                .completed_chat_history(project, requester)
+                .unwrap();
+            assert_eq!(history.len(), 1);
+            longest = longest.max(started.elapsed());
+        }
+        longest
+    });
+    let away_store = store.clone();
+    let away_barrier = barrier.clone();
+    let away_reader = std::thread::spawn(move || {
+        away_barrier.wait();
+        let mut longest = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            let started = std::time::Instant::now();
+            assert_eq!(
+                away_store.away_policy().unwrap().mode,
+                hull_core::PresenceMode::Present
+            );
+            longest = longest.max(started.elapsed());
+        }
+        longest
+    });
+    let history_store = store.clone();
+    let history_barrier = barrier.clone();
+    let history_reader = std::thread::spawn(move || {
+        history_barrier.wait();
+        let mut longest = std::time::Duration::ZERO;
+        for _ in 0..8 {
+            let started = std::time::Instant::now();
+            let page = history_store
+                .decision_history_page(&[project], false, Some(project), decision, None, 20)
+                .unwrap();
+            assert_eq!(page.items.len(), 20);
+            longest = longest.max(started.elapsed());
+        }
+        longest
+    });
+    let [transcript, chat, away, history] = [
+        transcript_reader.join().unwrap(),
+        chat_reader.join().unwrap(),
+        away_reader.join().unwrap(),
+        history_reader.join().unwrap(),
+    ];
+    eprintln!(
+        "50,001 matching decision events, four readers x eight rounds: max call wall times, transcript {transcript:?}, chat {chat:?}, away {away:?}, decision history {history:?}"
+    );
 }
