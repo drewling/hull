@@ -7,6 +7,7 @@ use super::{
 };
 use futures_util::StreamExt;
 use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderTurn {
@@ -22,6 +23,7 @@ pub(super) struct StreamPublication {
     pub(super) run: RunId,
     pub(super) attempt: AttemptId,
     pub(super) context_usage: bool,
+    pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
 }
 
 struct StartedToolCall {
@@ -88,10 +90,17 @@ impl Runtime {
         };
         let request =
             ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
+        let provisional_events = self
+            .inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|runs| runs.get(&run)?.provisional_events.clone());
         let publication = publish_provisional.then_some(StreamPublication {
             run,
             attempt,
             context_usage: publish_context_usage,
+            provisional_events,
         });
         self.collect_provider_stream(
             adapter,
@@ -102,6 +111,27 @@ impl Runtime {
             false,
         )
         .await
+    }
+
+    async fn publish_provisional(
+        &self,
+        publication: &StreamPublication,
+        cancellation: &CancellationToken,
+        output: ProvisionalOutput,
+    ) {
+        if let Some(events) = &publication.provisional_events {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => {},
+                result = events.send(output.clone()) => {
+                    // Closing the App view drops provisional output without cancelling the run.
+                    if let Err(event) = result {
+                        drop(event.0);
+                    }
+                }
+            }
+        }
+        drop(self.inner.provisional.send(output));
     }
 
     #[expect(
@@ -126,13 +156,18 @@ impl Runtime {
             && publication.context_usage
         {
             sequence = 1;
-            drop(self.inner.provisional.send(ProvisionalOutput {
-                run: publication.run,
-                attempt: publication.attempt,
-                sequence,
-                text: String::new(),
-                context_usage: Some(ContextUsageState::Unknown),
-            }));
+            self.publish_provisional(
+                publication,
+                &cancellation,
+                ProvisionalOutput {
+                    run: publication.run,
+                    attempt: publication.attempt,
+                    sequence,
+                    text: String::new(),
+                    context_usage: Some(ContextUsageState::Unknown),
+                },
+            )
+            .await;
         }
         let stream: ProviderStream = tokio::select! {
             biased;
@@ -171,14 +206,18 @@ impl Runtime {
                     }
                     turn.text.push_str(&delta);
                     if let Some(publication) = &publication {
-                        // Provisional output has no durable observer requirement.
-                        drop(self.inner.provisional.send(ProvisionalOutput {
-                            run: publication.run,
-                            attempt: publication.attempt,
-                            sequence,
-                            text: delta,
-                            context_usage: None,
-                        }));
+                        self.publish_provisional(
+                            publication,
+                            &cancellation,
+                            ProvisionalOutput {
+                                run: publication.run,
+                                attempt: publication.attempt,
+                                sequence,
+                                text: delta,
+                                context_usage: None,
+                            },
+                        )
+                        .await;
                     }
                 }
                 Some(Ok(ProviderEvent::Usage(usage))) => turn.tokens = Some(usage),
@@ -361,13 +400,18 @@ impl Runtime {
                             context_window_tokens,
                         })
                     });
-                drop(self.inner.provisional.send(ProvisionalOutput {
-                    run: publication.run,
-                    attempt: publication.attempt,
-                    sequence,
-                    text: String::new(),
-                    context_usage: Some(context_usage),
-                }));
+                self.publish_provisional(
+                    publication,
+                    &cancellation,
+                    ProvisionalOutput {
+                        run: publication.run,
+                        attempt: publication.attempt,
+                        sequence,
+                        text: String::new(),
+                        context_usage: Some(context_usage),
+                    },
+                )
+                .await;
             }
             Ok(turn)
         } else {

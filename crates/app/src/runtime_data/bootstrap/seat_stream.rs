@@ -1,4 +1,4 @@
-use super::{ProjectLoadError, RuntimeHostData, StartedRun};
+use super::{ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun};
 use hull_core::{RunId, RunState};
 use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
 use tokio::sync::{broadcast, oneshot};
@@ -78,7 +78,7 @@ impl RuntimeHostData {
             run: admitted.run,
             attempt: admitted.attempt,
             tool_activity: Some(activity),
-            provisional,
+            provisional: RunProvisionalReceiver::Broadcast(provisional),
             completion,
         })
     }

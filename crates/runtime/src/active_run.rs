@@ -1,5 +1,6 @@
 use super::{ProjectId, RunId, RuntimeInner, SeatId, TaskId};
 use std::sync::Arc;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ActiveRun {
@@ -9,6 +10,7 @@ pub(super) struct ActiveRun {
     pub(super) task: Option<TaskId>,
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
+    pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,
 }
 
 pub(super) struct ActiveRunGuard {
