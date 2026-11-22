@@ -325,6 +325,12 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         })
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Model: Find models first"),
+        "empty model lists prompt for discovery"
+    );
 
     click_label(&mut window, "Find models");
     let blank_form_state = window.update(|_, cx| {
@@ -395,6 +401,12 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                 .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
         })
         .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Model: Select a model"),
+        "discovered models prompt for a selection"
+    );
     let (revision, completeness) = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
@@ -414,7 +426,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
-    click_label(&mut window, "Model: Find models first");
+    click_label(&mut window, "Model: Select a model");
     click_label(&mut window, "model-a");
     window
         .condition(&settings, |view, _| {
@@ -425,6 +437,12 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                 .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
         })
         .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Model: model-a"),
+        "selected model is shown in the selector"
+    );
     click_label(&mut window, "Add provider with selected model");
 
     window
@@ -473,6 +491,67 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     assert_eq!(
         added_default, initial_default,
         "adding a route preserves the default"
+    );
+
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn invalid_loopback_url_reports_model_discovery_error(test_cx: &mut TestAppContext) {
+    let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    click_label(&mut window, "Add provider");
+    click_label(
+        &mut window,
+        "OpenAI-compatible. Local servers and compatible APIs",
+    );
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.flow.is_some()
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            let flow = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .expect("compatible-provider setup is open");
+            flow.server_url.update(cx, |input, cx| {
+                input.set_value("http://127.0.0.1:0".to_owned(), window, cx);
+            });
+        });
+    });
+
+    click_label(&mut window, "Find models");
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| !flow.previewing && flow.message_is_error)
+        })
+        .await;
+    let (message, message_is_error, has_preview) = window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            view.provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .map(|flow| (flow.message, flow.message_is_error, flow.preview.is_some()))
+                .expect("compatible-provider setup remains open")
+        })
+    });
+    assert_eq!(
+        message,
+        Some("Could not check models. Review the server URL and API key.")
+    );
+    assert!(message_is_error);
+    assert!(
+        !has_preview,
+        "invalid endpoint does not produce model results"
     );
 
     crate::runtime_data::test_support::shutdown_test_host(&mut host);

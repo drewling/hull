@@ -15,7 +15,7 @@ use hull_runtime::ProviderRouteSetupKind;
 
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, TITLE_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, META_SIZE, TITLE_SIZE, spacing},
 };
 
 use super::{AddDialogDisplay, RouteManagement};
@@ -25,6 +25,9 @@ const PROVIDER_CHOOSER_DIALOG_HEIGHT: f32 = 416.0;
 const OPENAI_COMPATIBLE_DIALOG_HEIGHT: f32 = 483.0;
 const OPENAI_COMPATIBLE_INPUT_HEIGHT: f32 = 27.0;
 const MODEL_LOOKUP_BUTTON_WIDTH: f32 = 120.0;
+const PROVIDER_DIALOG_CANCEL_BUTTON_WIDTH: f32 = 68.0;
+const PROVIDER_DIALOG_ADD_BUTTON_WIDTH: f32 = 120.0;
+const PROVIDER_DIALOG_ACTION_HEIGHT: f32 = CONTROL_HEIGHT;
 
 pub(super) fn render_add_dialog(
     route_management: &RouteManagement,
@@ -235,11 +238,16 @@ fn render_dialog_footer(
     } else {
         div().w_full()
     };
+    let horizontal_padding = if frame_layout {
+        spacing::MD
+    } else {
+        spacing::LG
+    };
     divider
         .mx(px(-spacing::LG))
         .border_t_1()
         .border_color(cx.hull_theme().border)
-        .child(footer.px(px(spacing::LG)).pt(px(if frame_layout {
+        .child(footer.px(px(horizontal_padding)).pt(px(if frame_layout {
             spacing::LG
         } else {
             spacing::SM
@@ -251,7 +259,13 @@ fn render_cancel_button(weak: gpui::WeakEntity<SettingsView>, compact: bool) -> 
     let cancel_weak = weak.clone();
     let cancel_action_weak = weak;
     let button = Button::new("provider-add-cancel").label("Cancel").outline();
-    let button = if compact { button.small() } else { button };
+    let button = if compact {
+        button.small()
+    } else {
+        button
+            .w(px(PROVIDER_DIALOG_CANCEL_BUTTON_WIDTH))
+            .h(px(PROVIDER_DIALOG_ACTION_HEIGHT))
+    };
     let button = button.on_click(move |_, window, app| {
         cancel_weak
             .update(app, |view, cx| {
@@ -288,7 +302,13 @@ fn render_add_provider_button(
     let button = Button::new("provider-add-submit")
         .label("Add provider")
         .accessibility_label("Add provider with selected model");
-    let button = if compact { button.small() } else { button };
+    let button = if compact {
+        button.small()
+    } else {
+        button
+            .w(px(PROVIDER_DIALOG_ADD_BUTTON_WIDTH))
+            .h(px(PROVIDER_DIALOG_ACTION_HEIGHT))
+    };
     button
         .disabled(!enabled || display.previewing || display.selected_model_id.is_none())
         .on_click(move |_, window, app| {
@@ -487,10 +507,12 @@ fn render_model_selector(
     display: &AddDialogDisplay,
     weak: &gpui::WeakEntity<SettingsView>,
 ) -> impl IntoElement {
-    let selected = display
-        .selected_model_id
-        .as_deref()
-        .unwrap_or("Find models first");
+    let placeholder = if display.models.is_empty() {
+        "Find models first"
+    } else {
+        "Select a model"
+    };
+    let selected = display.selected_model_id.as_deref().unwrap_or(placeholder);
     let model_ids = display.models.clone();
     let selection_weak = weak.clone();
     Button::new("provider-model-select")
