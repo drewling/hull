@@ -74,6 +74,10 @@ pub(crate) enum RunProvisionalReceiver {
 }
 
 impl RunProvisionalReceiver {
+    pub(crate) fn is_per_run(&self) -> bool {
+        matches!(self, Self::PerRun(_))
+    }
+
     pub(crate) async fn recv(&mut self) -> Result<ProvisionalOutput, broadcast::error::RecvError> {
         match self {
             Self::Broadcast(receiver) => receiver.recv().await,

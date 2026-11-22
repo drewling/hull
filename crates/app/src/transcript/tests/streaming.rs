@@ -284,6 +284,62 @@ async fn completion_drains_buffered_usage_and_response_boundary_reset(
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
+#[gpui::test]
+async fn per_run_stream_close_keeps_completion_listener_for_transcript_finalization(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
+    });
+    let run = RunId::new();
+    let (provisional_sender, provisional) = tokio::sync::mpsc::channel(1);
+    let (completion_sender, completion) = tokio::sync::oneshot::channel();
+    let started = StartedRun {
+        project: None,
+        task: None,
+        owner: target.seat,
+        run,
+        attempt: AttemptId::FIRST,
+        tool_activity: None,
+        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
+        completion,
+    };
+    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, None, cx)));
+    provisional_sender
+        .send(ProvisionalOutput {
+            run,
+            attempt: AttemptId::FIRST,
+            sequence: 1,
+            text: "partial answer".into(),
+            context_usage: None,
+        })
+        .await
+        .unwrap();
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).provisional_text, "partial answer"));
+    drop(provisional_sender);
+    window.run_until_parked();
+    window.update(|_, cx| assert_eq!(view.read(cx).provisional_text, "partial answer"));
+
+    completion_sender
+        .send(Ok(hull_core::RunState::Completed))
+        .unwrap();
+    window.run_until_parked();
+    window.update(|_, cx| assert!(view.read(cx).provisional_text.is_empty()));
+    drop(data);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
 #[test]
 fn provisional_output_resets_text_and_sequence_on_attempt_change() {
     let earlier = AttemptId::FIRST;
