@@ -112,9 +112,14 @@ fi
 LABEL="hull.capture.$$"
 DONE="$OUT/.exit-status"
 rm -f "$DONE"
-trap 'launchctl remove "$LABEL" 2>/dev/null || true' EXIT
+cleanup_job() {
+  # Signal only this invocation's launchd job. Its wrapper forwards termination to the app child.
+  launchctl kill SIGTERM "$LABEL" 2>/dev/null || true
+  launchctl remove "$LABEL" 2>/dev/null || true
+}
+trap cleanup_job EXIT
 launchctl submit -l "$LABEL" -o "$OUT/app.out" -e "$OUT/app.log" -- /bin/sh -c \
-  'done=$1; shift; "$@"; echo $? > "$done"; exec sleep 3600' sh "$DONE" /usr/bin/env "${APP_ENV_ARGS[@]}"
+  'done=$1; shift; "$@" & app_pid=$!; trap '\''kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true; exit 143'\'' TERM INT; wait "$app_pid"; status=$?; trap - TERM INT; echo "$status" > "$done"; exec sleep 3600' sh "$DONE" /usr/bin/env "${APP_ENV_ARGS[@]}"
 for _ in $(seq $((${HULL_CAPTURE_TIMEOUT:-300} * 5))); do
   [[ -s $DONE ]] && break
   sleep 0.2

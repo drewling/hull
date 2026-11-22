@@ -41,7 +41,7 @@ if "--data-dir" in sys.argv:
     assert (data / "seeded").is_file()
     if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
         assert Path(os.environ["HOME"]).parent == data.parent and Path(os.environ["HOME"]) != data
-
+sys.exit(int(os.environ.get("CAPTURE_APP_EXIT", "0")))
 ''')
     binary.chmod(0o700)
     seed = target / "debug/examples/capture_seed"
@@ -99,8 +99,9 @@ state = Path(os.environ["CAPTURE_JOB"])
 if sys.argv[1] == "submit":
     state.write_text(sys.argv[sys.argv.index("-l") + 1])
     subprocess.run(sys.argv[sys.argv.index("--") + 1:], check=True)
-elif sys.argv[1] == "remove":
-    pass
+elif sys.argv[1] in ("kill", "remove"):
+    with open(os.environ["CAPTURE_LAUNCHCTL_LOG"], "a") as log:
+        log.write(" ".join(sys.argv[1:]) + "\\n")
 ''')
     launchctl.chmod(0o700)
     # The real job idles after the app exits; the fixture must not wait for it.
@@ -116,6 +117,7 @@ elif sys.argv[1] == "remove":
         "CAPTURE_VERIFY_OBSERVATION": str(root / "verify-observed"),
         "CAPTURE_SHARED_SEED": str(seed),
         "CAPTURE_JOB": str(root / "job"), "CAPTURE_OBSERVATION": str(root / "observed"),
+        "CAPTURE_LAUNCHCTL_LOG": str(root / "launchctl-observed"),
     }
     scenario = root / "scenario.scn"
     scenario.write_text("shot test\n")
@@ -249,12 +251,24 @@ elif sys.argv[1] == "remove":
                                  "--", "--data-dir", owner],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
     assert result.returncode != 0 and "capture.sh:" in result.stderr, result.stderr
+    (root / "launchctl-observed").write_text("")
     result = run("capture.sh", [root / "out", "light", "1280x800", scenario,
                                  "--", "--data-dir", capture_data],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
+    cleanup_calls = (root / "launchctl-observed").read_text().splitlines()
+    assert len(cleanup_calls) == 2
+    assert cleanup_calls[0].startswith("kill SIGTERM hull.capture.")
+    assert cleanup_calls[1] == "remove " + cleanup_calls[0].removeprefix("kill SIGTERM ")
     observed = json.loads((root / "observed").read_text())
     assert not inherited.keys() & observed.keys(), "inherited scenarios leaked into capture"
+    (root / "launchctl-observed").write_text("")
+    failed = run("capture.sh", [root / "failed-out", "light", "1280x800", scenario,
+                                  "--", "--data-dir", capture_data],
+                 {**inherited, "HULL_CAPTURE_OFFSCREEN": "1", "CAPTURE_APP_EXIT": "1"})
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    failed_cleanup = (root / "launchctl-observed").read_text().splitlines()
+    assert len(failed_cleanup) == 2 and failed_cleanup[0].startswith("kill SIGTERM hull.capture.")
     result = run("capture.sh", [root / "out2", "dark", "1280x800", scenario,
                                 "HULL_VOICE_CAPTURE=ready", "--", "--data-dir", capture_data],
                  {**inherited, "HULL_CAPTURE_OFFSCREEN": "1"})
