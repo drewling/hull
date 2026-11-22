@@ -424,9 +424,7 @@ impl AppShell {
         if !self.ui.roster.sidebar_overlay || !wide_mode {
             self.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
         }
-        if self.ui.roster.sidebar_overlay || wide_mode {
-            self.overlay_focus_handle.focus(window, cx);
-        }
+        self.overlay_focus_handle.focus(window, cx);
         cx.notify();
     }
 
