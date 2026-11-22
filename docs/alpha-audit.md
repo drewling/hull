@@ -356,9 +356,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
 - How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
 
-**P4-04 Remove overmachinery that pulls the team off course**, medium, delete, S
-- Remove: the docs_md_lines ratchet (AGENTS.md "counts only go down"; DECISIONS.md quality gates) in favour of focused tests; the per-row ledger wording in the team's landing policy (team config outside the repo, already trimmed); and recurring re-remind watches only where a queue-driven continuation replaces them. Keep the active 20-minute alpha watch until the audit closes. Keep fmt, clippy, tests, CI, independent review, no-replay and refusal rules.
-
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - How: use the spring presets in `docs/design/animation.md`: smooth for large surfaces, snappy for small interactive changes, bouncy sparingly, and the interactive spring for direct manipulation. Shared components own the timing; no per-screen magic numbers. Reduced motion gets a short fade or an immediate change. Accept: intentional animations are owned by shared components and use these tokens; where immediate feedback is better, a change without animation is allowed. Reduced motion is respected.
 
