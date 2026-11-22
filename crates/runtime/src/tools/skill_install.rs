@@ -278,8 +278,9 @@ mod tests {
 
     async fn enabled_install_fixture(scratch: &TempDir) -> InstallFixture {
         let project_root = scratch.path().join("project");
+        fs::create_dir_all(project_root.join(".agents/skills")).unwrap();
+        let project_root = fs::canonicalize(project_root).unwrap();
         let target_root = project_root.join(".agents/skills");
-        fs::create_dir_all(&target_root).unwrap();
         let runtime = Runtime::new(
             Store::open(scratch.path().join("hull.sqlite")).unwrap(),
             scratch.path().join("artifacts"),
