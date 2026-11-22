@@ -147,8 +147,8 @@ pub use seat_model::{
     SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
-    DeliverSeatMessageInput, EnsureNativeSeatForStart, SeatMessageDelivery, SeatMessageExecution,
-    SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
+    DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageDelivery,
+    SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};

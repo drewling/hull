@@ -1,8 +1,8 @@
-use crate::{RunAdmitted, Runtime, RuntimeError};
+use crate::{ProvisionalOutput, RunAdmitted, Runtime, RuntimeError};
 use hull_core::{CommandId, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// Execution settings used by a user-initiated seat message.
@@ -38,6 +38,7 @@ struct SeatMessageRun {
     completion: oneshot::Sender<Result<(), RuntimeError>>,
     submission: Option<oneshot::Sender<Result<(), RuntimeError>>>,
     cancellation_finished: Option<DropGuard>,
+    provisional_events: mpsc::Sender<ProvisionalOutput>,
 }
 
 struct SeatMessageCancellation {
@@ -46,18 +47,25 @@ struct SeatMessageCancellation {
     finished: CancellationToken,
 }
 
+/// Per-run provisional deltas for a seat-message generation.
+pub struct RunHandle {
+    pub deltas: mpsc::Receiver<ProvisionalOutput>,
+}
+
 /// Result of a seat-message send.
 pub enum SeatMessageDelivery {
     Submitted {
         run: RunId,
         started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
         completion: oneshot::Receiver<Result<(), RuntimeError>>,
+        handle: RunHandle,
     },
     Queued {
         run: RunId,
         task: Option<TaskId>,
         started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
         completion: oneshot::Receiver<Result<(), RuntimeError>>,
+        handle: RunHandle,
     },
 }
 
@@ -311,6 +319,7 @@ impl Runtime {
         }
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
+        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let queue = queues
             .entry(key)
             .or_insert_with(|| crate::QueuedSeatMessages {
@@ -328,6 +337,7 @@ impl Runtime {
             started,
             completion,
             cancellation_finished,
+            provisional_events,
         });
         let start_worker = !std::mem::replace(&mut queue.worker_running, true);
         drop(queues);
@@ -350,6 +360,9 @@ impl Runtime {
             task,
             started: started_receiver,
             completion: completion_receiver,
+            handle: RunHandle {
+                deltas: provisional_receiver,
+            },
         }))
     }
 
@@ -363,6 +376,7 @@ impl Runtime {
         let run = input.execution.run;
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
+        let (provisional_events, provisional_receiver) = mpsc::channel(64);
         let (submission, mut submission_receiver) = oneshot::channel();
         let runtime = self.clone();
         let mut generation = Box::pin(async move {
@@ -376,6 +390,7 @@ impl Runtime {
                     completion,
                     submission: Some(submission),
                     cancellation_finished,
+                    provisional_events,
                 })
                 .await;
         });
@@ -398,6 +413,9 @@ impl Runtime {
             run,
             started: started_receiver,
             completion: completion_receiver,
+            handle: RunHandle {
+                deltas: provisional_receiver,
+            },
         })
     }
 
@@ -454,6 +472,7 @@ impl Runtime {
             started,
             completion,
             cancellation_finished,
+            provisional_events,
         } = queued;
         self.run_seat_message(SeatMessageRun {
             input,
@@ -463,6 +482,7 @@ impl Runtime {
             completion,
             submission: None,
             cancellation_finished,
+            provisional_events,
         })
         .await;
     }
@@ -476,6 +496,7 @@ impl Runtime {
             completion,
             submission,
             cancellation_finished,
+            provisional_events,
         } = request;
         let _cancellation_finished = cancellation_finished;
         let (admission_sender, mut admission) = oneshot::channel();
@@ -486,6 +507,7 @@ impl Runtime {
             crate::generation_commands::SeatMessageGenerationReceipts {
                 admission: Some(admission_sender),
                 submission,
+                provisional_events,
             },
         );
         tokio::pin!(generation);

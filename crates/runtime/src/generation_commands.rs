@@ -2,6 +2,7 @@ use super::{Runtime, RuntimeError};
 use crate::generation_payload;
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
+use tokio::sync::mpsc;
 
 struct FinalizationNotification {
     sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
@@ -22,6 +23,7 @@ impl Drop for FinalizationNotification {
 pub(super) struct SeatMessageGenerationReceipts {
     pub admission: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
     pub submission: Option<tokio::sync::oneshot::Sender<Result<(), RuntimeError>>>,
+    pub provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
 }
 
 impl Runtime {
@@ -62,6 +64,7 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
+            provisional_events: None,
         })
         .await
     }
@@ -99,6 +102,7 @@ impl Runtime {
             pending_message: None,
             admission_receipt: Some(admission_receipt),
             submission_receipt: None,
+            provisional_events: None,
         })
         .await
     }
@@ -134,6 +138,7 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
+            provisional_events: None,
         })
         .await?;
         self.inner.routine_scheduler_changed.notify_one();
@@ -157,6 +162,7 @@ impl Runtime {
             task: input.work.map(|(_, task)| task),
             done: done.clone(),
             hook_diagnostics: std::sync::Mutex::new(Vec::new()),
+            provisional_events: input.provisional_events.clone(),
         });
         {
             let mut runs = self
@@ -240,6 +246,7 @@ impl Runtime {
             pending_message,
             admission_receipt: receipts.admission,
             submission_receipt: receipts.submission,
+            provisional_events: Some(receipts.provisional_events),
         })
         .await
     }

@@ -38,7 +38,10 @@ pub(crate) use self::navigator::navigator_bindings;
 use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
+    runtime_data::{
+        ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun,
+        TranscriptFragmentAssembly,
+    },
     seat_view::SeatViewTarget,
 };
 
@@ -701,7 +704,7 @@ impl TranscriptView {
 
     fn watch_run_stream(
         &mut self,
-        mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        mut provisional: RunProvisionalReceiver,
         mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
@@ -711,6 +714,8 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| {
+            let per_run_stream = provisional.is_per_run();
+            let mut provisional_closed = false;
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
                 tokio::select! {
@@ -729,7 +734,7 @@ impl TranscriptView {
                         }).ok();
                         break;
                     }
-                    event = provisional.recv() => match event {
+                    event = provisional.recv(), if !provisional_closed => match event {
                         Ok(event) => Self::apply_stream_event(
                             &this,
                             cx,
@@ -742,6 +747,10 @@ impl TranscriptView {
                             this.update(cx, |this, cx| {
                                 this.recover_after_stream_lag(target, run, cx);
                             }).ok();
+                        }
+                        Err(broadcast::error::RecvError::Closed) if per_run_stream => {
+                            // ActiveRun teardown closes this stream before completion is delivered.
+                            provisional_closed = true;
                         }
                         Err(broadcast::error::RecvError::Closed) => {
                             this.update(cx, |this, cx| {
@@ -758,7 +767,7 @@ impl TranscriptView {
     fn settle_provisional_stream(
         this: &gpui::WeakEntity<Self>,
         cx: &mut gpui::AsyncApp,
-        provisional: &mut broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        provisional: &mut RunProvisionalReceiver,
         provisional_activity: Option<
             &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,
@@ -777,6 +786,7 @@ impl TranscriptView {
                     .ok();
                 }
                 Err(broadcast::error::TryRecvError::Empty) => break,
+                Err(broadcast::error::TryRecvError::Closed) if provisional.is_per_run() => break,
                 Err(broadcast::error::TryRecvError::Closed) => {
                     this.update(cx, |this, cx| {
                         this.close_run_stream(target, run, cx);
