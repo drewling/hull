@@ -270,10 +270,55 @@ fn evidence_page_decoder_completes_split_utf8_and_reports_invalid_bytes() {
     assert!(completed.carry_out.is_empty());
     assert!(!completed.invalid);
 
+    let three_byte_boundary = decode_evidence_text(&[], &[0xF0, 0x9F, 0x92], true);
+    assert_eq!(
+        three_byte_boundary.carry_out.as_slice(),
+        &[0xF0, 0x9F, 0x92]
+    );
+    assert!(!three_byte_boundary.invalid);
+    let completed = decode_evidence_text(&three_byte_boundary.carry_out, &[0xA1], false);
+    assert_eq!(completed.text, "💡");
+    assert!(completed.carry_out.is_empty());
+    assert!(!completed.invalid);
+
     let invalid = decode_evidence_text(&[], &[b'o', b'k', 0xFF], true);
     assert_eq!(invalid.text, "ok");
     assert!(invalid.carry_out.is_empty());
     assert!(invalid.invalid);
+}
+
+async fn assert_next_page_completes_split_utf8_without_previous_bytes(
+    window: &mut gpui::VisualTestContext,
+    results: &gpui::Entity<CompletedResults>,
+    fixture: &CompletedEvidenceFixture,
+    first_total: u64,
+) {
+    click_evidence_page(window, results, "completed-result-evidence-action", false).await;
+    let (last_offset, total, last_bytes, last_carry) = current_page(window, results);
+    assert_eq!(
+        last_offset,
+        u64::from(WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES)
+    );
+    assert_eq!(first_total, total);
+    assert_eq!(last_carry.as_slice(), &"é".as_bytes()[..1]);
+    assert!(last_carry.len() <= 3);
+    let last_page_length =
+        u64::try_from(last_bytes.len()).expect("bounded page length fits in u64");
+    assert_eq!(last_offset + last_page_length, total);
+    assert!(last_bytes.len() <= WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES as usize);
+    let mut last_page_text = last_carry;
+    last_page_text.extend_from_slice(&last_bytes);
+    let last_text =
+        String::from_utf8(last_page_text).expect("bounded carry completes the multibyte character");
+    assert!(last_text.contains("éTAIL-EVIDENCE-END"));
+    assert!(!last_text.contains("HEAD-EVIDENCE-START"));
+    assert_evidence_page_visible_without_path(
+        window,
+        &fixture.artifact,
+        last_offset,
+        last_page_length,
+        total,
+    );
 }
 
 #[gpui::test]
@@ -318,32 +363,13 @@ async fn evidence_reference_reads_bounded_pages_without_accumulating_prior_bytes
     assert_eq!(boundary_error.error_len(), None);
     assert_utf8_boundary_notice(window);
 
-    click_evidence_page(window, &results, "completed-result-evidence-action", false).await;
-    let (last_offset, total, last_bytes, last_carry) = current_page(window, &results);
-    assert_eq!(
-        last_offset,
-        u64::from(WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES)
-    );
-    assert_eq!(first_total, total);
-    assert_eq!(last_carry.as_slice(), &"é".as_bytes()[..1]);
-    assert!(last_carry.len() <= 3);
-    let last_page_length =
-        u64::try_from(last_bytes.len()).expect("bounded page length fits in u64");
-    assert_eq!(last_offset + last_page_length, total);
-    assert!(last_bytes.len() <= WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES as usize);
-    let mut last_page_text = last_carry.clone();
-    last_page_text.extend_from_slice(&last_bytes);
-    let last_text =
-        String::from_utf8(last_page_text).expect("bounded carry completes the multibyte character");
-    assert!(last_text.contains("éTAIL-EVIDENCE-END"));
-    assert!(!last_text.contains("HEAD-EVIDENCE-START"));
-    assert_evidence_page_visible_without_path(
+    assert_next_page_completes_split_utf8_without_previous_bytes(
         window,
-        &fixture.artifact,
-        last_offset,
-        last_page_length,
-        total,
-    );
+        &results,
+        &fixture,
+        first_total,
+    )
+    .await;
 
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))

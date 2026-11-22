@@ -130,7 +130,7 @@ impl CompletedResults {
         state.task = Some(cx.spawn(async move |this, cx| {
             let result = data.work_evidence_artifact_page(selection, cursor).await;
             this.update(cx, |view, cx| {
-                view.finish_evidence_page(binding, expected_cursor, utf8_carry, result, cx);
+                view.finish_evidence_page(binding, &expected_cursor, utf8_carry, result, cx);
             })
             .ok();
         }));
@@ -140,7 +140,7 @@ impl CompletedResults {
     fn finish_evidence_page(
         &mut self,
         binding: EvidenceRequestBinding,
-        expected_cursor: Option<hull_core::WorkEvidenceArtifactCursor>,
+        expected_cursor: &Option<hull_core::WorkEvidenceArtifactCursor>,
         utf8_carry: Vec<u8>,
         result: Result<hull_runtime::WorkEvidenceArtifactRead, ProjectLoadError>,
         cx: &mut gpui::Context<Self>,
@@ -160,7 +160,7 @@ impl CompletedResults {
         else {
             return;
         };
-        if !state.loading || state.next != expected_cursor {
+        if !state.loading || state.next.as_ref() != expected_cursor.as_ref() {
             return;
         }
         state.loading = false;
@@ -170,7 +170,7 @@ impl CompletedResults {
                 page,
                 binding.selection,
                 binding.expected_offset,
-                &expected_cursor,
+                expected_cursor,
                 utf8_carry,
             ),
             Ok(hull_runtime::WorkEvidenceArtifactRead::Unavailable(reason)) => {
@@ -364,6 +364,19 @@ fn render_evidence_bytes(
         )
     };
     let decoded = decode_evidence_text(&state.utf8_carry, bytes, state.next.is_some());
+    render_decoded_evidence_page(range, decoded, theme)
+}
+
+fn render_decoded_evidence_page(
+    range: String,
+    decoded: DecodedEvidenceText,
+    theme: crate::theme::Theme,
+) -> gpui::AnyElement {
+    let DecodedEvidenceText {
+        text,
+        carry_out,
+        invalid,
+    } = decoded;
     let mut page = div()
         .id("completed-result-evidence-page")
         .role(gpui::Role::Group)
@@ -375,19 +388,19 @@ fn render_evidence_bytes(
             div()
                 .id("completed-result-evidence-content")
                 .role(gpui::Role::Label)
-                .aria_label(decoded.text.clone())
+                .aria_label(text.clone())
                 .text_size(px(crate::shell::META_SIZE))
-                .child(decoded.text)
+                .child(text)
                 .test_support(),
         );
-    if !decoded.carry_out.is_empty() {
+    if !carry_out.is_empty() {
         page = page.child(evidence_message(
             "completed-result-evidence-carry",
             "A UTF-8 character continues on the next evidence page.",
             theme.text_muted,
         ));
     }
-    if decoded.invalid {
+    if invalid {
         page = page.child(evidence_message(
             "completed-result-evidence-invalid",
             "This authenticated evidence contains invalid UTF-8; only valid text is shown.",
@@ -467,14 +480,27 @@ fn decode_evidence_text(prefix: &[u8], page: &[u8], has_next: bool) -> DecodedEv
         },
         Err(error) => {
             let valid_up_to = error.valid_up_to();
-            let Ok(valid_text) = std::str::from_utf8(&bytes[..valid_up_to]) else {
+            let Some(valid_bytes) = bytes.get(..valid_up_to) else {
                 return DecodedEvidenceText {
                     text: String::new(),
                     carry_out: Vec::new(),
                     invalid: true,
                 };
             };
-            let incomplete = &bytes[valid_up_to..];
+            let Ok(valid_text) = std::str::from_utf8(valid_bytes) else {
+                return DecodedEvidenceText {
+                    text: String::new(),
+                    carry_out: Vec::new(),
+                    invalid: true,
+                };
+            };
+            let Some(incomplete) = bytes.get(valid_up_to..) else {
+                return DecodedEvidenceText {
+                    text: valid_text.to_owned(),
+                    carry_out: Vec::new(),
+                    invalid: true,
+                };
+            };
             if error.error_len().is_none() && has_next && incomplete.len() <= 3 {
                 DecodedEvidenceText {
                     text: valid_text.to_owned(),
