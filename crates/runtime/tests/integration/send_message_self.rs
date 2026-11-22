@@ -13,6 +13,10 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the full Runtime self-message rejection from user input through persisted-work assertion."
+)]
 async fn project_send_message_rejects_self_target_without_saving_work() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
