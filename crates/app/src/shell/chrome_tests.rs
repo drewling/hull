@@ -52,25 +52,6 @@ async fn focus_visible_label(window: &mut gpui::VisualTestContext, label: &str) 
     }
 }
 
-fn click_visible_label(window: &mut gpui::VisualTestContext, label: &str) -> bool {
-    let center = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.visible() && item.label() == Some(label))
-            .map(|item| item.bounds().center())
-    });
-    let Some(center) = center else {
-        return false;
-    };
-    window.simulate_click(center, Modifiers::default());
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    true
-}
-
 fn press_offscreen_key(window: &mut gpui::VisualTestContext, key: &str) {
     let keystroke = gpui::Keystroke::parse(key).expect("valid synthetic key");
     window.update(|window, cx| {
@@ -679,19 +660,11 @@ async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestA
         "Enter activates the focused choice without confirming the dialog"
     );
     assert!(labels.iter().any(|label| label == "Server URL"));
-    assert!(labels.iter().any(|label| label == "Back to providers"));
-    assert!(click_visible_label(&mut window, "Back to providers"));
-    assert!(
-        focus_visible_label(
-            &mut window,
-            "OpenAI-compatible. Local servers and compatible APIs"
-        )
-        .await
-    );
-    press_offscreen_key(&mut window, "escape");
+    assert!(focus_visible_label(&mut window, "Cancel").await);
+    press_offscreen_key(&mut window, "enter");
     let (destination, open, _) = dialog_state(&shell, &mut window);
     assert_eq!(destination, AppDestination::Settings);
-    assert!(!open, "Escape closes the provider chooser");
+    assert!(!open, "Enter on Cancel closes provider setup");
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 

@@ -326,6 +326,31 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
+    click_label(&mut window, "Find models");
+    let blank_form_state = window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            view.provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .map(|flow| {
+                    (
+                        flow.server_url.read(cx).value().to_owned(),
+                        flow.previewing,
+                        flow.preview.is_some(),
+                        flow.message,
+                    )
+                })
+        })
+    });
+    assert!(
+        blank_form_state
+            .as_ref()
+            .is_some_and(|(server_url, previewing, has_preview, message)| {
+                server_url.is_empty() && !previewing && !has_preview && message.is_none()
+            }),
+        "blank inputs cannot start discovery: {blank_form_state:?}"
+    );
     window.update(|window, cx| {
         settings.update(cx, |view, cx| {
             let flow = view
@@ -339,7 +364,27 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             });
         });
     });
-    click_label(&mut window, "Check provider models");
+    click_label(&mut window, "Find models");
+    let preview_start = window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            let flow = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .expect("compatible provider setup remains open");
+            (
+                flow.server_url.read(cx).value().to_owned(),
+                flow.previewing,
+                flow.preview.is_some(),
+                flow.message,
+            )
+        })
+    });
+    assert!(
+        preview_start.1 || preview_start.2 || preview_start.3.is_some(),
+        "Find models action starts or reports a check: {preview_start:?}"
+    );
 
     window
         .condition(&settings, |view, _| {
@@ -369,6 +414,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
+    click_label(&mut window, "Model: Find models first");
     click_label(&mut window, "model-a");
     window
         .condition(&settings, |view, _| {
@@ -379,7 +425,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                 .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
         })
         .await;
-    click_label(&mut window, "Add selected provider route");
+    click_label(&mut window, "Add provider with selected model");
 
     window
         .condition(&settings, |view, _| {
@@ -396,10 +442,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                     })
         })
         .await;
-    let labels = rendered_labels(&mut window);
-    assert!(!labels.iter().any(|label| {
-        label == "Check provider models" || label == "Add selected provider route"
-    }));
+    assert!(
+        !window.update(gpui_component::WindowExt::has_active_dialog),
+        "successful add closes the setup dialog"
+    );
     let (added_revision, added_default) = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
