@@ -21,9 +21,9 @@ pub(super) fn render_tool_call_row(
         None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
     };
     let disclosure_icon = gpui_component::Icon::new(if expanded {
-        gpui_component::IconName::ChevronUp
-    } else {
         gpui_component::IconName::ChevronDown
+    } else {
+        gpui_component::IconName::ChevronRight
     })
     .size(px(crate::theme::ICON_SIZE))
     .text_color(cx.hull_theme().text_muted);

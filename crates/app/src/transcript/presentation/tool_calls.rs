@@ -112,11 +112,8 @@ fn render_tool_call_card(
             card = card.child(
                 div()
                     .w_full()
-                    .flex()
-                    .flex_col()
-                    .pl(px(crate::theme::spacing::LG))
                     .pb(px(crate::theme::spacing::SM))
-                    .child(render_tool_detail_section("Result", &details, cx)),
+                    .child(render_tool_result_block(&details, cx)),
             );
         }
     }
@@ -167,7 +164,7 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
 
 fn tool_call_status_icon(result: &ToolResult) -> gpui_component::IconName {
     match result.outcome() {
-        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::LoaderCircle,
+        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::Check,
         hull_core::ToolOutcome::Denied { .. } => gpui_component::IconName::CircleAlert,
         hull_core::ToolOutcome::Cancelled => gpui_component::IconName::CircleX,
         hull_core::ToolOutcome::Error { .. } => gpui_component::IconName::TriangleAlert,
@@ -184,32 +181,20 @@ fn visible_tool_call_status(result: Option<&ToolResult>) -> Option<&'static str>
     }
 }
 
-fn render_tool_detail_section(label: &str, text: &str, cx: &gpui::App) -> gpui::Div {
+fn render_tool_result_block(text: &str, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     let content = div()
         .w_full()
         .max_h(px(crate::theme::META_SIZE * 14.0))
         .overflow_y_scrollbar()
         .rounded(px(crate::theme::CONTROL_RADIUS))
-        .bg(theme.bg)
+        .bg(theme.surface)
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::XS))
+        .text_size(px(crate::theme::BODY_SIZE))
         .text_color(theme.text)
         .child(text.to_owned());
-    let content = content.text_size(px(crate::theme::BODY_SIZE));
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::XS))
-        .child(
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child(label.to_owned()),
-        )
-        .child(content)
+    div().w_full().child(content)
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -499,7 +484,7 @@ mod denial_status_tests {
     use super::*;
 
     #[gpui::test]
-    fn denied_tool_card_displays_denied_label_and_waiting_color(cx: &mut gpui::TestAppContext) {
+    fn tool_row_icons_show_completion_and_denial_status(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             cx.set_global(crate::theme::Theme::for_appearance(
                 gpui::WindowAppearance::Light,
@@ -509,6 +494,17 @@ mod denial_status_tests {
             let (running_status, _) = tool_call_status(None, cx);
             assert_eq!(running_status, "Running");
             assert_eq!(visible_tool_call_status(None), None);
+            let completed = ToolResult::new(
+                hull_core::ToolCallId::new(),
+                hull_core::ToolOutcome::Success {
+                    content: Vec::new(),
+                },
+            );
+            assert!(matches!(
+                tool_call_status_icon(&completed),
+                gpui_component::IconName::Check
+            ));
+
             let result = ToolResult::new(
                 hull_core::ToolCallId::new(),
                 hull_core::ToolOutcome::Denied {
@@ -550,7 +546,7 @@ mod denial_status_tests {
         assert_eq!(visible_tool_call_status(Some(&completed)), None);
         assert!(matches!(
             tool_call_status_icon(&completed),
-            gpui_component::IconName::LoaderCircle
+            gpui_component::IconName::Check
         ));
         assert_eq!(visible_tool_call_status(None), None);
         assert_eq!(visible_tool_call_status(Some(&unavailable)), None);
