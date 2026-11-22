@@ -124,6 +124,15 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     - A stuck team is repaired without the user touching seats.
 22. **File/upload entry in both Hull and seat composers.** Each composer offers a way to add files. Show a
     choice menu only when more than one upload choice is available; use the single available choice directly.
+23. **Shared skill install tool, off by default.** One tool, shared by Hull chat and teammates, installs a skill
+    candidate from a public GitHub repository the user has added and trusts. It is off until the user turns it on
+    in Settings > Skills.
+    - With the toggle off the tool is absent from every agent's tool set.
+    - Install pins the full commit, shows the destination before any write, and never runs downloaded content.
+    - An existing target returns Conflict and stays byte-for-byte unchanged; no blind retry.
+
+Before an alpha prerelease, one short real-model smoke run uses the owner's own authorized provider with a scratch
+data directory.
 
 ## Secrets and safety
 
