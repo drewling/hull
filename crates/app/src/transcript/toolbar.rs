@@ -11,6 +11,7 @@ use gpui_kit::base::Button as BaseButton;
 
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
+const FOLLOW_LATEST_WIDTH: f32 = 126.0;
 
 impl TranscriptView {
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -62,7 +63,7 @@ impl TranscriptView {
                     BaseButton::new("transcript-follow-latest")
                         .accessibility_label("Follow latest")
                         .tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
-                        .w(px(crate::theme::FOLLOW_LATEST_WIDTH))
+                        .w(px(FOLLOW_LATEST_WIDTH))
                         .h(px(crate::theme::LIST_ROW_HEIGHT))
                         .rounded_full()
                         .border_1()
