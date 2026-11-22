@@ -15,6 +15,7 @@ use serde::Deserialize;
 pub(crate) enum SendMessageFailure {
     BeforePersistence,
     PersistenceUnknown,
+    SelfTarget,
 }
 
 impl SendMessageFailure {
@@ -189,6 +190,9 @@ pub(crate) async fn send_message(
         Err(SendMessageFailure::BeforePersistence) => {
             tool_error("send_failed", "The message was not saved.")
         }
+        Err(SendMessageFailure::SelfTarget) => {
+            tool_error("self_message", "A seat cannot send a message to itself.")
+        }
         Err(SendMessageFailure::PersistenceUnknown) => tool_error(
             "send_outcome_unknown",
             "The message may or may not have been saved. Check the recipient's seat before resending.",
@@ -245,6 +249,9 @@ impl Runtime {
         let Some((project, seat)) = recipient else {
             return Ok(None);
         };
+        if seat == from_seat {
+            return Err(SendMessageFailure::SelfTarget);
+        }
         if expected_name.is_some() && run.is_none() {
             return Err(SendMessageFailure::BeforePersistence);
         }
