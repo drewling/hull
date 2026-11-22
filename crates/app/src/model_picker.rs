@@ -1,5 +1,5 @@
 //! Model selection for seat chat.
-use gpui::{AppContext, Context, Entity};
+use gpui::{AppContext, Context, Entity, Task};
 use hull_core::{SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
@@ -41,6 +41,7 @@ pub(crate) struct ModelPicker {
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
     discovery_cancellation: Option<CancellationToken>,
+    reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
     loading: bool,
@@ -63,6 +64,7 @@ impl ModelPicker {
             settings: None,
             discovered_models: Vec::new(),
             discovery_cancellation: None,
+            reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
             loading: false,
@@ -95,7 +97,7 @@ impl ModelPicker {
             }
             return;
         }
-        self.cancel_discovery();
+        self.cancel_reload();
         self.generation = self.generation.wrapping_add(1);
         self.data = data;
         self.seat = seat;
@@ -156,7 +158,7 @@ impl ModelPicker {
         };
         let revision = selection.selection.revision;
         self.saved_notice_pending = false;
-        self.cancel_discovery();
+        self.cancel_reload();
         let route_source = self
             .settings
             .as_ref()
@@ -433,7 +435,7 @@ async fn save_model_choice(
 
 impl Drop for ModelPicker {
     fn drop(&mut self) {
-        self.cancel_discovery();
+        self.cancel_reload();
     }
 }
 
