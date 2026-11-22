@@ -83,14 +83,29 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         |items| items.iter().any(|item| item.label() == Some("Remove")),
     )
     .await;
-    window.simulate_click(
-        rendered
-            .iter()
-            .find(|item| item.label() == Some("Remove"))
-            .unwrap()
-            .bounds()
-            .center(),
-        gpui::Modifiers::default(),
+    let remove_action = rendered
+        .iter()
+        .find(|item| item.label() == Some("Remove"))
+        .unwrap();
+    eprintln!(
+        "Discover selected Remove snapshot: role={:?}, path={:?}, label={:?}",
+        remove_action.role(),
+        remove_action.path(),
+        remove_action.label(),
+    );
+    window.simulate_click(remove_action.bounds().center(), gpui::Modifiers::default());
+    let immediate_state = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.loading,
+            view.busy,
+            view.error.is_some(),
+            view.task.is_some(),
+        )
+    });
+    eprintln!(
+        "Discover state immediately after Remove click: loading={}, busy={}, error_present={}, task_present={}",
+        immediate_state.0, immediate_state.1, immediate_state.2, immediate_state.3
     );
     eprintln!("Discover phase: post-remove repository refresh wait");
     let mut last_state = None;
@@ -147,6 +162,14 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     let repositories = executor
         .block_on(runtime.github_skill_repositories())
         .unwrap();
+    eprintln!(
+        "Runtime repository list after Remove: {:?}",
+        repositories
+            .sources
+            .iter()
+            .map(|source| &source.id)
+            .collect::<Vec<_>>()
+    );
     assert!(repositories.sources.is_empty());
     runtime
         .shutdown(ShutdownMode::Drain)
