@@ -192,7 +192,8 @@ class DocsFastPathTests(unittest.TestCase):
 
     def test_workflow_keeps_exact_head_check_and_fork_isolation(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("  push:\n  workflow_dispatch:", workflow)
+        self.assertRegex(workflow, r"(?m)^  push:\n(?:    .*\n)+  workflow_dispatch:")
+        self.assertIn("    paths-ignore:", workflow)
         self.assertNotRegex(workflow, r"(?m)^  pull_request(?:_target)?:")
         self.assertIn("if: github.repository == 'tayoonabule/hull'", workflow)
         self.assertIn("name: fmt, clippy, test", workflow)
