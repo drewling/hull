@@ -365,6 +365,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: both composers expose the working entry, each available choice can be selected, a single choice does not show a menu, and the selected file reaches the intended send path. Compare the interaction with the approved frames and report unobserved states; do not claim native parity without observation. Implementation and tests state their supported file behavior and provider limits without silent truncation or dead controls.
 - Owner: `dev-app@hull`. Next: coordinate with Runtime and reconcile the existing owner row's narrower text-file scope with the approved shared capability; date 2026-11-21.
 
+**P3-32 Message sender labels name the real sender in every seat chat**, medium, fix, S
+- Evidence: reported by Tayo from the running Test Hull Project 1 app and seen in the accessibility tree of the live window. A seat's own replies are labelled "Assistant". In a teammate seat the first message can read as from "You" although the project lead or the main Hull chat sent it. Incoming seat messages read "Message from Lead (a teammate on this project)" even when the sender is another seat such as Social Strategy & Insights or Content & Editorial. The main Hull chat is called "the Hull lead" in message text. In the Lead seat, a message the Lead sent through Send Message comes back into its own transcript as from "Lead", and the same completion text appears twice.
+- Boundary: only project leads are leads. The main Hull chat is "Hull". This item does not change who can message whom.
+- How: label every message by its actual sender. The user is "You"; a seat's own replies use that seat's name, never "Assistant"; a message from another seat uses that seat's name; a message from the main chat uses "Hull". The delivery wrapper text uses the real sender name and no "lead" unless the sender is a project lead. A seat never receives its own Send Message output as a teammate message, and a message appears once.
+- Accept: in a project with a Lead and two other seats, open each seat chat and the Lead chat: the first message, every follow-up and every reply carry the true sender name; no "Assistant" label, no "Lead" label on a non-lead seat, no "Hull lead" wording, no self-delivery, no duplicate. Compare layout with the FigCraft transcript frames.
+- Depends on: none.
+
 ## 4. What to keep
 
 **Architecture and runtime**
