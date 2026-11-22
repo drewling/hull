@@ -20,6 +20,10 @@ struct ProjectEntry {
     lead: Option<SeatId>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the complete built-in host tool catalog together for scope review."
+)]
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         schema(
@@ -78,6 +82,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::project::active_work_schema(),
+        super::project::host_task_result_schema(),
         crate::project_list_dir::schema(),
         super::messaging::tool_schema(),
     ]
@@ -323,6 +328,10 @@ async fn execute(
                 cancellation,
             )
             .await
+        }
+        "project.read_task_result" => {
+            crate::team_composition::read_host_task_result(runtime, &context, call, cancellation)
+                .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "github_skill_install" => {

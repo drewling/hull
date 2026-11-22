@@ -3,7 +3,7 @@ use crate::{
     RUN_COLUMNS, RunRecord, SeatTranscriptRunSource, Store, StoreError, parse_id, parse_run,
     raw_run, runs::parse_run_state,
 };
-use hull_core::{ProjectId, RunId, RunState, SeatId, TaskId};
+use hull_core::{AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 use std::collections::BTreeSet;
 
@@ -149,11 +149,51 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let identity = TaskResultIdentity {
                 caller_run,
+                caller_attempt: None,
                 caller_owner,
                 project,
                 task,
             };
-            let Some(record) = Self::latest_task_result_record(&transaction, identity, &request)?
+            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
+            else {
+                transaction.commit()?;
+                return Ok(None);
+            };
+            let page =
+                self.task_result_page_in_transaction(&transaction, identity, record, request)?;
+            let page = sign_page_cursor(page, self.inner.cursor_key_file.as_ref())?;
+            transaction.commit()?;
+            Ok(Some(page))
+        })
+    }
+
+    /// Reads a bounded task-result page for the live Hull host run.
+    ///
+    /// Caller identity, attempt, project visibility, task ownership and the selected worker run
+    /// are checked in the same SQLite transaction as transcript paging.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid Hull caller, inactive project, task outside the project,
+    /// stale cursor, transcript gaps or malformed data.
+    pub fn latest_task_result_page_for_hull_owner(
+        &self,
+        caller_run: RunId,
+        caller_attempt: AttemptId,
+        project: ProjectId,
+        task: TaskId,
+        request: TaskResultPageRequest,
+    ) -> Result<Option<TaskResultPage>, StoreError> {
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let identity = TaskResultIdentity {
+                caller_run,
+                caller_attempt: Some(caller_attempt),
+                caller_owner: self.hull_seat_id(),
+                project,
+                task,
+            };
+            let Some(record) = self.latest_task_result_record(&transaction, identity, &request)?
             else {
                 transaction.commit()?;
                 return Ok(None);
@@ -167,18 +207,44 @@ impl Store {
     }
 
     fn latest_task_result_record(
+        &self,
         transaction: &Transaction<'_>,
         identity: TaskResultIdentity,
         request: &TaskResultPageRequest,
     ) -> Result<Option<RunRecord>, StoreError> {
-        crate::validate_run_owner(
-            transaction,
-            identity.caller_run,
-            identity.project,
-            identity.caller_owner,
-        )?;
+        if let Some(attempt) = identity.caller_attempt {
+            let caller = crate::runs::load_run(transaction, identity.caller_run)?;
+            if caller.attempt != attempt
+                || caller.context.project().is_some()
+                || caller.context.task().is_some()
+            {
+                return Err(StoreError::WrongOwner);
+            }
+            crate::runs::validate_live_run(transaction, &caller, self.hull_seat_id())?;
+            validate_seat_scope(transaction, None, self.hull_seat_id()).map_err(
+                |error| match error {
+                    StoreError::SeatNotFound => StoreError::WrongOwner,
+                    other => other,
+                },
+            )?;
+            let task_exists: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND project_id=?2)",
+                params![identity.task.to_string(), identity.project.to_string()],
+                |row| row.get(0),
+            )?;
+            if !task_exists {
+                return Err(StoreError::TaskNotFound);
+            }
+        } else {
+            crate::validate_run_owner(
+                transaction,
+                identity.caller_run,
+                identity.project,
+                identity.caller_owner,
+            )?;
+            crate::validate_project_seat(transaction, identity.project, identity.caller_owner)?;
+        }
         super::ensure_project_active(transaction, identity.project)?;
-        crate::validate_project_seat(transaction, identity.project, identity.caller_owner)?;
         let record = transaction
             .query_row(
                 &format!(
@@ -235,6 +301,7 @@ impl Store {
         };
         let scope = TaskResultScope {
             caller_run: identity.caller_run,
+            caller_attempt: identity.caller_attempt,
             caller_owner: identity.caller_owner,
             project: identity.project,
             task: identity.task,

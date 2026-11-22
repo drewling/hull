@@ -1,5 +1,5 @@
 use crate::{RunRecord, StoreError, cursor_signing::CursorKeyFile, parse_id};
-use hull_core::{MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId};
+use hull_core::{AttemptId, MessageId, ProjectId, Role, RunId, RunState, SeatId, TaskId};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +58,7 @@ pub(super) fn sign_page_cursor(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct TaskResultScope {
     pub(crate) caller_run: RunId,
+    pub(crate) caller_attempt: Option<AttemptId>,
     pub(crate) caller_owner: SeatId,
     pub(crate) project: ProjectId,
     pub(crate) task: TaskId,
@@ -129,6 +130,7 @@ pub(super) fn task_high_water(
 #[derive(Clone, Copy)]
 pub(super) struct TaskResultIdentity {
     pub(super) caller_run: RunId,
+    pub(super) caller_attempt: Option<AttemptId>,
     pub(super) caller_owner: SeatId,
     pub(super) project: ProjectId,
     pub(super) task: TaskId,
@@ -147,6 +149,7 @@ pub(super) fn validate_task_result_scope(
     current_high_water: u64,
 ) -> Result<(), StoreError> {
     if scope.caller_run != identity.caller_run
+        || scope.caller_attempt != identity.caller_attempt
         || scope.caller_owner != identity.caller_owner
         || scope.project != identity.project
         || scope.task != identity.task
