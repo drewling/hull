@@ -267,6 +267,66 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    for text in ["Previous profile", "Current profile"] {
+        let profile = store.user_profile().unwrap();
+        store
+            .commit_profile_rewrite(profile.revision, text)
+            .unwrap();
+    }
+    let seeded = store.user_profile().unwrap();
+    assert_eq!(seeded.text, "Current profile");
+    assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.profile
+                .as_ref()
+                .is_some_and(|profile| profile.evidence.len() == 2)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).reset_focus.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).confirm_focus.is_focused(window));
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, _| {
+            !view.busy
+                && view
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.evidence.is_empty())
+        })
+        .await;
+    let cleared = store.user_profile().unwrap();
+    assert!(cleared.text.is_empty());
+    assert!(cleared.previous_text.is_none());
+    assert!(cleared.evidence.is_empty());
+    assert_eq!(cleared.new_evidence_count, 0);
+    assert!(!cleared.rewrite_required && !cleared.forget_rebuild_required);
+    assert!(cleared.learning_enabled);
+}
+
+#[gpui::test]
 async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
