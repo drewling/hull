@@ -312,7 +312,7 @@ impl Store {
             } else if host_automatic {
                 return Err(StoreError::DecisionNotAuthorized);
             }
-            let verified_project = project_automatic && source_run.is_some();
+            let verified_run = source_run.is_some();
             if snapshot.request.state != DecisionState::Open {
                 return acknowledge_answer_retry(&transaction, &snapshot, &input);
             }
@@ -335,7 +335,7 @@ impl Store {
                 }
                 (Actor::User, None) if snapshot.request.scope == DecisionScope::Host => {}
                 (Actor::User | Actor::System, None) if current_holder == Actor::User => {}
-                (Actor::System, None) if verified_project && matches!(current_holder, Actor::Seat(_)) => {}
+                (Actor::System, None) if verified_run && matches!(current_holder, Actor::Seat(_)) => {}
                 (Actor::System, Some(owner))
                     if current_holder == Actor::Seat(owner)
                         && matches!(answer.origin, AnswerOrigin::Automatic { delegating_authority } if delegating_authority == current_holder) =>
