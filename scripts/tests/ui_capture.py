@@ -26,7 +26,7 @@ from pathlib import Path
 observed_names = (
     "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
     "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
-    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE",
+    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE",
     "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
     "HULL_INBOX_CAPTURE_STALE", "HULL_VOICE_CAPTURE", "HULL_VOICE_CAPTURE_ELAPSED_SECONDS",
     "HULL_INCREASE_CONTRAST", "HULL_DATA_DIR",
@@ -233,6 +233,22 @@ elif sys.argv[1] in ("kill", "remove"):
     assert (Path(seeded[-1]) / "seeded").is_file()
     observed = json.loads((root / "observed").read_text())
     assert "HULL_CAPTURE_CODE_BLOCK" not in observed, "driver-only fixture selector reached the App"
+    result = run("dev.sh", ["shot", root / "tool-rows-out", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_TOOL_ROWS": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    seeded = json.loads((root / "seed-observed").read_text())
+    assert seeded[0] == "--tool-row-fixture"
+    assert (Path(seeded[-1]) / "seeded").is_file()
+    observed = json.loads((root / "observed").read_text())
+    assert "HULL_CAPTURE_TOOL_ROWS" not in observed, "driver-only fixture selector reached the App"
+    for name, overrides in [
+        ("code-block", {"HULL_CAPTURE_CODE_BLOCK": "1"}),
+        ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
+        ("away", {"HULL_AWAY_CAPTURE": "rows"}),
+    ]:
+        result = run("dev.sh", ["shot", root / f"tool-rows-conflict-{name}", scenario],
+                     {"TMPDIR": str(scratch), "HULL_CAPTURE_TOOL_ROWS": "1", **overrides})
+        assert result.returncode == 2 and "cannot be combined" in result.stderr
     for name, overrides in [
         ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
         ("away", {"HULL_AWAY_CAPTURE": "rows"}),

@@ -59,6 +59,21 @@ fn render_tool_call_card(
     let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
     let (status, status_color) = tool_call_status(result, cx);
+    let status_icon = match result {
+        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
+            .size(px(crate::theme::ICON_SIZE))
+            .text_color(status_color)
+            .into_any_element(),
+        None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
+    };
+    let visible_status = visible_tool_call_status(result);
+    let disclosure_icon = gpui_component::Icon::new(if expanded {
+        gpui_component::IconName::ChevronDown
+    } else {
+        gpui_component::IconName::ChevronRight
+    })
+    .size(px(crate::theme::ICON_SIZE))
+    .text_color(cx.hull_theme().text_muted);
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -72,6 +87,29 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
+    let mut row = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::SM))
+        .child(div().flex_none().child(status_icon))
+        .child(render_tool_card_title(
+            &name,
+            file_details
+                .as_ref()
+                .and_then(|details| details.preview.as_deref()),
+            cx,
+        ));
+    if let Some(status) = visible_status {
+        row = row.child(
+            div()
+                .flex_none()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(status_color)
+                .child(status),
+        );
+    }
+    row = row.child(div().flex_none().child(disclosure_icon));
     let mut card = div()
         .w_full()
         .px(px(crate::theme::spacing::MD))
@@ -92,31 +130,7 @@ fn render_tool_call_card(
                 } else {
                     "Show tool details"
                 })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::SM))
-                        .child(gpui_component::Icon::new(if expanded {
-                            gpui_component::IconName::ChevronDown
-                        } else {
-                            gpui_component::IconName::ChevronRight
-                        }))
-                        .child(render_tool_card_title(
-                            &name,
-                            file_details
-                                .as_ref()
-                                .and_then(|details| details.preview.as_deref()),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::META_SIZE))
-                                .text_color(status_color)
-                                .child(status),
-                        ),
-                )
+                .child(row)
                 .on_click(move |_, _, cx| {
                     // The view or window may already be closed.
                     let _released_view = weak.update(cx, |this, cx| {
@@ -183,6 +197,25 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
         Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
+    }
+}
+
+fn tool_call_status_icon(result: &ToolResult) -> gpui_component::IconName {
+    match result.outcome() {
+        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::Check,
+        hull_core::ToolOutcome::Denied { .. } => gpui_component::IconName::CircleAlert,
+        hull_core::ToolOutcome::Cancelled => gpui_component::IconName::CircleX,
+        hull_core::ToolOutcome::Error { .. } => gpui_component::IconName::TriangleAlert,
+    }
+}
+
+fn visible_tool_call_status(result: Option<&ToolResult>) -> Option<&'static str> {
+    match result.map(ToolResult::outcome) {
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
+            Some("Failed")
+        }
+        Some(hull_core::ToolOutcome::Denied { .. }) => Some("Denied"),
+        _ => None,
     }
 }
 
@@ -573,6 +606,9 @@ mod denial_status_tests {
                 false,
             ));
             let theme = cx.hull_theme();
+            let (running_status, _) = tool_call_status(None, cx);
+            assert_eq!(running_status, "Running");
+            assert_eq!(visible_tool_call_status(None), None);
             let result = ToolResult::new(
                 hull_core::ToolCallId::new(),
                 hull_core::ToolOutcome::Denied {
@@ -583,6 +619,66 @@ mod denial_status_tests {
             let (status, color) = tool_call_status(Some(&result), cx);
             assert_eq!(status, "Denied");
             assert_eq!(color, theme.status_waiting);
+            assert_eq!(visible_tool_call_status(Some(&result)), Some("Denied"));
+            assert!(matches!(
+                tool_call_status_icon(&result),
+                gpui_component::IconName::CircleAlert
+            ));
         });
+    }
+
+    #[test]
+    fn collapsed_tool_rows_hide_success_running_unavailable_and_cancelled_words() {
+        let completed = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Success {
+                content: Vec::new(),
+            },
+        );
+        let unavailable = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Error {
+                code: "tool_unavailable".to_owned(),
+                message: "unavailable".to_owned(),
+            },
+        );
+        let cancelled = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Cancelled,
+        );
+
+        assert_eq!(visible_tool_call_status(Some(&completed)), None);
+        assert!(matches!(
+            tool_call_status_icon(&completed),
+            gpui_component::IconName::Check
+        ));
+        assert_eq!(visible_tool_call_status(None), None);
+        assert_eq!(visible_tool_call_status(Some(&unavailable)), None);
+        assert!(matches!(
+            tool_call_status_icon(&unavailable),
+            gpui_component::IconName::TriangleAlert
+        ));
+        assert_eq!(visible_tool_call_status(Some(&cancelled)), None);
+        assert!(matches!(
+            tool_call_status_icon(&cancelled),
+            gpui_component::IconName::CircleX
+        ));
+    }
+
+    #[test]
+    fn failed_tool_rows_keep_the_failure_word() {
+        let result = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Error {
+                code: "fixture_error".to_owned(),
+                message: "safe error".to_owned(),
+            },
+        );
+
+        assert_eq!(visible_tool_call_status(Some(&result)), Some("Failed"));
+        assert!(matches!(
+            tool_call_status_icon(&result),
+            gpui_component::IconName::TriangleAlert
+        ));
     }
 }
