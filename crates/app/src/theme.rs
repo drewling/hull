@@ -316,6 +316,7 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
+pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 /// Status chip pills.
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
