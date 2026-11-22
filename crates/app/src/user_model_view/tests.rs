@@ -272,8 +272,19 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     test_cx.update(crate::theme::init_test_app);
     let (_root, store, _runtime, _executor, data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
+    for _ in 0..2 {
+        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+        store.answer_decision(answer).unwrap();
+    }
+    for text in ["Previous profile", "Current profile"] {
+        let profile = store.user_profile().unwrap();
+        store
+            .commit_profile_rewrite(profile.revision, text)
+            .unwrap();
+    }
+    let seeded = store.user_profile().unwrap();
+    assert_eq!(seeded.text, "Current profile");
+    assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -281,7 +292,7 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
         .condition(&view, |view, _| {
             view.profile
                 .as_ref()
-                .is_some_and(|profile| profile.evidence.len() == 1)
+                .is_some_and(|profile| profile.evidence.len() == 2)
         })
         .await;
     window.update(|window, cx| {
@@ -306,7 +317,13 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
                     .is_some_and(|profile| profile.evidence.is_empty())
         })
         .await;
-    assert!(store.user_profile().unwrap().evidence.is_empty());
+    let cleared = store.user_profile().unwrap();
+    assert!(cleared.text.is_empty());
+    assert!(cleared.previous_text.is_none());
+    assert!(cleared.evidence.is_empty());
+    assert_eq!(cleared.new_evidence_count, 0);
+    assert!(!cleared.rewrite_required && !cleared.forget_rebuild_required);
+    assert!(cleared.learning_enabled);
 }
 
 #[gpui::test]
