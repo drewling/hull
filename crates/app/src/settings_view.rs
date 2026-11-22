@@ -432,14 +432,23 @@ mod accessibility_tests {
             crate::runtime_data::test_support::decision_runtime_fixture();
         let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
         store.answer_decision(answer).unwrap();
-        let (_settings, window) = test_cx.add_window_view(|window, cx| {
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
             let mut view = SettingsView::new(window, cx);
             view.set_runtime_state(Some(data.host_data()), false, cx);
-            view.show_learned(window, cx);
+            view.set_inline_nav(true, cx);
             view
         });
-        // The restyled page is taller, and rows below the window edge are not rendered as visible.
+        // The shared nav row must carry focus into Learned from the initial Providers page.
         window.simulate_resize(gpui::size(gpui::px(TALL_WINDOW.0), gpui::px(TALL_WINDOW.1)));
+        window.update(|window, cx| {
+            assert_eq!(settings.read(cx).page, SettingsPage::Providers);
+            assert!(settings.read(cx).inline_nav);
+            window.draw(cx).clear(cx);
+        });
+        let learned = window
+            .debug_bounds("settings-nav-Learned")
+            .expect("Learned settings entry");
+        window.simulate_click(learned.center(), gpui::Modifiers::default());
         crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
