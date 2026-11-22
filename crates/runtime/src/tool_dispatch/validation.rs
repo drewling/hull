@@ -22,7 +22,7 @@ pub(super) fn validate_tool_backend(
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
-        ToolBackend::Skill { .. } => Ok(()),
+        ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
         ToolBackend::ProjectGrep { project, .. } | ToolBackend::ProjectGlob { project, .. } => {
             let arguments = call.arguments();

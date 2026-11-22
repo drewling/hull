@@ -100,6 +100,13 @@ pub(super) fn github_repositories_configuration_path(artifact_root: &Path) -> Pa
         .join("github-skill-sources.json")
 }
 
+pub(super) fn github_skill_agent_install_configuration_path(artifact_root: &Path) -> PathBuf {
+    artifact_root
+        .parent()
+        .unwrap_or(artifact_root)
+        .join("github-skill-agent-install.json")
+}
+
 pub(super) fn read_configuration<T: DeserializeOwned + Default>(
     path: &Path,
 ) -> Result<T, RuntimeError> {

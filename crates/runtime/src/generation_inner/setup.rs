@@ -69,6 +69,13 @@ pub(super) async fn prepare_tool_schemas(
     project: Option<ProjectId>,
     dispatch_ready: bool,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
+    let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
+        Ok(enabled) => enabled && runtime.github_skill_install_consumer_attached(),
+        Err(error) => {
+            tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
+            false
+        }
+    };
     let Some(project) = project else {
         let mut schemas = crate::tools::host::tool_schemas();
         for name in ["project.ask_user", "todo"] {
@@ -94,6 +101,14 @@ pub(super) async fn prepare_tool_schemas(
                 schemas.push(tool.schema().clone());
             }
         }
+        if github_skill_install_enabled
+            && let Some(tool) = runtime
+                .inner
+                .tools
+                .get(&(None, "github_skill_install".to_owned()))
+        {
+            schemas.push(tool.schema().clone());
+        }
         return Ok(schemas);
     };
     let project_has_skill = runtime
@@ -115,6 +130,8 @@ pub(super) async fn prepare_tool_schemas(
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
             !(project_has_skill && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
+                && (github_skill_install_enabled
+                    || !matches!(registration.backend, crate::ToolBackend::GitHubSkillInstall))
         })
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
@@ -156,4 +173,72 @@ pub(super) async fn prepare_tool_schemas(
     }
     tool_schemas.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(tool_schemas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prepare_tool_schemas;
+    use crate::{Runtime, ShutdownMode};
+    use hull_core::ProjectId;
+    use hull_providers::Route;
+    use hull_store::Store;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn agent_install_toggle_changes_hull_and_project_schemas_without_rebuilding_runtime() {
+        let scratch = TempDir::new().unwrap();
+        let runtime = Runtime::new(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            scratch.path().join("artifacts"),
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        let project = ProjectId::new();
+
+        for scope in [None, Some(project)] {
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            assert!(
+                !schemas
+                    .iter()
+                    .any(|schema| schema.name == "github_skill_install")
+            );
+        }
+
+        runtime
+            .set_github_skill_agent_install_enabled(true)
+            .await
+            .unwrap();
+        for scope in [None, Some(project)] {
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            assert!(
+                !schemas
+                    .iter()
+                    .any(|schema| schema.name == "github_skill_install")
+            );
+        }
+        let _requests = runtime.take_github_skill_install_requests().unwrap();
+        for scope in [None, Some(project)] {
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            assert!(
+                schemas
+                    .iter()
+                    .any(|schema| schema.name == "github_skill_install")
+            );
+        }
+
+        runtime
+            .set_github_skill_agent_install_enabled(false)
+            .await
+            .unwrap();
+        for scope in [None, Some(project)] {
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
+            assert!(
+                !schemas
+                    .iter()
+                    .any(|schema| schema.name == "github_skill_install")
+            );
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 }

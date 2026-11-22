@@ -191,6 +191,8 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
                         && matches!(tool.backend, crate::ToolBackend::Host(_)))
                         || (matches!(name, "web_search" | "web_fetch")
                             && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
+                        || (name == "github_skill_install"
+                            && matches!(tool.backend, crate::ToolBackend::GitHubSkillInstall))
                         || matches!(
                             tool.backend,
                             crate::ToolBackend::Skill {
@@ -323,6 +325,9 @@ async fn execute(
             .await
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
+        "github_skill_install" => {
+            super::skill_install::dispatch(runtime, &context.run, call, cancellation).await
+        }
         "web_search" | "web_fetch" => {
             let Some(crate::ToolBackend::BuiltinWeb(tool)) = runtime
                 .inner
