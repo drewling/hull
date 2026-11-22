@@ -1,5 +1,4 @@
 use super::*;
-use gpui::AppContext as _;
 use hull_core::{
     AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState,
     Scope, SeatId, TaskId,
@@ -51,7 +50,7 @@ fn create_project_work(
 fn message_with_utf8_character_at_chunk_boundary() -> Message {
     let message_id = MessageId::new();
     let base = Message::new(
-        message_id.clone(),
+        message_id,
         Role::Assistant,
         vec![ContentBlock::Text {
             text: "HEAD-EVIDENCE-STARTéTAIL-EVIDENCE-END".to_owned(),
@@ -176,7 +175,7 @@ async fn load_full_outcome(
 async fn click_evidence_page(
     window: &mut gpui::VisualTestContext,
     results: &gpui::Entity<CompletedResults>,
-    selector: &str,
+    selector: &'static str,
     expect_next: bool,
 ) {
     let button = window
@@ -299,17 +298,16 @@ async fn evidence_reference_reads_bounded_pages_without_accumulating_prior_bytes
     );
     let selection = crate::runtime_data::ProjectSelection::new(fixture.project, CommandId::new());
     test_cx.update(crate::theme::init_test_app);
-    let (results, mut window) = test_cx.add_window_view(|_, cx| {
+    let (results, window) = test_cx.add_window_view(|_, cx| {
         let mut results = CompletedResults::new(data.clone(), selection, cx);
         results.items = crate::project_home::ProjectHomeSection::Ready(vec![fixture.item.clone()]);
         results
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
-    load_full_outcome(&mut window, &results, fixture.task).await;
+    load_full_outcome(window, &results, fixture.task).await;
 
-    let selector = format!("completed-result-evidence-{}-0", fixture.task);
-    click_evidence_page(&mut window, &results, &selector, true).await;
-    let (first_offset, first_total, first_bytes, first_carry) = current_page(&mut window, &results);
+    click_evidence_page(window, &results, "completed-result-evidence-action", true).await;
+    let (first_offset, first_total, first_bytes, first_carry) = current_page(window, &results);
     assert_eq!(first_offset, 0);
     assert!(first_carry.is_empty());
     assert!(first_bytes.len() <= WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES as usize);
@@ -318,10 +316,10 @@ async fn evidence_reference_reads_bounded_pages_without_accumulating_prior_bytes
         std::str::from_utf8(&first_bytes).expect_err("first page ends inside a UTF-8 character");
     assert_eq!(boundary_error.valid_up_to(), first_bytes.len() - 1);
     assert_eq!(boundary_error.error_len(), None);
-    assert_utf8_boundary_notice(&mut window);
+    assert_utf8_boundary_notice(window);
 
-    click_evidence_page(&mut window, &results, &selector, false).await;
-    let (last_offset, total, last_bytes, last_carry) = current_page(&mut window, &results);
+    click_evidence_page(window, &results, "completed-result-evidence-action", false).await;
+    let (last_offset, total, last_bytes, last_carry) = current_page(window, &results);
     assert_eq!(
         last_offset,
         u64::from(WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES)
@@ -340,7 +338,7 @@ async fn evidence_reference_reads_bounded_pages_without_accumulating_prior_bytes
     assert!(last_text.contains("éTAIL-EVIDENCE-END"));
     assert!(!last_text.contains("HEAD-EVIDENCE-START"));
     assert_evidence_page_visible_without_path(
-        &mut window,
+        window,
         &fixture.artifact,
         last_offset,
         last_page_length,

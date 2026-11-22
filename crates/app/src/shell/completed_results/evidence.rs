@@ -1,6 +1,9 @@
+mod outcome_status;
+
+pub(in crate::shell) use outcome_status::render_outcome_status;
+
 use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
-    OutcomeContinuation,
 };
 use crate::runtime_data::ProjectLoadError;
 use crate::theme::ActiveHullTheme as _;
@@ -199,7 +202,7 @@ impl CompletedResults {
                         evidence_index.saturating_add(1)
                     )),
             )
-            .child(self.render_evidence_action(item, evidence_index, shell, cx));
+            .child(self.render_evidence_action(item, evidence_index, shell));
         if let Some(state) = self.selected_evidence_state(item, evidence_index) {
             row = row.child(render_evidence_page(state, cx));
         }
@@ -228,7 +231,6 @@ impl CompletedResults {
         item: &ProjectCompletedWorkItem,
         evidence_index: u64,
         shell: &gpui::WeakEntity<CompletedResults>,
-        cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         let selected = self.selected_evidence_state(item, evidence_index);
         let Some(label) = evidence_action_label(selected) else {
@@ -247,7 +249,7 @@ impl CompletedResults {
         let selector = format!("completed-result-evidence-{}-{evidence_index}", item.task);
         let weak = shell.clone();
         Button::new(selector.clone())
-            .debug_selector(move || selector.clone())
+            .debug_selector(|| "completed-result-evidence-action".to_owned())
             .label(label)
             .small()
             .ghost()
@@ -266,58 +268,6 @@ impl CompletedResults {
             })
             .into_any_element()
     }
-}
-
-pub(in crate::shell) fn render_outcome_status(
-    item: &ProjectCompletedWorkItem,
-    detail: &OutcomeContinuation,
-    model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
-    cx: &mut gpui::Context<CompletedResults>,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let message = match detail.error {
-        Some(ContinuationError::Changed) => Some("This result changed. Refresh completed results."),
-        Some(ContinuationError::Request) => {
-            Some("Couldn't load the next outcome page. Loaded text is preserved.")
-        }
-        None if detail.next.is_some() => Some("More outcome pages are available."),
-        None if detail.content == OutcomeContentState::Loaded => {
-            Some("Outcome pages are fully loaded.")
-        }
-        None => None,
-    };
-    let mut status = div().flex().flex_col().gap(px(crate::shell::spacing::XXXS));
-    if let Some(message) = message {
-        status = status.child(
-            div()
-                .text_size(px(crate::shell::META_SIZE))
-                .text_color(if detail.error.is_some() {
-                    theme.status_error
-                } else {
-                    theme.text_muted
-                })
-                .child(message),
-        );
-    }
-    if let Some(total) = detail.total_evidence {
-        status = status.child(
-            div()
-                .text_size(px(crate::shell::META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "Evidence references loaded: {} of {total}.",
-                    detail.evidence.len()
-                )),
-        );
-    }
-    for evidence_index in 0..detail.evidence.len() {
-        let Ok(evidence_index) = u64::try_from(evidence_index) else {
-            continue;
-        };
-        status = status.child(model.render_evidence_reference(item, evidence_index, shell, cx));
-    }
-    status.into_any_element()
 }
 
 fn evidence_action_label(state: Option<&EvidenceArtifactContinuation>) -> Option<&'static str> {
@@ -343,10 +293,15 @@ fn render_evidence_page(
     let theme = cx.hull_theme();
     let mut page = div().flex().flex_col().gap(px(crate::shell::spacing::XXXS));
     if state.loading {
-        page = page.child(evidence_message("Loading evidence page…", theme.text_muted));
+        page = page.child(evidence_message(
+            "completed-result-evidence-loading",
+            "Loading evidence page…",
+            theme.text_muted,
+        ));
     }
     if let Some(reason) = state.unavailable {
         page = page.child(evidence_message(
+            "completed-result-evidence-unavailable",
             unavailable_message(reason),
             theme.text_muted,
         ));
@@ -364,13 +319,17 @@ fn evidence_error_message(
     error: ContinuationError,
     theme: crate::theme::Theme,
 ) -> gpui::AnyElement {
-    let message = match error {
-        ContinuationError::Changed => "This evidence changed. Refresh completed results.",
-        ContinuationError::Request => {
-            "Couldn't load this evidence page. The last loaded page is still shown."
-        }
+    let (id, message) = match error {
+        ContinuationError::Changed => (
+            "completed-result-evidence-changed",
+            "This evidence changed. Refresh completed results.",
+        ),
+        ContinuationError::Request => (
+            "completed-result-evidence-request-error",
+            "Couldn't load this evidence page. The last loaded page is still shown.",
+        ),
     };
-    evidence_message(message, theme.status_error)
+    evidence_message(id, message, theme.status_error)
 }
 
 fn render_evidence_bytes(
@@ -381,10 +340,18 @@ fn render_evidence_bytes(
         return div().into_any_element();
     };
     let Ok(page_len) = u64::try_from(bytes.len()) else {
-        return evidence_message("Evidence page size is unavailable.", theme.status_error);
+        return evidence_message(
+            "completed-result-evidence-size-error",
+            "Evidence page size is unavailable.",
+            theme.status_error,
+        );
     };
     let Some(total_bytes) = state.total_bytes else {
-        return evidence_message("Evidence page metadata is unavailable.", theme.status_error);
+        return evidence_message(
+            "completed-result-evidence-metadata-error",
+            "Evidence page metadata is unavailable.",
+            theme.status_error,
+        );
     };
     let end = state.offset.saturating_add(page_len);
     let range = if bytes.is_empty() {
@@ -406,37 +373,45 @@ fn render_evidence_bytes(
         .gap(px(crate::shell::spacing::XXXS))
         .child(
             div()
+                .id("completed-result-evidence-content")
                 .role(gpui::Role::Label)
+                .aria_label(decoded.text.clone())
                 .text_size(px(crate::shell::META_SIZE))
                 .child(decoded.text)
                 .test_support(),
         );
     if !decoded.carry_out.is_empty() {
         page = page.child(evidence_message(
+            "completed-result-evidence-carry",
             "A UTF-8 character continues on the next evidence page.",
             theme.text_muted,
         ));
     }
     if decoded.invalid {
         page = page.child(evidence_message(
+            "completed-result-evidence-invalid",
             "This authenticated evidence contains invalid UTF-8; only valid text is shown.",
             theme.status_error,
         ));
     }
     page.child(evidence_message(
+        "completed-result-evidence-boundary",
         "Current bounded page only; up to 3 boundary bytes may complete split UTF-8 text.",
         theme.text_muted,
     ))
+    .test_support()
     .into_any_element()
 }
 
-fn evidence_message(message: &str, color: gpui::Rgba) -> gpui::AnyElement {
+fn evidence_message(id: &'static str, message: &str, color: gpui::Rgba) -> gpui::AnyElement {
     div()
+        .id(id)
         .role(gpui::Role::Status)
         .aria_label(message.to_owned())
         .text_size(px(crate::shell::META_SIZE))
         .text_color(color)
         .child(message.to_owned())
+        .test_support()
         .into_any_element()
 }
 
