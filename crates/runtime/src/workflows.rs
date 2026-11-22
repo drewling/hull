@@ -1,3 +1,4 @@
+use crate::work_evidence_pages::MerkleAccumulator;
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::WorkSnapshot;
 use hull_core::{
@@ -129,6 +130,7 @@ impl Runtime {
             path: path.clone(),
             content_hash,
             media_type: Some("application/json".to_owned()),
+            integrity_commitment: None,
         };
         let artifact_root = self.inner.artifact_root.clone();
         let artifact_path = artifact_root.join(path.as_str());
@@ -209,14 +211,10 @@ impl Runtime {
         if snapshot.task != task || snapshot.scope.project() != project_hint {
             return Err(RuntimeError::ArtifactWrite);
         }
-        let project_namespace = project_hint.to_string();
-        if artifacts.iter().any(|artifact| {
-            artifact
-                .path
-                .as_str()
-                .split_once('/')
-                .is_none_or(|(namespace, _)| namespace != project_namespace)
-        }) {
+        if artifacts
+            .iter()
+            .any(|artifact| !artifact_path_belongs_to_project(project_hint, &artifact.path))
+        {
             return Err(RuntimeError::ArtifactWrite);
         }
 
@@ -244,6 +242,10 @@ pub(super) fn verify_artifact_file(
     let mut reader = file.take(expected_length.saturating_add(1));
     let mut actual_length = 0_u64;
     let mut hash = Sha256::new();
+    let mut merkle = artifact
+        .integrity_commitment
+        .as_ref()
+        .map(|_| MerkleAccumulator::new());
     let mut buffer = [0_u8; 8192];
     loop {
         let length = match reader.read(&mut buffer) {
@@ -257,7 +259,11 @@ pub(super) fn verify_artifact_file(
         actual_length = actual_length
             .checked_add(u64::try_from(length).map_err(|_| RuntimeError::ArtifactWrite)?)
             .ok_or(RuntimeError::ArtifactWrite)?;
-        hash.update(buffer.get(..length).ok_or(RuntimeError::ArtifactWrite)?);
+        let chunk = buffer.get(..length).ok_or(RuntimeError::ArtifactWrite)?;
+        hash.update(chunk);
+        if let Some(accumulator) = merkle.as_mut() {
+            accumulator.update(chunk)?;
+        }
     }
     if actual_length != expected_length {
         return Err(RuntimeError::ArtifactWrite);
@@ -267,10 +273,28 @@ pub(super) fn verify_artifact_file(
         use std::fmt::Write as _;
         write!(&mut actual, "{byte:02x}").map_err(|_| RuntimeError::ArtifactWrite)?;
     }
-    if actual != artifact.content_hash.as_str() {
+    let actual_hash = ContentHash::new(actual).map_err(|_| RuntimeError::ArtifactWrite)?;
+    if actual_hash != artifact.content_hash {
         return Err(RuntimeError::ArtifactWrite);
     }
+    if let Some(commitment) = artifact.integrity_commitment.as_ref() {
+        merkle.ok_or(RuntimeError::ArtifactWrite)?.verify(
+            commitment,
+            &actual_hash,
+            actual_length,
+        )?;
+    }
     Ok(())
+}
+
+pub(super) fn artifact_path_belongs_to_project(
+    project: ProjectId,
+    path: &ProjectRelativePath,
+) -> bool {
+    let project_namespace = project.to_string();
+    path.as_str()
+        .split_once('/')
+        .is_some_and(|(namespace, _)| namespace == project_namespace.as_str())
 }
 
 pub(super) fn read_work_execution_input(
@@ -297,11 +321,7 @@ fn read_execution_input_json(
     project: ProjectId,
     artifact: &ArtifactRef,
 ) -> Result<ExecutionInputJson, RuntimeError> {
-    if artifact
-        .path
-        .as_str()
-        .split_once('/')
-        .is_none_or(|(namespace, _)| namespace != project.to_string())
+    if !artifact_path_belongs_to_project(project, &artifact.path)
         || artifact
             .media_type
             .as_deref()
@@ -333,10 +353,20 @@ fn read_execution_input_json(
     }
 }
 
-fn open_artifact_file(root: &Path, artifact: &ArtifactRef) -> Result<File, RuntimeError> {
+pub(super) fn open_artifact_file(
+    root: &Path,
+    artifact: &ArtifactRef,
+) -> Result<File, RuntimeError> {
+    open_artifact_path(root, &artifact.path)
+}
+
+pub(super) fn open_artifact_path(
+    root: &Path,
+    path: &ProjectRelativePath,
+) -> Result<File, RuntimeError> {
     let root = fs::canonicalize(root).map_err(|_| RuntimeError::ArtifactWrite)?;
     let mut candidate = root.clone();
-    for component in artifact.path.as_str().split('/') {
+    for component in path.as_str().split('/') {
         candidate.push(component);
         let metadata = fs::symlink_metadata(&candidate).map_err(|_| RuntimeError::ArtifactWrite)?;
         if metadata.file_type().is_symlink() {

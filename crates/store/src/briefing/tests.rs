@@ -84,6 +84,7 @@ fn complete_work(store: &Store, task: TaskId, owner: SeatId) {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
         media_type: None,
+        integrity_commitment: None,
     };
     store
         .complete_work_with_evidence(task, owner, vec![evidence])
@@ -107,6 +108,7 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
         path: ProjectRelativePath::new("proof/done.txt").unwrap(),
         content_hash: ContentHash::sha256(b"done"),
         media_type: None,
+        integrity_commitment: None,
     };
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
@@ -144,6 +146,7 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
             path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
             content_hash: ContentHash::sha256(index.to_string().as_bytes()),
             media_type: None,
+            integrity_commitment: None,
         })
         .collect();
 
@@ -176,6 +179,7 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
             path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
             content_hash: ContentHash::sha256(index.to_string().as_bytes()),
             media_type: Some("x".repeat(40_000)),
+            integrity_commitment: None,
         })
         .collect();
 
@@ -283,6 +287,7 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
         path: ProjectRelativePath::new("proof/result.txt").unwrap(),
         content_hash: ContentHash::sha256(b"verified result"),
         media_type: Some("text/plain".to_owned()),
+        integrity_commitment: None,
     };
     let interval = AwayIntervalId::new();
     store
@@ -493,6 +498,7 @@ fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
             path: ProjectRelativePath::new("proof/done.txt").unwrap(),
             content_hash: ContentHash::sha256(b"done"),
             media_type: None,
+            integrity_commitment: None,
         };
         assert!(matches!(
             store.complete_work_with_evidence(task, owner, vec![evidence],),

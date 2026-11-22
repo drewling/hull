@@ -613,6 +613,7 @@ mod tests {
             path: ProjectRelativePath::new(".hull/work-inputs/pinned.json").unwrap(),
             content_hash: ContentHash::sha256(b"pinned instruction"),
             media_type: Some("application/json".into()),
+            integrity_commitment: None,
         };
         let cancellation = CancellationToken::new();
         let (pin_started_tx, pin_started_rx) = oneshot::channel();
@@ -789,6 +790,7 @@ mod tests {
                     path,
                     content_hash: ContentHash::sha256(b"routine payload"),
                     media_type: Some("application/json".into()),
+                    integrity_commitment: None,
                 },
             },
             recurrence: Recurrence::Daily {

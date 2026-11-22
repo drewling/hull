@@ -48,6 +48,7 @@ impl Runtime {
             path: path.clone(),
             content_hash,
             media_type: Some("application/json".to_owned()),
+            integrity_commitment: None,
         };
         let store_input = CreateProjectLeadWorkInput {
             work,

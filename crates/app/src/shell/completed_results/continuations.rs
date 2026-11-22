@@ -137,7 +137,7 @@ impl CompletedResults {
         cx.notify();
     }
 
-    fn has_current_item(
+    pub(in crate::shell) fn has_current_item(
         &self,
         selection: super::super::ProjectSelection,
         task: hull_core::TaskId,
@@ -191,7 +191,10 @@ fn title_page_is_consistent(
                 && cursor.task_revision == binding.revision
                 && cursor.byte_offset == end
         })
-        && page.next_cursor.as_ref() != state.next.as_ref()
+        && page
+            .next_cursor
+            .as_ref()
+            .is_none_or(|next| state.next.as_ref() != Some(next))
 }
 
 fn apply_title_error(state: &mut TitleContinuation, error: &ProjectLoadError) {
@@ -271,7 +274,10 @@ fn outcome_page_is_consistent(
                 && cursor.text_offset == text_end
                 && cursor.evidence_offset == evidence_end
         })
-        && page.next_cursor.as_ref() != state.next.as_ref()
+        && page
+            .next_cursor
+            .as_ref()
+            .is_none_or(|next| state.next.as_ref() != Some(next))
 }
 
 fn apply_outcome_error(state: &mut OutcomeContinuation, error: &ProjectLoadError) {
@@ -512,6 +518,64 @@ mod tests {
     }
 
     #[test]
+    fn terminal_first_pages_are_accepted_for_short_titles_and_outcomes() {
+        let project = hull_core::ProjectId::new();
+        let task = hull_core::TaskId::new();
+        let mut title = TitleContinuation::default();
+        apply_title_page(
+            &mut title,
+            title_page(
+                TitleBinding {
+                    project,
+                    task,
+                    revision: 4,
+                    total: 5,
+                },
+                0,
+                "title",
+                None,
+            ),
+            ContinuationBinding {
+                project,
+                task,
+                revision: 4,
+            },
+            0,
+        );
+        assert_eq!(title.text, "title");
+        assert!(title.loaded);
+        assert!(title.next.is_none());
+        assert_eq!(title.error, None);
+
+        let mut outcome = OutcomeContinuation::default();
+        apply_outcome_page(
+            &mut outcome,
+            outcome_page(
+                OutcomeBinding {
+                    project,
+                    task,
+                    revision: 7,
+                    total: 7,
+                },
+                0,
+                "result!",
+                None,
+            ),
+            ContinuationBinding {
+                project,
+                task,
+                revision: 7,
+            },
+            0,
+            0,
+        );
+        assert_eq!(outcome.text, "result!");
+        assert_eq!(outcome.content, OutcomeContentState::Loaded);
+        assert!(outcome.next.is_none());
+        assert_eq!(outcome.error, None);
+    }
+
+    #[test]
     fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
         let (title_conflict, outcome_conflict) =
             crate::runtime_data::test_support::stale_continuation_conflicts();
@@ -532,6 +596,7 @@ mod tests {
             path: hull_core::ProjectRelativePath::new(format!("{project}/partial.txt")).unwrap(),
             content_hash: hull_core::ContentHash::sha256(b"partial"),
             media_type: Some("text/plain".into()),
+            integrity_commitment: None,
         };
         let mut outcome = partial_outcome(project, task, evidence.clone());
         apply_outcome_error(&mut outcome, &outcome_conflict);

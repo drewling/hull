@@ -16,6 +16,7 @@ use gpui_kit::TestSupportExt;
 
 use super::completed_results::{
     ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
+    evidence::render_outcome_status,
 };
 
 impl gpui::Render for CompletedResults {
@@ -322,52 +323,12 @@ fn render_result(
     if let Some(detail) = detail
         .filter(|detail| detail.error.is_some() || detail.content == OutcomeContentState::Loaded)
     {
-        content = content.child(render_outcome_status(detail, cx));
+        content = content.child(render_outcome_status(item, detail, model, shell, cx));
     }
     if item.outcome_revision.is_some() {
         content = content.child(render_outcome_action(item, detail, model, shell));
     }
     content.into_any_element()
-}
-
-fn render_outcome_status(detail: &OutcomeContinuation, cx: &gpui::App) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let message = match detail.error {
-        Some(ContinuationError::Changed) => Some("This result changed. Refresh completed results."),
-        Some(ContinuationError::Request) => {
-            Some("Couldn't load the next outcome page. Loaded text is preserved.")
-        }
-        None if detail.next.is_some() => Some("More outcome pages are available."),
-        None if detail.content == OutcomeContentState::Loaded => {
-            Some("Outcome pages are fully loaded.")
-        }
-        None => None,
-    };
-    let mut status = div().flex().flex_col().gap(px(spacing::XXXS));
-    if let Some(message) = message {
-        status = status.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(if detail.error.is_some() {
-                    theme.status_error
-                } else {
-                    theme.text_muted
-                })
-                .child(message),
-        );
-    }
-    if let Some(total) = detail.total_evidence {
-        status = status.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "Evidence references loaded: {} of {total}.",
-                    detail.evidence.len()
-                )),
-        );
-    }
-    status.into_any_element()
 }
 
 fn render_outcome_action(

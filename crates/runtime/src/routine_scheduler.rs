@@ -288,11 +288,8 @@ mod tests {
         assert!(is_due(&key, &resolution, after_gap));
     }
 
-    #[test]
-    fn weekly_projection_finds_the_next_selected_civil_day() {
-        let zone = ValidatedZone::parse("UTC").unwrap();
-        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap()).unwrap();
-        let mut definition = RoutineDefinition {
+    fn routine_definition(recurrence: Recurrence) -> RoutineDefinition {
+        RoutineDefinition {
             id: RoutineId::new(),
             revision: RoutineRevision::FIRST,
             scope: hull_core::Scope::new(ProjectId::new(), None, None).unwrap(),
@@ -304,23 +301,32 @@ mod tests {
                     path: hull_core::ProjectRelativePath::new("work/input.json").unwrap(),
                     content_hash: hull_core::ContentHash::sha256(b"input"),
                     media_type: None,
+                    integrity_commitment: None,
                 },
             },
-            recurrence: Recurrence::Weekly {
-                weekdays: vec![jiff::civil::Weekday::Sunday],
-                at_local: jiff::civil::time(8, 0, 0, 0),
-                zone,
-            },
+            recurrence,
             enabled: true,
             missed_policy: hull_core::MissedRunPolicy::CoalesceLatestWithin24Hours,
             paused_ranges: Vec::new(),
             next_due: None,
-        };
+        }
+    }
+
+    #[test]
+    fn weekly_projection_finds_the_next_selected_civil_day() {
+        let zone = ValidatedZone::parse("UTC").unwrap();
+        let scheduled_at = Timestamp::from_utc("2026-10-24T09:00:00Z".parse().unwrap()).unwrap();
+        let definition = routine_definition(Recurrence::Weekly {
+            weekdays: vec![jiff::civil::Weekday::Sunday],
+            at_local: jiff::civil::time(8, 0, 0, 0),
+            zone,
+        });
         let due = next_due(&definition, scheduled_at).unwrap();
-        assert!(
-            matches!(due.nominal, NominalScheduledOccurrenceKey::Recurring { local, .. }
-            if local.date() == jiff::civil::date(2026, 10, 25))
-        );
+        assert!(matches!(
+            due.nominal,
+            NominalScheduledOccurrenceKey::Recurring { local, .. }
+                if local.date() == jiff::civil::date(2026, 10, 25)
+        ));
         let resolution = resolve_nominal(&due.nominal);
         let following = following_due(&definition, &due.nominal, &resolution).unwrap();
         assert!(matches!(
@@ -328,17 +334,21 @@ mod tests {
             NominalScheduledOccurrenceKey::Recurring { local, .. }
                 if local.date() == jiff::civil::date(2026, 11, 1)
         ));
+    }
 
+    #[test]
+    fn daily_projection_after_dst_gap_uses_the_next_local_day() {
         let gap_zone = ValidatedZone::parse("America/Los_Angeles").unwrap();
-        definition.recurrence = Recurrence::Daily {
+        let zone_name = gap_zone.name().to_owned();
+        let definition = routine_definition(Recurrence::Daily {
             at_local: jiff::civil::time(2, 30, 0, 0),
-            zone: gap_zone.clone(),
-        };
+            zone: gap_zone,
+        });
         let gap_key = NominalScheduledOccurrenceKey::Recurring {
             routine: definition.id,
             revision: definition.revision,
             local: jiff::civil::date(2024, 3, 10).at(2, 30, 0, 0),
-            zone_name: gap_zone.name().to_owned(),
+            zone_name,
         };
         let gap_resolution = resolve_nominal(&gap_key);
         assert!(matches!(

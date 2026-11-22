@@ -629,6 +629,7 @@ fn review_link_fixture() -> (ArtifactRef, Vec<ReviewLink>) {
         path: ProjectRelativePath::new("build/report.txt").unwrap(),
         content_hash: ContentHash::sha256(b"verified report"),
         media_type: Some("text/plain".to_owned()),
+        integrity_commitment: None,
     };
     let review_links = vec![
         ReviewLink::Url {
@@ -773,6 +774,7 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         path: ProjectRelativePath::new("build/report.txt").unwrap(),
         content_hash: ContentHash::sha256(b"verified report"),
         media_type: Some("text/plain".to_owned()),
+        integrity_commitment: None,
     };
     let mut mismatched_target = evidence.clone();
     mismatched_target.content_hash = ContentHash::sha256(b"different report");

@@ -106,6 +106,7 @@ mod tests {
             .unwrap(),
             content_hash: ContentHash::sha256(b"authored instruction"),
             media_type: Some("application/json".into()),
+            integrity_commitment: None,
         };
         let input = CreateProjectLeadWorkInput {
             work: CreateWorkInput {

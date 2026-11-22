@@ -679,6 +679,7 @@ mod review_link_display_tests {
                 path: ProjectRelativePath::new("artifacts/build.zip").expect("valid relative path"),
                 content_hash: ContentHash::sha256(b"build"),
                 media_type: Some("application/zip".into()),
+                integrity_commitment: None,
             },
         };
 
