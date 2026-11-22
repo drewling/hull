@@ -48,21 +48,24 @@ fn runtime(root: &std::path::Path, project: ProjectId, provider: Arc<dyn Provide
 
 async fn send(runtime: &Runtime, project: ProjectId, work: (SeatId, TaskId, RunId), text: &str) {
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: work.0,
-            execution: SeatMessageExecution {
-                run: work.2,
-                work: Some((Scope::of_project(project), work.1)),
-                route: RouteId::from("fixture"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: work.0,
+                execution: SeatMessageExecution {
+                    run: work.2,
+                    work: Some((Scope::of_project(project), work.1)),
+                    route: RouteId::from("fixture"),
+                    max_output_tokens: None,
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
             },
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -478,23 +481,26 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
     runtime.pin_project_roots().await.unwrap();
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: lead,
-            execution: SeatMessageExecution {
-                run,
-                work: Some((Scope::of_project(target.project), lead_task)),
-                route: RouteId::from("fixture"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: lead,
+                execution: SeatMessageExecution {
+                    run,
+                    work: Some((Scope::of_project(target.project), lead_task)),
+                    route: RouteId::from("fixture"),
+                    max_output_tokens: None,
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Read result".into(),
+                    }],
+                ),
             },
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Read result".into(),
-                }],
-            ),
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())

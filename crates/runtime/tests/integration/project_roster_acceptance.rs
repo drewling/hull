@@ -317,23 +317,26 @@ async fn send_oversized_worker_message(
         .await
         .unwrap();
     runtime
-        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: worker,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "X".repeat(1_048_577),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route,
-                max_output_tokens: Some(128),
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: worker,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "X".repeat(1_048_577),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route,
+                    max_output_tokens: Some(128),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -1173,23 +1176,26 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
         .await
         .unwrap();
     runtime
-        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: helper,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Continue".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((Scope::of_project(project), follow_up)),
-                route: route.clone(),
-                max_output_tokens: Some(128),
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: helper,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Continue".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), follow_up)),
+                    route: route.clone(),
+                    max_output_tokens: Some(128),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -1397,23 +1403,26 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         .unwrap();
     run_team_request(&runtime, source, worker, &route).await;
     runtime
-        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "List target".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: route.clone(),
-                max_output_tokens: Some(128),
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "List target".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: Some(128),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

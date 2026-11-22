@@ -228,23 +228,26 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
 
 async fn send_host(runtime: &Runtime, route: &RouteId) {
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Inspect the target project".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: route.clone(),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Inspect the target project".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

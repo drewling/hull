@@ -54,21 +54,24 @@ fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>
 async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId, text: &str) {
     let (project, seat, task) = target;
     let result = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
-            execution: SeatMessageExecution {
-                run,
-                work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("route-a"),
-                max_output_tokens: Some(256),
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
+                execution: SeatMessageExecution {
+                    run,
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("route-a"),
+                    max_output_tokens: Some(256),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert!(matches!(

@@ -160,18 +160,26 @@ impl super::RuntimeHostData {
             .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
             .ok();
         let provisional = self.runtime.subscribe_provisional();
-        let mut cancellation_admitted = self.runtime.subscribe_run_admitted();
         let runtime = self.runtime.clone();
         let (started_tx, mut started) = oneshot::channel();
         let (completion_tx, mut completion) = oneshot::channel();
         self.executor.spawn(async move {
             let _guard = guard;
             let delivery = async {
-                let (started_receipt, run_completion) = match runtime.send_to_seat(input).await {
-                    Ok(SeatMessageDelivery::Submitted { started, completion, .. })
-                    | Ok(SeatMessageDelivery::Queued { started, completion, .. }) => {
-                        (started, completion)
-                    }
+                let (started_receipt, run_completion) = match runtime
+                    .send_to_seat_with_cancellation(input, cancellation.clone())
+                    .await
+                {
+                    Ok(SeatMessageDelivery::Submitted {
+                        started,
+                        completion,
+                        ..
+                    })
+                    | Ok(SeatMessageDelivery::Queued {
+                        started,
+                        completion,
+                        ..
+                    }) => (started, completion),
                     Err(error) => {
                         drop(started_tx.send(Err(error)));
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
@@ -193,35 +201,7 @@ impl super::RuntimeHostData {
                     .await
                     .map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)?
             };
-            tokio::pin!(delivery);
-            let result = tokio::select! {
-                result = &mut delivery => result,
-                () = cancellation.cancelled() => {
-                    let stopping = async {
-                        loop {
-                            if runtime.cancel_seat_message(run).await? { return Ok::<_, hull_runtime::RuntimeError>(()); }
-                            loop {
-                                match cancellation_admitted.recv().await {
-                                    Ok(event) if event.run == run => break,
-                                    Ok(_) => {},
-                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
-                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),
-                                }
-                            }
-                        }
-                    };
-                    tokio::pin!(stopping);
-                    tokio::select! {
-                        result = &mut delivery => result,
-                        stopped = &mut stopping => {
-                            if let Err(error) = stopped {
-                                tracing::warn!(%error, %run, "Could not stop seat run during shutdown");
-                            }
-                            delivery.await
-                        }
-                    }
-                }
-            };
+            let result = delivery.await;
             // The mounted stream owns the receiver and observes provider or queue failure.
             drop(completion_tx.send(result.map(|()| hull_core::RunState::Completed)));
         });

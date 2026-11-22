@@ -188,23 +188,26 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
         ),
     ] {
         runtime
-            .send_to_seat(DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: target,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Fetch".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work,
-                    route,
-                    max_output_tokens: None,
+            .send_to_seat_with_cancellation(
+                DeliverSeatMessageInput {
+                    command_id: CommandId::new(),
+                    seat: target,
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Fetch".into(),
+                        }],
+                    ),
+                    execution: SeatMessageExecution {
+                        run: RunId::new(),
+                        work,
+                        route,
+                        max_output_tokens: None,
+                    },
                 },
-            })
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
             .unwrap()
             .wait_for_completion()

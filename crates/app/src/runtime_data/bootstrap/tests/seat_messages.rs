@@ -333,6 +333,113 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The App shutdown regression must observe the whole active-send cancellation outcome."
+)]
+#[test]
+fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() {
+    let fixture = ComposerStartFixture::new();
+    fixture.executor.block_on(async {
+        let initial = fixture
+            .data
+            .start_work(fixture.plan("Create a task for the follow-up"))
+            .await
+            .expect("the initial work starts");
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the initial work reaches the provider");
+
+        let seat = fixture
+            .runtime
+            .seat_view_snapshot(fixture.project, 10)
+            .await
+            .expect("the running task seat loads")
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == fixture.owner)
+            .expect("the running task seat remains available");
+        assert!(
+            matches!(&seat.current_task, Ok(Some(_))),
+            "the App call must use the existing active-task path"
+        );
+        let run = RunId::new();
+        let data = fixture.data.clone();
+        let send = tokio::spawn(async move {
+            data.send_seat_message(seat, "Continue the same task".into(), run)
+                .await
+        });
+        let tracker = fixture.data.host_data().tracker;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let registered = !tracker
+                    .reads
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .cancellable
+                    .is_empty();
+                if registered {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the active-task send registers its shutdown token");
+        assert!(
+            !send.is_finished(),
+            "the request waits for the occupied seat instead of starting a new task"
+        );
+
+        fixture.provider_release.notify_one();
+        initial
+            .completion
+            .await
+            .expect("the initial completion is observed")
+            .expect("the initial work completes");
+        let result = tokio::time::timeout(Duration::from_secs(5), send)
+            .await
+            .expect("the active-task follow-up is admitted")
+            .expect("the App send task remains observable")
+            .expect("the follow-up is accepted");
+        let super::super::super::SeatMessageResult::Started(started) = result else {
+            panic!("the active-task follow-up should start a run");
+        };
+        tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
+            .await
+            .expect("the follow-up reaches the provider");
+        assert_eq!(fixture.provider.request_count(), 2);
+
+        tokio::time::timeout(Duration::from_secs(10), tracker.close_and_drain())
+            .await
+            .expect("shutdown drains the cancellation-aware App operation");
+        let completion = tokio::time::timeout(Duration::from_secs(10), started.completion)
+            .await
+            .expect("the cancelled run completion arrives")
+            .expect("the cancelled run completion remains observable");
+        assert!(
+            completion.is_err(),
+            "cancellation is not a successful completion"
+        );
+        assert_eq!(
+            fixture
+                .runtime
+                .run_record(Some(fixture.project), run)
+                .await
+                .expect("the run record is readable")
+                .expect("the follow-up run was admitted")
+                .state,
+            RunState::Cancelled
+        );
+        assert_eq!(
+            fixture.provider.request_count(),
+            2,
+            "the request is not replayed"
+        );
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+}
+
 #[test]
 fn seat_message_run_id_matches_its_completed_runtime_event() {
     let fixture = ComposerStartFixture::new();

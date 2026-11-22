@@ -1,6 +1,7 @@
 use crate::{DeliverSeatMessageInput, ProjectId, RunAdmitted, RuntimeError, RuntimeInner, SeatId};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{Notify, oneshot};
+use tokio_util::sync::DropGuard;
 
 pub(super) struct QueuedSeatMessage {
     pub(super) input: DeliverSeatMessageInput,
@@ -8,6 +9,7 @@ pub(super) struct QueuedSeatMessage {
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     pub(super) completion: oneshot::Sender<Result<(), RuntimeError>>,
+    pub(super) cancellation_finished: Option<DropGuard>,
 }
 
 pub(super) struct QueuedSeatMessages {
