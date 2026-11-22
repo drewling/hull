@@ -5,6 +5,10 @@ use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewError
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
 
+type StartedSeatMessage =
+    Result<(hull_runtime::RunAdmitted, RunProvisionalReceiver), hull_runtime::RuntimeError>;
+type SeatMessageCompletion = Result<hull_core::RunState, hull_runtime::RuntimeError>;
+
 impl RuntimeProjectData {
     pub(super) async fn send_seat_message_with_instruction_inner(
         &self,
@@ -143,31 +147,18 @@ impl super::RuntimeHostData {
         }
     }
 
-    async fn dispatch_seat_message(
+    fn spawn_seat_message_delivery(
         &self,
         input: DeliverSeatMessageInput,
-    ) -> Result<SeatMessageResult, String> {
-        let cancellation = tokio_util::sync::CancellationToken::new();
-        let guard = self
-            .tracker
-            .begin_cancellable_operation(cancellation.clone())
-            .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
-        let project = input.execution.work.map(|(scope, _)| scope.project());
-        let task = input.execution.work.map(|(_, task)| task);
-        let owner = input.seat;
-        let run = input.execution.run;
-        let tool_activity = self
-            .runtime
-            .prepare_tool_activity(run)
-            .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
-            .ok();
-        let fallback_provisional =
-            RunProvisionalReceiver::Broadcast(self.runtime.subscribe_provisional());
+        cancellation: tokio_util::sync::CancellationToken,
+        guard: impl Send + 'static,
+        channels: (
+            oneshot::Sender<StartedSeatMessage>,
+            oneshot::Sender<SeatMessageCompletion>,
+        ),
+    ) {
+        let (started_tx, completion_tx) = channels;
         let runtime = self.runtime.clone();
-        let (started_tx, mut started) = oneshot::channel::<
-            Result<(hull_runtime::RunAdmitted, RunProvisionalReceiver), hull_runtime::RuntimeError>,
-        >();
-        let (completion_tx, mut completion) = oneshot::channel();
         self.executor.spawn(async move {
             let _guard = guard;
             let delivery = async {
@@ -216,43 +207,91 @@ impl super::RuntimeHostData {
             // The mounted stream owns the receiver and observes provider or queue failure.
             drop(completion_tx.send(result.map(|()| hull_core::RunState::Completed)));
         });
-        tokio::select! {
-            receipt = &mut started => match receipt {
-                Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
-                    Ok(SeatMessageResult::Started(StartedRun {
-                        project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
-                    }))
-                }
-                Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
-                Ok(Err(_)) => Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
-                Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
-            },
-            result = &mut completion => {
-                let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
-                let event = match started.try_recv() {
-                    Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some((event, provisional)),
-                    _ => None,
+    }
+
+    async fn dispatch_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+    ) -> Result<SeatMessageResult, String> {
+        let cancellation = tokio_util::sync::CancellationToken::new();
+        let guard = self
+            .tracker
+            .begin_cancellable_operation(cancellation.clone())
+            .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
+        let project = input.execution.work.map(|(scope, _)| scope.project());
+        let task = input.execution.work.map(|(_, task)| task);
+        let owner = input.seat;
+        let run = input.execution.run;
+        let tool_activity = self
+            .runtime
+            .prepare_tool_activity(run)
+            .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
+            .ok();
+        let fallback_provisional =
+            RunProvisionalReceiver::Broadcast(self.runtime.subscribe_provisional());
+        let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
+        let (completion_tx, completion) = oneshot::channel();
+        self.spawn_seat_message_delivery(input, cancellation, guard, (started_tx, completion_tx));
+        receive_seat_message(
+            (project, task, owner, run),
+            started,
+            completion,
+            fallback_provisional,
+            tool_activity,
+        )
+        .await
+    }
+}
+
+async fn receive_seat_message(
+    expected: (
+        Option<hull_core::ProjectId>,
+        Option<hull_core::TaskId>,
+        hull_core::SeatId,
+        RunId,
+    ),
+    mut started: oneshot::Receiver<StartedSeatMessage>,
+    mut completion: oneshot::Receiver<SeatMessageCompletion>,
+    fallback_provisional: RunProvisionalReceiver,
+    tool_activity: Option<hull_runtime::ToolActivitySubscription>,
+) -> Result<SeatMessageResult, String> {
+    let (project, task, owner, run) = expected;
+    tokio::select! {
+        receipt = &mut started => match receipt {
+            Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+                Ok(SeatMessageResult::Started(StartedRun {
+                    project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
+                }))
+            }
+            Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
+            Ok(Err(_)) => Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
+            Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
+        },
+        result = &mut completion => {
+            let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
+            let event = match started.try_recv() {
+                Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some((event, provisional)),
+                _ => None,
+            };
+            if event.is_none() && result.is_err() {
+                Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned())
+            } else {
+                let (sender, completion) = oneshot::channel();
+                drop(sender.send(result));
+                let (attempt, provisional) = match event {
+                    Some((event, provisional)) => (event.attempt, provisional),
+                    None => (AttemptId::FIRST, fallback_provisional),
                 };
-                if event.is_none() && result.is_err() {
-                    Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned())
-                } else {
-                    let (sender, completion) = oneshot::channel();
-                    drop(sender.send(result));
-                    let (attempt, provisional) = match event {
-                        Some((event, provisional)) => (event.attempt, provisional),
-                        None => (AttemptId::FIRST, fallback_provisional),
-                    };
-                    Ok(SeatMessageResult::Started(StartedRun {
-                        project,
-                        task,
-                        owner,
-                        run,
-                        attempt,
-                        tool_activity,
-                        provisional,
-                        completion,
-                    }))
-                }
+                Ok(SeatMessageResult::Started(StartedRun {
+                    project,
+                    task,
+                    owner,
+                    run,
+                    attempt,
+                    tool_activity,
+                    provisional,
+                    completion,
+                }))
             }
         }
     }
