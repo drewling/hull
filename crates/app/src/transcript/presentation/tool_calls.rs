@@ -133,7 +133,7 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
         .gap(px(crate::theme::spacing::XXS))
         .text_left()
         .text_size(px(crate::theme::META_SIZE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text)
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
@@ -464,72 +464,7 @@ pub(in crate::transcript) fn tool_file_card_details(
     } else {
         None
     };
-    let content = if !is_success {
-        None
-    } else if is_write {
-        call.arguments()
-            .get("content")
-            .and_then(serde_json::Value::as_str)
-    } else {
-        result.and_then(|result| match result.outcome() {
-            hull_core::ToolOutcome::Success { content } => content.iter().find_map(|block| {
-                if let ContentBlock::Text { text } = block {
-                    Some(text.as_str())
-                } else {
-                    None
-                }
-            }),
-            _ => None,
-        })
-    };
-    let preview = preview.or_else(|| {
-        content
-            .filter(|text| !text.trim().is_empty())
-            .and_then(|text| {
-                let lines = if is_write {
-                    Some(text.lines().count())
-                } else {
-                    read_file_preview_line_count(text)
-                }?;
-                let line_label = if lines == 1 { "line" } else { "lines" };
-                Some(bounded_text(
-                    &format!("{lines} {line_label}"),
-                    MAX_TOOL_CARD_PREVIEW_CHARS,
-                ))
-            })
-    });
-
     Some(ToolFileCardDetails { title, preview })
-}
-
-fn read_file_preview_line_count(text: &str) -> Option<usize> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return Some(text.lines().count());
-    };
-    let Some(object) = value.as_object() else {
-        return Some(text.lines().count());
-    };
-    if object
-        .get("consistency")
-        .and_then(serde_json::Value::as_str)
-        != Some("observed_content_not_atomic_snapshot")
-    {
-        return Some(text.lines().count());
-    }
-
-    let complete = object
-        .get("complete")
-        .and_then(serde_json::Value::as_bool)?;
-    let has_more = object
-        .get("has_more")
-        .and_then(serde_json::Value::as_bool)?;
-    if !complete || has_more {
-        return None;
-    }
-    object
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .map(|page_text| page_text.lines().count())
 }
 
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
