@@ -2,6 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 mod continuations;
+pub(super) mod evidence;
 
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
@@ -16,6 +17,7 @@ pub(super) struct CompletedResults {
     pub(super) task: Option<Task<()>>,
     pub(super) refresh_pending: bool,
     pub(super) details: HashMap<hull_core::TaskId, CompletedWorkDetail>,
+    pub(super) evidence_artifact: Option<EvidenceArtifactContinuation>,
 }
 
 #[derive(Default)]
@@ -56,6 +58,21 @@ pub(super) struct OutcomeContinuation {
     task: Option<Task<()>>,
 }
 
+#[derive(Default)]
+pub(super) struct EvidenceArtifactContinuation {
+    pub(super) selection: Option<hull_core::WorkEvidenceArtifactSelection>,
+    pub(super) offset: u64,
+    pub(super) total_bytes: Option<u64>,
+    pub(super) bytes: Option<Vec<u8>>,
+    // Fixed byte pages can split one UTF-8 character; retain only its incomplete suffix.
+    pub(super) utf8_carry: Vec<u8>,
+    pub(super) next: Option<hull_core::WorkEvidenceArtifactCursor>,
+    pub(super) loading: bool,
+    pub(super) unavailable: Option<hull_core::WorkEvidenceArtifactUnavailableReason>,
+    pub(super) error: Option<ContinuationError>,
+    task: Option<Task<()>>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ContinuationError {
     Request,
@@ -81,6 +98,7 @@ impl CompletedResults {
             task: None,
             refresh_pending: false,
             details: HashMap::new(),
+            evidence_artifact: None,
         }
     }
 
@@ -135,6 +153,7 @@ impl CompletedResults {
             return;
         }
         drop(self.task.take());
+        self.evidence_artifact = None;
         self.loading_offset = None;
         self.refresh_pending = false;
         self.accepting = Some(task);
@@ -192,6 +211,7 @@ impl CompletedResults {
         if self.accepting.is_some() {
             return;
         }
+        self.evidence_artifact = None;
         self.details.clear();
         self.error = None;
         self.loading_offset = Some(offset);

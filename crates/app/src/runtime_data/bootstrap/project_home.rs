@@ -6,7 +6,8 @@ use super::{
 };
 use hull_core::{
     ProjectCompletedWorkItem, ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage,
-    SeatViewSnapshot, WorkOutcomeCursor, WorkOutcomePage,
+    SeatViewSnapshot, WorkEvidenceArtifactCursor, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
+    WorkOutcomePage,
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
@@ -123,6 +124,32 @@ impl RuntimeProjectData {
                     .map_err(ProjectLoadError::from)?;
                 runtime
                     .work_outcome_page_for_user(&context, project, task, cursor)
+                    .await
+                    .map_err(ProjectLoadError::from)
+            })
+            .await
+            .map_err(super::map_join_error)?
+    }
+
+    /// Reads one authenticated page of a specific completed-work evidence artifact.
+    pub async fn work_evidence_artifact_page(
+        &self,
+        selection: WorkEvidenceArtifactSelection,
+        cursor: Option<WorkEvidenceArtifactCursor>,
+    ) -> Result<hull_runtime::WorkEvidenceArtifactRead, ProjectLoadError> {
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProjectLoadError::ExecutorStopped)?;
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                let context = DecisionReadContext::for_local_user(vec![project])
+                    .map_err(ProjectLoadError::from)?;
+                runtime
+                    .work_evidence_artifact_page_for_user(&context, selection, cursor)
                     .await
                     .map_err(ProjectLoadError::from)
             })

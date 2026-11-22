@@ -137,7 +137,7 @@ impl CompletedResults {
         cx.notify();
     }
 
-    fn has_current_item(
+    pub(in crate::shell) fn has_current_item(
         &self,
         selection: super::super::ProjectSelection,
         task: hull_core::TaskId,
