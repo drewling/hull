@@ -360,6 +360,59 @@ fn up_down_roves_rail(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn narrow_arrow_roving_moves_focus_from_seat_detail_to_inline_rail(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window) = cx.add_window_view(fixture);
+    window.simulate_resize(size(px(760.), px(800.)));
+    let seat_count = window.update(|_, cx| shell.read(cx).snapshot.seats.len());
+    assert!(seat_count > 1, "fixture needs adjacent seats");
+
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.destination = AppDestination::Seats;
+            shell.selected_index = Some(1);
+            shell.rail_index = 1;
+            shell.ui.roster.keyboard_navigation_active = false;
+            shell.ui.roster.narrow_detail_focus_active = false;
+            shell.ui.roster.sidebar_overlay = false;
+            shell.main_content_focus.clone().focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.update(|window, cx| {
+        shell
+            .read(cx)
+            .main_content_focus
+            .contains_focused(window, cx)
+    }));
+
+    window.simulate_keystrokes("up");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let focus_state = window.update(|window, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.rail_index,
+            shell.selected_index,
+            shell.ui.roster.keyboard_navigation_active,
+            shell.main_content_focus.contains_focused(window, cx),
+            shell.overlay_focus_handle.is_focused(window),
+        )
+    });
+    assert_eq!(focus_state, (0, Some(1), true, false, true));
+
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        window.update(|_, cx| shell.read(cx).selected_index),
+        Some(0)
+    );
+}
+
+#[gpui::test]
 fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
