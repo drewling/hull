@@ -208,6 +208,10 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the atomic Hull-owner authorization and cursor binding contract."
+)]
 fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();

@@ -20,6 +20,10 @@ struct ProjectEntry {
     lead: Option<SeatId>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the complete built-in host tool catalog together for scope review."
+)]
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         schema(
