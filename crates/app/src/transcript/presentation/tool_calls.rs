@@ -151,7 +151,7 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
 fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static str, gpui::Rgba) {
     let theme = cx.hull_theme();
     match result.map(ToolResult::outcome) {
-        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.status_running),
+        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.text_muted),
         Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
             ("Unavailable", theme.status_error)
         }
@@ -191,7 +191,8 @@ fn render_tool_result_block(text: &str, cx: &gpui::App) -> gpui::Div {
         .bg(theme.surface)
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::XS))
-        .text_size(px(crate::theme::BODY_SIZE))
+        .text_size(px(crate::theme::META_SIZE))
+        .font_family("Menlo")
         .text_color(theme.text)
         .child(text.to_owned());
     div().w_full().child(content)
@@ -500,6 +501,9 @@ mod denial_status_tests {
                     content: Vec::new(),
                 },
             );
+            let (completed_status, completed_color) = tool_call_status(Some(&completed), cx);
+            assert_eq!(completed_status, "Done");
+            assert_eq!(completed_color, theme.text_muted);
             assert!(matches!(
                 tool_call_status_icon(&completed),
                 gpui_component::IconName::Check
