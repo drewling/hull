@@ -21,6 +21,7 @@ mod mcp;
 pub(crate) mod messaging;
 mod project;
 pub(crate) mod routine;
+pub(crate) mod skill_install;
 pub(crate) mod work_outcome;
 
 pub(crate) use mcp::{ConnectedMcpServer, close_logged, connect_mcp_servers};
@@ -242,6 +243,7 @@ pub struct ToolRegistration {
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
     BuiltinWeb(Arc<dyn RuntimeTool>),
+    GitHubSkillInstall,
     ProjectShell,
     ProjectFileRead {
         project: ProjectId,
@@ -367,7 +369,7 @@ impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
-            ToolBackend::ProjectShell => None,
+            ToolBackend::ProjectShell | ToolBackend::GitHubSkillInstall => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
@@ -417,6 +419,10 @@ impl ToolRegistration {
             backend: ToolBackend::BuiltinWeb(tool),
             schema,
         }
+    }
+
+    pub(crate) fn github_skill_install() -> Self {
+        skill_install::registration()
     }
 
     pub(crate) fn mcp(
