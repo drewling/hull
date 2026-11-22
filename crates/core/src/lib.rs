@@ -45,8 +45,8 @@ pub use messages::{
     ContentBlock, InvalidToolName, Message, Role, ToolCall, ToolOutcome, ToolResult, ToolSchema,
 };
 pub use paths::{
-    ArtifactRef, ContentHash, InvalidContentHash, InvalidProjectRelativePath, ProjectRelativePath,
-    SourceRevision,
+    ArtifactIntegrityCommitment, ArtifactRef, ContentHash, InvalidContentHash,
+    InvalidProjectRelativePath, ProjectRelativePath, SourceRevision,
 };
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput, PodRecord,
@@ -89,9 +89,11 @@ pub use work::{
     PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
     ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
     ProjectTaskTitleCursor, ProjectTaskTitlePage, ProjectWorkItem, ProjectWorkPage, TaskState,
-    WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeStopReason, WakeTarget,
-    WorkCancellationRecord, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
-    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
+    WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+    WORK_OUTCOME_TEXT_PAGE_BYTES, WakeStopReason, WakeTarget, WorkCancellationRecord,
+    WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage, WorkEvidenceArtifactRead,
+    WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason, WorkEvidenceRecord,
+    WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,

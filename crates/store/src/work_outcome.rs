@@ -1,5 +1,6 @@
 mod cancellation;
 mod paging;
+pub use paging::WorkEvidenceArtifactPageAuthorization;
 
 use super::{
     Actor, ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp,

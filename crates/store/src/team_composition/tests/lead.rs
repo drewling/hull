@@ -248,6 +248,7 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
             .unwrap(),
             content_hash: hull_core::ContentHash::sha256(b"instructions"),
             media_type: Some("application/json".into()),
+            integrity_commitment: None,
         },
         run: f.run,
         owner: f.owner,

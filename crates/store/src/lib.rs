@@ -97,6 +97,7 @@ pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
     MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+    WorkEvidenceArtifactPageAuthorization,
 };
 pub(crate) use work_validation::{
     increment_work_revision, parse_task_state, validate_evidence_obligation,

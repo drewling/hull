@@ -45,6 +45,7 @@ fn source_fixture_base() -> SourceFixtureBase {
             .unwrap(),
         content_hash: ContentHash::sha256(b"the authored chat prompt"),
         media_type: Some("application/json".to_owned()),
+        integrity_commitment: None,
     };
     store
         .create_task_with_input(CreateTaskWithInput {

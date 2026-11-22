@@ -1,6 +1,6 @@
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath, ProviderCallId, Role,
-    RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectRelativePath,
+    ProviderCallId, Role, RunId, ToolCall, ToolCallId, ToolOutcome, ToolResult, TranscriptRecord,
 };
 use serde_json::json;
 
@@ -112,6 +112,38 @@ fn source_paths_and_hashes_validate_on_construction_and_deserialization() {
     assert!(serde_json::from_str::<ProjectRelativePath>(&invalid_path).is_err());
     let invalid_hash = serde_json::to_string("not-a-sha256").unwrap();
     assert!(serde_json::from_str::<ContentHash>(&invalid_hash).is_err());
+}
+
+#[test]
+fn uncommitted_artifact_refs_decode_and_keep_their_original_json_shape() {
+    let artifact: ArtifactRef = serde_json::from_value(json!({
+        "path": "outputs/uncommitted.json",
+        "content_hash": ContentHash::sha256(b"uncommitted artifact"),
+        "media_type": "application/json"
+    }))
+    .unwrap();
+
+    assert_eq!(artifact.path.as_str(), "outputs/uncommitted.json");
+    assert_eq!(
+        artifact.content_hash,
+        ContentHash::sha256(b"uncommitted artifact")
+    );
+    assert_eq!(artifact.integrity_commitment, None);
+    let expected = format!(
+        r#"{{"path":"outputs/uncommitted.json","content_hash":"{}","media_type":"application/json"}}"#,
+        ContentHash::sha256(b"uncommitted artifact")
+    );
+    assert_eq!(serde_json::to_string(&artifact).unwrap(), expected);
+}
+
+#[test]
+fn missing_integrity_commitment_uses_a_snake_case_json_token() {
+    let serialized = serde_json::to_string(
+        &hull_core::WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
+    )
+    .unwrap();
+
+    assert_eq!(serialized, "\"missing_integrity_commitment\"");
 }
 
 #[test]

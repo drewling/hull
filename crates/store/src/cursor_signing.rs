@@ -15,7 +15,8 @@ use std::{
 
 type CursorMac = Hmac<Sha256>;
 
-const CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v3\0";
+const TASK_RESULT_CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v3\0";
+const WORK_EVIDENCE_ARTIFACT_CURSOR_DOMAIN: &[u8] = b"hull.work-evidence-artifact.cursor\0v1\0";
 const KEY_LENGTH: usize = 32;
 const TEMPORARY_NAME_RANDOM_BYTES: usize = 16;
 const TEMPORARY_NAME_ATTEMPTS: usize = 8;
@@ -28,18 +29,43 @@ pub(crate) struct CursorKeyFile {
 }
 
 impl CursorKeyFile {
-    /// Signs a domain-separated payload, lazily loading or creating the per-database key.
+    /// Signs a task-result cursor payload with the per-database key.
     pub(crate) fn sign(&self, payload: &[u8]) -> Result<String, StoreError> {
+        self.sign_with_domain(TASK_RESULT_CURSOR_DOMAIN, payload)
+    }
+
+    /// Verifies a task-result cursor payload with the per-database key.
+    pub(crate) fn verify(&self, payload: &[u8], encoded_mac: &str) -> Result<(), StoreError> {
+        self.verify_with_domain(TASK_RESULT_CURSOR_DOMAIN, payload, encoded_mac)
+    }
+
+    pub(crate) fn sign_work_evidence_artifact(&self, payload: &[u8]) -> Result<String, StoreError> {
+        self.sign_with_domain(WORK_EVIDENCE_ARTIFACT_CURSOR_DOMAIN, payload)
+    }
+
+    pub(crate) fn verify_work_evidence_artifact(
+        &self,
+        payload: &[u8],
+        encoded_mac: &str,
+    ) -> Result<(), StoreError> {
+        self.verify_with_domain(WORK_EVIDENCE_ARTIFACT_CURSOR_DOMAIN, payload, encoded_mac)
+    }
+
+    fn sign_with_domain(&self, domain: &[u8], payload: &[u8]) -> Result<String, StoreError> {
         let key = self.load_or_create_key()?;
         let mut mac =
             CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
-        mac.update(CURSOR_DOMAIN);
+        mac.update(domain);
         mac.update(payload);
         Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
     }
 
-    /// Verifies a domain-separated payload with the persisted key in constant time.
-    pub(crate) fn verify(&self, payload: &[u8], encoded_mac: &str) -> Result<(), StoreError> {
+    fn verify_with_domain(
+        &self,
+        domain: &[u8],
+        payload: &[u8],
+        encoded_mac: &str,
+    ) -> Result<(), StoreError> {
         let key = self.load_or_create_key()?;
         let supplied = URL_SAFE_NO_PAD
             .decode(encoded_mac)
@@ -49,7 +75,7 @@ impl CursorKeyFile {
         }
         let mut mac =
             CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
-        mac.update(CURSOR_DOMAIN);
+        mac.update(domain);
         mac.update(payload);
         mac.verify_slice(&supplied)
             .map_err(|_| StoreError::InvalidCursor)

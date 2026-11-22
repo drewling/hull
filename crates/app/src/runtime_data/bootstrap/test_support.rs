@@ -390,6 +390,7 @@ impl ContinuationConflictFixture {
                     .unwrap(),
                 content_hash: ContentHash::sha256(format!("evidence {index}").as_bytes()),
                 media_type: Some("text/plain".into()),
+                integrity_commitment: None,
             })
             .collect();
         self.store

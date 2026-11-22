@@ -35,6 +35,25 @@ fn cursor_key_persists_across_signer_reopen_and_is_private() {
 }
 
 #[test]
+fn task_result_and_work_evidence_cursors_use_distinct_mac_domains() {
+    let directory = tempdir().unwrap();
+    let (_, signer) = database_and_signer(directory.path());
+    let payload = b"same cursor payload";
+    let task_result_mac = signer.sign(payload).unwrap();
+    let evidence_mac = signer.sign_work_evidence_artifact(payload).unwrap();
+
+    assert_ne!(task_result_mac, evidence_mac);
+    assert!(matches!(
+        signer.verify_work_evidence_artifact(payload, &task_result_mac),
+        Err(StoreError::InvalidCursor)
+    ));
+    assert!(matches!(
+        signer.verify(payload, &evidence_mac),
+        Err(StoreError::InvalidCursor)
+    ));
+}
+
+#[test]
 fn missing_key_recreates_signer_and_old_mac_is_rejected() {
     let directory = tempdir().unwrap();
     let (database, signer) = database_and_signer(directory.path());
