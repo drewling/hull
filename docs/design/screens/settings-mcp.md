@@ -22,7 +22,7 @@ Design approved (user, thread 55834575545: the MCP designs are approved). Implem
 - Status words are fixed: Registered, Skipped, Unknown. Do not reword them per entry.
 - No raw error text, server command, URL, environment or config value appears on the page.
 - Controls are real or absent. Add server opens the Add/Edit form. Row actions (Edit, Remove) appear only when the server's config can be changed here. Refresh status is shown only when Runtime exposes a real health check; the snapshot alone never implies health. Search filters the rows shown and changes no config.
-- Keyboard: Add server, Search servers, Refresh status and each row action are tab stops in that order, with focus rings. Rows without an action are not tab stops.
+- Keyboard: tab order follows the frame layout: Search servers (left), Add server, then Refresh status (below), then each row action. Focus rings on every stop. Rows without an action are not tab stops.
 
 ## Ownership
 Design: this spec and the IA row. App: the Settings parent route and project glue, in a separate PR after this spec and the exact child API are committed. The live FigCraft guest is not saved or reloaded for this spec.
