@@ -1,6 +1,6 @@
 use super::AnswerDecisionInput;
 use crate::StoreError;
-use hull_core::{Actor, DecisionScope, DecisionSnapshot, DecisionSource, DecisionState};
+use hull_core::{Actor, DecisionScope, DecisionSnapshot, DecisionSource};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 pub(super) fn validate_automatic_answer(
@@ -32,12 +32,8 @@ pub(super) fn validate_automatic_answer(
     }
     if snapshot.request.scope == DecisionScope::Host {
         let project = record.context.project();
-        if project.is_some()
-            && (input.owner.is_some()
-                || answer.actor != Actor::System
-                || (snapshot.request.state == DecisionState::Open
-                    && snapshot.request.current_holder() != Some(Actor::User)))
-        {
+        // A verified source run, not the role of the current holder, authorizes this tool call.
+        if project.is_some() && (input.owner.is_some() || answer.actor != Actor::System) {
             return Err(StoreError::DecisionNotAuthorized);
         }
         crate::seat_view::validate_seat_scope(transaction, project, owner)?;

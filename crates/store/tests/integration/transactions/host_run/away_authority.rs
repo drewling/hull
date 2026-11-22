@@ -456,13 +456,14 @@ fn project_seat_that_left_its_project_cannot_answer_host_question() {
 }
 
 #[test]
-fn project_seat_does_not_answer_seat_held_host_question() {
+fn project_seat_answers_seat_held_host_question_once_while_away() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
     let project = super::super::create_project(&store, directory.path());
     let owner = SeatId::new();
     let (_, _, run) = super::super::create_run(&store, project, owner);
     store.begin_run(&run).unwrap();
+    assert_eq!(store.project_lead_designation(project).unwrap().seat, None);
     let decision = HostDecision {
         run: RunId::new(),
         id: hull_core::DecisionId::new(),
@@ -485,9 +486,15 @@ fn project_seat_does_not_answer_seat_held_host_question() {
     enable_away(&store);
     assert!(
         store
-            .answer_decision_from_host_run(input, source, owner)
+            .answer_decision_from_host_run(input.clone(), source, SeatId::new())
             .is_err()
     );
+    store
+        .answer_decision_from_host_run(input.clone(), source, owner)
+        .unwrap();
+    store
+        .answer_decision_from_host_run(input, source, owner)
+        .unwrap();
     let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
     let state: String = connection
         .query_row(
@@ -496,7 +503,7 @@ fn project_seat_does_not_answer_seat_held_host_question() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(state, "open");
+    assert_eq!(state, "answered");
     assert!(
         store
             .pending_host_wakes_due_page(hull_core::Timestamp::now(), None, 10)
