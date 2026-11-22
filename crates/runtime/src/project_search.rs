@@ -3,17 +3,19 @@ use glob_newest::glob_sync;
 
 use crate::{
     filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
+    project_root::BoundProjectRoot,
     tools::tool_error,
 };
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
-use hull_core::{ContentBlock, ProjectId, RunContext, ToolCall, ToolOutcome};
+use hull_core::{ContentBlock, ProjectId, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -21,17 +23,58 @@ const DEFAULT_RESULTS: usize = 250;
 const MAX_LINE_CHARS: usize = 500;
 const MAX_DISCLOSED_OVERSIZED_PATHS: usize = 5;
 
+#[derive(Clone, Copy)]
+enum SearchAuthorization {
+    CurrentRunProject(Option<ProjectId>),
+    ValidatedTarget,
+}
+
+/// Project identity, the Runtime-bound root, and how dispatch authorized this search.
+pub(super) struct ProjectSearchContext {
+    project: ProjectId,
+    root: Arc<BoundProjectRoot>,
+    authorization: SearchAuthorization,
+}
+
+impl ProjectSearchContext {
+    /// Call only after Store validates the explicit target, when one was supplied.
+    pub(super) fn from_dispatch(
+        project: ProjectId,
+        root: Arc<BoundProjectRoot>,
+        run_project: Option<ProjectId>,
+        validated_target: Option<ProjectId>,
+    ) -> Self {
+        let authorization = match validated_target {
+            Some(target) if target == project => SearchAuthorization::ValidatedTarget,
+            Some(_) => SearchAuthorization::CurrentRunProject(None),
+            None => SearchAuthorization::CurrentRunProject(run_project),
+        };
+        Self {
+            project,
+            root,
+            authorization,
+        }
+    }
+
+    fn is_authorized(&self) -> bool {
+        match self.authorization {
+            SearchAuthorization::CurrentRunProject(run_project) => {
+                run_project == Some(self.project)
+            }
+            SearchAuthorization::ValidatedTarget => true,
+        }
+    }
+}
+
 pub(super) async fn grep(
-    selection: (ProjectId, bool),
-    root: PathBuf,
-    context: &RunContext,
+    context: ProjectSearchContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    let (project, validated_target) = selection;
-    if context.project() != Some(project) && !validated_target {
+    if !context.is_authorized() {
         return denied();
     }
+    let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
             code: "outcome_unknown".into(),
@@ -89,16 +132,14 @@ pub(super) async fn grep(
 }
 
 pub(super) async fn glob(
-    selection: (ProjectId, bool),
-    root: PathBuf,
-    context: &RunContext,
+    context: ProjectSearchContext,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    let (project, validated_target) = selection;
-    if context.project() != Some(project) && !validated_target {
+    if !context.is_authorized() {
         return denied();
     }
+    let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
             code: "outcome_unknown".into(),

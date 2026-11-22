@@ -901,6 +901,132 @@ fn file_route(route_id: &RouteId, provider_id: &ProviderId) -> Route {
     )
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One public Runtime turn compares current-project and explicitly validated target search roots."
+)]
+async fn project_search_uses_the_authorized_target_project_root() {
+    let scratch = tempfile::tempdir().unwrap();
+    let caller_root = scratch.path().join("caller");
+    let target_root = scratch.path().join("target");
+    fs::create_dir_all(&caller_root).unwrap();
+    fs::create_dir_all(&target_root).unwrap();
+    fs::write(caller_root.join("caller-only.txt"), "caller-marker").unwrap();
+    fs::write(target_root.join("target-only.txt"), "target-marker").unwrap();
+
+    let caller_project = ProjectId::new();
+    let target_project = ProjectId::new();
+    let missing_project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let route = RouteId::from("scoped-search-route");
+    let provider_id = ProviderId::from("scoped-search-provider");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[
+            (
+                "current",
+                "project.grep",
+                serde_json::json!({"pattern":"caller-marker"}),
+            ),
+            (
+                "target-grep",
+                "project.grep",
+                serde_json::json!({"project_id":target_project,"pattern":"target-marker"}),
+            ),
+            (
+                "target-glob",
+                "project.glob",
+                serde_json::json!({"project_id":target_project,"pattern":"target-*.txt"}),
+            ),
+            (
+                "missing",
+                "project.grep",
+                serde_json::json!({"project_id":missing_project,"pattern":"must-not-run"}),
+            ),
+        ]),
+        text_turn("done"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scoped search".into(),
+            adapter: provider,
+        }],
+        vec![
+            ToolRegistration::project_grep(caller_project, &caller_root),
+            ToolRegistration::project_glob(caller_project, &caller_root),
+        ],
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, caller_project, task, owner, caller_root).await;
+    runtime
+        .create_project(target_project, "Target project".into(), target_root)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(caller_project), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "search current and selected projects".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    let results = transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [current, target_grep, target_glob, missing] = results.as_slice() else {
+        panic!("all four search calls must have durable results");
+    };
+    let output = |outcome: &hull_core::ToolOutcome| match outcome {
+        hull_core::ToolOutcome::Success { content } => content
+            .iter()
+            .filter_map(|block| match block {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => panic!("search must succeed: {other:?}"),
+    };
+    assert!(output(current).contains("caller-only.txt"));
+    assert!(output(target_grep).contains("target-only.txt"));
+    assert!(output(target_glob).contains("target-only.txt"));
+    assert!(!output(target_grep).contains("caller-only.txt"));
+    assert!(!output(target_glob).contains("caller-only.txt"));
+    assert!(matches!(
+        missing,
+        hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 #[expect(
