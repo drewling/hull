@@ -125,11 +125,12 @@ fn render_tool_call_card(
 
 fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
-    let title = div()
+    let mut title = div()
         .min_w_0()
         .flex_1()
         .flex()
-        .flex_col()
+        .items_center()
+        .gap(px(crate::theme::spacing::XXS))
         .text_left()
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -137,7 +138,7 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
     if let Some(preview) = preview {
-        title.child(
+        title = title.child(
             div()
                 .min_w_0()
                 .text_size(px(crate::theme::META_SIZE))
@@ -145,10 +146,9 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
                 .text_color(theme.text_muted)
                 .text_ellipsis()
                 .child(preview.to_owned()),
-        )
-    } else {
-        title
+        );
     }
+    title
 }
 
 fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static str, gpui::Rgba) {
