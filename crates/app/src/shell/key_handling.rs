@@ -244,10 +244,7 @@ impl AppShell {
             window.prevent_default();
             return true;
         }
-        if self.handle_contextual_shortcuts(event, window, cx) {
-            return true;
-        }
-        false
+        self.handle_contextual_shortcuts(event, window, cx)
     }
 
     fn handle_contextual_shortcuts(
