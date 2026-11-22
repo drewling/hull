@@ -474,24 +474,30 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectGrep { project, root } = &registration.backend {
-            project_search::grep(
-                (*project, targeted_project.is_some()),
-                root.clone(),
-                context,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectGlob { project, root } = &registration.backend {
-            project_search::glob(
-                (*project, targeted_project.is_some()),
-                root.clone(),
-                context,
-                &call,
-                cancellation,
-            )
-            .await
+        } else if let ToolBackend::ProjectGrep { project, .. } = &registration.backend {
+            let root = bound_project_root
+                .as_ref()
+                .ok_or(RuntimeError::ProjectRootChanged)?
+                .clone();
+            let search_context = project_search::ProjectSearchContext::from_dispatch(
+                *project,
+                root,
+                context.project(),
+                targeted_project,
+            );
+            project_search::grep(search_context, &call, cancellation).await
+        } else if let ToolBackend::ProjectGlob { project, .. } = &registration.backend {
+            let root = bound_project_root
+                .as_ref()
+                .ok_or(RuntimeError::ProjectRootChanged)?
+                .clone();
+            let search_context = project_search::ProjectSearchContext::from_dispatch(
+                *project,
+                root,
+                context.project(),
+                targeted_project,
+            );
+            project_search::glob(search_context, &call, cancellation).await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
