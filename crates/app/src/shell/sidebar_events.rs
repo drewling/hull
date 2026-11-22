@@ -91,6 +91,8 @@ impl AppShell {
         if let Some(data) = self.host_runtime_data() {
             self.sidebar
                 .update(cx, |sidebar, cx| sidebar.reload(data, cx));
+            // The global Inbox count depends on the complete host project list.
+            self.refresh_inbox_count(cx);
         }
     }
 
