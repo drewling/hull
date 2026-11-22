@@ -12,6 +12,7 @@ use gpui_kit::base::Button as BaseButton;
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
 const FOLLOW_LATEST_WIDTH: f32 = 126.0;
+const FOLLOW_LATEST_ICON_SIZE: f32 = 14.0;
 
 impl TranscriptView {
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -82,7 +83,7 @@ impl TranscriptView {
                                 .gap(px(crate::theme::spacing::XS))
                                 .child(
                                     Icon::new(IconName::ArrowDown)
-                                        .with_size(px(crate::theme::FOLLOW_LATEST_ICON_SIZE))
+                                        .with_size(px(FOLLOW_LATEST_ICON_SIZE))
                                         .text_color(theme.accent),
                                 )
                                 .child(
