@@ -79,23 +79,26 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         .await
         .unwrap();
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: lead,
-            message: Message::new(
-                caller_message,
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "SYN-PROV-USER-INPUT-01".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: caller_run,
-                work: Some((Scope::of_project(project), caller_task)),
-                route: route_id,
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: lead,
+                message: Message::new(
+                    caller_message,
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "SYN-PROV-USER-INPUT-01".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: caller_run,
+                    work: Some((Scope::of_project(project), caller_task)),
+                    route: route_id,
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

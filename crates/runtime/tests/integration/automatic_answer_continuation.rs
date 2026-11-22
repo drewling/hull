@@ -885,23 +885,26 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     let running = runtime.clone();
     let send = tokio::spawn(async move {
         running
-            .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: running.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Answer the waiting question".into(),
-                    }],
-                ),
-                execution: hull_runtime::SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route,
-                    max_output_tokens: None,
+            .send_to_seat_with_cancellation(
+                hull_runtime::DeliverSeatMessageInput {
+                    command_id: CommandId::new(),
+                    seat: running.hull_seat_id(),
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Answer the waiting question".into(),
+                        }],
+                    ),
+                    execution: hull_runtime::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: None,
+                        route,
+                        max_output_tokens: None,
+                    },
                 },
-            })
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
     });
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
@@ -1031,23 +1034,26 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     )
     .unwrap();
     runtime
-        .send_to_seat(hull_runtime::DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Handle the waiting ordinary decision".into(),
-                }],
-            ),
-            execution: hull_runtime::SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: host_route.clone(),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Handle the waiting ordinary decision".into(),
+                    }],
+                ),
+                execution: hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: host_route.clone(),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -1246,23 +1252,26 @@ async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_questi
         })
         .unwrap();
     let delivery = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Help me choose".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: route.clone(),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Help me choose".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     delivery.wait_for_completion().await.unwrap();

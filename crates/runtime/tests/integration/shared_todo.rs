@@ -150,17 +150,20 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
         )]
     };
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: message().remove(0),
-            execution: SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: route.clone(),
-                max_output_tokens: Some(128),
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: message().remove(0),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: Some(128),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

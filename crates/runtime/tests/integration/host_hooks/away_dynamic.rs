@@ -74,23 +74,26 @@ fn dynamic_server(root: &std::path::Path) -> std::thread::JoinHandle<()> {
 async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
     let source = RunId::new();
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Choose".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: source,
-                work: None,
-                route: RouteId::from("local"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Choose".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: source,
+                    work: None,
+                    route: RouteId::from("local"),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

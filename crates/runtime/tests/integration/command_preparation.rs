@@ -58,7 +58,7 @@ async fn host_sends_path_like_and_malformed_builtin_text_literally() {
             },
         };
         runtime
-            .send_to_seat(input)
+            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
             .await
             .unwrap()
             .wait_for_completion()

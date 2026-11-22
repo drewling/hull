@@ -87,8 +87,14 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         .unwrap();
     let first = RunId::new();
     let worker = runtime.clone();
-    let active =
-        tokio::spawn(async move { worker.send_to_seat(host_model_message(seat, first)).await });
+    let active = tokio::spawn(async move {
+        worker
+            .send_to_seat_with_cancellation(
+                host_model_message(seat, first),
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+    });
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
@@ -122,15 +128,22 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         .selection;
     assert_eq!(saved.pending, Some(target.clone()));
     let duplicate = reopened
-        .send_to_seat(host_model_message(seat, first))
+        .send_to_seat_with_cancellation(
+            host_model_message(seat, first),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
+    let duplicate_started = match duplicate {
+        hull_runtime::SeatMessageDelivery::Submitted { started, .. }
+        | hull_runtime::SeatMessageDelivery::Queued { started, .. } => started.await,
+    };
     assert!(
         matches!(
-            duplicate.wait_for_start().await,
-            Err(hull_runtime::RuntimeError::Store(
+            duplicate_started,
+            Ok(Err(hull_runtime::RuntimeError::Store(
                 hull_store::StoreError::InvalidTransition
-            ))
+            )))
         ),
         "an existing run ID must reject admission at the Store run insert"
     );
@@ -149,13 +162,18 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         "a rejected admission must not call the provider"
     );
     let next = RunId::new();
-    reopened
-        .send_to_seat(host_model_message(seat, next))
-        .await
-        .unwrap()
-        .wait_for_start()
+    let next_delivery = reopened
+        .send_to_seat_with_cancellation(
+            host_model_message(seat, next),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
+    let next_started = match next_delivery {
+        hull_runtime::SeatMessageDelivery::Submitted { started, .. }
+        | hull_runtime::SeatMessageDelivery::Queued { started, .. } => started.await,
+    };
+    next_started.unwrap().unwrap();
     assert_eq!(
         reopened
             .run_record(None, next)
@@ -537,6 +555,10 @@ async fn wait_for_sentinel_gate(started: &Notify) {
         .unwrap();
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "This regression observes both queued sends and persisted route selection across their full delivery lifecycle."
+)]
 #[tokio::test]
 async fn explicit_sentinel_route_survives_queued_seat_delivery() {
     let root = tempfile::tempdir().unwrap();
@@ -557,13 +579,19 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
     let sender = runtime.clone();
     let first = tokio::spawn(async move {
         sender
-            .send_to_seat(sentinel_message(project, seat, task, first_run))
+            .send_to_seat_with_cancellation(
+                sentinel_message(project, seat, task, first_run),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
     });
     wait_for_sentinel_gate(&started).await;
     let second_run = RunId::new();
     let queued = runtime
-        .send_to_seat(sentinel_message(project, seat, task, second_run))
+        .send_to_seat_with_cancellation(
+            sentinel_message(project, seat, task, second_run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     let SeatMessageDelivery::Queued {
@@ -1141,23 +1169,26 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         .unwrap();
     let queued_run = RunId::new();
     let queued = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "queued".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: queued_run,
-                work: Some((Scope::of_project(project), task)),
-                route: RouteId::from("route-a"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "queued".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: queued_run,
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("route-a"),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     let SeatMessageDelivery::Queued {

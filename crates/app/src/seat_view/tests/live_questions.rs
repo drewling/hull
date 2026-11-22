@@ -192,12 +192,15 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
             .unwrap();
     } else {
         let delivery = executor
-            .block_on(runtime.send_to_seat(DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: target.seat,
-                message: original,
-                execution,
-            }))
+            .block_on(runtime.send_to_seat_with_cancellation(
+                DeliverSeatMessageInput {
+                    command_id: CommandId::new(),
+                    seat: target.seat,
+                    message: original,
+                    execution,
+                },
+                tokio_util::sync::CancellationToken::new(),
+            ))
             .unwrap();
         executor.block_on(delivery.wait_for_completion()).unwrap();
     }

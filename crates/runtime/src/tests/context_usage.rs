@@ -24,23 +24,26 @@ async fn generate_hull_response(
     text: &str,
 ) -> Result<(), RuntimeError> {
     let delivery = runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: hull_core::Message::new(
-                MessageId::new(),
-                hull_core::Role::User,
-                vec![hull_core::ContentBlock::Text {
-                    text: text.to_owned(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run,
-                work: None,
-                route: RouteId::from("scripted-route"),
-                max_output_tokens: Some(64),
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: hull_core::Message::new(
+                    MessageId::new(),
+                    hull_core::Role::User,
+                    vec![hull_core::ContentBlock::Text {
+                        text: text.to_owned(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await?;
     delivery.wait_for_completion().await
 }
