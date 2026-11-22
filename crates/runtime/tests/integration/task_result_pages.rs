@@ -12,6 +12,7 @@ use hull_store::Store;
 use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 use tokio::sync::Notify;
 
+mod host;
 mod provider;
 use provider::{CursorTampering, TaskResultPageHarness, changed_cursor};
 

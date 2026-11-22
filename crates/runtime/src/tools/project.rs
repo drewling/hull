@@ -46,6 +46,23 @@ pub(super) fn active_work_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn host_task_result_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.read_task_result",
+        serde_json::json!({
+            "type": "object",
+            "description": "Read the latest worker result for one task in an active project. Continue an incomplete transcript scan by passing next_cursor unchanged.",
+            "properties": {
+                "project_id": {"type": "string", "minLength": 1, "description": "ID of an active project."},
+                "task_id": {"type": "string", "minLength": 1, "description": "ID of a task in that project."},
+                "cursor": task_result_cursor_schema::host_cursor_schema()
+            },
+            "required": ["project_id", "task_id"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]

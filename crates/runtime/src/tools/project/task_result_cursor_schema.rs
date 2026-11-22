@@ -6,6 +6,40 @@ pub(super) fn cursor_schema() -> serde_json::Value {
     })
 }
 
+/// Keeps project-lead v3 cursors unchanged while requiring the Hull run attempt in v4.
+pub(super) fn host_cursor_schema() -> serde_json::Value {
+    let mut schema = cursor_schema();
+    if let Some(variants) = schema
+        .get_mut("oneOf")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for variant in variants {
+            let Some(object) = variant.as_object_mut() else {
+                continue;
+            };
+            if let Some(properties) = object
+                .get_mut("properties")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                if let Some(version) = properties.get_mut("version") {
+                    *version = serde_json::json!({"type":"integer", "enum":[4]});
+                }
+                properties.insert(
+                    "caller_attempt".into(),
+                    serde_json::json!({"type":"integer", "minimum":1}),
+                );
+            }
+            if let Some(required) = object
+                .get_mut("required")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                required.push(serde_json::json!("caller_attempt"));
+            }
+        }
+    }
+    schema
+}
+
 fn scan_cursor_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
