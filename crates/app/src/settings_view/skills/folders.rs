@@ -14,6 +14,8 @@ use gpui_component::{
 use hull_runtime::SkillSourceView;
 use std::path::Path;
 
+const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
+
 #[derive(Clone)]
 struct FolderDialogState {
     sources: Vec<SkillSourceView>,
@@ -43,7 +45,7 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
                 .label("Manage skill folders…")
                 .outline()
                 .small()
-                .w(px(crate::theme::SKILL_FOLDER_BUTTON_WIDTH))
+                .w(px(SKILL_FOLDER_BUTTON_WIDTH))
                 .h(px(crate::theme::CONTROL_HEIGHT)),
         )
         .title("Skill folders")
