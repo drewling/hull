@@ -267,6 +267,49 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    store.answer_decision(answer).unwrap();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.profile
+                .as_ref()
+                .is_some_and(|profile| profile.evidence.len() == 1)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).reset_focus.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("space");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).confirm_focus.is_focused(window));
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, _| {
+            !view.busy
+                && view
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.evidence.is_empty())
+        })
+        .await;
+    assert!(store.user_profile().unwrap().evidence.is_empty());
+}
+
+#[gpui::test]
 async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

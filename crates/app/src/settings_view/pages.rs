@@ -186,7 +186,13 @@ impl SettingsView {
                     .text_color(theme.text_muted),
             )
             .child(page.label())
-            .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)));
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if page == SettingsPage::Learned {
+                    this.show_learned(window, cx);
+                } else {
+                    this.select_page(page, cx);
+                }
+            }));
         div()
             .debug_selector(|| format!("settings-nav-{}", page.label()))
             .when(fill, |wrapper| wrapper.w_full().px(px(SIDEBAR_ROW_INSET)))
