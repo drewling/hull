@@ -12,6 +12,7 @@ use crate::{
     settings_view::{SettingsEvent, SettingsView},
 };
 
+mod choices;
 mod dialog;
 mod status;
 #[cfg(test)]
