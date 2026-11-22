@@ -21,7 +21,8 @@ Centred column, 720 max. Rows are newest first, one list, one scroll area. Older
 |---|---|
 | Loading | "Loading what happened while you were away..." under the interval line; header and Done real. |
 | Loaded | Loaded rows, newest first. A ghost "Load more" sits at the list end while more pages exist; no control on the last page. |
-| Load more failed | Keep loaded rows; at the list end "Couldn't load more items." with Retry. |
+| Loading more | Load more becomes disabled with the Hull spinner and "Loading more…" as its label; loaded rows stay in place and no second request starts while it runs. Only one page request is in flight at a time. |
+| Load more failed | Keep loaded rows; at the list end "Couldn't load more items." with Retry. Retry is enabled again only after the failed request has returned. |
 | Empty | "Nothing to show from your time away." No action. |
 | No interval | "No time away recorded yet." |
 | Failed, nothing loaded | "Could not load what happened while you were away." with Retry. Never looks like empty. |
@@ -32,6 +33,6 @@ Centred column, 720 max. Rows are newest first, one list, one scroll area. Older
 | Long content | Summary and reason wrap to two lines at most; references truncate. At about 700 wide the title may wrap before Done does. Fifty rows scroll inside the page. |
 
 ## Keys
-Focus lands on Done on open; Tab goes Done, actionable rows (Open decision, Enter or Space), then Load more or Retry at the list end. Done returns focus to the previous destination.
+Focus lands on Done on open; Tab goes Done, actionable rows (Open decision, Enter or Space), then Load more or Retry at the list end. Enter or Space on Load more starts one request; while it is in flight the control is disabled and ignores Enter, Space and clicks. Focus stays on the control after the page appends, or moves to the first new row if the control is gone. Done returns focus to the previous destination.
 The Hull chat header shows "Away is on" while Away is on; the switch stays in the sidebar footer.
 Reference: [Plane Inbox](../references/mobbin/10-plane-inbox.webp), [Plain overview](../references/mobbin/14-plain-project-overview.webp)
