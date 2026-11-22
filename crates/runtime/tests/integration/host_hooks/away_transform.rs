@@ -80,6 +80,10 @@ fn prepare_transform(
     (decision, serve_tool(root, arguments, "answer_decision"))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The test verifies one transformed answer cannot persist, resume, or bypass hook failure handling."
+)]
 #[tokio::test]
 async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durable() {
     let root = tempfile::tempdir().unwrap();
@@ -90,23 +94,26 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
         .runtime;
     let run = RunId::new();
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Answer the question".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run,
-                work: None,
-                route: RouteId::from("local"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Answer the question".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("local"),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

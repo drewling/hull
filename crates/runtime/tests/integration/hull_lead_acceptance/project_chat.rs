@@ -57,12 +57,15 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
     };
     let result = garden
         .runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: garden.lead,
-            message: message("Create one pod, then pause"),
-            execution: execution(source_run),
-        })
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: garden.lead,
+                message: message("Create one pod, then pause"),
+                execution: execution(source_run),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -131,12 +134,15 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
     assert_ne!(source_run, next_run);
     garden
         .runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: garden.lead,
-            message: message("Continue with the remaining work"),
-            execution: execution(next_run),
-        })
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: garden.lead,
+                message: message("Continue with the remaining work"),
+                execution: execution(next_run),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -215,23 +221,26 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
     let source_run = RunId::new();
     garden
         .runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: garden.lead,
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Please choose a direction".into(),
-                }],
-            ),
-            execution: SeatMessageExecution {
-                run: source_run,
-                work: Some((Scope::of_project(garden.project), task)),
-                route: RouteId::from("lead-route"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: garden.lead,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Please choose a direction".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: source_run,
+                    work: Some((Scope::of_project(garden.project), task)),
+                    route: RouteId::from("lead-route"),
+                    max_output_tokens: None,
+                },
             },
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

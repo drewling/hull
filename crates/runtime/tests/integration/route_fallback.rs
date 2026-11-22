@@ -93,7 +93,10 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
         );
         let run = RunId::new();
         runtime
-            .send_to_seat(message(run, runtime.hull_seat_id()))
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
             .unwrap()
             .wait_for_completion()
@@ -161,7 +164,7 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
     input.seat = seat;
     input.execution.work = Some((Scope::new(project, None, None).unwrap(), task));
     runtime
-        .send_to_seat(input)
+        .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
         .await
         .unwrap()
         .wait_for_completion()
@@ -208,7 +211,10 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
             runtime(root.path(), turns, vec![text_turn("Recovered")]);
         let run = RunId::new();
         let _result = runtime
-            .send_to_seat(message(run, runtime.hull_seat_id()))
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
             .unwrap()
             .wait_for_completion()
@@ -243,7 +249,10 @@ async fn authentication_and_cancellation_do_not_fall_back() {
         );
         let run = RunId::new();
         let _result = runtime
-            .send_to_seat(message(run, runtime.hull_seat_id()))
+            .send_to_seat_with_cancellation(
+                message(run, runtime.hull_seat_id()),
+                tokio_util::sync::CancellationToken::new(),
+            )
             .await
             .unwrap()
             .wait_for_completion()
@@ -308,7 +317,7 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
     let sending = runtime.clone();
     let task = tokio::spawn(async move {
         sending
-            .send_to_seat(input)
+            .send_to_seat_with_cancellation(input, tokio_util::sync::CancellationToken::new())
             .await?
             .wait_for_completion()
             .await
@@ -336,7 +345,10 @@ async fn exhausted_routes_fail_without_retrying_any_provider() {
     );
     let run = RunId::new();
     let _result = runtime
-        .send_to_seat(message(run, runtime.hull_seat_id()))
+        .send_to_seat_with_cancellation(
+            message(run, runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -366,7 +378,10 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
         .unwrap();
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat(message(run, runtime.hull_seat_id()))
+        .send_to_seat_with_cancellation(
+            message(run, runtime.hull_seat_id()),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     assert!(delivery.wait_for_completion().await.is_err());

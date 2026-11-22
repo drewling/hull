@@ -196,7 +196,10 @@ async fn submit_project_shell_run(
     run: RunId,
 ) -> hull_runtime::SeatMessageDelivery {
     runtime
-        .send_to_seat(project_shell_message(seat, project, task, run))
+        .send_to_seat_with_cancellation(
+            project_shell_message(seat, project, task, run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
 }
@@ -360,7 +363,10 @@ async fn foreground_outcome(command: &str, timeout: Option<u64>) -> hull_core::T
     let runtime = scripted_runtime(root.path(), project, provider).await;
     let run = RunId::new();
     runtime
-        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .send_to_seat_with_cancellation(
+            shell_message(&runtime, run, "scripted"),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -422,7 +428,10 @@ async fn concurrent_foreground_cancellation_reaps_child_without_replay() {
     let runtime = scripted_runtime(root.path(), project, provider.clone()).await;
     let run = RunId::new();
     let delivery = runtime
-        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .send_to_seat_with_cancellation(
+            shell_message(&runtime, run, "scripted"),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap();
     let marker = root.path().join("project/execution-count");
@@ -573,7 +582,10 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
     let run = RunId::new();
     let completed = runtime
-        .send_to_seat(shell_message(&runtime, run, "scripted"))
+        .send_to_seat_with_cancellation(
+            shell_message(&runtime, run, "scripted"),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -649,7 +661,10 @@ async fn shell_output_can_be_reconstructed(action: &'static str, fail: bool) {
         .unwrap();
     let run = RunId::new();
     let result = runtime
-        .send_to_seat(shell_message(&runtime, run, "local"))
+        .send_to_seat_with_cancellation(
+            shell_message(&runtime, run, "local"),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()

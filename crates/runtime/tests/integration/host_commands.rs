@@ -85,7 +85,10 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
     let run = RunId::new();
     let activity = runtime.prepare_tool_activity(run).unwrap();
     runtime
-        .send_to_seat(input(&runtime, "Check work", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "Check work", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -114,7 +117,10 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let (runtime, provider) = setup(root.path());
     let run = RunId::new();
     runtime
-        .send_to_seat(input(&runtime, "/review changes", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "/review changes", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -163,7 +169,10 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     assert_eq!(provider.request_count(), 0);
     let run = RunId::new();
     runtime
-        .send_to_seat(input(&runtime, "/review", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "/review", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -235,7 +244,10 @@ async fn host_model_can_load_user_skill_without_project_authority() {
     .unwrap();
     let run = RunId::new();
     runtime
-        .send_to_seat(input(&runtime, "Use the review skill", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "Use the review skill", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -315,7 +327,10 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
     );
     let run = RunId::new();
     runtime
-        .send_to_seat(input(&runtime, "Use the Hull work skill", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "Use the Hull work skill", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -342,7 +357,10 @@ async fn built_in_skill_shortcut_pins_hull_source_and_content() {
     let (runtime, provider) = setup(root.path());
     let run = RunId::new();
     runtime
-        .send_to_seat(input(&runtime, "/hull-team", run))
+        .send_to_seat_with_cancellation(
+            input(&runtime, "/hull-team", run),
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
@@ -532,7 +550,10 @@ async fn host_command_file_reference_is_rejected_without_project_and_does_not_di
     let (runtime, provider) = setup(root.path());
     assert!(
         runtime
-            .send_to_seat(input(&runtime, "/review", RunId::new()))
+            .send_to_seat_with_cancellation(
+                input(&runtime, "/review", RunId::new()),
+                tokio_util::sync::CancellationToken::new()
+            )
             .await
             .is_err()
     );

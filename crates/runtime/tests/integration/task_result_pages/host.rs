@@ -142,21 +142,24 @@ async fn host_result_rejects_a_cursor_from_another_attempt() {
 
 async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
     runtime
-        .send_to_seat(DeliverSeatMessageInput {
-            command_id: CommandId::new(),
-            seat: runtime.hull_seat_id(),
-            execution: SeatMessageExecution {
-                run,
-                work: None,
-                route: RouteId::from("fixture"),
-                max_output_tokens: None,
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("fixture"),
+                    max_output_tokens: None,
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text { text: text.into() }],
+                ),
             },
-            message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
-        })
+            tokio_util::sync::CancellationToken::new(),
+        )
         .await
         .unwrap()
         .wait_for_completion()
