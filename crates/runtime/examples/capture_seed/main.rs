@@ -772,7 +772,7 @@ fn seed_tool_rows(
             "project.write_file",
             serde_json::json!({"path": "blocked.md", "content": "Not written"}),
             Some(ToolOutcome::Denied {
-                reason: "A project rule stopped this operation.".into(),
+                reason: "A project rule stopped this.".into(),
             }),
         ),
         (

@@ -167,7 +167,7 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
 
 fn tool_call_status_icon(result: &ToolResult) -> gpui_component::IconName {
     match result.outcome() {
-        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::Check,
+        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::LoaderCircle,
         hull_core::ToolOutcome::Denied { .. } => gpui_component::IconName::CircleAlert,
         hull_core::ToolOutcome::Cancelled => gpui_component::IconName::CircleX,
         hull_core::ToolOutcome::Error { .. } => gpui_component::IconName::TriangleAlert,
@@ -615,7 +615,7 @@ mod denial_status_tests {
         assert_eq!(visible_tool_call_status(Some(&completed)), None);
         assert!(matches!(
             tool_call_status_icon(&completed),
-            gpui_component::IconName::Check
+            gpui_component::IconName::LoaderCircle
         ));
         assert_eq!(visible_tool_call_status(None), None);
         assert_eq!(visible_tool_call_status(Some(&unavailable)), None);
