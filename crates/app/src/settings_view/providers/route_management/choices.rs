@@ -15,6 +15,8 @@ use crate::{
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 
+const PROVIDER_CHOICE_ROW_VERTICAL_PADDING: f32 = spacing::SM - spacing::XXXS / 2.0;
+
 pub(super) fn render_provider_choices(
     weak: &gpui::WeakEntity<SettingsView>,
     cx: &mut App,
@@ -72,7 +74,7 @@ fn render_provider_choice(
         .w_full()
         .h_auto()
         .px(px(spacing::SM))
-        .py(px(spacing::SM))
+        .py(px(PROVIDER_CHOICE_ROW_VERTICAL_PADDING))
         .when(index > 0, |button| {
             button.border_t_1().border_color(theme.border)
         })
