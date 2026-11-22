@@ -82,6 +82,60 @@ async fn host_result_pages_continue_with_attempt_bound_cursors() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn host_result_rejects_a_cursor_from_another_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let result = "worker-result-".repeat(12_000);
+    let (target, _worker, _lead, _other_task) = setup(root.path(), &result).await;
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call_number, messages| match call_number {
+            0 => tool_turn(
+                "host-result-start",
+                "project.read_task_result",
+                serde_json::json!({"project_id": target.project, "task_id": target.task}),
+            ),
+            1 => {
+                let mut cursor = latest_cursor(messages).expect("first page cursor");
+                let attempt = cursor["caller_attempt"]
+                    .as_u64()
+                    .expect("attempt-bound cursor");
+                cursor["caller_attempt"] = serde_json::json!(attempt + 1);
+                tool_turn(
+                    "host-result-forged-cursor",
+                    "project.read_task_result",
+                    serde_json::json!({
+                        "project_id": target.project,
+                        "task_id": target.task,
+                        "cursor": cursor
+                    }),
+                )
+            }
+            _ => text_turn("The stale cursor was rejected."),
+        },
+    ));
+    let runtime = runtime(root.path(), target.project, provider.clone());
+    runtime.pin_project_roots().await.unwrap();
+    send_host(&runtime, RunId::new(), "Read the worker result").await;
+
+    provider.requests(|requests| {
+        let outcomes = requests
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => Some(result.outcome()),
+                _ => None,
+            });
+        assert!(outcomes.into_iter().any(|outcome| matches!(
+            outcome,
+            ToolOutcome::Error { code, .. } if code == "invalid_cursor"
+        )));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
     runtime
         .send_to_seat(DeliverSeatMessageInput {
