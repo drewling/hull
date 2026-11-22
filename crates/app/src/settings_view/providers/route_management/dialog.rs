@@ -90,13 +90,7 @@ fn open_add_dialog(
         });
         let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
         let footer = render_dialog_footer(&display, enabled, weak_content.clone(), app);
-        configured_add_dialog(
-            dialog,
-            display,
-            footer,
-            weak_content.clone(),
-            weak_close.clone(),
-        )
+        configured_add_dialog(dialog, display, footer, &weak_content, weak_close.clone())
     });
 }
 
@@ -104,7 +98,7 @@ fn configured_add_dialog(
     dialog: Dialog,
     display: AddDialogDisplay,
     footer: AnyElement,
-    weak_content: gpui::WeakEntity<SettingsView>,
+    weak_content: &gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
 ) -> Dialog {
     let content_entity = weak_content.clone();
@@ -125,7 +119,7 @@ fn configured_add_dialog(
         .close_button(false)
         .footer(footer)
         .content(move |content, _window, app| {
-            render_add_content(content, &display, content_entity.clone(), app)
+            render_add_content(content, &display, &content_entity, app)
         })
         // Enter activates the focused provider choice; it must not confirm-close this chooser.
         .on_ok(|_, _, _| false)
@@ -159,7 +153,7 @@ fn setup_fields_present(display: &AddDialogDisplay, cx: &App) -> bool {
 fn render_add_content(
     content: DialogContent,
     display: &AddDialogDisplay,
-    weak: gpui::WeakEntity<SettingsView>,
+    weak: &gpui::WeakEntity<SettingsView>,
     cx: &mut App,
 ) -> DialogContent {
     let (title, subtitle) = dialog_heading(display.provider);
@@ -170,9 +164,9 @@ fn render_add_content(
     let title_size = if frame_layout { TITLE_SIZE } else { BODY_SIZE };
     let subtitle_size = if frame_layout { BODY_SIZE } else { META_SIZE };
     let body = if let Some(provider) = display.provider {
-        render_setup(&provider, display, &weak, cx)
+        render_setup(&provider, display, weak, cx)
     } else {
-        super::choices::render_provider_choices(&weak, cx)
+        super::choices::render_provider_choices(weak, cx)
     };
     let content_gap = match display.provider {
         None => spacing::LG - spacing::XXS,
