@@ -22,7 +22,6 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 struct ReloadRequest {
     data: RuntimeModelData,
     seat: SeatId,
-    generation: u64,
     inspect_credentials: bool,
     discovery_routes: Vec<RouteId>,
     discovery_cancellation: CancellationToken,
@@ -42,7 +41,7 @@ where
 
 impl ModelPicker {
     pub(super) fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
-        self.cancel_discovery();
+        self.cancel_reload();
         self.credential_notice = None;
         if inspect_credentials {
             self.discovered_models.clear();
@@ -56,7 +55,6 @@ impl ModelPicker {
             cx.notify();
             return;
         };
-        self.generation = self.generation.wrapping_add(1);
         self.loading = true;
         self.status = Some(super::LOADING_MODEL_STATUS.to_owned());
         self.error = None;
@@ -83,16 +81,19 @@ impl ModelPicker {
         let request = ReloadRequest {
             data: self.data.clone(),
             seat,
-            generation: self.generation,
             inspect_credentials,
             discovery_routes,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
         };
-        cx.spawn(async move |this, cx| {
+        self.reload_task = Some(cx.spawn(async move |this, cx| {
             run_reload(this, cx, request, settings).await;
-        })
-        .detach();
+        }));
+    }
+
+    pub(super) fn cancel_reload(&mut self) {
+        self.cancel_discovery();
+        drop(self.reload_task.take());
     }
 
     pub(super) fn cancel_discovery(&mut self) {
@@ -132,9 +133,6 @@ async fn run_reload(
     if let Some((selection, settings)) = observation_target {
         let notice = observe_credentials(&request, &selection, &settings, cx).await;
         this.update(cx, |this, cx| {
-            if this.generation != request.generation {
-                return;
-            }
             this.credential_notice = Some(notice);
             this.sync_open_menu(cx);
             cx.notify();
@@ -166,9 +164,6 @@ fn update_selection(
     settings: Result<HostProviderRouteSettings, String>,
     cx: &mut Context<ModelPicker>,
 ) -> Option<(SeatModelSelectionView, HostProviderRouteSettings)> {
-    if this.generation != request.generation {
-        return None;
-    }
     this.loading = false;
     let observation_target = match (selection, settings) {
         (Ok(selection), Ok(settings)) => {
@@ -288,7 +283,7 @@ fn update_discovered_models(
     status: Option<&'static str>,
     cx: &mut Context<ModelPicker>,
 ) {
-    if this.generation != request.generation || request.discovery_cancellation.is_cancelled() {
+    if request.discovery_cancellation.is_cancelled() {
         return;
     }
     this.discovered_models = models;
