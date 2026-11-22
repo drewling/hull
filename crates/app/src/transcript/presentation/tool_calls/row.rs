@@ -1,0 +1,51 @@
+use super::{
+    ToolFileCardDetails, ToolResult, div, px, render_tool_card_title, tool_call_status,
+    visible_tool_call_status,
+};
+use crate::theme::ActiveHullTheme as _;
+use gpui::prelude::*;
+
+pub(super) fn render_tool_call_row(
+    name: &str,
+    file_details: Option<&ToolFileCardDetails>,
+    result: Option<&ToolResult>,
+    expanded: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let (_, status_color) = tool_call_status(result, cx);
+    let status_icon = match result {
+        Some(result) => gpui_component::Icon::new(super::tool_call_status_icon(result))
+            .size(px(crate::theme::ICON_SIZE))
+            .text_color(status_color)
+            .into_any_element(),
+        None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
+    };
+    let disclosure_icon = gpui_component::Icon::new(if expanded {
+        gpui_component::IconName::ChevronDown
+    } else {
+        gpui_component::IconName::ChevronRight
+    })
+    .size(px(crate::theme::ICON_SIZE))
+    .text_color(cx.hull_theme().text_muted);
+    let mut row = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::SM))
+        .child(div().flex_none().child(status_icon))
+        .child(render_tool_card_title(
+            name,
+            file_details.and_then(|details| details.preview.as_deref()),
+            cx,
+        ));
+    if let Some(status) = visible_tool_call_status(result) {
+        row = row.child(
+            div()
+                .flex_none()
+                .text_size(px(crate::theme::META_SIZE))
+                .text_color(status_color)
+                .child(status),
+        );
+    }
+    row.child(div().flex_none().child(disclosure_icon))
+}

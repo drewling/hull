@@ -1,3 +1,5 @@
+mod row;
+
 use super::{
     Button, ButtonVariants, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS,
     MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, Selectable,
@@ -58,22 +60,7 @@ fn render_tool_call_card(
         .get(&(message_key.run(), call.id()));
     let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
-    let (status, status_color) = tool_call_status(result, cx);
-    let status_icon = match result {
-        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
-            .size(px(crate::theme::ICON_SIZE))
-            .text_color(status_color)
-            .into_any_element(),
-        None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
-    };
-    let visible_status = visible_tool_call_status(result);
-    let disclosure_icon = gpui_component::Icon::new(if expanded {
-        gpui_component::IconName::ChevronDown
-    } else {
-        gpui_component::IconName::ChevronRight
-    })
-    .size(px(crate::theme::ICON_SIZE))
-    .text_color(cx.hull_theme().text_muted);
+    let status = tool_call_status(result, cx).0;
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
@@ -87,29 +74,7 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let mut row = div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::SM))
-        .child(div().flex_none().child(status_icon))
-        .child(render_tool_card_title(
-            &name,
-            file_details
-                .as_ref()
-                .and_then(|details| details.preview.as_deref()),
-            cx,
-        ));
-    if let Some(status) = visible_status {
-        row = row.child(
-            div()
-                .flex_none()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(status_color)
-                .child(status),
-        );
-    }
-    row = row.child(div().flex_none().child(disclosure_icon));
+    let row = row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx);
     let mut card = div()
         .w_full()
         .px(px(crate::theme::spacing::MD))
