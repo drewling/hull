@@ -206,3 +206,92 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
         Err(StoreError::InvalidTransition)
     ));
 }
+
+#[test]
+fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    store
+        .create_project(project, "Project", root.path())
+        .unwrap();
+    let worker = SeatId::new();
+    let task = TaskId::new();
+    let worker_run = start_run(&store, project, worker, task);
+    let message = MessageId::new();
+    store
+        .append_transcript(
+            worker_run,
+            AttemptId::FIRST,
+            &assistant_message(message, &"large result ".repeat(1200)),
+        )
+        .unwrap();
+    store
+        .finish_run(worker_run, RunState::Completed, worker, None)
+        .unwrap();
+    let hull_run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: hull_run,
+            target: RunTarget::Host,
+            seat: store.hull_seat_id(),
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+
+    let first = store
+        .latest_task_result_page_for_hull_owner(
+            hull_run,
+            AttemptId::FIRST,
+            project,
+            task,
+            TaskResultPageRequest::Start,
+        )
+        .unwrap()
+        .unwrap();
+    let cursor = match first {
+        TaskResultPage::Scanning { cursor, .. } => cursor,
+        TaskResultPage::Text {
+            next_cursor: Some(cursor),
+            ..
+        } => cursor,
+        TaskResultPage::Text {
+            next_cursor: None, ..
+        } => panic!("large result should continue"),
+        TaskResultPage::NoResult { .. } => panic!("completed result should be readable"),
+    };
+    let mut encoded = serde_json::to_value(cursor).unwrap();
+    encoded["caller_attempt"] = serde_json::to_value(AttemptId::FIRST.next().unwrap()).unwrap();
+    let forged: TaskResultCursor = serde_json::from_value(encoded).unwrap();
+    assert!(matches!(
+        store.latest_task_result_page_for_hull_owner(
+            hull_run,
+            AttemptId::FIRST,
+            project,
+            task,
+            TaskResultPageRequest::Continue(forged),
+        ),
+        Err(StoreError::InvalidCursor)
+    ));
+    assert!(matches!(
+        store.latest_task_result_page_for_hull_owner(
+            hull_run,
+            AttemptId::FIRST.next().unwrap(),
+            project,
+            task,
+            TaskResultPageRequest::Start,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+    assert!(matches!(
+        store.latest_task_result_page_for_hull_owner(
+            worker_run,
+            AttemptId::FIRST,
+            project,
+            task,
+            TaskResultPageRequest::Start,
+        ),
+        Err(StoreError::WrongOwner)
+    ));
+}

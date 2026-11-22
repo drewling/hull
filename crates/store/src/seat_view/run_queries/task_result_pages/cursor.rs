@@ -1,6 +1,6 @@
 use super::{TaskResultScanCandidate, TaskResultScope, TaskTextStreamCursor, TaskTranscriptRow};
 use crate::{StoreError, cursor_signing::CursorKeyFile};
-use hull_core::{MessageId, ProjectId, RunId, SeatId, TaskId};
+use hull_core::{AttemptId, MessageId, ProjectId, RunId, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -11,6 +11,8 @@ pub enum TaskResultCursor {
         project: ProjectId,
         task: TaskId,
         caller_run: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller_attempt: Option<AttemptId>,
         caller_owner: SeatId,
         target_run: RunId,
         high_water_sequence: u64,
@@ -25,6 +27,8 @@ pub enum TaskResultCursor {
         project: ProjectId,
         task: TaskId,
         caller_run: RunId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller_attempt: Option<AttemptId>,
         caller_owner: SeatId,
         target_run: RunId,
         high_water_sequence: u64,
@@ -54,10 +58,11 @@ impl TaskResultCursor {
     pub(super) fn scan(cursor: &TaskResultScanCursor) -> Self {
         let scope = cursor.scope;
         Self::Scan {
-            version: 3,
+            version: scope_version(scope),
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
+            caller_attempt: scope.caller_attempt,
             caller_owner: scope.caller_owner,
             target_run: scope.target_run,
             high_water_sequence: scope.high_water_sequence,
@@ -75,10 +80,11 @@ impl TaskResultCursor {
         stream: TaskTextStreamCursor,
     ) -> Self {
         Self::Text {
-            version: 3,
+            version: scope_version(scope),
             project: scope.project,
             task: scope.task,
             caller_run: scope.caller_run,
+            caller_attempt: scope.caller_attempt,
             caller_owner: scope.caller_owner,
             target_run: scope.target_run,
             high_water_sequence: scope.high_water_sequence,
@@ -97,7 +103,7 @@ impl TaskResultCursor {
     }
 
     pub(crate) fn sign(&mut self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 3 {
+        if self.version() != scope_version(self.scope()) {
             return Err(StoreError::InvalidCursor);
         }
         self.set_mac(String::new());
@@ -108,7 +114,7 @@ impl TaskResultCursor {
     }
 
     pub(crate) fn verify(&self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
-        if self.version() != 3 {
+        if self.version() != scope_version(self.scope()) {
             return Err(StoreError::InvalidCursor);
         }
         let payload = self.unsigned_payload()?;
@@ -121,6 +127,7 @@ impl TaskResultCursor {
                 project,
                 task,
                 caller_run,
+                caller_attempt,
                 caller_owner,
                 target_run,
                 high_water_sequence,
@@ -130,12 +137,14 @@ impl TaskResultCursor {
                 project,
                 task,
                 caller_run,
+                caller_attempt,
                 caller_owner,
                 target_run,
                 high_water_sequence,
                 ..
             } => TaskResultScope {
                 caller_run: *caller_run,
+                caller_attempt: *caller_attempt,
                 caller_owner: *caller_owner,
                 project: *project,
                 task: *task,
@@ -151,6 +160,7 @@ impl TaskResultCursor {
                 project,
                 task,
                 caller_run,
+                caller_attempt,
                 caller_owner,
                 target_run,
                 high_water_sequence,
@@ -160,6 +170,7 @@ impl TaskResultCursor {
             } => Ok(TaskResultScanCursor {
                 scope: TaskResultScope {
                     caller_run: *caller_run,
+                    caller_attempt: *caller_attempt,
                     caller_owner: *caller_owner,
                     project: *project,
                     task: *task,
@@ -196,4 +207,8 @@ impl TaskResultCursor {
             Self::Scan { mac, .. } | Self::Text { mac, .. } => *mac = value,
         }
     }
+}
+
+fn scope_version(scope: TaskResultScope) -> u8 {
+    if scope.caller_attempt.is_some() { 4 } else { 3 }
 }
