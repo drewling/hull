@@ -1,5 +1,6 @@
 use crate::{
-    ProjectId, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId, ToolCall, ToolOutcome,
+    AttemptId, ProjectId, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId, ToolCall,
+    ToolExecutionContext, ToolOutcome,
 };
 use hull_core::{ContentBlock, RunState};
 use hull_store::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
@@ -10,6 +11,27 @@ use tokio_util::sync::CancellationToken;
 #[serde(deny_unknown_fields)]
 struct ReadProjectTaskResultArguments {
     task_id: TaskId,
+    cursor: Option<TaskResultCursor>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadHostTaskResultArguments {
+    project_id: ProjectId,
+    task_id: TaskId,
+    cursor: Option<TaskResultCursor>,
+}
+
+#[derive(Clone, Copy)]
+enum TaskResultCaller {
+    Project { run: RunId, owner: SeatId },
+    Hull { run: RunId, attempt: AttemptId },
+}
+
+struct TaskResultReadInput {
+    project: ProjectId,
+    task: TaskId,
+    caller: TaskResultCaller,
     cursor: Option<TaskResultCursor>,
 }
 
@@ -32,15 +54,79 @@ pub(crate) async fn read_project_task_result(
             message: "pass a task_id from the current project".into(),
         };
     };
-    let cursor_supplied = arguments.cursor.is_some();
-    let task = arguments.task_id;
-    let request = arguments.cursor.map_or(
+    read_task_result_page(
+        runtime,
+        TaskResultReadInput {
+            project,
+            task: arguments.task_id,
+            caller: TaskResultCaller::Project { run, owner },
+            cursor: arguments.cursor,
+        },
+        cancellation,
+    )
+    .await
+}
+
+pub(crate) async fn read_host_task_result(
+    runtime: &Runtime,
+    context: &ToolExecutionContext,
+    call: &ToolCall,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let Ok(arguments) =
+        serde_json::from_value::<ReadHostTaskResultArguments>(call.arguments().clone())
+    else {
+        return ToolOutcome::Error {
+            code: "invalid_arguments".into(),
+            message: "pass a project_id and task_id from an active project".into(),
+        };
+    };
+    read_task_result_page(
+        runtime,
+        TaskResultReadInput {
+            project: arguments.project_id,
+            task: arguments.task_id,
+            caller: TaskResultCaller::Hull {
+                run: context.run.run,
+                attempt: context.attempt,
+            },
+            cursor: arguments.cursor,
+        },
+        cancellation,
+    )
+    .await
+}
+
+async fn read_task_result_page(
+    runtime: &Runtime,
+    input: TaskResultReadInput,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let TaskResultReadInput {
+        project,
+        task,
+        caller,
+        cursor,
+    } = input;
+    let cursor_supplied = cursor.is_some();
+    let request = cursor.map_or(
         TaskResultPageRequest::Start,
         TaskResultPageRequest::Continue,
     );
     let result = runtime
-        .store_call(move |store| {
-            store.latest_task_result_page_for_owner(run, owner, project, task, request)
+        .store_call(move |store| match caller {
+            TaskResultCaller::Project { run, owner } => {
+                store.latest_task_result_page_for_owner(run, owner, project, task, request)
+            }
+            TaskResultCaller::Hull { run, attempt } => {
+                store.latest_task_result_page_for_hull_owner(run, attempt, project, task, request)
+            }
         })
         .await;
     if cancellation.is_cancelled() {
