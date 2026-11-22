@@ -321,7 +321,6 @@ pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
-pub const FOLLOW_LATEST_ICON_SIZE: f32 = 14.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
 /// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
