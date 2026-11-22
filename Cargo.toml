@@ -26,6 +26,9 @@ split-debuginfo = "unpacked"
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
+[profile.release]
+strip = "symbols"
+
 [workspace.dependencies]
 apple-native-keyring-store = { version = "=1.0.2", default-features = false, features = ["keychain"] }
 bzip2 = "=0.6.1"
