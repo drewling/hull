@@ -319,6 +319,11 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         &mut window,
         "OpenAI-compatible. Local servers and compatible APIs",
     );
+    window
+        .condition(&settings, |view, _| {
+            view.provider_profiles.route_management.flow.is_some()
+        })
+        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.update(|window, cx| {
