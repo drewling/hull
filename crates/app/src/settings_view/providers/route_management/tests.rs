@@ -90,7 +90,7 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
     click_label(&mut window, "Add provider");
     click_label(&mut window, "OpenAI. Connect with an API key");
     set_synthetic_api_key(&mut window, &settings);
-    click_label(&mut window, "Close");
+    click_label(&mut window, "Cancel");
     window
         .condition(&settings, |view, _| {
             view.provider_profiles.route_management.flow.is_none()
@@ -223,7 +223,7 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         })
         .await;
     set_synthetic_api_key(&mut window, &settings);
-    click_label(&mut window, "Close");
+    click_label(&mut window, "Cancel");
     window
         .condition(&settings, |view, _| {
             view.provider_profiles.route_management.flow.is_none()
@@ -253,7 +253,7 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         key_was_cleared,
         "cancel clears the API key from the next setup"
     );
-    click_label(&mut window, "Close");
+    click_label(&mut window, "Cancel");
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
@@ -481,7 +481,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
 fn cancel_provider_setup(window: &mut VisualTestContext) {
     click_label(window, "Add provider");
     click_label(window, "OpenAI. Connect with an API key");
-    click_label(window, "Close");
+    click_label(window, "Cancel");
 }
 
 async fn reopen_provider_settings(

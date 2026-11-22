@@ -20,6 +20,7 @@ use crate::{
 use super::{AddDialogDisplay, RouteManagement};
 
 const ADD_PROVIDER_DIALOG_WIDTH: f32 = 504.0;
+const MODEL_LOOKUP_BUTTON_WIDTH: f32 = 120.0;
 
 pub(super) fn render_add_dialog(
     route_management: &RouteManagement,
@@ -94,6 +95,7 @@ fn configured_add_dialog(
     let content_entity = weak_content.clone();
     dialog
         .width(px(ADD_PROVIDER_DIALOG_WIDTH))
+        .close_button(false)
         .content(move |content, _window, app| {
             let current = weak_content.update(app, |view, _cx| {
                 let route_management = &view.provider_profiles.route_management;
@@ -146,6 +148,8 @@ fn render_add_content(
         super::choices::render_provider_choices(&weak, cx)
     };
     content
+        .pl(px(spacing::LG))
+        .pr(px(spacing::LG))
         .child(
             div()
                 .w_full()
@@ -246,10 +250,10 @@ fn render_dialog_footer(
     };
     div()
         .w_full()
-        .mx(px(-spacing::MD))
+        .mx(px(-spacing::LG))
         .border_t_1()
         .border_color(theme.border)
-        .child(footer.px(px(spacing::MD)).pt(px(spacing::SM)))
+        .child(footer.px(px(spacing::LG)).pt(px(spacing::SM)))
         .into_any_element()
 }
 
@@ -260,6 +264,7 @@ fn render_find_models_button(
 ) -> Button {
     let can_check = setup_fields_present(display, cx);
     Button::new("provider-find-models")
+        .w(px(MODEL_LOOKUP_BUTTON_WIDTH))
         .label(if display.previewing {
             "Checking…"
         } else {
@@ -387,7 +392,7 @@ fn render_model_field(
                 .w_full()
                 .items_center()
                 .gap(px(spacing::SM))
-                .child(select)
+                .child(div().flex_1().min_w_0().child(select))
                 .child(find),
         )
         .child(
@@ -410,7 +415,7 @@ fn render_model_selector(
     let model_ids = display.models.clone();
     let selection_weak = weak.clone();
     Button::new("provider-model-select")
-        .flex_1()
+        .w_full()
         .min_w_0()
         .small()
         .outline()
