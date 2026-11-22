@@ -131,7 +131,7 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
         .text_left()
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
-        .text_color(theme.text)
+        .text_color(theme.text_muted)
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
     if let Some(preview) = preview {
