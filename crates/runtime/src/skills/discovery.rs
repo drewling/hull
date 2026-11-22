@@ -7,6 +7,7 @@ use crate::{SkillSourceScope, skills::SkillSourceId};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use tokio::sync::oneshot;
 
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub struct GitHubSkillRepositoryId {
@@ -125,6 +126,14 @@ pub struct GitHubSkillInstallPreview {
 }
 
 impl GitHubSkillInstallPreview {
+    pub fn candidate(&self) -> &GitHubSkillCandidate {
+        &self.candidate
+    }
+
+    pub fn destination(&self) -> &GitHubSkillDestination {
+        &self.destination
+    }
+
     pub fn source_root(&self) -> &Path {
         &self.source_root
     }
@@ -132,6 +141,19 @@ impl GitHubSkillInstallPreview {
     pub fn target_path(&self) -> &Path {
         &self.target_path
     }
+}
+
+/// One Runtime-issued candidate and target awaiting an explicit App confirmation.
+pub struct GitHubSkillInstallRequest {
+    pub id: uuid::Uuid,
+    pub preview: GitHubSkillInstallPreview,
+    pub response: oneshot::Sender<GitHubSkillInstallRequestResult>,
+}
+
+/// App's terminal answer for one pending installation request.
+pub enum GitHubSkillInstallRequestResult {
+    Completed(Result<GitHubSkillInstallOutcome, crate::RuntimeError>),
+    CancelledNoWrite,
 }
 
 #[derive(Debug, Eq, PartialEq)]

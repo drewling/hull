@@ -1,7 +1,10 @@
 use super::{
     Runtime, RuntimeError, SkillConfiguration, SkillSourceScope,
     discovery::source_roots,
-    storage::{github_repositories_configuration_path, read_configuration, write_configuration},
+    storage::{
+        github_repositories_configuration_path, github_skill_agent_install_configuration_path,
+        read_configuration, write_configuration,
+    },
 };
 use crate::skills::{
     SkillScope,
@@ -21,6 +24,11 @@ struct GitHubRepositoryConfiguration {
     repositories: Vec<GitHubSkillRepositoryId>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct GitHubSkillAgentInstallConfiguration {
+    enabled: bool,
+}
+
 const SUGGESTED_REPOSITORIES: &[(&str, &str, &str)] = &[
     ("anthropics", "skills", "Anthropic-maintained agent skills."),
     (
@@ -31,6 +39,32 @@ const SUGGESTED_REPOSITORIES: &[(&str, &str, &str)] = &[
 ];
 
 impl Runtime {
+    /// Reads the default-off preference for the shared agent skill install tool.
+    pub async fn github_skill_agent_install_enabled(&self) -> Result<bool, RuntimeError> {
+        let path = github_skill_agent_install_configuration_path(&self.inner.artifact_root);
+        let lock = Arc::clone(&self.inner.skill_config_lock);
+        self.blocking_call(move || {
+            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            Ok(read_configuration::<GitHubSkillAgentInstallConfiguration>(&path)?.enabled)
+        })
+        .await
+    }
+
+    /// Persists whether agents may request a user-confirmed GitHub skill installation.
+    pub async fn set_github_skill_agent_install_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<(), RuntimeError> {
+        let path = github_skill_agent_install_configuration_path(&self.inner.artifact_root);
+        let lock = Arc::clone(&self.inner.skill_config_lock);
+        self.blocking_call(move || {
+            let _guard = lock.lock().map_err(|_| RuntimeError::StoreWorkerFailed)?;
+            let _: GitHubSkillAgentInstallConfiguration = read_configuration(&path)?;
+            write_configuration(&path, &GitHubSkillAgentInstallConfiguration { enabled })
+        })
+        .await
+    }
+
     /// Lists user-added public GitHub sources and unpersisted repository suggestions.
     pub async fn github_skill_repositories(&self) -> Result<GitHubSkillRepositories, RuntimeError> {
         let path = github_repositories_configuration_path(&self.inner.artifact_root);
@@ -208,6 +242,61 @@ mod tests {
     use hull_store::Store;
     use std::fs;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn agent_install_preference_defaults_off_and_persists_across_runtime_reopen() {
+        let scratch = TempDir::new().unwrap();
+        let store_path = scratch.path().join("hull.sqlite");
+        let artifact_root = scratch.path().join("artifacts");
+        let runtime = Runtime::new(
+            Store::open(&store_path).unwrap(),
+            artifact_root.clone(),
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(!runtime.github_skill_agent_install_enabled().await.unwrap());
+        runtime
+            .set_github_skill_agent_install_enabled(true)
+            .await
+            .unwrap();
+        assert!(runtime.github_skill_agent_install_enabled().await.unwrap());
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
+
+        let reopened = Runtime::new(
+            Store::open(&store_path).unwrap(),
+            artifact_root,
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(reopened.github_skill_agent_install_enabled().await.unwrap());
+        reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_agent_install_preference_is_preserved_when_a_toggle_write_fails() {
+        let scratch = TempDir::new().unwrap();
+        let artifact_root = scratch.path().join("artifacts");
+        let path = super::github_skill_agent_install_configuration_path(&artifact_root);
+        let invalid = b"{invalid";
+        fs::write(&path, invalid).unwrap();
+        let runtime = Runtime::new(
+            Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+            artifact_root,
+            Vec::<Route>::new(),
+            Vec::new(),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            runtime.set_github_skill_agent_install_enabled(true).await,
+            Err(crate::RuntimeError::SkillConfigurationInvalid)
+        ));
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
 
     #[tokio::test]
     async fn repository_add_over_limit_preserves_the_last_readable_configuration() {
