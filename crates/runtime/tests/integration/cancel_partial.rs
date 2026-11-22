@@ -478,13 +478,13 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let (runtime, provider) =
         runtime_with_gate(root.path(), started_provider.clone(), release.clone());
     let mut admitted = runtime.subscribe_run_admitted();
-    let mut provisional = runtime.subscribe_provisional();
     let run = RunId::new();
 
     let hull_runtime::SeatMessageDelivery::Submitted {
         run: submitted_run,
         started,
         mut completion,
+        mut handle,
     } = runtime
         .send_to_seat_with_cancellation(
             message(runtime.hull_seat_id(), run),
@@ -515,10 +515,20 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     )
     .await
     .unwrap();
+    let context_reset =
+        tokio::time::timeout(std::time::Duration::from_secs(10), handle.deltas.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(context_reset.run, run);
+    assert_eq!(
+        context_reset.context_usage,
+        Some(hull_runtime::ContextUsageState::Unknown)
+    );
     let delta = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let delta = provisional.recv().await.unwrap();
-            if delta.run == run && !delta.text.is_empty() {
+            let delta = handle.deltas.recv().await.unwrap();
+            if !delta.text.is_empty() {
                 break delta;
             }
         }
@@ -534,6 +544,17 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
 
     release.notify_one();
     completion.await.unwrap().unwrap();
+    let context_completion =
+        tokio::time::timeout(std::time::Duration::from_secs(10), handle.deltas.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(context_completion.run, run);
+    assert_eq!(
+        context_completion.context_usage,
+        Some(hull_runtime::ContextUsageState::Unknown)
+    );
+    assert_eq!(handle.deltas.recv().await, None);
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

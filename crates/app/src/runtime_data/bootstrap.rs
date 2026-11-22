@@ -68,6 +68,37 @@ pub(crate) struct WorkStartPlan {
     pub run: RunId,
 }
 
+pub(crate) enum RunProvisionalReceiver {
+    Broadcast(broadcast::Receiver<ProvisionalOutput>),
+    PerRun(tokio::sync::mpsc::Receiver<ProvisionalOutput>),
+}
+
+impl RunProvisionalReceiver {
+    pub(crate) async fn recv(&mut self) -> Result<ProvisionalOutput, broadcast::error::RecvError> {
+        match self {
+            Self::Broadcast(receiver) => receiver.recv().await,
+            Self::PerRun(receiver) => receiver
+                .recv()
+                .await
+                .ok_or(broadcast::error::RecvError::Closed),
+        }
+    }
+
+    pub(crate) fn try_recv(&mut self) -> Result<ProvisionalOutput, broadcast::error::TryRecvError> {
+        match self {
+            Self::Broadcast(receiver) => receiver.try_recv(),
+            Self::PerRun(receiver) => receiver.try_recv().map_err(|error| match error {
+                tokio::sync::mpsc::error::TryRecvError::Empty => {
+                    broadcast::error::TryRecvError::Empty
+                }
+                tokio::sync::mpsc::error::TryRecvError::Disconnected => {
+                    broadcast::error::TryRecvError::Closed
+                }
+            }),
+        }
+    }
+}
+
 pub(crate) struct StartedRun {
     pub project: Option<ProjectId>,
     pub task: Option<TaskId>,
@@ -75,7 +106,7 @@ pub(crate) struct StartedRun {
     pub run: RunId,
     pub attempt: AttemptId,
     pub tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-    pub provisional: broadcast::Receiver<ProvisionalOutput>,
+    pub provisional: RunProvisionalReceiver,
     pub completion: oneshot::Receiver<Result<RunState, RuntimeError>>,
 }
 
@@ -680,7 +711,7 @@ impl RuntimeProjectData {
             run: admitted.run,
             attempt: admitted.attempt,
             tool_activity,
-            provisional,
+            provisional: RunProvisionalReceiver::Broadcast(provisional),
             completion,
         })
     }

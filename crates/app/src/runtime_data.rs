@@ -6,8 +6,8 @@ pub(crate) use bootstrap::{
 };
 pub(crate) use bootstrap::{McpStartupSnapshotState, RuntimeModelData, TranscriptFragmentAssembly};
 pub(crate) use bootstrap::{
-    PortableProjectFolderOutcome, ProjectCommandError, SeatMessageResult, StartedRun, routines,
-    user_model,
+    PortableProjectFolderOutcome, ProjectCommandError, RunProvisionalReceiver, SeatMessageResult,
+    StartedRun, routines, user_model,
 };
 pub(crate) use bootstrap::{
     ProjectHomeLoadOutcome, ProjectRecoveryIssue, ProjectRootRecoveryOutcome,

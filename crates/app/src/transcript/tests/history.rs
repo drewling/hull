@@ -114,7 +114,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
         run: RunId::new(),
         attempt: AttemptId::FIRST,
         tool_activity: None,
-        provisional,
+        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
         completion,
     };
     window.update(|_, cx| {
@@ -209,7 +209,7 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
         run: RunId::new(),
         attempt: AttemptId::FIRST,
         tool_activity: None,
-        provisional,
+        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
         completion,
     };
     window.update(|_, cx| {

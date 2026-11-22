@@ -1,4 +1,6 @@
-use super::{RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks};
+use super::{
+    RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
+};
 use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
@@ -159,27 +161,36 @@ impl super::RuntimeHostData {
             .prepare_tool_activity(run)
             .inspect_err(|error| tracing::warn!(%error, "Could not prepare seat tool activity"))
             .ok();
-        let provisional = self.runtime.subscribe_provisional();
+        let fallback_provisional =
+            RunProvisionalReceiver::Broadcast(self.runtime.subscribe_provisional());
         let runtime = self.runtime.clone();
-        let (started_tx, mut started) = oneshot::channel();
+        let (started_tx, mut started) = oneshot::channel::<
+            Result<(hull_runtime::RunAdmitted, RunProvisionalReceiver), hull_runtime::RuntimeError>,
+        >();
         let (completion_tx, mut completion) = oneshot::channel();
         self.executor.spawn(async move {
             let _guard = guard;
             let delivery = async {
-                let (started_receipt, run_completion) = match runtime
+                let (started_receipt, run_completion, provisional) = match runtime
                     .send_to_seat_with_cancellation(input, cancellation.clone())
                     .await
                 {
                     Ok(SeatMessageDelivery::Submitted {
                         started,
                         completion,
+                        handle,
                         ..
                     })
                     | Ok(SeatMessageDelivery::Queued {
                         started,
                         completion,
+                        handle,
                         ..
-                    }) => (started, completion),
+                    }) => (
+                        started,
+                        completion,
+                        RunProvisionalReceiver::PerRun(handle.deltas),
+                    ),
                     Err(error) => {
                         drop(started_tx.send(Err(error)));
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
@@ -196,7 +207,7 @@ impl super::RuntimeHostData {
                         return Err(hull_runtime::RuntimeError::StoreWorkerFailed);
                     }
                 };
-                drop(started_tx.send(Ok(admitted)));
+                drop(started_tx.send(Ok((admitted, provisional))));
                 run_completion
                     .await
                     .map_err(|_| hull_runtime::RuntimeError::StoreWorkerFailed)?
@@ -207,7 +218,7 @@ impl super::RuntimeHostData {
         });
         tokio::select! {
             receipt = &mut started => match receipt {
-                Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
+                Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => {
                     Ok(SeatMessageResult::Started(StartedRun {
                         project, task, owner, run, attempt: event.attempt, tool_activity, provisional, completion,
                     }))
@@ -219,7 +230,7 @@ impl super::RuntimeHostData {
             result = &mut completion => {
                 let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
                 let event = match started.try_recv() {
-                    Ok(Ok(event)) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some(event),
+                    Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => Some((event, provisional)),
                     _ => None,
                 };
                 if event.is_none() && result.is_err() {
@@ -227,8 +238,19 @@ impl super::RuntimeHostData {
                 } else {
                     let (sender, completion) = oneshot::channel();
                     drop(sender.send(result));
+                    let (attempt, provisional) = match event {
+                        Some((event, provisional)) => (event.attempt, provisional),
+                        None => (AttemptId::FIRST, fallback_provisional),
+                    };
                     Ok(SeatMessageResult::Started(StartedRun {
-                        project, task, owner, run, attempt: event.map_or(AttemptId::FIRST, |event| event.attempt), tool_activity, provisional, completion,
+                        project,
+                        task,
+                        owner,
+                        run,
+                        attempt,
+                        tool_activity,
+                        provisional,
+                        completion,
                     }))
                 }
             }

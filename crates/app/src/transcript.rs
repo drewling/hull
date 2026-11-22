@@ -38,7 +38,10 @@ pub(crate) use self::navigator::navigator_bindings;
 use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    runtime_data::{ProjectLoadError, RuntimeHostData, StartedRun, TranscriptFragmentAssembly},
+    runtime_data::{
+        ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun,
+        TranscriptFragmentAssembly,
+    },
     seat_view::SeatViewTarget,
 };
 
@@ -701,7 +704,7 @@ impl TranscriptView {
 
     fn watch_run_stream(
         &mut self,
-        mut provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        mut provisional: RunProvisionalReceiver,
         mut completion: tokio::sync::oneshot::Receiver<Result<hull_core::RunState, RuntimeError>>,
         provisional_activity: Option<
             tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
@@ -758,7 +761,7 @@ impl TranscriptView {
     fn settle_provisional_stream(
         this: &gpui::WeakEntity<Self>,
         cx: &mut gpui::AsyncApp,
-        provisional: &mut broadcast::Receiver<hull_runtime::ProvisionalOutput>,
+        provisional: &mut RunProvisionalReceiver,
         provisional_activity: Option<
             &tokio::sync::watch::Receiver<hull_runtime::ToolActivitySnapshot>,
         >,

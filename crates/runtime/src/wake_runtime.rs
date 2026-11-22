@@ -192,6 +192,7 @@ fn chat_generation_input(
         pending_message: None,
         admission_receipt: None,
         submission_receipt: None,
+        provisional_events: None,
     })
 }
 
@@ -418,6 +419,7 @@ impl Runtime {
             pending_message: None,
             admission_receipt: None,
             submission_receipt: None,
+            provisional_events: None,
         })
         .await?;
         Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })

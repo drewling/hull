@@ -227,7 +227,7 @@ async fn settle_buffered_context(
         run,
         attempt,
         tool_activity: None,
-        provisional,
+        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
         completion,
     };
     window.update(|_, cx| {
