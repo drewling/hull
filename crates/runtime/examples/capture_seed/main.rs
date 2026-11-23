@@ -211,65 +211,31 @@ fn main() -> ExitCode {
     }
 }
 
+const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
+    ("--empty-hull-fixture", CaptureFixture::EmptyHull),
+    ("--code-block-fixture", CaptureFixture::CodeBlock),
+    ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
+    ("--project-home-fixture", CaptureFixture::ProjectHome),
+    ("--sidebar-fixture", CaptureFixture::Sidebar),
+    ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
+    ("--delegation-fixture", CaptureFixture::Delegation),
+    ("--revoked-lead-fixture", CaptureFixture::RevokedLead),
+    ("--ask-user-result-fixture", CaptureFixture::AskUserResult),
+    ("--saved-summary-fixture", CaptureFixture::SavedSummary),
+    ("--away-long-fixture", CaptureFixture::AwayLong),
+    ("--away-empty-fixture", CaptureFixture::AwayEmpty),
+    ("--away-fixture", CaptureFixture::Away),
+];
+
 fn parse_args(
     mut args: impl Iterator<Item = std::ffi::OsString>,
 ) -> Result<(CaptureFixture, PathBuf), ()> {
     let first = args.next().ok_or(())?;
-    let (fixture, root) = match first.to_str() {
-        Some("--empty-hull-fixture") => (
-            CaptureFixture::EmptyHull,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--code-block-fixture") => (
-            CaptureFixture::CodeBlock,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--inbox-handling-fixture") => (
-            CaptureFixture::InboxHandling,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--project-home-fixture") => (
-            CaptureFixture::ProjectHome,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--sidebar-fixture") => (
-            CaptureFixture::Sidebar,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--busy-seat-send-fixture") => (
-            CaptureFixture::BusySeatSend,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--delegation-fixture") => (
-            CaptureFixture::Delegation,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--revoked-lead-fixture") => (
-            CaptureFixture::RevokedLead,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--ask-user-result-fixture") => (
-            CaptureFixture::AskUserResult,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--saved-summary-fixture") => (
-            CaptureFixture::SavedSummary,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--away-long-fixture") => (
-            CaptureFixture::AwayLong,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--away-empty-fixture") => (
-            CaptureFixture::AwayEmpty,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some("--away-fixture") => (
-            CaptureFixture::Away,
-            args.next().map(PathBuf::from).ok_or(())?,
-        ),
-        Some(value) if value.starts_with('-') => return Err(()),
-        Some(_) | None => (CaptureFixture::Standard, PathBuf::from(first)),
+    let flag = first.to_str();
+    let (fixture, root) = match FIXTURE_FLAGS.iter().find(|(name, _)| Some(*name) == flag) {
+        Some((_, fixture)) => (*fixture, args.next().map(PathBuf::from).ok_or(())?),
+        None if flag.is_some_and(|value| value.starts_with('-')) => return Err(()),
+        None => (CaptureFixture::Standard, PathBuf::from(first)),
     };
     if args.next().is_some() {
         return Err(());
@@ -681,53 +647,7 @@ fn seed_transcript(
         commit_message(message)?;
     }
     if matches!(fixture, CaptureFixture::Delegation) {
-        commit_message(Message::new(
-            MessageId::new(),
-            Role::User,
-            vec![ContentBlock::Text {
-                text: DELEGATION_REQUEST.into(),
-            }],
-        ))?;
-        let call_id = ToolCallId::new();
-        let call = ToolCall::new(
-            call_id,
-            "send_message",
-            serde_json::json!({ "to": "Reviewer", "message": DELEGATION_REQUEST }),
-        )?;
-        commit_message(Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![
-                ContentBlock::Text {
-                    text: "I'll send this to Reviewer and report back.".into(),
-                },
-                ContentBlock::ToolCall(call),
-            ],
-        ))?;
-        commit_message(Message::new(
-            MessageId::new(),
-            Role::Tool,
-            vec![ContentBlock::ToolResult(ToolResult::new(
-                call_id,
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: "Message sent to Reviewer.".into(),
-                    }],
-                },
-            ))],
-        ))?;
-        commit_message(Message::new(
-            MessageId::new(),
-            Role::Assistant,
-            vec![ContentBlock::Text {
-                text: "Reviewer is checking the release notes now.".into(),
-            }],
-        ))?;
-    }
-    if matches!(fixture, CaptureFixture::Delegation) {
-        // The delegation scene ends its run cleanly, so the seat shows no interrupted or restart state.
-        store.finish_run(run, RunState::Completed, seat, None)?;
-        return Ok(());
+        return seed_delegation_run(store, run, seat);
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -739,6 +659,63 @@ fn seed_transcript(
         content: TodoPlanContent { items },
     })?;
     Ok(())
+}
+
+/// Seeds one completed Builder-to-Reviewer delegation. Finishing the run keeps the seat out of the interrupted state.
+fn seed_delegation_run(
+    store: &Store,
+    run: RunId,
+    seat: SeatId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let attempt = AttemptId::FIRST;
+    let call_id = ToolCallId::new();
+    let call = ToolCall::new(
+        call_id,
+        "send_message",
+        serde_json::json!({ "to": "Reviewer", "message": DELEGATION_REQUEST }),
+    )?;
+    let messages = [
+        text_message(Role::User, DELEGATION_REQUEST),
+        Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "I'll send this to Reviewer and report back.".into(),
+                },
+                ContentBlock::ToolCall(call),
+            ],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "Message sent to Reviewer.".into(),
+                    }],
+                },
+            ))],
+        ),
+        text_message(
+            Role::Assistant,
+            "Reviewer is checking the release notes now.",
+        ),
+    ];
+    for message in &messages {
+        store.append_transcript(run, attempt, message)?;
+    }
+    store.finish_run(run, RunState::Completed, seat, None)?;
+    Ok(())
+}
+
+fn text_message(role: Role, text: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        role,
+        vec![ContentBlock::Text { text: text.into() }],
+    )
 }
 
 fn capture_seed_todo_items() -> Vec<TodoItem> {
