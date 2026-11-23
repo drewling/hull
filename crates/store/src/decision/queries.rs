@@ -80,9 +80,9 @@ struct InboxUrgencyQuery<'a> {
 
 fn load_single_project_inbox_group(
     transaction: &Transaction<'_>,
-    project: ProjectId,
+    project: &ProjectId,
     filter: &InboxFilterQuery,
-    group: InboxUrgencyQuery<'_>,
+    group: &InboxUrgencyQuery<'_>,
     limit: usize,
 ) -> Result<Vec<hull_core::DecisionSnapshot>, StoreError> {
     let query_limit = i64::try_from(limit)
@@ -151,9 +151,9 @@ fn load_single_project_inbox_candidates(
         let remaining = limit.saturating_add(1).saturating_sub(decisions.len());
         decisions.extend(load_single_project_inbox_group(
             transaction,
-            project,
+            &project,
             filter,
-            group,
+            &group,
             remaining,
         )?);
         if decisions.len() > limit {
