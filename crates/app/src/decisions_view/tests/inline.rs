@@ -3,6 +3,70 @@ use crate::runtime_data::{RuntimeProjectData, test_support};
 use hull_core::{DecisionActivityKind, DecisionState};
 use hull_runtime::{Runtime, Store};
 
+#[test]
+fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() {
+    let (snapshot, input) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.rows = vec![snapshot];
+    state.selected = Some(decision);
+    state.status = crate::decisions::InboxStatus::Ready;
+    state.draft = "Keep this draft for the refreshed question".into();
+
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_rejected_answer(
+        input.answer.command,
+        hull_runtime::AnswerRejection::QuestionChanged
+    ));
+    assert!(state.pending_answer.is_none());
+    assert_eq!(state.draft, "Keep this draft for the refreshed question");
+    assert!(!state.can_answer());
+
+    state.status = crate::decisions::InboxStatus::Ready;
+    assert!(state.can_answer());
+    assert_eq!(state.draft, "Keep this draft for the refreshed question");
+}
+
+#[test]
+fn unknown_answer_cannot_be_retried_after_the_question_is_answered() {
+    let (mut snapshot, input) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.rows = vec![snapshot.clone()];
+    state.selected = Some(decision);
+    state.status = crate::decisions::InboxStatus::Ready;
+
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_answer_with_status(
+        input.answer.command,
+        "Couldn’t confirm your answer was saved.".into()
+    ));
+    assert!(state.can_retry_answer());
+
+    state.status = crate::decisions::InboxStatus::Disconnected;
+    assert!(state.can_retry_answer());
+    state.status = crate::decisions::InboxStatus::Failed;
+    assert!(state.can_retry_answer());
+
+    snapshot.request.state = DecisionState::Answered;
+    state.rows[0] = snapshot;
+    assert!(state.selected_has_pending_answer());
+    assert!(!state.can_retry_answer());
+}
+
+#[test]
+fn busy_and_stopped_answer_submissions_keep_the_unknown_outcome_message() {
+    for error in [
+        crate::runtime_data::ProjectLoadError::Busy,
+        crate::runtime_data::ProjectLoadError::ExecutorStopped,
+    ] {
+        assert_eq!(
+            retry_answer_status(&error),
+            "Couldn’t confirm your answer was saved."
+        );
+    }
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -159,12 +223,9 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     let pending = window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.state.draft, "Keep this exact draft");
-        assert!(
-            view.state
-                .answer_status
-                .as_deref()
-                .unwrap()
-                .contains("Couldn't confirm")
+        assert_eq!(
+            view.state.answer_status.as_deref(),
+            Some("Couldn’t confirm your answer was saved.")
         );
         assert!(!view.state.can_answer());
         view.state.pending_answer.clone().unwrap()

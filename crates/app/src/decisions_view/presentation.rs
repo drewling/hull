@@ -56,12 +56,7 @@ impl DecisionsView {
             .child(page_title("Inbox"))
     }
 
-    fn select_filter(
-        &mut self,
-        filter: InboxTab,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn select_filter(&mut self, filter: InboxTab, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.filter == filter || self.state.answer_in_flight {
             return;
         }
@@ -99,11 +94,7 @@ impl DecisionsView {
             .bg(theme.surface);
         let waiting_label = waiting_tab_label(&self.state);
         for (index, label, filter) in [
-            (
-                0usize,
-                waiting_label.as_str(),
-                InboxTab::NeedsYou,
-            ),
+            (0usize, waiting_label.as_str(), InboxTab::NeedsYou),
             (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;

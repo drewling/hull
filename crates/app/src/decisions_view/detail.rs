@@ -3,7 +3,9 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, INBOX_ANSWER_INPUT_SIZE,
+    INBOX_RETRY_BUTTON_WIDTH, INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS,
+    spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{Icon, IconName};
@@ -33,7 +35,11 @@ impl DecisionsView {
         }
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
-            if !self.state.can_answer() && self.state.pending_answer.is_none() {
+            let selected_command_pending = self.state.selected_has_pending_answer()
+                && self.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.state == hull_core::DecisionState::Open
+                });
+            if !self.state.can_answer() && !selected_command_pending {
                 content = content.child(div().text_color(cx.hull_theme().text_muted).child(
                     match snapshot.request.state {
                         hull_core::DecisionState::Open => "Waiting elsewhere",
@@ -45,7 +51,15 @@ impl DecisionsView {
         } else if self.direct_decision_loading.is_some() {
             content = content.child(loading_state("Loading question…", cx));
         }
-        if self.state.can_answer() {
+        let can_answer = self.state.can_answer();
+        let initial_answer_pending = self.state.selected_has_pending_answer()
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open)
+            && self.state.answer_in_flight
+            && !self.state.answer_retry_in_flight;
+        if can_answer || initial_answer_pending {
             content = content.child(self.render_answer_footer(cx));
         }
         content = self.render_detail_status(content, cx);
@@ -157,10 +171,22 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body);
-        if self.state.can_answer() {
-            detail
-                .child(self.render_answer_footer(cx))
-                .children(self.render_triage_retry(cx))
+        let can_answer = self.state.can_answer();
+        let selected_answer_pending = self.state.selected_has_pending_answer();
+        let initial_answer_pending = selected_answer_pending
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open)
+            && self.state.answer_in_flight
+            && !self.state.answer_retry_in_flight;
+        if can_answer || initial_answer_pending {
+            let detail = detail.child(self.render_answer_footer(cx));
+            if can_answer {
+                detail.children(self.render_triage_retry(cx))
+            } else {
+                detail
+            }
         } else {
             detail
         }
@@ -318,6 +344,7 @@ impl DecisionsView {
                     .child(banner),
             );
         }
+        let mut content = self.render_answers(content, snapshot, window, cx);
         let dictation = self.dictation.read(cx);
         let status = self.state.answer_status.clone().or_else(|| {
             dictation
@@ -325,10 +352,9 @@ impl DecisionsView {
                 .or_else(|| dictation.notice())
                 .map(str::to_owned)
         });
-        if let Some(status) = &status {
-            content = content.child(self.render_answer_status(status, cx));
+        if let Some(status) = status {
+            content = content.child(self.render_answer_status(&status, cx));
         }
-        let content = self.render_answers(content, snapshot, window, cx);
         content.children(self.render_correction(cx))
     }
 }
@@ -336,20 +362,39 @@ impl DecisionsView {
 impl DecisionsView {
     fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let row = div().w_full().flex().items_center().gap_2().child(
+        let selected_answer_pending = self.state.selected_has_pending_answer();
+        let can_retry = self.state.can_retry_answer()
+            || (selected_answer_pending && self.state.answer_retry_in_flight);
+        let status_color = if can_retry {
+            theme.status_error
+        } else {
+            theme.text_muted
+        };
+        let mut row = div().w_full().flex().items_center().gap_2().child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
+                .text_size(px(LABEL_SIZE))
+                .text_color(status_color)
                 .child(status.to_owned()),
         );
-        if self.state.can_retry_answer() || self.state.answer_retry_in_flight {
-            let retry_label = if self.state.answer_retry_in_flight {
-                "Retrying…"
-            } else {
-                "Retry"
-            };
+        if selected_answer_pending && self.state.answer_retry_in_flight {
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(INBOX_RETRY_STATUS_GAP))
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(crate::hull_spinner::hull_spinner(
+                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                        true,
+                        cx,
+                    ))
+                    .child("Retrying…"),
+            );
+        }
+        if can_retry {
             let tooltip = inbox_shortcut_label(
                 cx.try_global::<crate::keymap::KeymapState>(),
                 crate::keymap::ActionId::RetryInbox,
@@ -358,8 +403,11 @@ impl DecisionsView {
             );
             row.child(inbox_button_tooltip(
                 Button::new("retry-inbox-inline")
-                    .label(retry_label)
-                    .small()
+                    .label("Retry")
+                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                    .h(px(CONTROL_HEIGHT))
+                    .rounded(px(CONTROL_RADIUS))
+                    .primary()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 tooltip,
@@ -377,7 +425,12 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = content;
-        if self.state.can_answer() {
+        let selected_command_pending = self.state.selected_has_pending_answer()
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if self.state.can_answer() || selected_command_pending {
             content = self.render_answer_entry(content, snapshot, window, cx);
         } else if self
             .state
@@ -447,7 +500,13 @@ impl DecisionsView {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
+            .bg(
+                if self.state.selected_has_pending_answer() && self.state.answer_in_flight {
+                    theme.surface
+                } else {
+                    theme.raised
+                },
+            )
             .px(px(spacing::SM))
             .pt(px(spacing::XS))
             .pb(px(spacing::XXS))
@@ -478,7 +537,9 @@ impl DecisionsView {
                             .bg(gpui::transparent_black())
                             .border_color(gpui::transparent_black())
                             .w_full()
+                            .text_size(px(INBOX_ANSWER_INPUT_SIZE))
                             .aria_label("Your answer")
+                            .readonly(self.state.selected_has_pending_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                     ),
             )
@@ -508,6 +569,8 @@ impl DecisionsView {
         let theme = cx.hull_theme();
         let decision_id = request.id;
         let active = self.choice_focus_handle.is_focused(window);
+        let answer_command_pending = self.state.selected_has_pending_answer();
+        let answer_command_busy = answer_command_pending && self.state.answer_in_flight;
         let focus_index = self
             .choice_focus
             .filter(|(id, _)| *id == decision_id)
@@ -518,12 +581,17 @@ impl DecisionsView {
             .map(|(index, (_, _, label))| {
                 let checked = self.choice_selection == Some((decision_id, index));
                 let keyboard_focused = active && focus_index == index;
-                let row = HullRow::new(("answer-choice", index))
+                let accessibility_label = if answer_command_pending {
+                    format!("{label}, unavailable while the answer is pending")
+                } else {
+                    label.clone()
+                };
+                let mut row = HullRow::new(("answer-choice", index))
                     .selected(checked)
                     .rounded(px(SURFACE_RADIUS))
                     .radio(checked)
                     .keyboard_focused(keyboard_focused)
-                    .accessibility_label(label.clone())
+                    .accessibility_label(accessibility_label)
                     .min_h(px(CONTROL_HEIGHT))
                     .py(px(spacing::XS))
                     .flex()
@@ -548,10 +616,15 @@ impl DecisionsView {
                                 )
                             }),
                     )
-                    .child(div().flex_1().min_w_0().child(label))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .child(div().flex_1().min_w_0().child(label));
+                if self.state.can_answer() {
+                    row = row.on_click(cx.listener(move |this, _, window, cx| {
                         this.select_answer_choice(decision_id, index, window, cx);
                     }));
+                }
+                if answer_command_busy {
+                    row = row.opacity(crate::theme::INBOX_PENDING_CHOICE_OPACITY);
+                }
                 if index < 2 {
                     row.tooltip(format!("Choose · {}", index + 1))
                         .into_any_element()
@@ -578,8 +651,9 @@ impl DecisionsView {
                     .role(gpui::Role::RadioGroup)
                     .aria_label("Choose an answer")
                     .track_focus(&self.choice_focus_handle)
-                    .focusable()
-                    .tab_stop(true)
+                    .when(!answer_command_pending, |group| {
+                        group.focusable().tab_stop(true)
+                    })
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
@@ -635,7 +709,9 @@ impl DecisionsView {
                     Button::new("answer-decision-footer")
                         .debug_selector(|| "answer-decision-footer".to_owned())
                         .label("Answer")
-                        .small()
+                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                        .h(px(CONTROL_HEIGHT))
+                        .rounded(px(CONTROL_RADIUS))
                         .primary()
                         .disabled(answer_disabled)
                         .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),

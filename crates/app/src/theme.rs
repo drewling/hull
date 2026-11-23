@@ -316,6 +316,12 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
+/// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
+pub const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
+pub const INBOX_RETRY_STATUS_GAP: f32 = 6.0;
+pub const INBOX_ANSWER_INPUT_SIZE: f32 = 13.0;
+pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
+pub const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
 pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 /// Status chip pills.
 pub const CHIP_HEIGHT: f32 = 20.0;

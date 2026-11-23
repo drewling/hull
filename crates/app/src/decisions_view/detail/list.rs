@@ -5,10 +5,10 @@ impl DecisionsView {
     pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
         match self.state.status {
             InboxStatus::Failed if !self.state.rows.is_empty() => {
-                Some("Could not refresh Inbox. Showing your last loaded items.")
+                Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
             }
-            InboxStatus::Failed => Some("Could not load Inbox"),
-            InboxStatus::Disconnected => Some("Inbox connection stopped"),
+            InboxStatus::Failed => Some("Couldn’t refresh the Inbox."),
+            InboxStatus::Disconnected => Some("Hull is disconnected. Reconnect to continue."),
             InboxStatus::Loading | InboxStatus::Ready => None,
         }
     }
@@ -358,7 +358,7 @@ impl DecisionsView {
         let stale = !self.state.rows.is_empty()
             && (self.state.status == InboxStatus::Failed || forced_stale);
         let message = if forced_stale && stale {
-            Some("Could not refresh Inbox. Showing your last loaded items.")
+            Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
         } else {
             self.list_load_message()
         };
@@ -386,8 +386,10 @@ impl DecisionsView {
                         .child(inbox_button_tooltip(
                             Button::new("retry-inbox-refresh")
                                 .label("Retry")
-                                .small()
-                                .ghost()
+                                .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                                .h(px(CONTROL_HEIGHT))
+                                .rounded(px(CONTROL_RADIUS))
+                                .primary()
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
                             tooltip,
                         )),
