@@ -62,7 +62,11 @@ async fn scheduler_loop(
 ) {
     let mut pending: HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput> =
         HashMap::new();
+    let mut pending_deadline = None;
     loop {
+        if pending_deadline.is_some_and(|deadline| deadline <= Timestamp::now()) {
+            pending_deadline = None;
+        }
         let notified = changed.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
@@ -76,22 +80,26 @@ async fn scheduler_loop(
         let host = crate::Runtime { inner };
         host.rewrite_due_user_profile(&changed, &stop).await;
         let now = Timestamp::now();
-        let next_deadline = match scan_and_fire(&host, now, &mut pending).await {
+        let scanned_deadline = match scan_and_fire(&host, now, &mut pending, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
         };
+        if let Some(deadline) = scanned_deadline {
+            pending_deadline =
+                Some(pending_deadline.map_or(deadline, |current: Timestamp| current.min(deadline)));
+        }
         drop(host);
 
         if runtime.upgrade().is_none() || stop.is_cancelled() {
             return;
         }
-        if let Some(deadline) = next_deadline {
+        if let Some(deadline) = pending_deadline {
             let delay = Duration::try_from(deadline.as_utc() - Timestamp::now().as_utc())
                 .unwrap_or(Duration::ZERO);
             let now = tokio::time::Instant::now();
             let deadline = now.checked_add(delay).unwrap_or(now);
             tokio::select! {
-                () = tokio::time::sleep_until(deadline) => {},
+                () = tokio::time::sleep_until(deadline) => pending_deadline = None,
                 () = &mut notified => {},
                 () = stop.cancelled() => return,
             }
@@ -108,18 +116,29 @@ async fn scan_and_fire(
     runtime: &crate::Runtime,
     now: Timestamp,
     pending: &mut HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput>,
+    stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
+    if stop.is_cancelled() {
+        return Ok(None);
+    }
     let mut project_offset = 0;
-    let mut enabled = false;
     let mut earliest = None;
+    let mut active_projects = Vec::new();
     loop {
+        if stop.is_cancelled() {
+            return Ok(None);
+        }
         let page = runtime
             .list_projects(project_offset, PROJECT_PAGE_SIZE)
             .await?;
         for project in page.projects {
+            if stop.is_cancelled() {
+                return Ok(None);
+            }
             if project.archived_at.is_some() {
                 continue;
             }
+            active_projects.push(project.id);
             let mut after = None;
             loop {
                 let page = {
@@ -132,11 +151,13 @@ async fn scan_and_fire(
                         .await?
                 };
                 for item in page.routines {
+                    if stop.is_cancelled() {
+                        return Ok(None);
+                    }
                     let definition = item.definition;
                     if !definition.enabled {
                         continue;
                     }
-                    enabled = true;
                     let routine = definition.id;
                     if let Some(due) = definition.next_due.as_ref().and_then(|due| due.resolved_at)
                         && due > now
@@ -167,6 +188,10 @@ async fn scan_and_fire(
     }
 
     for (key, candidate) in std::mem::take(pending) {
+        if stop.is_cancelled() {
+            pending.insert(key, candidate);
+            return Ok(None);
+        }
         match runtime
             .admit_scheduled_occurrence(key.0, candidate.clone())
             .await
@@ -183,16 +208,168 @@ async fn scan_and_fire(
         }
     }
 
-    if !enabled {
-        return Ok(None);
+    let fallback_route = runtime
+        .active_host_provider_route_settings()?
+        .and_then(|settings| settings.default_route);
+    for project in active_projects {
+        if stop.is_cancelled() {
+            return Ok(None);
+        }
+        if let Some(retry_at) =
+            dispatch_due_wakes(runtime, Some(project), fallback_route.clone(), now, stop).await?
+        {
+            earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
+        }
     }
-    // A host clock can reach the timestamp range boundary. Keep any representable due
-    // deadline; otherwise wait for edits or shutdown rather than panicking or spinning.
+    if let Some(retry_at) = dispatch_due_wakes(runtime, None, fallback_route, now, stop).await? {
+        earliest = Some(earliest.map_or(retry_at, |current| current.min(retry_at)));
+    }
+
+    // The bounded resync also discovers retry deadlines persisted before this Runtime started.
     Ok(earliest
         .filter(|due| *due > now)
         .into_iter()
         .chain(resync_deadline(now))
         .min())
+}
+
+async fn dispatch_due_wakes(
+    runtime: &crate::Runtime,
+    project: Option<ProjectId>,
+    route: Option<crate::RouteId>,
+    now: Timestamp,
+    stop: &CancellationToken,
+) -> Result<Option<Timestamp>, crate::RuntimeError> {
+    let mut cursor = None;
+    let mut earliest_retry = None;
+    loop {
+        if stop.is_cancelled() {
+            break;
+        }
+        let page = if let Some(project) = project {
+            runtime
+                .pending_wakes_due_page(project, now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
+                .await?
+        } else {
+            runtime
+                .pending_host_wakes_due_page(now, cursor, crate::MAX_DUE_WAKE_PAGE_SIZE)
+                .await?
+        };
+        for wake in page.wakes {
+            if stop.is_cancelled() {
+                return Ok(earliest_retry);
+            }
+            if let Some(retry_at) = dispatch_due_wake(runtime, project, route.clone(), wake).await?
+            {
+                earliest_retry =
+                    Some(earliest_retry.map_or(retry_at, |current| current.min(retry_at)));
+            }
+        }
+        let Some(next_cursor) = page.next_cursor else {
+            break;
+        };
+        if cursor == Some(next_cursor) {
+            tracing::error!(
+                ?project,
+                "wake page cursor did not advance; remaining wakes stay pending"
+            );
+            break;
+        }
+        cursor = Some(next_cursor);
+    }
+    Ok(earliest_retry)
+}
+
+async fn dispatch_due_wake(
+    runtime: &crate::Runtime,
+    project: Option<ProjectId>,
+    route: Option<crate::RouteId>,
+    wake: crate::WakeIntent,
+) -> Result<Option<Timestamp>, crate::RuntimeError> {
+    match runtime
+        .dispatch_wake_until_admitted(crate::WakeDispatchInput {
+            project,
+            wake: wake.clone(),
+            route,
+            effort: None,
+            max_output_tokens: None,
+        })
+        .await
+    {
+        Ok(crate::WakeDispatchStart::Dispatched { wake, delivery }) => {
+            trace_wake_completion(wake, delivery);
+            Ok(None)
+        }
+        Ok(crate::WakeDispatchStart::Unavailable { wake, reason }) => {
+            tracing::debug!(?project, %wake, ?reason, "scheduled wake remains pending until prerequisites are available");
+            Ok(None)
+        }
+        Ok(crate::WakeDispatchStart::Stopped { .. }) => Ok(None),
+        Err(error) => defer_scheduled_wake_failure(runtime, &wake, &error).await,
+    }
+}
+
+async fn defer_scheduled_wake_failure(
+    runtime: &crate::Runtime,
+    wake: &crate::WakeIntent,
+    error: &crate::RuntimeError,
+) -> Result<Option<Timestamp>, crate::RuntimeError> {
+    if matches!(
+        error,
+        crate::RuntimeError::ShuttingDown | crate::RuntimeError::StoreWorkerAdmissionFailed
+    ) || error.is_project_archived()
+        || matches!(
+            error.store_error_kind(),
+            Some(
+                crate::RuntimeStoreErrorKind::OwnerBusy
+                    | crate::RuntimeStoreErrorKind::WakeNotEligible
+                    | crate::RuntimeStoreErrorKind::WorkBlocked
+            )
+        )
+    {
+        tracing::debug!(wake = %wake.id, "scheduled wake remains pending for a later scan");
+        return Ok(None);
+    }
+    tracing::warn!(wake = %wake.id, %error, "scheduled wake admission failed");
+    match runtime
+        .defer_wake_failure(
+            wake.clone(),
+            crate::WakeFailure::Transient,
+            Timestamp::now(),
+        )
+        .await
+    {
+        Ok(crate::WakeRetryDecision::RetryAt(retry_at)) => Ok(Some(retry_at)),
+        Ok(crate::WakeRetryDecision::Stop) => {
+            tracing::error!(wake = %wake.id, "scheduled wake retries exhausted");
+            Ok(None)
+        }
+        Err(defer_error)
+            if defer_error.is_revision_conflict()
+                || matches!(
+                    defer_error.store_error_kind(),
+                    Some(crate::RuntimeStoreErrorKind::WakeNotEligible)
+                ) =>
+        {
+            Ok(None)
+        }
+        Err(defer_error) => {
+            tracing::warn!(wake = %wake.id, %defer_error, "could not persist scheduled wake retry");
+            Ok(None)
+        }
+    }
+}
+
+fn trace_wake_completion(wake: crate::WakeId, delivery: crate::WakeDispatchDelivery) {
+    let run = delivery.admitted.run;
+    let completion = delivery.completion;
+    drop(tokio::spawn(async move {
+        match completion.await {
+            Ok(Ok(())) => tracing::debug!(%wake, %run, "scheduled wake run completed"),
+            Ok(Err(error)) => tracing::warn!(%wake, %run, %error, "scheduled wake run failed"),
+            Err(_) => tracing::warn!(%wake, %run, "scheduled wake completion observer closed"),
+        }
+    }));
 }
 
 fn resync_deadline(now: Timestamp) -> Option<Timestamp> {
