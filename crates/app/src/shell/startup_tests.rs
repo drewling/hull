@@ -622,6 +622,10 @@ impl Drop for FolderTestPhase {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises first-folder recovery, provider navigation, and composer focus end to end."
+)]
 async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
     let mut phase = FolderTestPhase("startup");
     test_cx.executor().allow_parking();
