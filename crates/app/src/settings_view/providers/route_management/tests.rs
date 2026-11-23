@@ -296,6 +296,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         route_path.exists(),
         "opening Providers initializes default routes"
     );
+    eprintln!("DIAG first-route phase=initial-routes wait-start");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -303,6 +304,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         |view| view.provider_profiles.route_management.is_loaded(),
     )
     .await;
+    eprintln!("DIAG first-route phase=initial-routes wait-complete");
     window.update(|window, cx| window.draw(cx).clear(cx));
     let initial_default = window.update(|_, cx| {
         settings.update(cx, |view, _| {
@@ -326,11 +328,14 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         ProviderRouteCredentialMode::Subscription,
         "first-route setup keeps subscription auth separate"
     );
+    eprintln!("DIAG first-route phase=add-provider click");
     click_label(&mut window, "Add provider");
+    eprintln!("DIAG first-route phase=choose-compatible click");
     click_label(
         &mut window,
         "OpenAI-compatible. Local servers and compatible APIs",
     );
+    eprintln!("DIAG first-route phase=setup-open wait-start");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -338,6 +343,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         |view| view.provider_profiles.route_management.flow.is_some(),
     )
     .await;
+    eprintln!("DIAG first-route phase=setup-open wait-complete");
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.update(|window, cx| {
@@ -353,8 +359,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             });
         });
     });
+    eprintln!("DIAG first-route phase=preview click");
     click_label(&mut window, "Check provider models");
 
+    eprintln!("DIAG first-route phase=preview wait-start");
     wait_for_route_management_state(&mut window, &settings, "model preview completes", |view| {
         view.provider_profiles
             .route_management
@@ -363,6 +371,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
     })
     .await;
+    eprintln!("DIAG first-route phase=preview wait-complete");
     let (revision, completeness) = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
@@ -382,7 +391,9 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
+    eprintln!("DIAG first-route phase=model-select click");
     click_label(&mut window, "model-a");
+    eprintln!("DIAG first-route phase=model-select wait-start");
     wait_for_route_management_state(&mut window, &settings, "model-a becomes selected", |view| {
         view.provider_profiles
             .route_management
@@ -391,8 +402,11 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
     })
     .await;
+    eprintln!("DIAG first-route phase=model-select wait-complete");
+    eprintln!("DIAG first-route phase=route-add click");
     click_label(&mut window, "Add selected provider route");
 
+    eprintln!("DIAG first-route phase=route-add wait-start");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -412,6 +426,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         },
     )
     .await;
+    eprintln!("DIAG first-route phase=route-add wait-complete");
     let labels = rendered_labels(&mut window);
     assert!(!labels.iter().any(|label| {
         label == "Check provider models" || label == "Add selected provider route"
