@@ -220,7 +220,7 @@ impl SettingsView {
 }
 
 impl SettingsView {
-    fn render_learned(&self, cx: &mut Context<Self>, wide_window: bool) -> gpui::AnyElement {
+    fn render_learned(&self, cx: &mut Context<Self>, wide_sidebar: bool) -> gpui::AnyElement {
         settings_section(
             div()
                 .relative()
@@ -254,7 +254,7 @@ impl SettingsView {
             cx,
         )
         .id("settings-learned-section")
-        .when(wide_window, |section| {
+        .when(wide_sidebar, |section| {
             section.ml(px(-learned_layout::COLUMN_SHIFT))
         })
         .flex_1()
@@ -275,7 +275,7 @@ impl SettingsView {
                 .into_any_element(),
             SettingsPage::Learned => self.render_learned(
                 cx,
-                window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
+                !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
             ),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
