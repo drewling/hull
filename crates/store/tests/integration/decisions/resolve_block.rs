@@ -119,7 +119,6 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     let (decision, option) = blocked_decision(&store, project, requester, task, item);
     store
         .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
             decision,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
