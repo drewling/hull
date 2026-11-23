@@ -19,7 +19,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you, up to the disclosed Store bound. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -66,7 +66,7 @@ impl ToolRegistration {
                     "evidence": {
                         "type": "array",
                         "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
-                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you, up to the disclosed Store bound. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -202,6 +202,9 @@ pub(crate) async fn complete_work(
     if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Completion) {
         return outcome;
     }
+    if !bounded_arguments(call.arguments(), "result") {
+        return invalid_arguments();
+    }
     let Ok(arguments) = serde_json::from_value::<CompleteWorkArguments>(call.arguments().clone())
     else {
         return invalid_arguments();
@@ -229,6 +232,9 @@ pub(crate) async fn cancel_work(
 ) -> ToolOutcome {
     if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Cancellation) {
         return outcome;
+    }
+    if !bounded_arguments(call.arguments(), "reason") {
+        return invalid_cancellation_arguments();
     }
     let Ok(arguments) = serde_json::from_value::<CancelWorkArguments>(call.arguments().clone())
     else {
@@ -339,6 +345,39 @@ async fn record_work_outcome(
     }
 }
 
+fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
+    let Some(object) = arguments.as_object() else {
+        return false;
+    };
+    if object
+        .keys()
+        .any(|key| key != text_field && key != "evidence")
+    {
+        return false;
+    }
+    let Some(text) = object.get(text_field).and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let empty: [serde_json::Value; 0] = [];
+    let evidence = match object.get("evidence") {
+        None => &empty[..],
+        Some(serde_json::Value::Array(evidence))
+            if evidence.len() <= hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS =>
+        {
+            evidence.as_slice()
+        }
+        Some(_) => return false,
+    };
+    !text.trim().is_empty()
+        && !text.contains('\0')
+        && text.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
+        && hull_core::json_size::serialized_json_fits(
+            &(text, evidence),
+            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+        )
+        .unwrap_or(false)
+}
+
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
     !arguments.result.trim().is_empty()
         && !arguments.result.contains('\0')
@@ -359,8 +398,11 @@ fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
             .iter()
             .enumerate()
             .any(|(index, artifact)| evidence[..index].contains(artifact))
-        && serde_json::to_vec(&(result, evidence))
-            .is_ok_and(|payload| payload.len() <= hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES)
+        && hull_core::json_size::serialized_json_fits(
+            &(result, evidence),
+            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+        )
+        .unwrap_or(false)
 }
 
 fn invalid_arguments() -> ToolOutcome {
@@ -412,13 +454,13 @@ mod tests {
     };
 
     #[test]
-    fn completion_result_limit_counts_utf8_bytes() {
+    fn completion_result_limit_counts_utf8_bytes_without_serializing_to_a_buffer() {
         assert!(valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat(4 * 1024),
+            result: "é".repeat((hull_store::MAX_WORK_OUTCOME_BYTES - 8) / 2),
             evidence: Vec::new(),
         }));
         assert!(!valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat(4 * 1024 + 1),
+            result: "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1),
             evidence: Vec::new(),
         }));
     }
@@ -426,11 +468,11 @@ mod tests {
     #[test]
     fn cancellation_reason_limit_counts_utf8_bytes() {
         assert!(valid_cancellation_arguments(&CancelWorkArguments {
-            reason: "é".repeat(4 * 1024),
+            reason: "é".repeat((hull_store::MAX_WORK_OUTCOME_BYTES - 8) / 2),
             evidence: Vec::new(),
         }));
         assert!(!valid_cancellation_arguments(&CancelWorkArguments {
-            reason: "é".repeat(4 * 1024 + 1),
+            reason: "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1),
             evidence: Vec::new(),
         }));
     }
