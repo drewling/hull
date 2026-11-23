@@ -122,6 +122,14 @@ shot|recording)
       fi
       SEED_ARGS=(--code-block-fixture)
     fi
+    if [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]]; then
+      if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 || ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
+        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
+        echo "Hull-root delegation capture cannot be combined with other fixture switches" >&2
+        exit 2
+      fi
+      SEED_ARGS=(--host-delegation-fixture)
+    fi
     if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
         [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
