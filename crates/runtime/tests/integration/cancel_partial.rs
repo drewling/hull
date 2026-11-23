@@ -63,6 +63,55 @@ fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
 }
 
 #[tokio::test]
+async fn waiting_for_completion_releases_unconsumed_bounded_deltas() {
+    let root = tempfile::tempdir().unwrap();
+    let events = (0..70)
+        .map(|_| Ok(hull_providers::ProviderEvent::TextDelta("chunk".into())))
+        .chain(std::iter::once(Ok(
+            hull_providers::ProviderEvent::Completed,
+        )))
+        .collect();
+    let provider = Arc::new(ScriptedProvider::new(vec![events]));
+    let route = Route::new(
+        RouteId::from("primary"),
+        ProviderId::from("primary"),
+        "https://example.invalid",
+        "scripted",
+        None,
+    );
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider.clone(),
+        }],
+    )
+    .unwrap();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(runtime.hull_seat_id(), RunId::new()),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let completed =
+        tokio::time::timeout(Duration::from_secs(5), delivery.wait_for_completion()).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(
+        completed.is_ok(),
+        "unconsumed bounded deltas must not stall completion"
+    );
+    assert!(
+        completed.unwrap().is_ok(),
+        "the scripted run should complete"
+    );
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
 async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
