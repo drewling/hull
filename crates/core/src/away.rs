@@ -77,6 +77,28 @@ pub struct AwayBriefing {
     pub items: Vec<BriefingItem>,
 }
 
+/// One bounded Away briefing read, optionally continued from a prior page.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AwayBriefingPageInput {
+    /// Interval and caller-authorized project scope; Runtime reauthorizes it on each page.
+    pub briefing: AwayBriefingInput,
+    /// Signed continuation returned by the preceding page, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+}
+
+/// An ordered segment of an Away briefing and its explicit continuation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AwayBriefingPage {
+    /// Away interval represented by the page.
+    pub interval: crate::AwayIntervalId,
+    /// Items in global briefing order.
+    pub items: Vec<BriefingItem>,
+    /// Signed continuation, absent only when the authorized briefing scope has no more items.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BriefingKind {

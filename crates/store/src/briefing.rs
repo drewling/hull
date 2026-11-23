@@ -6,6 +6,7 @@ use hull_core::{
 };
 use rusqlite::{TransactionBehavior, params};
 
+mod paging;
 mod projection;
 
 use crate::away::load_presence;
@@ -20,6 +21,17 @@ struct BlockerSnapshot {
     title: String,
     blocked_reason: String,
     evidence: serde_json::Value,
+}
+
+pub(super) struct RawDecisionActivity {
+    pub(super) id: i64,
+    pub(super) at: String,
+    pub(super) kind: String,
+    pub(super) reference: String,
+    pub(super) snapshot_json: String,
+    pub(super) answer: Option<String>,
+    pub(super) project: Option<ProjectId>,
+    pub(super) start: i64,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -290,53 +302,78 @@ fn load_decision_activity(
     })?;
     let mut items = Vec::new();
     for row in rows {
-        let (id, at, kind, reference, snapshot, answer) = row?;
-        let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&snapshot)?;
-        if snapshot.request.scope.project() != project
-            || snapshot.request.id != parse_id::<DecisionId>(&reference)?
-        {
-            return Err(StoreError::MalformedRecord);
-        }
-        let (kind, detail, reason) = match kind.as_str() {
-            "decision_opened" | "decision_routed" => (
-                BriefingKind::Waiting,
-                None,
-                (!snapshot.request.blocked.summary.trim().is_empty())
-                    .then(|| briefing_text(&snapshot.request.blocked.summary)),
-            ),
-            "decision_answered" if id > start => {
-                let answer: crate::AnswerDecisionInput =
-                    serde_json::from_str(answer.as_deref().ok_or(StoreError::MalformedRecord)?)?;
-                let reason = answer
-                    .answer
-                    .note
-                    .as_deref()
-                    .filter(|note| !note.trim().is_empty())
-                    .map(briefing_text);
-                (
-                    BriefingKind::DecisionAnswered,
-                    projection::answer_detail(&snapshot, &answer.answer),
-                    reason,
-                )
-            }
-            "decision_answered" | "decision_cancelled" => continue,
-            _ => return Err(StoreError::MalformedRecord),
-        };
-        items.push(BriefingItem {
-            id: format!("activity/{id}"),
-            occurred_at: crate::parse_timestamp(&at)?,
-            project,
+        let (id, at, kind, reference, snapshot_json, answer) = row?;
+        let activity = RawDecisionActivity {
+            id,
+            at,
             kind,
-            task: snapshot.request.origin.task,
-            decision: Some(snapshot.request.id),
-            run: None,
-            summary: Some(briefing_text(&snapshot.request.question)),
-            detail,
-            reason,
-            evidence: decision_evidence(&snapshot.request.evidence)?,
-        });
+            reference,
+            snapshot_json,
+            answer,
+            project,
+            start,
+        };
+        if let Some(item) = decision_activity_item(activity)? {
+            items.push(item);
+        }
     }
     Ok(items)
+}
+
+pub(super) fn decision_activity_item(
+    activity: RawDecisionActivity,
+) -> Result<Option<BriefingItem>, StoreError> {
+    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&activity.snapshot_json)?;
+    let decision = parse_id::<DecisionId>(&activity.reference)?;
+    if snapshot.request.scope.project() != activity.project || snapshot.request.id != decision {
+        return Err(StoreError::MalformedRecord);
+    }
+    if activity.kind == "decision_cancelled"
+        || (activity.kind == "decision_answered" && activity.id <= activity.start)
+    {
+        return Ok(None);
+    }
+    let (kind, detail, reason) = match activity.kind.as_str() {
+        "decision_opened" | "decision_routed" => (
+            BriefingKind::Waiting,
+            None,
+            (!snapshot.request.blocked.summary.trim().is_empty())
+                .then(|| briefing_text(&snapshot.request.blocked.summary)),
+        ),
+        "decision_answered" => {
+            let answer: crate::AnswerDecisionInput = serde_json::from_str(
+                activity
+                    .answer
+                    .as_deref()
+                    .ok_or(StoreError::MalformedRecord)?,
+            )?;
+            let reason = answer
+                .answer
+                .note
+                .as_deref()
+                .filter(|note| !note.trim().is_empty())
+                .map(briefing_text);
+            (
+                BriefingKind::DecisionAnswered,
+                projection::answer_detail(&snapshot, &answer.answer),
+                reason,
+            )
+        }
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    Ok(Some(BriefingItem {
+        id: format!("activity/{}", activity.id),
+        occurred_at: crate::parse_timestamp(&activity.at)?,
+        project: activity.project,
+        kind,
+        task: snapshot.request.origin.task,
+        decision: Some(snapshot.request.id),
+        run: None,
+        summary: Some(briefing_text(&snapshot.request.question)),
+        detail,
+        reason,
+        evidence: decision_evidence(&snapshot.request.evidence)?,
+    }))
 }
 
 fn load_run_activity(
