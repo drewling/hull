@@ -286,11 +286,20 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         route_path.exists(),
         "opening Providers initializes default routes"
     );
+    eprintln!("DIAG first-route phase=initial-routes wait-start");
     window
         .condition(&settings, |view, _| {
+            let route_management = &view.provider_profiles.route_management;
+            eprintln!(
+                "DIAG first-route phase=initial-routes loaded={} loading={} route_count={}",
+                route_management.is_loaded(),
+                route_management.is_loading(),
+                route_management.routes().map_or(0, |routes| routes.len())
+            );
             view.provider_profiles.route_management.is_loaded()
         })
         .await;
+    eprintln!("DIAG first-route phase=initial-routes wait-complete");
     window.update(|window, cx| window.draw(cx).clear(cx));
     let initial_default = window.update(|_, cx| {
         settings.update(cx, |view, _| {
@@ -319,11 +328,19 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         &mut window,
         "OpenAI-compatible. Local servers and compatible APIs",
     );
+    eprintln!("DIAG first-route phase=setup-open wait-start");
     window
         .condition(&settings, |view, _| {
+            let route_management = &view.provider_profiles.route_management;
+            eprintln!(
+                "DIAG first-route phase=setup-open flow_present={} loading={}",
+                route_management.flow.is_some(),
+                route_management.is_loading()
+            );
             view.provider_profiles.route_management.flow.is_some()
         })
         .await;
+    eprintln!("DIAG first-route phase=setup-open wait-complete");
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.update(|window, cx| {
@@ -341,8 +358,24 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     });
     click_label(&mut window, "Check provider models");
 
+    eprintln!("DIAG first-route phase=preview wait-start");
     window
         .condition(&settings, |view, _| {
+            let route_management = &view.provider_profiles.route_management;
+            let previewing = route_management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.previewing);
+            let preview_available = route_management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| flow.preview.is_some());
+            eprintln!(
+                "DIAG first-route phase=preview flow_present={} previewing={} preview_available={}",
+                route_management.flow.is_some(),
+                previewing,
+                preview_available
+            );
             view.provider_profiles
                 .route_management
                 .flow
@@ -350,6 +383,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                 .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
         })
         .await;
+    eprintln!("DIAG first-route phase=preview wait-complete");
     let (revision, completeness) = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
@@ -370,8 +404,16 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     server.join().expect("local model endpoint completes");
 
     click_label(&mut window, "model-a");
+    eprintln!("DIAG first-route phase=model-select wait-start");
     window
         .condition(&settings, |view, _| {
+            let selected_model = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .and_then(|flow| flow.selected_model_id.as_deref());
+            eprintln!("DIAG first-route phase=model-select selected_model={selected_model:?}");
             view.provider_profiles
                 .route_management
                 .flow
@@ -379,10 +421,28 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                 .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
         })
         .await;
+    eprintln!("DIAG first-route phase=model-select wait-complete");
     click_label(&mut window, "Add selected provider route");
 
+    eprintln!("DIAG first-route phase=route-add wait-start");
     window
         .condition(&settings, |view, _| {
+            let route_management = &view.provider_profiles.route_management;
+            let has_keyless_model = route_management
+                .routes()
+                .is_some_and(|routes| {
+                    routes.iter().any(|route| {
+                        route.model_id == "model-a"
+                            && route.credential_mode == ProviderRouteCredentialMode::Keyless
+                    })
+                });
+            eprintln!(
+                "DIAG first-route phase=route-add adding={} snapshot_present={} route_count={} has_keyless_model={}",
+                route_management.operation == super::RouteOperation::Adding,
+                route_management.snapshot.is_some(),
+                route_management.routes().map_or(0, |routes| routes.len()),
+                has_keyless_model
+            );
             view.provider_profiles.route_management.operation != super::RouteOperation::Adding
                 && view
                     .provider_profiles
@@ -396,6 +456,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                     })
         })
         .await;
+    eprintln!("DIAG first-route phase=route-add wait-complete");
     let labels = rendered_labels(&mut window);
     assert!(!labels.iter().any(|label| {
         label == "Check provider models" || label == "Add selected provider route"
@@ -715,18 +776,32 @@ fn rendered_labels(window: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn click_label(window: &mut VisualTestContext, label: &'static str) {
-    let (snapshot, labels) = window.update(|window, cx| {
+    let (snapshot, labels, candidate_count, selected_path) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let labels = snapshots
             .iter()
             .filter_map(|snapshot| snapshot.label().map(str::to_owned))
             .collect::<Vec<_>>();
+        let candidate_count = snapshots
+            .iter()
+            .filter(|snapshot| snapshot.label() == Some(label))
+            .count();
         let snapshot = snapshots
             .into_iter()
             .find(|snapshot| snapshot.label() == Some(label));
-        (snapshot, labels)
+        let selected_path = snapshot.as_ref().map(|snapshot| {
+            snapshot
+                .path()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        });
+        (snapshot, labels, candidate_count, selected_path)
     });
+    eprintln!(
+        "DIAG first-route click_label={label:?} candidates={candidate_count} selected_path={selected_path:?}"
+    );
     let snapshot = snapshot
         .unwrap_or_else(|| panic!("expected visible control {label}; found labels {labels:?}"));
     window.simulate_click(snapshot.bounds().center(), gpui::Modifiers::default());
