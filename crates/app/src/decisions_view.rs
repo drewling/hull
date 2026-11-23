@@ -4,10 +4,7 @@ pub(crate) const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
 mod answer;
 #[cfg(test)]
 use answer::manual_answer_payload;
-use answer::{
-    ConfirmationKeyAction, confirmation_key_action, default_accept_payload, footer_can_answer,
-    option_payloads,
-};
+use answer::{default_accept_payload, footer_can_answer, option_payloads};
 mod correction;
 mod detail;
 mod key_dispatch;
@@ -48,7 +45,7 @@ use hull_core::{
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
     SeatId, WakeId,
 };
-use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter};
+use hull_runtime::DecisionInboxFilter;
 
 use crate::{
     decisions::{InboxState, InboxStatus, InboxTab},
@@ -97,21 +94,6 @@ pub(crate) struct OpenRequestingSeat {
     pub seat: SeatId,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ConfirmationFocusState {
-    #[default]
-    Idle,
-    InitialCancelPending,
-    Active,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ConfirmationButtonFocus {
-    None,
-    Cancel,
-    Approve,
-}
-
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Independent focus and detail-visibility facts drive separate inbox interactions."
@@ -142,10 +124,6 @@ pub(crate) struct DecisionsView {
     choice_focus_handle: FocusHandle,
     voice_focus_handle: FocusHandle,
     voice_stop_focus_handle: FocusHandle,
-    confirmation_group_focus: FocusHandle,
-    confirmation_cancel_focus: FocusHandle,
-    confirmation_confirm_focus: FocusHandle,
-    confirmation_focus: ConfirmationFocusState,
     choice_selection: Option<(DecisionId, usize)>,
     choice_focus: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
@@ -165,7 +143,6 @@ pub(crate) struct DecisionsView {
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
-    confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     detail_visible: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
@@ -186,7 +163,7 @@ impl gpui::EventEmitter<OpenRequestingSeat> for DecisionsView {}
 
 impl DecisionsView {
     pub(crate) fn shell_should_defer_escape(&self) -> bool {
-        self.detail_open || self.confirmation.is_some()
+        self.detail_open
     }
 
     pub(crate) fn set_project_scope(
@@ -211,8 +188,6 @@ impl DecisionsView {
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
         self.close_detail(window, cx);
-        self.confirmation = None;
-        self.confirmation_focus = ConfirmationFocusState::Idle;
         self.state.clear_for_project_scope_change();
         self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
         self.direct_decision_target = None;
@@ -363,10 +338,6 @@ impl DecisionsView {
             choice_focus_handle: cx.focus_handle().tab_stop(true),
             voice_focus_handle: cx.focus_handle(),
             voice_stop_focus_handle: cx.focus_handle(),
-            confirmation_group_focus: cx.focus_handle(),
-            confirmation_cancel_focus: cx.focus_handle(),
-            confirmation_confirm_focus: cx.focus_handle(),
-            confirmation_focus: ConfirmationFocusState::Idle,
             choice_selection: None,
             choice_focus: None,
             focus_first_row_pending: false,
@@ -388,7 +359,6 @@ impl DecisionsView {
             history_for: None,
             history_task: None,
             notices: Notices::default(),
-            confirmation: None,
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
             direct_decision_target: None,
@@ -483,11 +453,7 @@ impl DecisionsView {
         if let Some(snapshot) = selected {
             self.reconcile_decision(&snapshot, cx);
         }
-        // The matching decision is being reconciled above; retain confirmation until
-        // the authoritative request is compared, while can_answer blocks submission.
-        let confirmation = self.confirmation.take();
         self.reload(false, cx);
-        self.confirmation = confirmation;
     }
 
     pub(crate) fn refresh_external_projects(
@@ -519,19 +485,12 @@ impl DecisionsView {
         {
             self.reconcile_decision(&snapshot, cx);
         }
-        if self.confirmation.take().is_some() {
-            self.state.answer_status = Some(
-                "This question may have changed while you were confirming. Review it before answering."
-                    .into(),
-            );
-        }
-        self.confirmation_focus = ConfirmationFocusState::Idle;
         let (completion, receiver) = oneshot::channel();
         self.reload_with_completion(false, Some(completion), cx);
         receiver
     }
 
-    fn accept_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept_selected(&mut self, cx: &mut Context<Self>) {
         let Some(snapshot) = self.state.selected() else {
             return;
         };
@@ -550,7 +509,7 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option.id, payload, false, window, cx);
+        self.choose(option.id, payload, cx);
     }
 
     fn select(
@@ -579,7 +538,6 @@ impl DecisionsView {
             } else {
                 self.row_focus_handle.focus(window, cx);
             }
-            self.confirmation = None;
             self.refresh_history(cx);
             if let Some(snapshot) = self.state.selected()
                 && snapshot.request.state == hull_core::DecisionState::Answered
@@ -622,7 +580,6 @@ impl DecisionsView {
             let draft = self.state.draft.clone();
             self.editor
                 .update(cx, |editor, cx| editor.set_value(draft, window, cx));
-            self.confirmation = None;
             self.refresh_history(cx);
             if self.state.selected().is_some_and(|snapshot| {
                 snapshot.request.state == hull_core::DecisionState::Answered
@@ -638,7 +595,6 @@ impl DecisionsView {
             self.sync_detail_visibility(window, cx);
             self.editor
                 .update(cx, |editor, cx| editor.set_value(String::new(), window, cx));
-            self.confirmation = None;
             self.history.clear();
             self.history_for = None;
             self.notices.error = None;
@@ -693,25 +649,6 @@ impl DecisionsView {
 impl DecisionsView {
     fn take_pending_scope_reload(&mut self) -> bool {
         std::mem::take(&mut self.scope_reload_after_answer_pending)
-    }
-
-    fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.confirmation = None;
-        self.confirmation_focus = ConfirmationFocusState::Idle;
-        self.row_focus_handle.focus(window, cx);
-        cx.notify();
-    }
-
-    fn focus_confirmation_if_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.confirmation_focus != ConfirmationFocusState::InitialCancelPending {
-            return;
-        }
-        if self.confirmation.is_none() {
-            self.confirmation_focus = ConfirmationFocusState::Idle;
-            return;
-        }
-        self.confirmation_focus = ConfirmationFocusState::Active;
-        self.confirmation_cancel_focus.focus(window, cx);
     }
 }
 
@@ -827,10 +764,6 @@ fn continuation_wake(
 ) -> Option<WakeId> {
     (resumes_pinned_work || matches!(payload, DecisionResponsePayload::ResolveBlock { .. }))
         .then(WakeId::new)
-}
-
-fn requires_answer_confirmation(payload: &DecisionResponsePayload, confirmed: bool) -> bool {
-    matches!(payload, DecisionResponsePayload::Approve) && !confirmed
 }
 
 fn focus_inbox_after_selection(

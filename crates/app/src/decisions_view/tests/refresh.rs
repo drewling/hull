@@ -436,7 +436,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
         view.update(cx, |view, cx| {
             let selected = view.state.selected.expect("selected question");
             view.select_answer_choice(selected, 0, window, cx);
-            view.answer_selected_choice(window, cx);
+            view.answer_selected_choice(cx);
             selected
         })
     });
@@ -757,7 +757,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.select_answer_choice(waiting_id, 0, window, cx);
-            view.answer_selected_choice(window, cx);
+            view.answer_selected_choice(cx);
         });
     });
     wait_until!(

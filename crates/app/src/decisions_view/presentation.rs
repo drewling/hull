@@ -75,7 +75,6 @@ impl DecisionsView {
             });
         }
         self.close_detail(window, cx);
-        self.confirmation = None;
         self.reload(false, cx);
     }
 
@@ -234,7 +233,7 @@ impl Render for DecisionsView {
             root = root.child(toast_view);
         }
         root.key_context(if self.detail_open {
-            if self.confirmation.is_some() || self.dictation.read(cx).is_active(cx) {
+            if self.dictation.read(cx).is_active(cx) {
                 "Inbox detail_open = true Input"
             } else {
                 "Inbox detail_open = true"
