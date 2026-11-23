@@ -295,6 +295,11 @@ pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+/// P3-20 shortcut field geometry from the live FigCraft values sheet.
+pub const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
+pub const SHORTCUT_FIELD_LINE_HEIGHT: f32 = 16.0;
+pub const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
+pub const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
 pub const COMPOSER_RADIUS: f32 = 12.0;
