@@ -247,7 +247,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -666,7 +666,6 @@ fn seed_transcript(
     Ok(())
 }
 
-/// Seeds one completed Builder-to-Reviewer delegation. Finishing the run keeps the seat out of the interrupted state.
 /// Seeds the Hull-root chat: a host run that delegates to Reviewer, the same messages the seat fixture shows.
 fn seed_host_delegation(store: &Store) -> Result<(), Box<dyn std::error::Error>> {
     let run = RunId::new();
@@ -681,6 +680,7 @@ fn seed_host_delegation(store: &Store) -> Result<(), Box<dyn std::error::Error>>
     seed_delegation_run(store, run, seat)
 }
 
+/// Seeds one completed Builder-to-Reviewer delegation. Finishing the run keeps the seat out of the interrupted state.
 fn seed_delegation_run(
     store: &Store,
     run: RunId,
