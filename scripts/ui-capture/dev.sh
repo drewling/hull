@@ -16,7 +16,7 @@ if [[ -n ${HULL_DEV_TARGET:-} ]]; then
 elif [[ -n ${CARGO_TARGET_DIR:-} ]]; then
   TARGET=$CARGO_TARGET_DIR
 elif [[ ${1:-} == build ]]; then
-  TARGET=$("$ROOT/scripts/worktree-cargo-target")
+  TARGET=$(cd "$ROOT" && "$ROOT/scripts/worktree-cargo-target")
 else
   TARGET=$HOME/.hull-target-dev
 fi

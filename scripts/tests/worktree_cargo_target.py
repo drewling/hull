@@ -86,6 +86,47 @@ with tempfile.TemporaryDirectory() as temporary:
             "a relative target must be anchored to the worktree root from every cwd"
         )
 
+    outside = root / "outside"
+    outside.mkdir()
+    fake_bin = root / "bin"
+    fake_bin.mkdir()
+    target_record = root / "selected-target"
+    fake_cargo = fake_bin / "cargo"
+    fake_cargo.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$CARGO_TARGET_DIR" > "$TARGET_RECORD"\n'
+        'echo "intentional cargo stub stop" >&2\n'
+        "exit 73\n"
+    )
+    fake_cargo.chmod(0o755)
+    outside_environment = {
+        **environment,
+        "PATH": f"{fake_bin}:{environment['PATH']}",
+        "TARGET_RECORD": str(target_record),
+    }
+    outside_environment.pop("HULL_DEV_TARGET", None)
+    result = subprocess.run(
+        [str(repository / "scripts/ui-capture/dev.sh"), "build"],
+        cwd=outside,
+        env=outside_environment,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 73, result.stderr
+    assert "intentional cargo stub stop" in result.stderr
+    selected_target = target_record.read_text().strip()
+    expected_target = subprocess.run(
+        [str(helper)],
+        cwd=repository,
+        env=outside_environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert selected_target == expected_target, (
+        "absolute dev.sh build must derive its target from the script worktree"
+    )
+
 check = (repository / "scripts/check").read_text()
 ratchet = (repository / "scripts/lint-ratchet").read_text()
 capture = (repository / "scripts/ui-capture/dev.sh").read_text()
