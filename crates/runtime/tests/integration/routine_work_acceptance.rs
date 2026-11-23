@@ -5,9 +5,15 @@ use hull_core::{
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
 use hull_core::{CreateRoutineInput, RunRoutineNowInput};
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_providers::{ProviderId, Route, RouteId};
+use hull_runtime::{
+    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
+    testing::{ScriptedProvider, text_turn},
+};
 use hull_store::Store;
+use std::{fs, sync::Arc, time::Duration};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 
 #[tokio::test]
 async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
@@ -31,6 +37,111 @@ async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
     let reopened = Runtime::new(Store::open(&database)?, artifact_root, vec![], vec![])?;
     assert_reopened_task(&reopened, project, seat, task, wake).await?;
     reopened.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let data_dir = directory.path().join("data");
+    let project_root = directory.path().join("project");
+    fs::create_dir_all(&data_dir)?;
+    fs::create_dir_all(&project_root)?;
+    let provider_id = ProviderId::from("routine-context-provider");
+    let route = RouteId::from("routine-context-route");
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("Routine resumed")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = Runtime::new(
+        Store::open(data_dir.join("hull.sqlite3"))?,
+        data_dir.join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "routine-context-model",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "Routine context test provider".into(),
+            adapter: provider.clone(),
+        }],
+    )?;
+    runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
+        default_route: Some(route),
+        ..HostProviderRouteSettings::default()
+    })?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    runtime
+        .create_project(project, "Context readiness".into(), project_root.clone())
+        .await?;
+    runtime
+        .create_seat(project, seat, "Routine owner".into(), "implementer".into())
+        .await?;
+    let now = Timestamp::now();
+    let routine = create_one_off(&runtime, project, seat, now).await?;
+    let candidate = runtime
+        .prepare_scheduled_occurrence(project, routine, now)
+        .await?
+        .expect("the scheduled occurrence is due");
+    let admitted = runtime
+        .admit_scheduled_occurrence(project, candidate)
+        .await?;
+    let wake = admitted.wake.expect("a due routine creates a project wake");
+    let attempts = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await?
+        .first()
+        .expect("the new wake is pending")
+        .attempts;
+
+    let unavailable_root = directory.path().join("project-moved");
+    fs::rename(&project_root, &unavailable_root)?;
+    assert!(
+        runtime
+            .register_host_project_context(&data_dir, project)
+            .await
+            .is_err()
+    );
+    runtime.start_routine_scheduler()?;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), started.notified())
+            .await
+            .is_err()
+    );
+    let pending = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await?;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, wake);
+    assert_eq!(pending[0].attempts, attempts);
+
+    fs::rename(&unavailable_root, &project_root)?;
+    runtime
+        .register_host_project_context(&data_dir, project)
+        .await?;
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .expect("context registration wakes the scheduler for pending work");
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await?
+            .is_empty()
+    );
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "the wake is admitted only once"
+    );
     Ok(())
 }
 

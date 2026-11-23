@@ -113,6 +113,7 @@ impl Runtime {
             .map(|existing| existing.root.clone());
         if let Some(existing_root) = existing_root {
             if existing_root == root {
+                self.inner.routine_scheduler_changed.notify_one();
                 return Ok(());
             }
             return Err(OpenHostRuntimeError::ProjectRoot(std::io::Error::other(
@@ -147,6 +148,7 @@ impl Runtime {
             })?;
         contexts.insert(project, context);
         drop(contexts);
+        self.inner.routine_scheduler_changed.notify_one();
         self.deliver_pending_messages(Some(project));
         Ok(())
     }

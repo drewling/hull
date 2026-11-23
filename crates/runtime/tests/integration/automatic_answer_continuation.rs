@@ -601,6 +601,10 @@ async fn assert_dispatched_continuation(h: &Harness) {
 async fn runtime_scheduler_admits_project_continuation_without_replaying_it() {
     let h = Box::pin(harness()).await;
     set_default_provider_route(&h.runtime, &h.route);
+    h.runtime
+        .register_host_project_context(h._root.path(), h.project)
+        .await
+        .unwrap();
     let mut changes = h.runtime.subscribe_changes();
     h.runtime.start_routine_scheduler().unwrap();
     h.runtime
