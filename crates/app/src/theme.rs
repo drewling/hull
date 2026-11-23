@@ -321,6 +321,9 @@ pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
+/// FigCraft bounds for a collapsed-success transcript tool row.
+pub(crate) const COLLAPSED_TOOL_ROW_WIDTH: f32 = 672.0;
+pub(crate) const COLLAPSED_TOOL_ROW_HEIGHT: f32 = 32.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
 /// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {

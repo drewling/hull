@@ -87,50 +87,57 @@ fn render_tool_call_card(
     } else {
         None
     };
+    let display_name = collapsed_title.as_deref().unwrap_or(&name);
     let row = if collapsed_success {
         row::render_collapsed_success_tool_row(
-            collapsed_title.as_deref().unwrap_or(&name),
+            display_name,
             collapsed_success_preview(call.name(), preview),
             cx,
         )
     } else {
         row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
     };
-    let mut card = div()
-        .w_full()
-        .px(px(if collapsed_success {
-            crate::theme::spacing::XS
+    let button = Button::new(id.clone())
+        .debug_selector(move || id.clone())
+        .ghost()
+        .selected(expanded)
+        .accessibility_label(format!(
+            "{} details for {display_name}, status {}",
+            if expanded { "Hide" } else { "Show" },
+            status
+        ))
+        .tooltip(if expanded {
+            "Hide tool details"
         } else {
-            crate::theme::spacing::MD
-        }))
-        .py(px(crate::theme::spacing::XS))
-        .child(
-            Button::new(id.clone())
-                .debug_selector(move || id.clone())
-                .w_full()
-                .ghost()
-                .selected(expanded)
-                .accessibility_label(format!(
-                    "{} details for {name}, status {}",
-                    if expanded { "Hide" } else { "Show" },
-                    status
-                ))
-                .tooltip(if expanded {
-                    "Hide tool details"
-                } else {
-                    "Show tool details"
-                })
-                .child(row)
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    let _released_view = weak.update(cx, |this, cx| {
-                        if !this.expanded_tool_calls.remove(&call_key) {
-                            this.expanded_tool_calls.insert(call_key);
-                        }
-                        cx.notify();
-                    });
-                }),
-        );
+            "Show tool details"
+        })
+        .child(row)
+        .on_click(move |_, _, cx| {
+            // The view or window may already be closed.
+            let _released_view = weak.update(cx, |this, cx| {
+                if !this.expanded_tool_calls.remove(&call_key) {
+                    this.expanded_tool_calls.insert(call_key);
+                }
+                cx.notify();
+            });
+        });
+    let button = if collapsed_success {
+        button
+            .w(px(crate::theme::COLLAPSED_TOOL_ROW_WIDTH))
+            .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+            .px(px(crate::theme::spacing::XS))
+    } else {
+        button.w_full()
+    };
+    let mut card = div().w_full().py(px(crate::theme::spacing::XS));
+    card = if collapsed_success {
+        card.px(px(crate::theme::spacing::XS))
+            .flex()
+            .justify_center()
+    } else {
+        card.px(px(crate::theme::spacing::MD))
+    };
+    card = card.child(button);
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
