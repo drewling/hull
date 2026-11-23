@@ -7,7 +7,13 @@ failure-output = "final"
 
 [test-groups]
 serial = { max-threads = 1 }
+provider-route-management = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'test(/^(process_tool_acceptance|mcp_stdio_acceptance)::/)'
 test-group = 'serial'
+
+[[profile.default.overrides]]
+filter = 'test(/settings_view::providers::route_management::tests::/)'
+test-group = 'provider-route-management'
+slow-timeout = { period = "120s", terminate-after = 4 }

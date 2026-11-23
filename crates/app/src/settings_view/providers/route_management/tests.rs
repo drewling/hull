@@ -10,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[gpui::test]
@@ -28,11 +28,13 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
     let data = host.data();
     let (settings, mut window) = open_provider_settings(test_cx, data);
 
-    window
-        .condition(&settings, |view, _| {
-            !view.provider_profiles.route_management.is_loading()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "initial route snapshot settles",
+        |view| !view.provider_profiles.route_management.is_loading(),
+    )
+    .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(
         window.update(|_, cx| {
@@ -91,11 +93,13 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
     click_label(&mut window, "OpenAI. Connect with an API key");
     set_synthetic_api_key(&mut window, &settings);
     click_label(&mut window, "Close");
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.flow.is_none()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider setup closes after cancellation",
+        |view| view.provider_profiles.route_management.flow.is_none(),
+    )
+    .await;
 
     assert_eq!(
         route_snapshot(&settings, &mut window),
@@ -217,26 +221,32 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         "pointer activation opens the configured dialog footer"
     );
     click_label(&mut window, "OpenAI. Connect with an API key");
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.flow.is_some()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first provider setup opens",
+        |view| view.provider_profiles.route_management.flow.is_some(),
+    )
+    .await;
     set_synthetic_api_key(&mut window, &settings);
     click_label(&mut window, "Close");
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.flow.is_none()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first provider setup closes",
+        |view| view.provider_profiles.route_management.flow.is_none(),
+    )
+    .await;
 
     click_label(&mut window, "Add provider");
     click_label(&mut window, "OpenAI. Connect with an API key");
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.flow.is_some()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "reopened provider setup opens",
+        |view| view.provider_profiles.route_management.flow.is_some(),
+    )
+    .await;
     let key_was_cleared = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
             let input = &view
@@ -286,11 +296,13 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         route_path.exists(),
         "opening Providers initializes default routes"
     );
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.is_loaded()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "route snapshot loads before adding a route",
+        |view| view.provider_profiles.route_management.is_loaded(),
+    )
+    .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let initial_default = window.update(|_, cx| {
         settings.update(cx, |view, _| {
@@ -319,11 +331,13 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         &mut window,
         "OpenAI-compatible. Local servers and compatible APIs",
     );
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.flow.is_some()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "compatible-provider setup opens",
+        |view| view.provider_profiles.route_management.flow.is_some(),
+    )
+    .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
 
     window.update(|window, cx| {
@@ -341,15 +355,14 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     });
     click_label(&mut window, "Check provider models");
 
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles
-                .route_management
-                .flow
-                .as_ref()
-                .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
-        })
-        .await;
+    wait_for_route_management_state(&mut window, &settings, "model preview completes", |view| {
+        view.provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
+    })
+    .await;
     let (revision, completeness) = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
@@ -370,19 +383,21 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     server.join().expect("local model endpoint completes");
 
     click_label(&mut window, "model-a");
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles
-                .route_management
-                .flow
-                .as_ref()
-                .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
-        })
-        .await;
+    wait_for_route_management_state(&mut window, &settings, "model-a becomes selected", |view| {
+        view.provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
+    })
+    .await;
     click_label(&mut window, "Add selected provider route");
 
-    window
-        .condition(&settings, |view, _| {
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "selected provider route is added",
+        |view| {
             view.provider_profiles.route_management.operation != super::RouteOperation::Adding
                 && view
                     .provider_profiles
@@ -394,8 +409,9 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                                 && route.credential_mode == ProviderRouteCredentialMode::Keyless
                         })
                     })
-        })
-        .await;
+        },
+    )
+    .await;
     let labels = rendered_labels(&mut window);
     assert!(!labels.iter().any(|label| {
         label == "Check provider models" || label == "Add selected provider route"
@@ -438,6 +454,30 @@ fn cancel_provider_setup(window: &mut VisualTestContext) {
     click_label(window, "Close");
 }
 
+async fn wait_for_route_management_state(
+    window: &mut VisualTestContext,
+    settings: &gpui::Entity<SettingsView>,
+    expected: &str,
+    predicate: impl Fn(&SettingsView) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if window.cx.update(|cx| predicate(settings.read(cx))) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {expected}"
+        );
+        window.run_until_parked();
+        window
+            .cx
+            .background_executor
+            .timer(Duration::from_millis(10))
+            .await;
+    }
+}
+
 async fn reopen_provider_settings(
     settings: &gpui::Entity<SettingsView>,
     data: &crate::runtime_data::RuntimeHostData,
@@ -448,12 +488,11 @@ async fn reopen_provider_settings(
             view.set_runtime_state(Some(data.clone()), false, cx)
         });
     });
-    window
-        .condition(settings, |view, _| {
-            view.provider_profiles.route_management.is_loaded()
-                && !view.provider_profiles.route_management.is_loading()
-        })
-        .await;
+    wait_for_route_management_state(window, settings, "route snapshot reloads", |view| {
+        view.provider_profiles.route_management.is_loaded()
+            && !view.provider_profiles.route_management.is_loading()
+    })
+    .await;
 }
 
 #[derive(Clone, Copy)]
@@ -479,15 +518,19 @@ async fn run_recovery_scenario(test_cx: &mut TestAppContext, recovery: PendingRe
     let (events, _subscription) = subscribe_provider_changes(test_cx, &settings);
     let persisted = saved_openrouter_snapshot(&root, &data).await;
     apply_pending_recovery(&settings, &mut window, &persisted, recovery);
-    window
-        .condition(&settings, |view, _| {
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "pending recovery notice appears",
+        |view| {
             let routes = &view.provider_profiles.route_management;
             !routes.is_loading()
                 && routes
                     .recovery_notice
                     .is_some_and(|notice| notice.message == recovery.message())
-        })
-        .await;
+        },
+    )
+    .await;
     assert_eq!(events.load(Ordering::SeqCst), 0);
     reopen_provider_settings(&settings, &data, &mut window).await;
     assert_refresh_action_visible(&mut window);
@@ -567,15 +610,14 @@ async fn refresh_routes_and_verify(
     persisted: &hull_runtime::ProviderRouteSnapshot,
 ) {
     click_label(window, "Refresh routes");
-    window
-        .condition(settings, |view, _| {
-            let routes = &view.provider_profiles.route_management;
-            routes.recovery_notice.is_none()
-                && routes
-                    .notice
-                    .is_some_and(|notice| notice.message == "Provider routes refreshed.")
-        })
-        .await;
+    wait_for_route_management_state(window, settings, "routes refresh notice appears", |view| {
+        let routes = &view.provider_profiles.route_management;
+        routes.recovery_notice.is_none()
+            && routes
+                .notice
+                .is_some_and(|notice| notice.message == "Provider routes refreshed.")
+    })
+    .await;
     assert_eq!(events.load(Ordering::SeqCst), 1);
     assert_eq!(route_snapshot(settings, window), *persisted);
 }
@@ -609,11 +651,13 @@ async fn fresh_provider_settings(
     let host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
         .expect("scratch host runtime starts");
     let (settings, mut window) = open_provider_settings(test_cx, host.data());
-    window
-        .condition(&settings, |view, _| {
-            view.provider_profiles.route_management.is_loaded()
-        })
-        .await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "route snapshot loads for fresh settings",
+        |view| view.provider_profiles.route_management.is_loaded(),
+    )
+    .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     (root, host, settings, window)
 }
