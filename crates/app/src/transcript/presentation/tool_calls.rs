@@ -82,9 +82,14 @@ fn render_tool_call_card(
     let preview = file_details
         .as_ref()
         .and_then(|details| details.preview.as_deref());
+    let collapsed_title = if collapsed_success {
+        collapsed_success_title(call.name(), &name)
+    } else {
+        None
+    };
     let row = if collapsed_success {
         row::render_collapsed_success_tool_row(
-            &name,
+            collapsed_title.as_deref().unwrap_or(&name),
             collapsed_success_preview(call.name(), preview),
             cx,
         )
@@ -484,6 +489,18 @@ fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> O
     }
 }
 
+fn collapsed_success_title(tool_name: &str, title: &str) -> Option<String> {
+    if !matches!(
+        decode_provider_tool_name(tool_name).as_deref(),
+        Some("send_message")
+    ) {
+        return None;
+    }
+    title
+        .strip_prefix("Message to ")
+        .map(|recipient| format!("Messaged {recipient}"))
+}
+
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
     let Some(decoded) = decode_provider_tool_name(name) else {
         return ("Unknown tool".to_owned(), None);
@@ -512,8 +529,8 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 }
 
 #[cfg(test)]
-mod collapsed_success_preview_tests {
-    use super::collapsed_success_preview;
+mod collapsed_success_display_tests {
+    use super::{collapsed_success_preview, collapsed_success_title};
 
     #[test]
     fn collapsed_success_titles_include_only_authoritative_list_counts() {
@@ -535,6 +552,22 @@ mod collapsed_success_preview_tests {
         );
         assert_eq!(
             collapsed_success_preview("project.read_task_result", Some("Finished")),
+            None
+        );
+    }
+
+    #[test]
+    fn collapsed_success_messages_use_the_approved_past_tense_title() {
+        assert_eq!(
+            collapsed_success_title("send_message", "Message to Hull lead"),
+            Some("Messaged Hull lead".to_owned())
+        );
+        assert_eq!(
+            collapsed_success_title("list_projects", "Listed projects"),
+            None
+        );
+        assert_eq!(
+            collapsed_success_title("send_message", "Message Hull lead"),
             None
         );
     }
