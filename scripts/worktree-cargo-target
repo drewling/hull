@@ -2,7 +2,12 @@
 set -euo pipefail
 
 if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
-  printf '%s\n' "$CARGO_TARGET_DIR"
+  if [[ $CARGO_TARGET_DIR == /* ]]; then
+    printf '%s\n' "$CARGO_TARGET_DIR"
+  else
+    worktree_root=$(git rev-parse --show-toplevel)
+    printf '%s/%s\n' "$worktree_root" "$CARGO_TARGET_DIR"
+  fi
   exit 0
 fi
 

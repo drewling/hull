@@ -69,6 +69,23 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     assert result.stdout.strip() == explicit, "an explicit Cargo target must be preserved"
 
+    relative = "relative-target"
+    nested = worktrees[0] / "nested"
+    nested.mkdir()
+    for cwd in (worktrees[0], nested):
+        result = subprocess.run(
+            [str(helper)],
+            cwd=cwd,
+            env={**environment, "CARGO_TARGET_DIR": relative},
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        expected = str((worktrees[0] / relative).resolve())
+        assert result.stdout.strip() == expected, (
+            "a relative target must be anchored to the worktree root from every cwd"
+        )
+
 check = (repository / "scripts/check").read_text()
 ratchet = (repository / "scripts/lint-ratchet").read_text()
 capture = (repository / "scripts/ui-capture/dev.sh").read_text()
