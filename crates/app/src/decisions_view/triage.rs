@@ -2,8 +2,6 @@
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
-mod reconcile_tests;
-#[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
 use crate::{
@@ -55,7 +53,7 @@ impl DecisionsView {
                 .when(pending.is_some_and(|state| state.phase == RetryPhase::NeedsRefresh), |panel| panel.child(
                     div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("This question changed. Refresh it before asking again.")))
                 .child(Button::new("ask-hull-again").label(label).small().outline()
-                    .disabled(self.triage_retry_task.is_some() || pending.is_some_and(|state| state.phase == RetryPhase::Refreshing) || self.confirmation.is_some() || self.state.answer_in_flight)
+                    .disabled(self.triage_retry_task.is_some() || pending.is_some_and(|state| state.phase == RetryPhase::Refreshing) || self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry_selected_triage(cx)))),
         ).into_any_element())
     }
@@ -75,7 +73,6 @@ impl DecisionsView {
     fn retry_selected_triage(&mut self, cx: &mut Context<Self>) {
         if self.triage_retry_task.is_some()
             || !self.state.can_answer()
-            || self.confirmation.is_some()
             || self.state.answer_in_flight
         {
             return;

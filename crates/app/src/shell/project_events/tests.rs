@@ -385,7 +385,7 @@ fn inbox_decision_request(project: ProjectId) -> DecisionRequest {
 }
 
 #[gpui::test]
-async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelated_confirmation(
+async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_rows(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -412,21 +412,6 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
     });
 
     wait_for_inbox_decision(window, &harness, first_decision).await;
-    window.update(|window, cx| {
-        let shell_entity = harness.read(cx).shell.clone();
-        shell_entity.update(cx, |shell, cx| {
-            let inbox = shell.inbox.as_ref().expect("Inbox is mounted");
-            inbox.update(cx, |inbox, cx| {
-                assert!(crate::decisions_view::tests::prepare_confirmation(
-                    inbox,
-                    first_decision,
-                    window,
-                    cx,
-                ));
-            });
-        });
-    });
-
     let second_decision =
         create_routed_decision(&executor, &runtime, &store, project, "Second question");
     window.update(|window, cx| {
@@ -469,10 +454,6 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_unrelate
             inbox,
             second_decision
         ));
-        assert_eq!(
-            crate::decisions_view::tests::confirmation_decision(inbox),
-            Some(first_decision)
-        );
     });
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();

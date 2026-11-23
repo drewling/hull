@@ -1,11 +1,11 @@
 //! Inbox answers: choosing, submitting, retrying and the pure payload rules behind them.
 use super::{
-    Actor, AnswerDecisionInput, AnswerOrigin, AnswerSubmissionError, CommandId,
-    ConfirmationButtonFocus, ConfirmationFocusState, Context, DecisionAnswer, DecisionConstraint,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, DecisionsView,
-    InboxCountInvalidated, InboxStatus, Instant, ProjectLoadError, continuation_wake, detail,
-    requires_answer_confirmation, retry_answer_status,
+    Actor, AnswerOrigin, AnswerSubmissionError, CommandId, Context, DecisionAnswer,
+    DecisionConstraint, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
+    DecisionValue, DecisionsView, InboxCountInvalidated, InboxStatus, Instant, ProjectLoadError,
+    continuation_wake, detail, retry_answer_status,
 };
+use hull_runtime::AnswerDecisionInput;
 
 use crate::{
     composer_pill::Listener,
@@ -84,8 +84,6 @@ impl DecisionsView {
         &mut self,
         option: DecisionOptionId,
         payload: DecisionResponsePayload,
-        confirmed: bool,
-        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if !self.state.can_answer() {
@@ -116,25 +114,12 @@ impl DecisionsView {
             owner: None,
             continuation_wake,
         };
-        if requires_answer_confirmation(&input.answer.payload, confirmed) {
-            self.confirmation = Some(input);
-            self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
-            cx.on_next_frame(window, |view, window, cx| {
-                view.focus_confirmation_if_pending(window, cx);
-            });
-            cx.notify();
-            return;
-        }
         self.begin_submission(input, cx);
     }
 
-    pub(super) fn answer_manual_draft(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
         if self.state.draft.trim().is_empty() {
-            self.answer_selected_choice(window, cx);
+            self.answer_selected_choice(cx);
             return;
         }
         let Some(snapshot) = self.state.selected() else {
@@ -147,28 +132,24 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, window, cx);
+        self.choose(option, payload, cx);
     }
 
-    pub(super) fn answer_footer(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
         if self.selected_answer_choice().is_some() {
-            self.answer_selected_choice(window, cx);
+            self.answer_selected_choice(cx);
         } else {
-            self.answer_manual_draft(window, cx);
+            self.answer_manual_draft(cx);
         }
     }
 
-    pub(super) fn answer_selected_choice(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
         let Some((option, payload)) = self.selected_answer_choice() else {
             self.state.answer_status = Some(CHOOSE_ANSWER_HINT.into());
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, window, cx);
+        self.choose(option, payload, cx);
     }
 
     pub(super) fn selected_answer_choice(
@@ -191,8 +172,6 @@ impl DecisionsView {
                 self.submitted_decisions
                     .insert(snapshot.request.id, snapshot.request.scope.project());
             }
-            self.confirmation = None;
-            self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);
         } else {
             self.state.error =
@@ -328,35 +307,6 @@ pub(super) fn footer_can_answer(
         return true;
     }
     manual_answer_payload(request, draft).is_some()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ConfirmationKeyAction {
-    Cancel,
-    Confirm,
-    FocusNext,
-    FocusPrevious,
-    Swallow,
-}
-
-pub(super) fn confirmation_key_action(
-    key: &str,
-    is_held: bool,
-    shift: bool,
-    focus: ConfirmationButtonFocus,
-) -> ConfirmationKeyAction {
-    match key {
-        "escape" => ConfirmationKeyAction::Cancel,
-        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Cancel => {
-            ConfirmationKeyAction::Cancel
-        }
-        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Approve => {
-            ConfirmationKeyAction::Confirm
-        }
-        "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
-        "tab" if !is_held => ConfirmationKeyAction::FocusNext,
-        _ => ConfirmationKeyAction::Swallow,
-    }
 }
 
 pub(super) fn manual_answer_payload(
