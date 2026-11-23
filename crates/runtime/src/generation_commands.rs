@@ -1,8 +1,8 @@
 use super::{Runtime, RuntimeError};
-use crate::generation_payload;
+use crate::{RunAdmitted, RunHandle, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 struct FinalizationNotification {
     sender: tokio::sync::broadcast::Sender<crate::RuntimeChange>,
@@ -24,6 +24,16 @@ pub(super) struct SeatMessageGenerationReceipts {
     pub admission: Option<tokio::sync::oneshot::Sender<crate::RunAdmitted>>,
     pub submission: Option<tokio::sync::oneshot::Sender<Result<(), RuntimeError>>>,
     pub provisional_events: mpsc::Sender<crate::ProvisionalOutput>,
+}
+
+/// Runtime-owned admission, completion, and provisional output for a prepared work run.
+pub struct PreparedWorkDelivery {
+    /// Sent after durable admission; closure before this receipt is not an admission signal.
+    pub admitted: oneshot::Receiver<RunAdmitted>,
+    /// Authoritative run completion. Closing the provisional stream does not complete the run.
+    pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
+    /// Bounded provisional output for this run only.
+    pub handle: RunHandle,
 }
 
 impl Runtime {
@@ -69,24 +79,23 @@ impl Runtime {
         .await
     }
 
-    /// Generates work for a persisted project task and reports this run's durable admission.
-    ///
-    /// The receipt is sent before provider execution. If this call fails before admission, its
-    /// sender is dropped; an error after a receipt does not mean the run was never started.
+    /// Generates a persisted work turn with durable admission, completion, and bounded
+    /// per-run provisional output. The caller must observe the completion receipt separately.
     ///
     /// # Errors
-    /// Returns an error if route resolution, request preparation, Store admission, provider
-    /// execution, or finalization fails.
-    pub async fn generate_prepared_work_with_admission_receipt(
+    /// Returns an error if Runtime is shutting down before the run is registered.
+    pub fn generate_prepared_work_with_stream(
         &self,
         run: RunId,
         work: (Scope, TaskId),
         owner: SeatId,
         messages: Vec<Message>,
-        admission_receipt: tokio::sync::oneshot::Sender<crate::RunAdmitted>,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.generate_operation(generation_payload::GenerateInnerInput {
+    ) -> Result<PreparedWorkDelivery, RuntimeError> {
+        let operation = self.begin_public_operation()?;
+        let (admission_receipt, admitted) = oneshot::channel();
+        let (completion_sender, completion) = oneshot::channel();
+        let (provisional_events, provisional_receiver) = mpsc::channel(64);
+        let input = generation_payload::GenerateInnerInput {
             run,
             work: Some(work),
             owner,
@@ -102,9 +111,22 @@ impl Runtime {
             pending_message: None,
             admission_receipt: Some(admission_receipt),
             submission_receipt: None,
-            provisional_events: None,
+            provisional_events: Some(provisional_events),
+        };
+        let runtime = self.clone();
+        drop(tokio::spawn(async move {
+            let result = runtime
+                .generate_operation_inner(input, Some(operation))
+                .await;
+            drop(completion_sender.send(result));
+        }));
+        Ok(PreparedWorkDelivery {
+            admitted,
+            completion,
+            handle: RunHandle {
+                deltas: provisional_receiver,
+            },
         })
-        .await
     }
 
     /// Generates a work turn using an explicitly selected route.
@@ -149,6 +171,15 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<(), RuntimeError> {
+        self.generate_operation_inner(input, None).await
+    }
+
+    async fn generate_operation_inner(
+        &self,
+        input: generation_payload::GenerateInnerInput,
+        operation: Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+    ) -> Result<(), RuntimeError> {
+        let _operation = operation;
         // Registration happens before the caller can stop waiting, and the active guard owns the
         // detached turn until finalization. Shutdown observes it after checking public operations.
         let mut input = input;

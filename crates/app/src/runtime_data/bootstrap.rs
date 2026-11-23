@@ -665,59 +665,89 @@ impl RuntimeProjectData {
         plan: WorkStartPlan,
         guard: ReadGuard,
     ) -> Result<StartedRun, String> {
-        let provisional = runtime.subscribe_provisional();
-        let task = plan.create.task;
-        let owner = plan.create.owner;
         let run = plan.run;
         let tool_activity = runtime
             .prepare_tool_activity(run)
             .inspect_err(|_| tracing::warn!("Could not prepare tool activity"))
             .ok();
-        let (admission_tx, admission) = oneshot::channel();
-        let (completion_tx, completion) = oneshot::channel();
+        let (started_sender, started_receiver) = oneshot::channel();
+        let (completion_sender, completion) = oneshot::channel();
         let project_contexts = self.project_contexts.clone();
         self.executor.spawn(async move {
             let _guard = guard;
-            let result = runtime
-                .generate_prepared_work_with_admission_receipt(
-                    run,
-                    (plan.create.scope, task),
-                    owner,
-                    vec![plan.authored_message],
-                    admission_tx,
-                )
-                .await;
+            let (admitted, run_completion, handle) =
+                match prepare_start_work_run(&runtime, plan).await {
+                    Ok(delivery) => delivery,
+                    Err(message) => {
+                        drop(started_sender.send(Err(message)));
+                        project_contexts.changed().notify_one();
+                        return;
+                    }
+                };
+            let started = StartedRun {
+                project: admitted.project,
+                task: admitted.task,
+                owner: admitted.owner,
+                run: admitted.run,
+                attempt: admitted.attempt,
+                tool_activity,
+                provisional: RunProvisionalReceiver::PerRun(handle.deltas),
+                completion,
+            };
+            drop(started_sender.send(Ok(started)));
+            let result = match run_completion.await {
+                Ok(result) => result.map(|()| RunState::Completed),
+                Err(_) => Err(RuntimeError::StoreWorkerFailed),
+            };
+            drop(completion_sender.send(result));
             // The run may have created due seat work. Recheck it before the polling interval ends.
             project_contexts.changed().notify_one();
-            // A closed view no longer needs the completion.
-            drop(completion_tx.send(result.map(|()| RunState::Completed)));
         });
-        let admitted = match admission.await {
-            Ok(admitted) => admitted,
-            Err(_) => {
-                return match completion.await {
-                    Ok(Err(_)) => Err(String::from(
-                        "The work was saved, but the provider run did not start. Retry the same work.",
-                    )),
-                    Ok(Ok(_)) => Err(String::from(
-                        "The run could not be confirmed for this work. Reload the seat and check its transcript.",
-                    )),
-                    Err(_) => Err(String::from(
-                        "Hull stopped before the run could be confirmed.",
-                    )),
-                };
-            }
-        };
-        Ok(StartedRun {
-            project: admitted.project,
-            task: admitted.task,
-            owner: admitted.owner,
-            run: admitted.run,
-            attempt: admitted.attempt,
-            tool_activity,
-            provisional: RunProvisionalReceiver::Broadcast(provisional),
-            completion,
-        })
+        started_receiver
+            .await
+            .map_err(|_| String::from("Hull stopped before the run could be confirmed."))?
+    }
+}
+
+async fn prepare_start_work_run(
+    runtime: &Runtime,
+    plan: WorkStartPlan,
+) -> Result<
+    (
+        hull_runtime::RunAdmitted,
+        oneshot::Receiver<Result<(), RuntimeError>>,
+        hull_runtime::RunHandle,
+    ),
+    String,
+> {
+    let delivery = runtime
+        .generate_prepared_work_with_stream(
+            plan.run,
+            (plan.create.scope, plan.create.task),
+            plan.create.owner,
+            vec![plan.authored_message],
+        )
+        .map_err(|_| {
+            String::from(
+                "The work was saved, but the provider run did not start. Retry the same work.",
+            )
+        })?;
+    let hull_runtime::PreparedWorkDelivery {
+        admitted,
+        completion,
+        handle,
+    } = delivery;
+    match admitted.await {
+        Ok(admitted) => Ok((admitted, completion, handle)),
+        Err(_) => Err(match completion.await {
+            Ok(Err(_)) => String::from(
+                "The work was saved, but the provider run did not start. Retry the same work.",
+            ),
+            Ok(Ok(())) => String::from(
+                "The run could not be confirmed for this work. Reload the seat and check its transcript.",
+            ),
+            Err(_) => String::from("Hull stopped before the run could be confirmed."),
+        }),
     }
 }
 

@@ -47,7 +47,7 @@ struct SeatMessageCancellation {
     finished: CancellationToken,
 }
 
-/// Per-run provisional deltas for a seat-message generation.
+/// Per-run provisional deltas for a Runtime generation.
 pub struct RunHandle {
     pub deltas: mpsc::Receiver<ProvisionalOutput>,
 }
