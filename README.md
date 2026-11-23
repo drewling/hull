@@ -36,6 +36,8 @@ Every agent in a project is a seat. Open its chat to follow the conversation and
 
 <img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and a prompt to configure a provider before starting work">
 
+<img src="assets/readme/delegation.webp" width="100%" alt="The light-mode Builder seat after it sent work to Reviewer, with a completed Message to Reviewer row and a note that Reviewer is checking the release notes">
+
 ### One inbox for every question
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
