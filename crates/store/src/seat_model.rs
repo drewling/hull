@@ -300,7 +300,7 @@ fn persist_selection(
     pending: Option<&SeatModelTarget>,
     pending_failed: bool,
 ) -> Result<(), StoreError> {
-    let current_json = Some(serde_json::to_string(current)?);
+    let current_json = serde_json::to_string(current)?;
     let pending_json = pending.map(serde_json::to_string).transpose()?;
     let outcome_text = pending_failed.then_some("failed");
     let changed = transaction.execute(
