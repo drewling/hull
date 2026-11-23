@@ -3,9 +3,7 @@ use hull_core::{
     CreateMissionInput, CreateSliceInput, MissionId, ProjectId, RunId, Scope, SeatId, SliceId,
     TaskId,
 };
-use hull_store::{
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError,
-};
+use hull_store::{MAX_WORK_OUTCOME_PAYLOAD_BYTES, Store, StoreError};
 use tempfile::TempDir;
 
 fn database(directory: &TempDir) -> std::path::PathBuf {
@@ -80,26 +78,19 @@ fn snapshot_rejects_oversized_persisted_outcome_evidence() {
         assert_eq!(snapshot.cancellation.is_some(), cancellation);
         assert_eq!(snapshot.completion.is_some(), !cancellation);
 
-        for evidence in [
-            format!("[\"{}\"]", "x".repeat(MAX_WORK_OUTCOME_PAYLOAD_BYTES)),
-            format!(
-                "[{}]",
-                vec!["null"; MAX_WORK_OUTCOME_EVIDENCE_REFS + 1].join(",")
-            ),
-        ] {
-            let sql = if cancellation {
-                "UPDATE tasks SET cancellation_evidence_json=?2 WHERE id=?1"
-            } else {
-                "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1"
-            };
-            connection
-                .execute(sql, rusqlite::params![task.to_string(), evidence])
-                .unwrap();
-            assert!(matches!(
-                store.work_snapshot(project, task, 10),
-                Err(StoreError::LimitExceeded)
-            ));
-        }
+        let evidence = format!("[\"{}\"]", "x".repeat(MAX_WORK_OUTCOME_PAYLOAD_BYTES));
+        let sql = if cancellation {
+            "UPDATE tasks SET cancellation_evidence_json=?2 WHERE id=?1"
+        } else {
+            "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1"
+        };
+        connection
+            .execute(sql, rusqlite::params![task.to_string(), evidence])
+            .unwrap();
+        assert!(matches!(
+            store.work_snapshot(project, task, 10),
+            Err(StoreError::LimitExceeded)
+        ));
     }
 }
 

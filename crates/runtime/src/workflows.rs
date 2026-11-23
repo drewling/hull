@@ -4,7 +4,7 @@ use hull_core::WorkSnapshot;
 use hull_core::{
     ArtifactRef, ContentHash, Message, ProjectId, ProjectRelativePath, SeatId, TaskId,
 };
-use hull_store::{MAX_WORK_OUTCOME_EVIDENCE_REFS, StoreError};
+use hull_store::{MAX_WORK_EVIDENCE_BYTES, StoreError};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
@@ -185,7 +185,9 @@ impl Runtime {
         owner: SeatId,
         evidence: Vec<ArtifactRef>,
     ) -> Result<(), RuntimeError> {
-        if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
+        if !hull_core::json_size::serialized_json_fits(&evidence, MAX_WORK_EVIDENCE_BYTES)
+            .unwrap_or(false)
+        {
             return Err(StoreError::LimitExceeded.into());
         }
         self.verify_work_artifacts(project_hint, task, evidence.clone())

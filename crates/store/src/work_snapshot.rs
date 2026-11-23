@@ -1,11 +1,11 @@
 use super::{
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES, MissionId, ProjectId, Scope,
-    SliceId, StoreError, TaskId, TaskState, Timestamp, WorkCancellationRecord, WorkEvidenceRecord,
-    WorkSnapshot, parse_id, parse_task_state, parse_timestamp, to_sql_conversion_error,
+    MAX_WORK_OUTCOME_PAYLOAD_BYTES, MissionId, ProjectId, Scope, SliceId, StoreError, TaskId,
+    TaskState, Timestamp, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, parse_id,
+    parse_task_state, parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
-pub(crate) const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
+pub const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
 
 type SnapshotHeaderRow = (
     String,
@@ -41,7 +41,10 @@ pub(super) fn load(
     limit: usize,
 ) -> Result<WorkSnapshot, StoreError> {
     let header = load_header(transaction, project, task)?;
-    let evidence = load_evidence(transaction, task, limit)?;
+    let evidence = load_evidence(transaction, task)?;
+    if evidence.len() > limit {
+        return Err(StoreError::LimitExceeded);
+    }
     let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
     let execution_input = load_execution_input(transaction, project, task)?;
@@ -124,25 +127,17 @@ fn load_header(
 pub(super) fn load_evidence(
     transaction: &Transaction<'_>,
     task: TaskId,
-    limit: usize,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
     let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let evidence_count_limit = i64::try_from(limit)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let evidence_json: Option<String> = transaction.query_row(
-        "SELECT CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN
-                         CASE WHEN json_array_length(evidence_json)<=?3 THEN evidence_json END
-                     END
+        "SELECT CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN evidence_json END
          FROM tasks WHERE id=?1",
-        params![task.to_string(), evidence_byte_limit, evidence_count_limit],
+        params![task.to_string(), evidence_byte_limit],
         |row| row.get(0),
     )?;
     let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
     let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
-    if evidence.len() > limit {
-        return Err(StoreError::LimitExceeded);
-    }
     Ok(evidence)
 }
 
@@ -154,15 +149,12 @@ fn load_completion(
     type CompletionRow = (i64, String, String, String, String, Option<String>);
     let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let count_limit = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CompletionRow> = transaction
         .query_row(
             "SELECT outcome_revision,outcome_result,outcome_actor_json,outcome_declared_at,outcome_source_task_id,
-                    CASE WHEN length(CAST(outcome_evidence_json AS BLOB))<=?2 THEN
-                        CASE WHEN json_array_length(outcome_evidence_json)<=?3 THEN outcome_evidence_json END
-                    END FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
-            params![task.to_string(), byte_limit, count_limit],
+                    CASE WHEN length(CAST(outcome_evidence_json AS BLOB))<=?2 THEN outcome_evidence_json END
+             FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL",
+            params![task.to_string(), byte_limit],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?)),
         )
         .optional()?;
@@ -199,15 +191,12 @@ pub(super) fn load_cancellation(
     );
     let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let count_limit = i64::try_from(MAX_WORK_OUTCOME_EVIDENCE_REFS)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CancellationRow> = transaction
         .query_row(
             "SELECT cancellation_revision,cancellation_reason,cancellation_actor_json,cancellation_declared_at,cancellation_source_task_id,cancellation_source_run_id,cancellation_source_attempt,
-                    CASE WHEN length(CAST(cancellation_evidence_json AS BLOB))<=?2 THEN
-                        CASE WHEN json_array_length(cancellation_evidence_json)<=?3 THEN cancellation_evidence_json END
-                    END FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
-            params![task.to_string(), byte_limit, count_limit],
+                    CASE WHEN length(CAST(cancellation_evidence_json AS BLOB))<=?2 THEN cancellation_evidence_json END
+             FROM tasks WHERE id=?1 AND cancellation_revision IS NOT NULL",
+            params![task.to_string(), byte_limit],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?)),
         )
         .optional()?;
