@@ -133,6 +133,38 @@ pub enum WakeDispatchOutcome {
     },
 }
 
+/// Durable admission and authoritative completion for a dispatched wake run.
+/// Dropping this receipt does not cancel an admitted run.
+pub struct WakeDispatchDelivery {
+    /// Durable wake identity admitted for this run.
+    pub wake: WakeId,
+    /// Receipt for the durable run admission.
+    pub admitted: super::RunAdmitted,
+    /// Authoritative result of the provider turn; dropping it does not cancel the run.
+    pub completion: tokio::sync::oneshot::Receiver<Result<(), RuntimeError>>,
+}
+
+/// Result of dispatching a wake without waiting for its provider turn to finish.
+pub enum WakeDispatchStart {
+    Dispatched {
+        wake: WakeId,
+        delivery: WakeDispatchDelivery,
+    },
+    Unavailable {
+        wake: WakeId,
+        reason: WakeUnavailableReason,
+    },
+    Stopped {
+        wake: WakeId,
+        reason: hull_core::WakeStopReason,
+    },
+}
+
+enum WakeDispatchExecution {
+    Finished(WakeDispatchOutcome),
+    Admitted(WakeDispatchDelivery),
+}
+
 type ProjectWakeRoute = (
     super::RouteRegistry,
     RouteId,
@@ -255,18 +287,65 @@ impl Runtime {
     /// # Errors
     /// Returns an error if a Store or Runtime operation fails after preflight, or the run cannot be
     /// admitted.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Wake dispatch coordinates admission, generation, and completion for one wake."
-    )]
     pub async fn dispatch_wake(
         &self,
         input: WakeDispatchInput,
     ) -> Result<WakeDispatchOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
+        match self.dispatch_wake_internal(input, true).await? {
+            WakeDispatchExecution::Finished(outcome) => Ok(outcome),
+            WakeDispatchExecution::Admitted(_) => Err(RuntimeError::StoreWorkerFailed),
+        }
+    }
+
+    /// Dispatches a pending wake and returns after its run is durably admitted.
+    ///
+    /// The completion receipt remains authoritative after the method returns. Dropping it does not
+    /// cancel the run. Runtime shutdown still drains or cancels the admitted generation.
+    ///
+    /// # Errors
+    /// Returns an error if preflight or durable admission fails.
+    pub async fn dispatch_wake_until_admitted(
+        &self,
+        input: WakeDispatchInput,
+    ) -> Result<WakeDispatchStart, RuntimeError> {
+        match self.dispatch_wake_internal(input, false).await? {
+            WakeDispatchExecution::Admitted(delivery) => Ok(WakeDispatchStart::Dispatched {
+                wake: delivery.wake,
+                delivery,
+            }),
+            WakeDispatchExecution::Finished(WakeDispatchOutcome::Unavailable { wake, reason }) => {
+                Ok(WakeDispatchStart::Unavailable { wake, reason })
+            }
+            WakeDispatchExecution::Finished(WakeDispatchOutcome::Stopped { wake, reason }) => {
+                Ok(WakeDispatchStart::Stopped { wake, reason })
+            }
+            WakeDispatchExecution::Finished(WakeDispatchOutcome::Dispatched { .. }) => {
+                Err(RuntimeError::StoreWorkerFailed)
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Wake preflight and durable admission share one no-replay path."
+    )]
+    async fn dispatch_wake_internal(
+        &self,
+        input: WakeDispatchInput,
+        wait_for_completion: bool,
+    ) -> Result<WakeDispatchExecution, RuntimeError> {
+        let mut operation = Some(self.begin_public_operation()?);
         let (project, task, seat) = match input.wake.target {
             hull_core::WakeTarget::Host { source_run, seat } => {
-                return self.dispatch_host_wake(input, source_run, seat).await;
+                return self
+                    .dispatch_host_wake(
+                        input,
+                        source_run,
+                        seat,
+                        wait_for_completion,
+                        &mut operation,
+                    )
+                    .await;
             }
             hull_core::WakeTarget::Project {
                 project,
@@ -274,7 +353,9 @@ impl Runtime {
                 seat,
             } => (project, task, seat),
             hull_core::WakeTarget::ProjectChat { .. } => {
-                return self.dispatch_project_chat_wake(input).await;
+                return self
+                    .dispatch_project_chat_wake(input, wait_for_completion, &mut operation)
+                    .await;
             }
         };
         if self
@@ -289,20 +370,24 @@ impl Runtime {
         }
         let wake_id = input.wake.id;
         if input.project != Some(project) || input.wake.state != WakeState::Pending {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::ExecutorUnavailable,
-            });
+            return Ok(WakeDispatchExecution::Finished(
+                WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::ExecutorUnavailable,
+                },
+            ));
         }
         if input
             .wake
             .next_attempt_at
             .is_some_and(|next_attempt_at| next_attempt_at > Timestamp::now())
         {
-            return Ok(WakeDispatchOutcome::Unavailable {
-                wake: wake_id,
-                reason: WakeUnavailableReason::Backoff,
-            });
+            return Ok(WakeDispatchExecution::Finished(
+                WakeDispatchOutcome::Unavailable {
+                    wake: wake_id,
+                    reason: WakeUnavailableReason::Backoff,
+                },
+            ));
         }
 
         let (route_registry, selected_route_id, seat_model_admission) = match self
@@ -311,10 +396,12 @@ impl Runtime {
         {
             Ok(route) => route,
             Err(reason) => {
-                return Ok(WakeDispatchOutcome::Unavailable {
-                    wake: wake_id,
-                    reason,
-                });
+                return Ok(WakeDispatchExecution::Finished(
+                    WakeDispatchOutcome::Unavailable {
+                        wake: wake_id,
+                        reason,
+                    },
+                ));
             }
         };
 
@@ -326,22 +413,28 @@ impl Runtime {
         let (scope, pin, expected_source_task) = match work_snapshot {
             Ok(snapshot) => {
                 if snapshot.task != task || snapshot.scope.project() != project {
-                    return Ok(WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason: WakeUnavailableReason::ExecutorUnavailable,
-                    });
+                    return Ok(WakeDispatchExecution::Finished(
+                        WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::ExecutorUnavailable,
+                        },
+                    ));
                 }
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
-                    return Ok(WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason: WakeUnavailableReason::ExecutorUnavailable,
-                    });
+                    return Ok(WakeDispatchExecution::Finished(
+                        WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::ExecutorUnavailable,
+                        },
+                    ));
                 }
                 let Some(pin) = snapshot.execution_input else {
-                    return Ok(WakeDispatchOutcome::Unavailable {
-                        wake: wake_id,
-                        reason: WakeUnavailableReason::MissingWorkInput,
-                    });
+                    return Ok(WakeDispatchExecution::Finished(
+                        WakeDispatchOutcome::Unavailable {
+                            wake: wake_id,
+                            reason: WakeUnavailableReason::MissingWorkInput,
+                        },
+                    ));
                 };
                 (snapshot.scope, pin, Some(task))
             }
@@ -361,10 +454,12 @@ impl Runtime {
                     | Err(RuntimeError::Store(
                         StoreError::TaskNotFound | StoreError::ProjectNotFound,
                     )) => {
-                        return Ok(WakeDispatchOutcome::Unavailable {
-                            wake: wake_id,
-                            reason: WakeUnavailableReason::MissingWorkInput,
-                        });
+                        return Ok(WakeDispatchExecution::Finished(
+                            WakeDispatchOutcome::Unavailable {
+                                wake: wake_id,
+                                reason: WakeUnavailableReason::MissingWorkInput,
+                            },
+                        ));
                     }
                     Err(error) => return Err(error),
                 };
@@ -385,10 +480,12 @@ impl Runtime {
         {
             Ok(input) => input.messages,
             Err(RuntimeError::ArtifactWrite | RuntimeError::InvalidWorkExecutionInput) => {
-                return Ok(WakeDispatchOutcome::Unavailable {
-                    wake: wake_id,
-                    reason: WakeUnavailableReason::InvalidWorkInput,
-                });
+                return Ok(WakeDispatchExecution::Finished(
+                    WakeDispatchOutcome::Unavailable {
+                        wake: wake_id,
+                        reason: WakeUnavailableReason::InvalidWorkInput,
+                    },
+                ));
             }
             Err(error) => return Err(error),
         };
@@ -403,7 +500,7 @@ impl Runtime {
                 expected_source_task,
             },
         };
-        self.generate_operation(crate::generation_payload::GenerateInnerInput {
+        let request = crate::generation_payload::GenerateInnerInput {
             run: RunId::new(),
             work: Some((scope, task)),
             owner: seat,
@@ -420,9 +517,52 @@ impl Runtime {
             admission_receipt: None,
             submission_receipt: None,
             provisional_events: None,
-        })
-        .await?;
-        Ok(WakeDispatchOutcome::Dispatched { wake: wake_id })
+        };
+        self.generate_wake_dispatch(request, wake_id, wait_for_completion, &mut operation)
+            .await
+    }
+
+    async fn generate_wake_dispatch(
+        &self,
+        mut request: crate::generation_payload::GenerateInnerInput,
+        wake: WakeId,
+        wait_for_completion: bool,
+        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+    ) -> Result<WakeDispatchExecution, RuntimeError> {
+        let operation = operation.take().ok_or(RuntimeError::StoreWorkerFailed)?;
+        if wait_for_completion {
+            self.generate_operation_inner(request, Some(operation))
+                .await?;
+            return Ok(WakeDispatchExecution::Finished(
+                WakeDispatchOutcome::Dispatched { wake },
+            ));
+        }
+
+        let (admission_sender, admitted) = tokio::sync::oneshot::channel();
+        let (completion_sender, completion) = tokio::sync::oneshot::channel();
+        request.admission_receipt = Some(admission_sender);
+        let runtime = self.clone();
+        drop(tokio::spawn(async move {
+            let result = runtime
+                .generate_operation_inner(request, Some(operation))
+                .await;
+            drop(completion_sender.send(result));
+        }));
+        let admitted = match admitted.await {
+            Ok(admitted) => admitted,
+            Err(_) => {
+                let result = completion
+                    .await
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                result?;
+                return Err(RuntimeError::StoreWorkerFailed);
+            }
+        };
+        Ok(WakeDispatchExecution::Admitted(WakeDispatchDelivery {
+            wake,
+            admitted,
+            completion,
+        }))
     }
 
     async fn seat_wake_route(
@@ -541,10 +681,36 @@ impl Runtime {
         }))
     }
 
+    async fn project_chat_wake_source(
+        &self,
+        project: ProjectId,
+        source_run: RunId,
+        seat: hull_core::SeatId,
+    ) -> Result<Option<(hull_core::TaskId, hull_core::RunState)>, RuntimeError> {
+        let source = self
+            .store_call(move |store| store.run_record(Some(project), source_run))
+            .await?;
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        let Some(task) = source.context.task() else {
+            return Ok(None);
+        };
+        if source.context.project() != Some(project)
+            || source.context.owner != seat
+            || source.source_task_id.is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some((task, source.state)))
+    }
+
     async fn dispatch_project_chat_wake(
         &self,
         input: WakeDispatchInput,
-    ) -> Result<WakeDispatchOutcome, RuntimeError> {
+        wait_for_completion: bool,
+        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+    ) -> Result<WakeDispatchExecution, RuntimeError> {
         let hull_core::WakeTarget::ProjectChat {
             project,
             source_run,
@@ -556,38 +722,33 @@ impl Runtime {
         let wake = input.wake.id;
         let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };
         if let Some(reason) = self.chat_wake_preflight(&input, Some(project), seat)? {
-            return Ok(unavailable(reason));
+            return Ok(WakeDispatchExecution::Finished(unavailable(reason)));
         }
         if input.wake.continuation_context.is_none() {
-            return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
+            return Ok(WakeDispatchExecution::Finished(unavailable(
+                WakeUnavailableReason::MissingWorkInput,
+            )));
         }
-        let source = self
-            .store_call(move |store| store.run_record(Some(project), source_run))
-            .await?;
-        let Some(source) = source else {
-            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+        let Some((task, source_state)) = self
+            .project_chat_wake_source(project, source_run, seat)
+            .await?
+        else {
+            return Ok(WakeDispatchExecution::Finished(unavailable(
+                WakeUnavailableReason::ExecutorUnavailable,
+            )));
         };
-        let Some(task) = source.context.task() else {
-            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
-        };
-        if source.context.project() != Some(project)
-            || source.context.owner != seat
-            || source.source_task_id.is_some()
-        {
-            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
-        }
         if let Some(outcome) = self
-            .stop_unresumable_chat_wake(&input, Some(project), source.state)
+            .stop_unresumable_chat_wake(&input, Some(project), source_state)
             .await?
         {
-            return Ok(outcome);
+            return Ok(WakeDispatchExecution::Finished(outcome));
         }
         let (registry, route, selection) = match self
             .seat_wake_route(Some(project), seat, input.route.clone())
             .await?
         {
             Ok(route) => route,
-            Err(reason) => return Ok(unavailable(reason)),
+            Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
         let request = chat_generation_input(
             input,
@@ -595,8 +756,8 @@ impl Runtime {
             (route, registry, Some(selection)),
             Some((hull_core::Scope::of_project(project), task)),
         )?;
-        self.generate_operation(request).await?;
-        Ok(WakeDispatchOutcome::Dispatched { wake })
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
+            .await
     }
 
     async fn dispatch_host_wake(
@@ -604,38 +765,44 @@ impl Runtime {
         input: WakeDispatchInput,
         source_run: RunId,
         seat: hull_core::SeatId,
-    ) -> Result<WakeDispatchOutcome, RuntimeError> {
+        wait_for_completion: bool,
+        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+    ) -> Result<WakeDispatchExecution, RuntimeError> {
         let wake = input.wake.id;
         let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };
         if let Some(reason) = self.chat_wake_preflight(&input, None, seat)? {
-            return Ok(unavailable(reason));
+            return Ok(WakeDispatchExecution::Finished(unavailable(reason)));
         }
         if input.wake.continuation_context.is_none() {
-            return Ok(unavailable(WakeUnavailableReason::MissingWorkInput));
+            return Ok(WakeDispatchExecution::Finished(unavailable(
+                WakeUnavailableReason::MissingWorkInput,
+            )));
         }
         let source = self
             .store_call(move |store| store.run_record(None, source_run))
             .await?;
         let Some(source) = source.filter(|source| source.context.owner == seat) else {
-            return Ok(unavailable(WakeUnavailableReason::ExecutorUnavailable));
+            return Ok(WakeDispatchExecution::Finished(unavailable(
+                WakeUnavailableReason::ExecutorUnavailable,
+            )));
         };
         if let Some(outcome) = self
             .stop_unresumable_chat_wake(&input, None, source.state)
             .await?
         {
-            return Ok(outcome);
+            return Ok(WakeDispatchExecution::Finished(outcome));
         }
         let (registry, route, selection) = match self
             .seat_wake_route(None, seat, input.route.clone())
             .await?
         {
             Ok(route) => route,
-            Err(reason) => return Ok(unavailable(reason)),
+            Err(reason) => return Ok(WakeDispatchExecution::Finished(unavailable(reason))),
         };
         let request =
             chat_generation_input(input, source_run, (route, registry, Some(selection)), None)?;
-        self.generate_operation(request).await?;
-        Ok(WakeDispatchOutcome::Dispatched { wake })
+        self.generate_wake_dispatch(request, wake, wait_for_completion, operation)
+            .await
     }
 
     fn wake_route_ready(registry: &super::RouteRegistry, route_id: &RouteId) -> bool {
