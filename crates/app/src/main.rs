@@ -36,6 +36,8 @@ mod seat_view;
 mod settings_view;
 mod shell;
 mod sidebar;
+#[cfg(test)]
+mod test_wait;
 mod theme;
 mod transcript;
 mod user_model_view;
