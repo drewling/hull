@@ -317,6 +317,18 @@ fn project_home_header(
     });
     let metadata =
         super::project_home_metadata::project_home_metadata(model, root_recovery.is_some(), cx);
+    let lead_revoked = model.is_some_and(|model| {
+        matches!(
+            &model.lead_designation,
+            ProjectHomeSection::Ready(designation)
+                if designation.state == hull_core::ProjectLeadState::Revoked
+        )
+    });
+    let lead_shortcut = if lead_revoked {
+        None
+    } else {
+        new_work_shortcut.and_then(|shortcut| Keystroke::parse(&shortcut).ok())
+    };
     let weak = shell.clone();
     div()
         .flex()
@@ -360,13 +372,13 @@ fn project_home_header(
                             .label("Message lead")
                             .small()
                             .primary()
+                            .w(px(crate::theme::PROJECT_HOME_LEAD_BUTTON_WIDTH))
                             .h(px(CONTROL_HEIGHT))
                             .rounded(px(CONTROL_RADIUS))
-                            .when_some(
-                                new_work_shortcut
-                                    .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
-                                |button, shortcut| button.child(Kbd::new(shortcut)),
-                            )
+                            .disabled(lead_revoked)
+                            .when_some(lead_shortcut, |button, shortcut| {
+                                button.child(Kbd::new(shortcut))
+                            })
                             .on_click(move |_, window, cx| {
                                 // The view or window may already be closed.
                                 weak.update(cx, |shell, cx| shell.open_lead_chat(window, cx))

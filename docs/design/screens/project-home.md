@@ -1,9 +1,9 @@
 # Project home
-Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, Completed results, and one Inbox link. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
+Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, Completed results, and one Inbox link. Primary action: Message lead (Cmd-N) while a lead is designated; both are unavailable when the lead is revoked. Section order and data are in [ia.md](../ia.md).
 
 ## Layout
 ```
-Header: name, folder · N seats · {w} working, {i} idle · cost      [Message lead]
+Header: name, folder · N seats · {w} working, {i} idle · cost      [Message lead, 144×28; disabled if revoked]
 If older data was moved aside, show its backup name in a persistent inline strip below the header with a keyboard-accessible Dismiss action; never cover the primary action.
 (one muted project notice line, only when something is wrong)
 ACTIVE WORK · n
@@ -21,6 +21,8 @@ The sections share one bordered container. Mission and slice rows open a scoped 
 | Empty | "Nothing running here yet" under Active work; no Inbox link, never "0 waiting"; no work and no cost reads "No cost yet" |
 | Unknown cost | "Cost unknown", never $0; partial cost reads "At least $X"; several currencies are each listed. Unknown notes appear once per section, not per row |
 | Live status unconfirmed | Header adds nothing after the count; one muted "Live status is unconfirmed." line |
+| Revoked project lead | One muted "This project has no lead." line; disable Message lead and Cmd-N without changing seats, work, results or their actions; do not offer manual Restore or imply automatic restoration |
+| Lead status unavailable | "Default lead status unavailable" with Retry; keep Message lead available and do not assert that the project has no lead while the read is unconfirmed |
 | Seat status | Header counts and Active work come from one per-seat status: Running = working, Idle with nothing queued = idle, queued or pending work or an open question = waiting, failed, stale or unconfirmed = status unknown. Queued work is never counted as idle. Header reads "5 seats · 1 working · 1 waiting · 2 idle · 1 status unknown" and omits zero parts. |
 | Project not ready | Status "Paused"; one notice: "Hull is getting this project ready. Scheduled work is paused while Hull retries." or "This project is unavailable. Scheduled work is on hold."; retry failure "Couldn't get this project ready. Try again." |
 | Active work row | Dot, title, status word in an aligned column; line 2 joins the work kind (Project, Mission or Slice), "{n} waiting to start", question count, seat names with "·" and drops empty parts; no meta means one line; seat names appear once each ("Builder 1, Builder 2" for twins); recorded-only status reads "Running (last seen {age} ago)". Rows are inert (no hover, no Enter) until work detail exists. |

@@ -259,7 +259,9 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext) {
+fn revoked_lead_disables_message_action_without_a_restore_prompt(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
@@ -269,7 +271,6 @@ fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext
         .build()
         .unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let clock = test_cx.executor();
     let (shell, window) = test_cx.add_window_view(fixture);
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -284,31 +285,46 @@ fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext
         });
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| {
-        assert_eq!(
-            shell.read(cx).new_work_notice.as_deref(),
-            Some("This project has no lead. Restore the default lead from Project Home.")
-        )
-    });
-    window.run_until_parked();
-    clock.advance_clock(std::time::Duration::from_secs(6));
-    window.run_until_parked();
-    window.update(|_, cx| {
-        assert!(
-            shell.read(cx).new_work_notice.is_none(),
-            "notice: {:?}",
-            shell.read(cx).new_work_notice
-        )
+    let target_before = window.update(|_, cx| shell.read(cx).seat_view_target.clone());
+    window.update(|window, cx| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some("This project has no lead.")));
+        let message_lead = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Message lead"))
+            .expect("Message lead action remains visible");
+        assert_eq!(message_lead.disabled(), Some(true));
+        assert!(!snapshots
+            .iter()
+            .any(|item| item.label() == Some("Restore default lead")));
     });
     window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_some()));
     window.update(|_, cx| {
+        let shell = shell.read(cx);
+        assert!(shell.new_work_notice.is_none());
+        assert_eq!(shell.destination, AppDestination::ProjectHome);
+        assert_eq!(shell.seat_view_target, target_before);
+    });
+    window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.set_destination(AppDestination::Seats, cx)
-        })
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Failed(
+                    crate::runtime_data::ProjectLoadError::Busy,
+                );
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(!snapshots.iter().any(|item| item.label() == Some("This project has no lead.")));
+        assert!(snapshots
+            .iter()
+            .any(|item| item.label() == Some("Default lead status unavailable")));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+        assert!(snapshots
+            .iter()
+            .find(|item| item.label() == Some("Message lead"))
+            .is_some_and(|item| item.disabled() != Some(true)));
     });
-    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_none()));
 }
 
 #[gpui::test]
