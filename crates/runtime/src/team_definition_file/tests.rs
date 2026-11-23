@@ -1,11 +1,15 @@
 use super::*;
+use crate::{Runtime, ShutdownMode, project_root::BoundProjectRoot};
+use hull_core::ProjectId;
+use hull_store::Store;
 use std::fs;
+use tempfile::TempDir;
 
 #[test]
 fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(root.path(), &definition, None).expect("write team file");
+    write_project_team_file(&bound_root(root.path()), &definition, None).expect("write team file");
 
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     let text = fs::read_to_string(&path).expect("read written file");
@@ -14,7 +18,7 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     assert!(!text.contains("credential"));
     assert!(!text.contains("transcript"));
     assert_eq!(
-        read_project_team_file(root.path()).status,
+        read_project_team_file(&bound_root(root.path())).status,
         ProjectTeamFileStatus::Found(definition.clone())
     );
 
@@ -23,7 +27,9 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
         text.replace("name = \"Worker\"", "name = \"Edited worker\""),
     )
     .expect("edit team file");
-    let ProjectTeamFileStatus::Found(edited) = read_project_team_file(root.path()).status else {
+    let ProjectTeamFileStatus::Found(edited) =
+        read_project_team_file(&bound_root(root.path())).status
+    else {
         panic!("edited team file should load");
     };
     assert_eq!(edited.seats[1].name, "Edited worker");
@@ -32,7 +38,7 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
 #[test]
 fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes() {
     let root = tempfile::tempdir().expect("project root");
-    let missing = read_project_team_file(root.path());
+    let missing = read_project_team_file(&bound_root(root.path()));
     assert_eq!(missing.status, ProjectTeamFileStatus::Missing);
     assert_eq!(
         missing.issue().expect("missing-file issue").path,
@@ -42,11 +48,15 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     fs::create_dir_all(path.parent().expect("team file parent")).expect("create parent");
     fs::write(&path, "not = [valid TOML").expect("write malformed file");
-    let invalid = read_project_team_file(root.path());
+    let invalid = read_project_team_file(&bound_root(root.path()));
     assert!(matches!(invalid.status, ProjectTeamFileStatus::Invalid(_)));
     assert!(invalid.issue().is_some());
     assert!(matches!(
-        write_project_team_file(root.path(), &definition(), invalid.expected_hash.as_ref()),
+        write_project_team_file(
+            &bound_root(root.path()),
+            &definition(),
+            invalid.expected_hash.as_ref()
+        ),
         Err(ProjectTeamFileWriteError::InvalidFile)
     ));
     assert_eq!(
@@ -59,8 +69,8 @@ fn missing_and_invalid_team_files_are_reported_without_replacing_invalid_bytes()
 fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
     let root = tempfile::tempdir().expect("project root");
     let definition = definition();
-    write_project_team_file(root.path(), &definition, None).expect("initial write");
-    let stale = read_project_team_file(root.path());
+    write_project_team_file(&bound_root(root.path()), &definition, None).expect("initial write");
+    let stale = read_project_team_file(&bound_root(root.path()));
     let path = root.path().join(TEAM_DEFINITION_FILE_PATH);
     fs::write(
         &path,
@@ -71,13 +81,45 @@ fn team_file_writer_rejects_a_stale_read_without_overwriting_external_edits() {
     .expect("external edit");
 
     assert!(matches!(
-        write_project_team_file(root.path(), &definition, stale.expected_hash.as_ref()),
+        write_project_team_file(
+            &bound_root(root.path()),
+            &definition,
+            stale.expected_hash.as_ref()
+        ),
         Err(ProjectTeamFileWriteError::Conflict)
     ));
     assert!(
         fs::read_to_string(path)
             .expect("preserved external edit")
             .contains("Manual edit")
+    );
+}
+
+#[test]
+fn team_file_reader_and_writer_reject_a_replaced_project_root() {
+    let directory = tempfile::tempdir().expect("container directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let original = root.join(TEAM_DEFINITION_FILE_PATH);
+    fs::create_dir_all(original.parent().expect("team file parent")).expect("create parent");
+    fs::write(&original, "original bytes").expect("write original file");
+    let bound = bound_root(&root);
+
+    fs::rename(&root, directory.path().join("original-root")).expect("move bound root");
+    fs::create_dir(&root).expect("replacement root");
+    let replacement = root.join(TEAM_DEFINITION_FILE_PATH);
+    fs::create_dir_all(replacement.parent().expect("replacement parent"))
+        .expect("create replacement parent");
+    fs::write(&replacement, "replacement bytes").expect("write replacement file");
+
+    assert!(matches!(
+        read_project_team_file(&bound).status,
+        ProjectTeamFileStatus::Invalid(_)
+    ));
+    assert!(write_project_team_file(&bound, &definition(), None).is_err());
+    assert_eq!(
+        fs::read_to_string(replacement).expect("replacement file bytes"),
+        "replacement bytes"
     );
 }
 
@@ -94,14 +136,156 @@ fn team_file_reader_and_writer_do_not_follow_a_symlink() {
     fs::write(&outside_file, "outside data").expect("outside file");
     symlink(&outside_file, &path).expect("team file symlink");
 
-    let read = read_project_team_file(root.path());
+    let read = read_project_team_file(&bound_root(root.path()));
     assert!(matches!(read.status, ProjectTeamFileStatus::Invalid(_)));
     assert!(read.expected_hash.is_none());
-    assert!(write_project_team_file(root.path(), &definition(), None).is_err());
+    assert!(write_project_team_file(&bound_root(root.path()), &definition(), None).is_err());
     assert_eq!(
         fs::read_to_string(outside_file).expect("outside bytes"),
         "outside data"
     );
+}
+
+#[tokio::test]
+async fn project_roster_applies_authored_team_file_before_reading_store_roster() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    write_authored_team_file(&root, project, "Authored team");
+
+    let roster = runtime
+        .project_roster(project, 10)
+        .await
+        .expect("read synced roster");
+    assert_eq!(roster.project.name, "Authored team");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[tokio::test]
+async fn missing_team_file_is_materialized_from_store_graph() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+
+    runtime
+        .project_roster(project, 10)
+        .await
+        .expect("read roster and materialize file");
+    let ProjectTeamFileStatus::Found(definition) =
+        read_project_team_file(&bound_root(&root)).status
+    else {
+        panic!("Runtime should materialize a valid team definition");
+    };
+    assert_eq!(definition.project, project);
+    assert_eq!(definition.name, "Store graph");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[tokio::test]
+async fn invalid_team_file_falls_back_to_store_and_preserves_bytes() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    write_authored_team_file(&root, project, "");
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let original = fs::read(&path).expect("invalid team file bytes");
+
+    let roster = runtime
+        .project_roster(project, 10)
+        .await
+        .expect("invalid file must not block roster");
+    assert_eq!(roster.project.name, "Store graph");
+    assert_eq!(fs::read(path).expect("preserved team file"), original);
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[tokio::test]
+async fn team_file_only_folder_import_creates_the_authored_project() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    write_authored_team_file(&root, project, "Imported team");
+
+    let imported = runtime
+        .import_project_folder(root.clone())
+        .await
+        .expect("import team file")
+        .expect("team file should import");
+    assert_eq!(imported.project, project);
+    assert!(imported.created);
+    let roster = runtime
+        .project_roster(project, 10)
+        .await
+        .expect("read imported roster");
+    assert_eq!(roster.project.name, "Imported team");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+fn bound_root(root: &std::path::Path) -> BoundProjectRoot {
+    BoundProjectRoot::open(fs::canonicalize(root).expect("canonical project root"))
+        .expect("bind project root")
+}
+
+fn open_runtime(directory: &TempDir) -> Runtime {
+    Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3")).expect("open Store"),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .expect("create Runtime")
+}
+
+fn write_authored_team_file(root: &std::path::Path, project: ProjectId, name: &str) {
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    fs::create_dir_all(path.parent().expect("team file parent")).expect("create team folder");
+    fs::write(
+        path,
+        format!(
+            r#"version = 1
+seats = []
+pods = []
+missions = []
+
+[project]
+id = "{project}"
+name = "{name}"
+"#
+        ),
+    )
+    .expect("write team file");
 }
 
 fn definition() -> ProjectTeamDefinition {

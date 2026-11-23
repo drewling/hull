@@ -3,7 +3,7 @@ use hull_core::{
 };
 use hull_store::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
-    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
+    ImportProjectDefinitionSeat, ImportProjectDefinitionSlice,
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -187,62 +187,6 @@ fn read_project_manifest(
 }
 
 impl Runtime {
-    /// Imports a complete portable project definition without opening host integrations.
-    ///
-    /// Returns `Ok(None)` only when `.hull/project.json` is absent, allowing callers to retain
-    /// ordinary folder-as-project behavior. Every present definition is validated before Store
-    /// receives a write; Store applies the whole graph atomically or reports an unchanged no-op.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when manifest or referenced files are invalid, exceed size limits, escape
-    /// the selected root, change while being read, or conflict with existing local project data.
-    pub async fn import_project_folder(
-        &self,
-        selected_root: PathBuf,
-    ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
-        let _operation = self.begin_public_operation()?;
-        let (validated, bound) =
-            match tokio::task::spawn_blocking(move || discover_project_definition(&selected_root))
-                .await
-                .map_err(RuntimeError::StoreWorkerFailedCause)?
-            {
-                Ok(validated) => validated,
-                Err(ProjectDefinitionError::NoDefinition) => return Ok(None),
-                Err(error) => return Err(error.into()),
-            };
-        let mut input = store_import_input(validated)?;
-        input.initial_model = self.initial_seat_model()?;
-        let project = input.project;
-        let name = input.name.clone();
-        let bound = std::sync::Arc::new(bound);
-        let inner = self.inner.clone();
-        let outcome = self
-            .store_change(None, None, move |store| {
-                let outcome = store.import_project_definition(input)?;
-                inner
-                    .project_roots
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .entry(project)
-                    .or_insert(Some(bound));
-                Ok(outcome)
-            })
-            .await
-            .map_err(|error| match error {
-                RuntimeError::Store(
-                    hull_store::StoreError::InvalidProjectDefinition
-                    | hull_store::StoreError::InvalidProjectName,
-                ) => ProjectFolderImportError::Definition(ProjectDefinitionError::Invalid),
-                error => ProjectFolderImportError::Runtime(error),
-            })?;
-        Ok(Some(ProjectFolderImport {
-            project,
-            name,
-            created: matches!(outcome, ProjectDefinitionImportOutcome::Created),
-        }))
-    }
-
     pub(super) async fn portable_seat_instructions(
         &self,
         project: ProjectId,
@@ -268,7 +212,7 @@ impl Runtime {
     }
 }
 
-fn store_import_input(
+pub(crate) fn store_import_input(
     validated: ValidatedProjectDefinition,
 ) -> Result<ImportProjectDefinition, ProjectDefinitionError> {
     let ValidatedProjectDefinition {

@@ -132,6 +132,7 @@ impl Runtime {
         limit: usize,
     ) -> Result<ProjectRoster, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        self.prepare_project_team_definition(project).await?;
         self.project_roster_internal(project, limit).await
     }
 

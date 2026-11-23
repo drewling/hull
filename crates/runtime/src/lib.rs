@@ -32,6 +32,7 @@ mod project_active_work;
 mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_definition;
+mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;

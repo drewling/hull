@@ -1,4 +1,7 @@
-use crate::{project_file_write, project_root::BoundProjectRoot};
+use crate::{
+    ProjectFolderImport, ProjectFolderImportError, Runtime, RuntimeError, project_file_write,
+    project_root::BoundProjectRoot,
+};
 use hull_core::{
     ContentHash, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId, SeatModelRoute,
     SeatModelTarget, SliceId,
@@ -14,7 +17,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::MetadataExt,
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use thiserror::Error;
 
@@ -248,15 +251,10 @@ impl TeamDefinitionFile {
     }
 }
 
-pub(crate) fn read_project_team_file(root: &Path) -> ProjectTeamFileRead {
-    let canonical_root = match fs::canonicalize(root) {
-        Ok(root) => root,
-        Err(_) => return invalid_read("project folder cannot be opened safely", None),
-    };
-    let bound = match BoundProjectRoot::open(canonical_root) {
-        Ok(root) => root,
-        Err(_) => return invalid_read("project folder changed or is unavailable", None),
-    };
+pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFileRead {
+    if bound.verify_current().is_err() {
+        return invalid_read("project folder changed or is unavailable", None);
+    }
     let relative = match ProjectRelativePath::new(TEAM_DEFINITION_FILE_PATH.to_owned()) {
         Ok(path) => path,
         Err(_) => return invalid_read("team-definition path is invalid", None),
@@ -323,7 +321,7 @@ pub(crate) fn read_project_team_file(root: &Path) -> ProjectTeamFileRead {
 }
 
 pub(crate) fn write_project_team_file(
-    root: &Path,
+    bound: &BoundProjectRoot,
     definition: &ProjectTeamDefinition,
     expected_hash: Option<&ContentHash>,
 ) -> Result<(), ProjectTeamFileWriteError> {
@@ -332,17 +330,16 @@ pub(crate) fn write_project_team_file(
     if text.len() > MAX_TEAM_DEFINITION_BYTES {
         return Err(ProjectTeamFileWriteError::TooLarge);
     }
-    let current = read_project_team_file(root);
+    let current = read_project_team_file(bound);
     if matches!(current.status, ProjectTeamFileStatus::Invalid(_)) {
         return Err(ProjectTeamFileWriteError::InvalidFile);
     }
     if current.expected_hash.as_ref() != expected_hash {
         return Err(ProjectTeamFileWriteError::Conflict);
     }
-    let canonical_root =
-        fs::canonicalize(root).map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
-    let bound = BoundProjectRoot::open(canonical_root.clone())
-        .map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
+    bound
+        .verify_current()
+        .map_err(|_| ProjectTeamFileWriteError::Conflict)?;
     let relative = ProjectRelativePath::new(TEAM_DEFINITION_FILE_PATH.to_owned())
         .map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
     let (parent, leaf) = bound
@@ -409,6 +406,175 @@ fn map_atomic_write_error(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Runtime {
+    pub(crate) async fn prepare_project_team_definition(
+        &self,
+        project: ProjectId,
+    ) -> Result<(), RuntimeError> {
+        let snapshot = self
+            .store_call(move |store| store.project_team_definition(project))
+            .await?;
+        let root_is_pinned = self
+            .inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&project);
+        if !root_is_pinned {
+            self.pin_project_roots().await?;
+        }
+        let root = snapshot.root;
+        let bound_root = self.bound_project_root(project).await?;
+        if bound_root.path() != root.as_path() {
+            return Err(RuntimeError::ProjectRootChanged);
+        }
+        let read_root = bound_root.clone();
+        let file = tokio::task::spawn_blocking(move || {
+            read_root.verify_current()?;
+            let file = read_project_team_file(&read_root);
+            read_root.verify_current()?;
+            Ok::<_, RuntimeError>(file)
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        let issue = file.issue();
+        match file.status {
+            ProjectTeamFileStatus::Found(definition) if definition != snapshot.definition => {
+                self.apply_project_team_definition(root, definition).await?;
+            }
+            ProjectTeamFileStatus::Found(_) => {}
+            ProjectTeamFileStatus::Missing => {
+                let expected_hash = file.expected_hash;
+                let write_root = bound_root.clone();
+                let definition = snapshot.definition;
+                let result = tokio::task::spawn_blocking(move || {
+                    write_root.verify_current()?;
+                    let result =
+                        write_project_team_file(&write_root, &definition, expected_hash.as_ref());
+                    write_root.verify_current()?;
+                    Ok::<_, RuntimeError>(result)
+                })
+                .await
+                .map_err(RuntimeError::StoreWorkerFailedCause)??;
+                if let Err(error) = result {
+                    report_team_definition_issue(ProjectTeamDefinitionIssue {
+                        path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+                        reason: error.to_string(),
+                    });
+                }
+            }
+            ProjectTeamFileStatus::Invalid(_) => {
+                if let Some(issue) = issue {
+                    report_team_definition_issue(issue);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn import_project_team_definition(
+        &self,
+        selected_root: PathBuf,
+    ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
+        let (root, bound, file) = tokio::task::spawn_blocking(move || {
+            let root =
+                fs::canonicalize(selected_root).map_err(|_| crate::ProjectDefinitionError::Read)?;
+            let bound = BoundProjectRoot::open(root.clone())
+                .map_err(|_| crate::ProjectDefinitionError::Read)?;
+            let file = read_project_team_file(&bound);
+            bound
+                .verify_current()
+                .map_err(|_| crate::ProjectDefinitionError::Read)?;
+            Ok::<_, crate::ProjectDefinitionError>((root, bound, file))
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        let issue = file.issue();
+        let definition = match file.status {
+            ProjectTeamFileStatus::Found(definition) => definition,
+            ProjectTeamFileStatus::Missing => return Ok(None),
+            ProjectTeamFileStatus::Invalid(_) => {
+                if let Some(issue) = issue {
+                    report_team_definition_issue(issue);
+                }
+                return Ok(None);
+            }
+        };
+        let project = definition.project;
+        let name = definition.name.clone();
+        let bound = std::sync::Arc::new(bound);
+        let inner = self.inner.clone();
+        let outcome = self
+            .store_change(None, None, move |store| {
+                let outcome = store.sync_project_team_definition(&root, definition)?;
+                inner
+                    .project_roots
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .entry(project)
+                    .or_insert(Some(bound));
+                Ok(outcome)
+            })
+            .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(RuntimeError::Store(
+                error @ (hull_store::StoreError::InvalidProjectDefinition
+                | hull_store::StoreError::InvalidProjectName
+                | hull_store::StoreError::InvalidSeatModelRoute
+                | hull_store::StoreError::ProjectDefinitionConflict),
+            )) => {
+                report_team_definition_issue(ProjectTeamDefinitionIssue {
+                    path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+                    reason: format!("definition was not applied: {error}"),
+                });
+                return Ok(None);
+            }
+            Err(error) => return Err(ProjectFolderImportError::Runtime(error)),
+        };
+        Ok(Some(ProjectFolderImport {
+            project,
+            name,
+            created: matches!(
+                outcome,
+                hull_store::ProjectTeamDefinitionSyncOutcome::Created
+            ),
+        }))
+    }
+
+    async fn apply_project_team_definition(
+        &self,
+        root: PathBuf,
+        definition: ProjectTeamDefinition,
+    ) -> Result<(), RuntimeError> {
+        match self
+            .store_change(None, None, move |store| {
+                store.sync_project_team_definition(&root, definition)
+            })
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(RuntimeError::Store(
+                error @ (hull_store::StoreError::InvalidProjectDefinition
+                | hull_store::StoreError::InvalidProjectName
+                | hull_store::StoreError::InvalidSeatModelRoute
+                | hull_store::StoreError::ProjectDefinitionConflict),
+            )) => {
+                report_team_definition_issue(ProjectTeamDefinitionIssue {
+                    path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+                    reason: format!("definition was not applied: {error}"),
+                });
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+pub(crate) fn report_team_definition_issue(issue: ProjectTeamDefinitionIssue) {
+    tracing::warn!(path = %issue.path, reason = %issue.reason, "project team definition was not applied");
 }
 
 #[cfg(test)]
