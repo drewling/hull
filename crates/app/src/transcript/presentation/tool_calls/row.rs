@@ -70,7 +70,6 @@ fn render_tool_card_title(
             gpui::FontWeight::NORMAL
         })
         .text_color(title_color)
-        .when(failed_or_denied, |title| title.font_family("Inter"))
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
     if let Some(preview) = preview {
