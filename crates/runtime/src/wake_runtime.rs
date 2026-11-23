@@ -681,6 +681,30 @@ impl Runtime {
         }))
     }
 
+    async fn project_chat_wake_source(
+        &self,
+        project: ProjectId,
+        source_run: RunId,
+        seat: hull_core::SeatId,
+    ) -> Result<Option<(hull_core::TaskId, hull_core::RunState)>, RuntimeError> {
+        let source = self
+            .store_call(move |store| store.run_record(Some(project), source_run))
+            .await?;
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        let Some(task) = source.context.task() else {
+            return Ok(None);
+        };
+        if source.context.project() != Some(project)
+            || source.context.owner != seat
+            || source.source_task_id.is_some()
+        {
+            return Ok(None);
+        }
+        Ok(Some((task, source.state)))
+    }
+
     async fn dispatch_project_chat_wake(
         &self,
         input: WakeDispatchInput,
@@ -705,29 +729,16 @@ impl Runtime {
                 WakeUnavailableReason::MissingWorkInput,
             )));
         }
-        let source = self
-            .store_call(move |store| store.run_record(Some(project), source_run))
-            .await?;
-        let Some(source) = source else {
+        let Some((task, source_state)) = self
+            .project_chat_wake_source(project, source_run, seat)
+            .await?
+        else {
             return Ok(WakeDispatchExecution::Finished(unavailable(
                 WakeUnavailableReason::ExecutorUnavailable,
             )));
         };
-        let Some(task) = source.context.task() else {
-            return Ok(WakeDispatchExecution::Finished(unavailable(
-                WakeUnavailableReason::ExecutorUnavailable,
-            )));
-        };
-        if source.context.project() != Some(project)
-            || source.context.owner != seat
-            || source.source_task_id.is_some()
-        {
-            return Ok(WakeDispatchExecution::Finished(unavailable(
-                WakeUnavailableReason::ExecutorUnavailable,
-            )));
-        }
         if let Some(outcome) = self
-            .stop_unresumable_chat_wake(&input, Some(project), source.state)
+            .stop_unresumable_chat_wake(&input, Some(project), source_state)
             .await?
         {
             return Ok(WakeDispatchExecution::Finished(outcome));

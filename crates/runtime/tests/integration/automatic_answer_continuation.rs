@@ -65,6 +65,69 @@ fn build_runtime(
     (runtime, store)
 }
 
+fn set_default_provider_route(runtime: &Runtime, route: &RouteId) {
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+}
+
+async fn deliver_host_message(runtime: &Runtime, route: &RouteId, prompt: &str) {
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: prompt.into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+async fn wait_for_completed_run(
+    changes: &mut tokio::sync::broadcast::Receiver<RuntimeChange>,
+    project: Option<ProjectId>,
+    owner: SeatId,
+) -> RunId {
+    let expectation = if project.is_some() {
+        "Runtime scheduler must complete the admitted project wake"
+    } else {
+        "Runtime scheduler must complete the admitted host wake"
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(RuntimeChange::Run(change)) = changes.recv().await
+                && change.project == project
+                && change.owner == owner
+                && change.state == Some(RunState::Completed)
+            {
+                break change.run;
+            }
+        }
+    })
+    .await
+    .expect(expectation)
+}
+
 async fn seed_project_work(
     runtime: &Runtime,
     artifact_root: &Path,
@@ -537,12 +600,7 @@ async fn assert_dispatched_continuation(h: &Harness) {
 #[tokio::test]
 async fn runtime_scheduler_admits_project_continuation_without_replaying_it() {
     let h = Box::pin(harness()).await;
-    h.runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(h.route.clone()),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    set_default_provider_route(&h.runtime, &h.route);
     let mut changes = h.runtime.subscribe_changes();
     h.runtime.start_routine_scheduler().unwrap();
     h.runtime
@@ -550,19 +608,7 @@ async fn runtime_scheduler_admits_project_continuation_without_replaying_it() {
         .await
         .unwrap();
 
-    let run = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(RuntimeChange::Run(change)) = changes.recv().await
-                && change.project == Some(h.project)
-                && change.owner == h.seat
-                && change.state == Some(RunState::Completed)
-            {
-                break change.run;
-            }
-        }
-    })
-    .await
-    .expect("Runtime scheduler must complete the admitted project wake");
+    let run = wait_for_completed_run(&mut changes, Some(h.project), h.seat).await;
     assert_eq!(h.provider.request_count(), 1);
     assert!(
         h.runtime
@@ -593,12 +639,7 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
             .with_gate(started.clone(), release.clone()),
     );
     let h = Box::pin(harness_with_provider(provider.clone())).await;
-    h.runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(h.route.clone()),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    set_default_provider_route(&h.runtime, &h.route);
     h.runtime
         .answer_decision(automatic_answer(&h))
         .await
@@ -666,39 +707,9 @@ async fn runtime_scheduler_dispatches_host_continuation_after_answer() {
         text_turn("continued after the host answer"),
     ]));
     let (runtime, _) = build_runtime(root.path(), &route, &provider);
-    runtime
-        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
-            default_route: Some(route.clone()),
-            ..HostProviderRouteSettings::default()
-        })
-        .unwrap();
+    set_default_provider_route(&runtime, &route);
     let lead = runtime.hull_seat_id();
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: lead,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Ask me".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
+    deliver_host_message(&runtime, &route, "Ask me").await;
     assert_eq!(provider.request_count(), 1);
     let context = DecisionReadContext::for_local_user_including_host(vec![]);
     let page = runtime
@@ -729,19 +740,7 @@ async fn runtime_scheduler_dispatches_host_continuation_after_answer() {
         .await
         .unwrap();
 
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if let Ok(RuntimeChange::Run(change)) = changes.recv().await
-                && change.project.is_none()
-                && change.owner == lead
-                && change.state == Some(RunState::Completed)
-            {
-                break change.run;
-            }
-        }
-    })
-    .await
-    .expect("Runtime scheduler must complete the admitted host wake");
+    wait_for_completed_run(&mut changes, None, lead).await;
     assert_eq!(provider.request_count(), 2);
     assert!(
         runtime
@@ -1477,30 +1476,7 @@ async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_questi
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let delivery = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Help me choose".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    delivery.wait_for_completion().await.unwrap();
+    deliver_host_message(&runtime, &route, "Help me choose").await;
     assert_eq!(
         provider.request_count(),
         1,
