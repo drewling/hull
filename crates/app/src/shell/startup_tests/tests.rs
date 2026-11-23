@@ -6,7 +6,7 @@ mod away_return;
 mod first_run_provider_attach;
 mod live_messages;
 mod palette_release;
-mod seat_plan_enter_space_3562;
+mod seat_plan_keyboard_toggle;
 mod welcome_keyboard;
 mod welcome_refresh;
 
