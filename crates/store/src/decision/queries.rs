@@ -9,27 +9,40 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 type InboxCursorKey = (i64, String, String);
 
+struct InboxFilterQuery {
+    state: &'static str,
+    holder_json: Option<String>,
+    holder_equal: i64,
+}
+
+fn inbox_filter_query(
+    actor: Actor,
+    filter: DecisionInboxFilter,
+) -> Result<InboxFilterQuery, StoreError> {
+    let actor_json = serde_json::to_string(&actor)?;
+    let (state, holder_json, holder_equal) = match filter {
+        DecisionInboxFilter::WaitingOnYou => ("open", Some(actor_json), 1),
+        DecisionInboxFilter::InProgressElsewhere => ("open", Some(actor_json), 0),
+        DecisionInboxFilter::Answered => ("answered", None, 0),
+    };
+    Ok(InboxFilterQuery {
+        state,
+        holder_json,
+        holder_equal,
+    })
+}
+
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
     authorization: (&[ProjectId], bool),
-    actor: Actor,
-    filter: DecisionInboxFilter,
+    filter: &InboxFilterQuery,
     after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
     let (projects, include_host) = authorization;
-    let actor_json = serde_json::to_string(&actor)?;
-    let (state, holder) = match filter {
-        DecisionInboxFilter::WaitingOnYou => ("open", Some((actor_json.as_str(), true))),
-        DecisionInboxFilter::InProgressElsewhere => ("open", Some((actor_json.as_str(), false))),
-        DecisionInboxFilter::Answered => ("answered", None),
-    };
-
     let project_ids = serde_json::to_string(projects)?;
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let holder_json = holder.map(|(value, _)| value);
-    let holder_equal = holder.map_or(0, |(_, equal)| i64::from(equal));
     let mut statement = transaction.prepare(
         "SELECT d.snapshot_json FROM decisions d
          WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?9=1 AND d.project_id IS NULL)) AND d.state=?2
@@ -40,12 +53,12 @@ fn load_inbox_candidates(
     let rows = statement.query_map(
         params![
             project_ids,
-            state,
+            filter.state,
             after.map(|key| key.0),
             after.map(|key| key.1.as_str()),
             after.map(|key| key.2.as_str()),
-            holder_json,
-            holder_equal,
+            filter.holder_json.as_deref(),
+            filter.holder_equal,
             query_limit,
             include_host,
         ],
@@ -55,6 +68,98 @@ fn load_inbox_candidates(
         .map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
         .collect::<Result<Vec<hull_core::DecisionSnapshot>, _>>()?;
     drop(statement);
+    let has_more = decisions.len() > limit;
+    decisions.truncate(limit);
+    Ok((decisions, has_more))
+}
+
+struct InboxUrgencyQuery<'a> {
+    urgency: &'static str,
+    after: Option<&'a InboxCursorKey>,
+}
+
+fn load_single_project_inbox_group(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    filter: &InboxFilterQuery,
+    group: InboxUrgencyQuery<'_>,
+    limit: usize,
+) -> Result<Vec<hull_core::DecisionSnapshot>, StoreError> {
+    let query_limit = i64::try_from(limit)
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let sql = if group.after.is_some() {
+        include_str!("single_project_inbox_after.sql")
+    } else {
+        include_str!("single_project_inbox_page.sql")
+    };
+    let mut statement = transaction.prepare(sql)?;
+    let project_id = project.to_string();
+    let snapshots = if let Some(cursor) = group.after {
+        statement
+            .query_map(
+                params![
+                    project_id.as_str(),
+                    filter.state,
+                    group.urgency,
+                    cursor.1.as_str(),
+                    cursor.2.as_str(),
+                    filter.holder_json.as_deref(),
+                    filter.holder_equal,
+                    query_limit,
+                ],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        statement
+            .query_map(
+                params![
+                    project_id.as_str(),
+                    filter.state,
+                    group.urgency,
+                    filter.holder_json.as_deref(),
+                    filter.holder_equal,
+                    query_limit,
+                ],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    snapshots
+        .into_iter()
+        .map(|snapshot| serde_json::from_str(&snapshot).map_err(StoreError::from))
+        .collect()
+}
+
+// The project-prefixed index provides ordered keyset pages when urgency buckets are queried separately.
+fn load_single_project_inbox_candidates(
+    transaction: &Transaction<'_>,
+    project: ProjectId,
+    filter: &InboxFilterQuery,
+    after: Option<&InboxCursorKey>,
+    limit: usize,
+) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
+    let mut decisions = Vec::with_capacity(limit.saturating_add(1));
+    for (urgency_rank, urgency) in [(0_i64, "urgent"), (1_i64, "normal")] {
+        if after.is_some_and(|cursor| cursor.0 > urgency_rank) {
+            continue;
+        }
+        let group = InboxUrgencyQuery {
+            urgency,
+            after: after.filter(|cursor| cursor.0 == urgency_rank),
+        };
+        let remaining = limit.saturating_add(1).saturating_sub(decisions.len());
+        decisions.extend(load_single_project_inbox_group(
+            transaction,
+            project,
+            filter,
+            group,
+            remaining,
+        )?);
+        if decisions.len() > limit {
+            break;
+        }
+    }
     let has_more = decisions.len() > limit;
     decisions.truncate(limit);
     Ok((decisions, has_more))
@@ -107,6 +212,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
+            let filter_query = inbox_filter_query(actor, filter)?;
             let after = if let Some(after_id) = after_id {
                 let id = after_id.to_string();
                 let row: Option<(i64, String)> = transaction.query_row(
@@ -120,14 +226,22 @@ impl Store {
             } else {
                 None
             };
-            let (decisions, has_more) = load_inbox_candidates(
-                &transaction,
-                (&projects, include_host),
-                actor,
-                filter,
-                after.as_ref(),
-                limit,
-            )?;
+            let (decisions, has_more) = match (include_host, projects.as_slice()) {
+                (false, [project]) => load_single_project_inbox_candidates(
+                    &transaction,
+                    *project,
+                    &filter_query,
+                    after.as_ref(),
+                    limit,
+                ),
+                _ => load_inbox_candidates(
+                    &transaction,
+                    (&projects, include_host),
+                    &filter_query,
+                    after.as_ref(),
+                    limit,
+                ),
+            }?;
             let next = if has_more {
                 decisions.last().map(|snapshot| snapshot.request.id)
             } else {
