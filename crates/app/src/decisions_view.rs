@@ -172,8 +172,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let filter_changed =
-            project_scope.is_some() && self.state.filter != InboxTab::NeedsYou;
+        let filter_changed = project_scope.is_some() && self.state.filter != InboxTab::NeedsYou;
         if project_scope.is_some() {
             self.state.change_filter(InboxTab::NeedsYou);
         }
@@ -525,7 +524,9 @@ impl DecisionsView {
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
             self.sync_answer_editor(window, cx);
-            self.choice_selection = None;
+            if self.state.pending_answer.is_none() {
+                self.choice_selection = None;
+            }
             self.detail_open = open_detail;
             self.sync_detail_visibility(window, cx);
             if open_detail {
@@ -652,24 +653,17 @@ impl DecisionsView {
     }
 }
 
-fn retry_answer_status(error: &ProjectLoadError) -> &'static str {
-    match error {
-        ProjectLoadError::Busy => "Hull is busy. Your draft is kept.",
-        ProjectLoadError::ExecutorStopped => {
-            "Hull is disconnected. Reconnect before answering. Your draft is kept."
-        }
-        ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't confirm the result. Your draft is kept. Sending it again won't answer twice."
-        }
-    }
+/// None of these errors proves that the submitted answer was rejected.
+fn retry_answer_status(_error: &ProjectLoadError) -> &'static str {
+    "Couldn’t confirm your answer was saved."
 }
 
 fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Hull is busy. Try again when it is ready.",
-        ProjectLoadError::ExecutorStopped => "Hull is disconnected. Reconnect before answering.",
+        ProjectLoadError::ExecutorStopped => "Hull is disconnected. Reconnect to continue.",
         ProjectLoadError::Runtime(_) | ProjectLoadError::TaskFailed(_) => {
-            "Couldn't confirm the result. Retry is safe and won't answer twice."
+            "Couldn’t refresh the Inbox."
         }
     }
 }

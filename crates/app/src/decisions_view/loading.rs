@@ -6,8 +6,8 @@ use tokio::sync::oneshot;
 
 use super::{
     CommandId, Context, DecisionId, DecisionsView, InboxStatus, InboxTab, ProjectId,
-    ProjectLoadError,
-    inbox_query_project_ids, load_project_seat_names, load_workspace_projects, read_error,
+    ProjectLoadError, inbox_query_project_ids, load_project_seat_names, load_workspace_projects,
+    read_error,
 };
 
 impl DecisionsView {
@@ -550,8 +550,7 @@ impl DecisionsView {
                             .collect();
                     }
                     Err(error) => {
-                        this.notices.error =
-                            Some(format!("Couldn't load history. {}", read_error(&error)));
+                        this.notices.error = Some(read_error(&error).to_owned());
                     }
                 }
                 cx.notify();

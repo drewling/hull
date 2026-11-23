@@ -15,6 +15,7 @@ use crate::{
         VoiceControlHandlers, VoiceControlProps, VoiceControlState, render_voice_controls,
     },
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
@@ -60,24 +61,34 @@ impl DecisionsView {
         let shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
-        div().flex().items_center().flex_shrink_0().child(
-            render_voice_controls(&VoiceControlProps {
-                id_prefix: "inbox",
-                state,
-                status,
-                disabled_reason: (!can_record)
-                    .then(|| "Voice input is unavailable for this question".to_owned()),
-                shortcut,
-                handlers: &handlers,
-                record_enabled: can_record && !self.dictation.read(cx).model_missing(),
-                focus_handles: None,
-                action_focus: Some(&self.voice_focus_handle),
-                stop_focus: Some(&self.voice_stop_focus_handle),
-                cx,
-                window: Some(window),
-            })
-            .unwrap_or_else(|| div().into_any_element()),
-        )
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .when(
+                self.state.selected_has_pending_answer() && self.state.answer_in_flight,
+                |controls| controls.opacity(crate::theme::INBOX_PENDING_VOICE_OPACITY),
+            )
+            .child(
+                render_voice_controls(&VoiceControlProps {
+                    id_prefix: "inbox",
+                    state,
+                    status,
+                    disabled_reason: (!can_record)
+                        .then(|| "Voice input is unavailable for this question".to_owned()),
+                    shortcut,
+                    handlers: &handlers,
+                    record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                    interactions_disabled: !can_record,
+                    preserve_disabled_appearance: self.state.selected_has_pending_answer(),
+                    focus_handles: None,
+                    action_focus: Some(&self.voice_focus_handle),
+                    stop_focus: Some(&self.voice_stop_focus_handle),
+                    cx,
+                    window: Some(window),
+                })
+                .unwrap_or_else(|| div().into_any_element()),
+            )
     }
 
     pub(super) fn choose(
@@ -136,6 +147,9 @@ impl DecisionsView {
     }
 
     pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
+        if !self.state.can_answer() {
+            return;
+        }
         if self.selected_answer_choice().is_some() {
             self.answer_selected_choice(cx);
         } else {
@@ -144,6 +158,9 @@ impl DecisionsView {
     }
 
     pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+        if !self.state.can_answer() {
+            return;
+        }
         let Some((option, payload)) = self.selected_answer_choice() else {
             self.state.answer_status = Some(CHOOSE_ANSWER_HINT.into());
             cx.notify();
@@ -232,6 +249,9 @@ impl DecisionsView {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.state.answer_in_flight {
+            return;
+        }
         if let Some(input) = self.state.retry_answer() {
             self.submit(input, cx);
         } else if let Some((project, decision)) =

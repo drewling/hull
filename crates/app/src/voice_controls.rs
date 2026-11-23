@@ -9,7 +9,7 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable,
+    Disableable as _, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     tooltip::Tooltip,
 };
@@ -74,6 +74,8 @@ pub(crate) struct VoiceControlProps<'a> {
     pub shortcut: Option<String>,
     pub handlers: &'a VoiceControlHandlers,
     pub record_enabled: bool,
+    pub interactions_disabled: bool,
+    pub preserve_disabled_appearance: bool,
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
     pub action_focus: Option<&'a FocusHandle>,
     pub stop_focus: Option<&'a FocusHandle>,
@@ -187,7 +189,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     let tooltip = voice_button_tooltip(props, spec.tooltip, spec.show_shortcut);
     // With no model the record button stays live: its handler opens Settings > Voice instead.
     let active_handler = handler;
-    let key_handler = active_handler.clone();
+    let key_handler = (!props.interactions_disabled)
+        .then(|| active_handler.clone())
+        .flatten();
     let selector = id.clone();
     let accessibility_label = match (&props.disabled_reason, spec.suffix) {
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
@@ -202,6 +206,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .border_1()
         .border_color(props.cx.hull_theme().border)
         .rounded(px(CONTROL_RADIUS))
+        .disabled(props.interactions_disabled)
         .tab_stop(spec.focus.is_none())
         .when_some(active_handler, |button, handler| {
             button.on_click(move |event, window, cx| handler(event, window, cx))
@@ -233,6 +238,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     }
     if let Some(color) = spec.icon_color {
         control = control.text_color(color);
+    }
+    if props.preserve_disabled_appearance {
+        let theme = props.cx.hull_theme();
+        control = control
+            .bg(gpui::transparent_black())
+            .text_color(theme.text)
+            .border_color(theme.border);
     }
     let tooltip_id = format!("{id}.tooltip");
     let control = if spec.suffix == "voice-record" && !props.record_enabled {

@@ -413,6 +413,11 @@ impl InboxState {
         }
         visible
     }
+    pub fn selected_has_pending_answer(&self) -> bool {
+        self.pending_answer
+            .as_ref()
+            .is_some_and(|input| self.selected == Some(input.answer.decision))
+    }
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
             && self.pending_answer.is_none()
@@ -430,8 +435,7 @@ impl InboxState {
                             .handling_rows
                             .iter()
                             .any(|row| row.request.id == r.request.id))
-                    && (self.selected_is_direct_detail()
-                        || self.filter == InboxTab::NeedsYou)
+                    && (self.selected_is_direct_detail() || self.filter == InboxTab::NeedsYou)
                     && r.request
                         .current_holder()
                         .is_some_and(|holder| host || holder == Actor::User)
@@ -593,11 +597,16 @@ impl InboxState {
     }
     pub fn can_retry_answer(&self) -> bool {
         !self.answer_in_flight
-            && self.status != InboxStatus::Disconnected
+            && self.selected_has_pending_answer()
             && self
-                .pending_answer
-                .as_ref()
-                .is_some_and(|input| self.selected == Some(input.answer.decision))
+                .reconciling
+                .is_none_or(|(decision, _)| self.selected != Some(decision))
+            && !self
+                .selected
+                .is_some_and(|decision| self.reconciliation_unknown.contains(&decision))
+            && self
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == DecisionState::Open)
     }
     pub fn retry_answer(&mut self) -> Option<AnswerDecisionInput> {
         if !self.can_retry_answer() {
@@ -606,7 +615,6 @@ impl InboxState {
         let input = self.pending_answer.clone()?;
         self.answer_in_flight = true;
         self.answer_retry_in_flight = true;
-        self.answer_status = Some("Retrying your answer…".into());
         Some(input)
     }
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.

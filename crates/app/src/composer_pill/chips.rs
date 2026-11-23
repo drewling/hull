@@ -335,6 +335,8 @@ impl Composer {
             shortcut,
             handlers: &handlers,
             record_enabled: crate::voice_controls::voice_record_enabled(missing),
+            interactions_disabled: false,
+            preserve_disabled_appearance: false,
             focus_handles: Some(&self.focus),
             action_focus: None,
             stop_focus: None,
