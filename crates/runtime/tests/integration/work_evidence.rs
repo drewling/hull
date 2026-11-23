@@ -1,6 +1,6 @@
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
-    Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
+    Actor, ArtifactRef, AttemptId, ContentBlock, ContentHash, Message, MessageId, ProjectId,
+    ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, ToolOutcome, WorkOutcomeKind,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -78,12 +78,22 @@ fn start_turn(
     seat: SeatId,
     task: TaskId,
 ) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
+    start_turn_with_run(runtime, project, seat, task, RunId::new())
+}
+
+fn start_turn_with_run(
+    runtime: Runtime,
+    project: ProjectId,
+    seat: SeatId,
+    task: TaskId,
+    run: RunId,
+) -> tokio::task::JoinHandle<Result<(), hull_runtime::RuntimeError>> {
     tokio::spawn(async move {
         runtime
             .generate(
                 seat,
                 SeatMessageExecution {
-                    run: RunId::new(),
+                    run,
                     work: Some((Scope::new(project, None, None).unwrap(), task)),
                     route: RouteId::from("primary"),
                     max_output_tokens: Some(128),
@@ -275,50 +285,320 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
 
 #[tokio::test]
 async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mutation() {
-    let oversized_text = "é".repeat(4097);
+    for (tool, arguments, custom_error) in oversized_outcome_calls() {
+        assert_outcome_rejected(tool, arguments, custom_error).await;
+    }
+}
+
+fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
+    let oversized_text = "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1);
     let evidence = serde_json::json!([{
         "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
     }]);
-    for (tool, args) in [
+    let too_many_evidence = serde_json::Value::Array(
+        (0..=hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS)
+            .map(|index| {
+                serde_json::json!({
+                    "path": format!("out-{index}.txt"),
+                    "content_hash": ContentHash::sha256(index.to_string().as_bytes()),
+                    "media_type": "text/plain"
+                })
+            })
+            .collect(),
+    );
+    vec![
         (
             "project.complete_work",
             serde_json::json!({"result": oversized_text}),
+            true,
         ),
         (
             "project.cancel_work",
             serde_json::json!({"reason": oversized_text}),
+            true,
         ),
         (
             "project.complete_work",
             serde_json::json!({"result":"done", "evidence": evidence}),
+            true,
         ),
         (
             "project.cancel_work",
             serde_json::json!({"reason":"done", "evidence": evidence}),
+            true,
         ),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-        let provider = Arc::new(ScriptedProvider::new(vec![
-            tool_turn("oversized", tool, args),
-            text_turn("No outcome recorded"),
-        ]));
-        let runtime = fixture(&root, project, seat, task, provider.clone()).await;
-        start_turn(runtime.clone(), project, seat, task)
+        (
+            "project.complete_work",
+            serde_json::json!({"result":"done", "evidence": too_many_evidence}),
+            false,
+        ),
+        (
+            "project.cancel_work",
+            serde_json::json!({"reason":"done", "evidence": too_many_evidence}),
+            false,
+        ),
+    ]
+}
+
+async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custom_error: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("oversized", tool, arguments),
+        text_turn("No outcome recorded"),
+    ]));
+    let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+    start_turn(runtime.clone(), project, seat, task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_outcome_tool_error(&provider, tool, custom_error);
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_error: bool) {
+    provider.requests(|requests| {
+        let schema = &requests[0]
+            .tools
+            .iter()
+            .find(|schema| schema.name == tool)
+            .unwrap()
+            .schema;
+        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
+        assert!(schema.to_string().contains("65536 bytes"));
+        assert!(schema.to_string().contains("\"maxItems\":32"));
+        let errors = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    ToolOutcome::Error { code, message } => Some((code.clone(), message.clone())),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let has_expected_error = if custom_error {
+            errors.iter().any(|(_, message)| {
+                message.contains("65536 UTF-8 bytes")
+                    && message.contains("up to 32 distinct")
+                    && message.contains("65536 bytes")
+                    && message.contains("this call recorded no outcome")
+            })
+        } else {
+            errors
+                .iter()
+                .any(|(code, _)| code == "invalid_tool_arguments")
+        };
+        assert!(
+            has_expected_error,
+            "{tool} returned unexpected errors: {errors:?}"
+        );
+    });
+}
+
+#[tokio::test]
+async fn completion_round_trips_large_text_through_bounded_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.complete_work",
+        "result",
+        WorkOutcomeKind::Completion,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cancellation_round_trips_large_text_through_bounded_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.cancel_work",
+        "reason",
+        WorkOutcomeKind::Cancellation,
+    )
+    .await;
+}
+
+struct LargeOutcomeExpectation {
+    project: ProjectId,
+    task: TaskId,
+    seat: SeatId,
+    run: RunId,
+    kind: WorkOutcomeKind,
+    text: String,
+    evidence: Vec<ArtifactRef>,
+}
+
+async fn assert_large_work_outcome_round_trips(
+    tool: &str,
+    text_field: &str,
+    kind: WorkOutcomeKind,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let evidence_slot = Arc::new(Mutex::new(None::<Vec<ArtifactRef>>));
+    let text_slot = Arc::new(Mutex::new(None::<String>));
+    let provider = large_outcome_provider(tool, text_field, &evidence_slot, &text_slot);
+    let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+    let evidence = create_large_outcome_evidence(&runtime, project).await;
+    let text = "🧭".repeat(3_000);
+    assert!(text.len() > 8 * 1024);
+    *evidence_slot.lock().unwrap() = Some(evidence.clone());
+    *text_slot.lock().unwrap() = Some(text.clone());
+    let expected = LargeOutcomeExpectation {
+        project,
+        task,
+        seat,
+        run: RunId::new(),
+        kind,
+        text,
+        evidence,
+    };
+    start_turn_with_run(runtime.clone(), project, seat, task, expected.run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_large_outcome_tool_succeeded(&provider, tool);
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let revision = collect_large_outcome_pages(&runtime, &context, &expected).await;
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_large_outcome_snapshot(snapshot, &expected, revision);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn large_outcome_provider(
+    tool: &str,
+    text_field: &str,
+    evidence_slot: &Arc<Mutex<Option<Vec<ArtifactRef>>>>,
+    text_slot: &Arc<Mutex<Option<String>>>,
+) -> Arc<ScriptedProvider> {
+    let evidence_slot = evidence_slot.clone();
+    let text_slot = text_slot.clone();
+    let tool = tool.to_owned();
+    let text_field = text_field.to_owned();
+    Arc::new(ScriptedProvider::new(Vec::new()).with_responder(
+        move |call_number, _messages: &[Message]| {
+            if call_number > 0 {
+                return text_turn("Done");
+            }
+            let evidence = evidence_slot.lock().unwrap().clone().unwrap();
+            let text = text_slot.lock().unwrap().clone().unwrap();
+            let arguments = if text_field == "result" {
+                serde_json::json!({"result":text,"evidence":evidence})
+            } else {
+                serde_json::json!({"reason":text,"evidence":evidence})
+            };
+            tool_turn("large-outcome", tool.as_str(), arguments)
+        },
+    ))
+}
+
+async fn create_large_outcome_evidence(runtime: &Runtime, project: ProjectId) -> Vec<ArtifactRef> {
+    let mut evidence = Vec::new();
+    for index in 0..hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS {
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: format!("evidence item {index}"),
+            }],
+        );
+        evidence.push(
+            runtime
+                .write_work_evidence_artifact(project, RunId::new(), &message)
+                .await
+                .unwrap(),
+        );
+    }
+    evidence
+}
+
+fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) {
+    provider.requests(|requests| {
+        let schema = &requests[0]
+            .tools
+            .iter()
+            .find(|item| item.name == tool)
+            .unwrap()
+            .schema;
+        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
+        assert!(schema.to_string().contains("\"maxItems\":32"));
+        assert!(
+            requests[1]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .any(|block| matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Success { .. })))
+        );
+    });
+}
+
+async fn collect_large_outcome_pages(
+    runtime: &Runtime,
+    context: &DecisionReadContext,
+    expected: &LargeOutcomeExpectation,
+) -> u64 {
+    let mut cursor: Option<hull_core::WorkOutcomeCursor> = None;
+    let mut recorded_text = String::new();
+    let mut recorded_evidence = Vec::new();
+    let mut revision = None;
+    loop {
+        let page = runtime
+            .work_outcome_page_for_user(context, expected.project, expected.task, cursor)
             .await
             .unwrap()
-            .unwrap();
-        provider.requests(|requests| {
-            let schema = &requests[0].tools.iter().find(|schema| schema.name == tool).unwrap().schema;
-            assert!(schema.to_string().contains("8192 UTF-8 bytes"));
-            assert!(schema.to_string().contains("65536 bytes"));
-            assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(block,
-                ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { message, .. }
-                    if message.contains("8192 UTF-8 bytes") && message.contains("65536 bytes") && message.contains("this call recorded no outcome")))));
-        });
-        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-        assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+            .expect("persisted outcome");
+        assert_eq!(page.kind, expected.kind);
+        assert_eq!(page.source_task, expected.task);
+        assert_eq!(page.text_offset, recorded_text.len() as u64);
+        assert_eq!(page.evidence_offset, recorded_evidence.len() as u64);
+        assert!(page.text.len() <= hull_core::WORK_OUTCOME_TEXT_PAGE_BYTES);
+        assert!(page.evidence.len() <= hull_core::WORK_OUTCOME_EVIDENCE_PAGE_SIZE);
+        assert_eq!(page.total_text_bytes, expected.text.len() as u64);
+        assert_eq!(page.total_evidence, expected.evidence.len() as u64);
+        if let Some(previous_revision) = revision {
+            assert_eq!(page.outcome_revision, previous_revision);
+        } else {
+            revision = Some(page.outcome_revision);
+        }
+        recorded_text.push_str(&page.text);
+        recorded_evidence.extend(page.evidence);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(recorded_text, expected.text);
+    assert_eq!(recorded_evidence, expected.evidence);
+    revision.unwrap()
+}
+
+fn assert_large_outcome_snapshot(
+    snapshot: hull_core::WorkSnapshot,
+    expected: &LargeOutcomeExpectation,
+    revision: u64,
+) {
+    match expected.kind {
+        WorkOutcomeKind::Completion => {
+            let outcome = snapshot.completion.unwrap();
+            assert_eq!(outcome.revision, revision);
+            assert_eq!(outcome.result, expected.text);
+            assert_eq!(outcome.actor, Actor::Seat(expected.seat));
+            assert_eq!(outcome.evidence, expected.evidence);
+        }
+        WorkOutcomeKind::Cancellation => {
+            let outcome = snapshot.cancellation.unwrap();
+            assert_eq!(outcome.revision, revision);
+            assert_eq!(outcome.reason, expected.text);
+            assert_eq!(outcome.actor, Actor::Seat(expected.seat));
+            assert_eq!(outcome.source_run, expected.run);
+            assert_eq!(outcome.source_attempt, AttemptId::FIRST);
+            assert_eq!(outcome.evidence, expected.evidence);
+        }
     }
 }
 

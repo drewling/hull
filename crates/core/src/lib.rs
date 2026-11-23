@@ -5,6 +5,7 @@ pub mod context;
 pub mod decision_history;
 pub mod events;
 pub mod ids;
+pub mod json_size;
 pub mod mcp;
 pub mod messages;
 pub mod paths;

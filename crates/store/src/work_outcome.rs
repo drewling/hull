@@ -9,9 +9,10 @@ use super::{
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-pub const MAX_WORK_OUTCOME_BYTES: usize = 8 * 1024;
-pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
 pub const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_WORK_OUTCOME_BYTES: usize = MAX_WORK_OUTCOME_PAYLOAD_BYTES;
+/// Shared per-task evidence bound used by outcome writes, snapshots, and briefings.
+pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
 
 struct WorkOutcomeDeclaration {
     task: TaskId,
@@ -34,8 +35,10 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
     {
         return Err(StoreError::WorkEvidenceMismatch);
     }
-    let payload = serde_json::to_vec(&(result, evidence))?;
-    if payload.len() > MAX_WORK_OUTCOME_PAYLOAD_BYTES {
+    if !hull_core::json_size::serialized_json_fits(
+        &(result, evidence),
+        MAX_WORK_OUTCOME_PAYLOAD_BYTES,
+    )? {
         return Err(StoreError::LimitExceeded);
     }
     Ok(())
