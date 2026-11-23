@@ -47,24 +47,46 @@ struct SeatMessageCancellation {
     finished: CancellationToken,
 }
 
-/// Per-run provisional deltas for a Runtime generation.
-pub struct RunHandle {
+/// Provisional deltas for one prepared work run.
+pub struct RunDeltas {
+    /// Bounded provisional output for this run only.
     pub deltas: mpsc::Receiver<ProvisionalOutput>,
+}
+
+/// Admission, completion, and provisional deltas for one user-initiated seat message.
+pub struct RunHandle {
+    /// Authoritative receipt sent after durable admission.
+    pub admitted: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
+    /// Authoritative run completion. Closing the provisional stream does not complete the run.
+    pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
+    /// Bounded provisional output for this run only.
+    pub deltas: mpsc::Receiver<ProvisionalOutput>,
+}
+
+impl RunHandle {
+    /// Waits until this request is admitted and its run finishes.
+    ///
+    /// # Errors
+    /// Returns an error if admission, generation, or completion observation fails.
+    pub async fn wait_for_completion(self) -> Result<(), RuntimeError> {
+        self.admitted
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
+        self.completion
+            .await
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    }
 }
 
 /// Result of a seat-message send.
 pub enum SeatMessageDelivery {
     Submitted {
         run: RunId,
-        started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
-        completion: oneshot::Receiver<Result<(), RuntimeError>>,
         handle: RunHandle,
     },
     Queued {
         run: RunId,
         task: Option<TaskId>,
-        started: oneshot::Receiver<Result<RunAdmitted, RuntimeError>>,
-        completion: oneshot::Receiver<Result<(), RuntimeError>>,
         handle: RunHandle,
     },
 }
@@ -75,32 +97,18 @@ impl SeatMessageDelivery {
     /// # Errors
     /// Returns an error if admission, generation, or completion observation fails.
     pub async fn wait_for_completion(self) -> Result<(), RuntimeError> {
-        let (started, completion) = match self {
-            Self::Submitted {
-                started,
-                completion,
-                ..
-            }
-            | Self::Queued {
-                started,
-                completion,
-                ..
-            } => (started, completion),
+        let handle = match self {
+            Self::Submitted { handle, .. } | Self::Queued { handle, .. } => handle,
         };
-        started
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)??;
-        completion
-            .await
-            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+        handle.wait_for_completion().await
     }
 }
 
 impl Runtime {
     /// Sends a seat message whose cancellation is owned by the Runtime after registration.
     ///
-    /// The started and completion receivers remain authoritative; cancellation never replays the
-    /// request. The caller token only requests cancellation of this run.
+    /// The handle's admission and completion receipts remain authoritative; cancellation never
+    /// replays the request. The caller token only requests cancellation of this run.
     ///
     /// # Errors
     /// Returns an error if input is invalid, Runtime is shutting down, or cancellation happens
@@ -358,9 +366,9 @@ impl Runtime {
         Ok(Some(SeatMessageDelivery::Queued {
             run,
             task,
-            started: started_receiver,
-            completion: completion_receiver,
             handle: RunHandle {
+                admitted: started_receiver,
+                completion: completion_receiver,
                 deltas: provisional_receiver,
             },
         }))
@@ -411,9 +419,9 @@ impl Runtime {
         }
         Ok(SeatMessageDelivery::Submitted {
             run,
-            started: started_receiver,
-            completion: completion_receiver,
             handle: RunHandle {
+                admitted: started_receiver,
+                completion: completion_receiver,
                 deltas: provisional_receiver,
             },
         })
