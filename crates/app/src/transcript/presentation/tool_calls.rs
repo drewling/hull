@@ -248,6 +248,7 @@ fn render_tool_result_block(
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
+        .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
         .max_h(px(crate::theme::META_SIZE * 14.0))
         .overflow_y_scrollbar()
         .rounded(px(crate::theme::CONTROL_RADIUS))
@@ -258,13 +259,12 @@ fn render_tool_result_block(
             crate::theme::spacing::SM
         }))
         .py(px(crate::theme::spacing::XS))
-        .text_size(px(if failed_or_denied {
-            crate::theme::LABEL_SIZE
-        } else {
-            crate::theme::META_SIZE
-        }))
+        .text_size(px(crate::theme::META_SIZE))
+        .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
-    if !failed_or_denied {
+    if failed_or_denied {
+        content = content.font_family(".AppleSystemUIFont");
+    } else {
         content = content.font_family("Menlo");
     }
     div().w_full().child(content.child(text.to_owned()))

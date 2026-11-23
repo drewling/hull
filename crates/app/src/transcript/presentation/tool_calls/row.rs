@@ -48,7 +48,7 @@ fn render_tool_card_title(
     name: &str,
     preview: Option<&str>,
     title_color: gpui::Rgba,
-    title_size: f32,
+    failed_or_denied: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
@@ -59,9 +59,18 @@ fn render_tool_card_title(
         .items_center()
         .gap(px(crate::theme::spacing::XXS))
         .text_left()
-        .text_size(px(title_size))
-        .font_weight(gpui::FontWeight::NORMAL)
+        .text_size(px(if failed_or_denied {
+            crate::theme::BODY_SIZE
+        } else {
+            crate::theme::META_SIZE
+        }))
+        .font_weight(if failed_or_denied {
+            gpui::FontWeight::MEDIUM
+        } else {
+            gpui::FontWeight::NORMAL
+        })
         .text_color(title_color)
+        .when(failed_or_denied, |title| title.font_family("Inter"))
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
     if let Some(preview) = preview {
@@ -102,11 +111,6 @@ pub(super) fn render_tool_call_row(
     } else {
         cx.hull_theme().text_muted
     };
-    let title_size = if failed_or_denied {
-        crate::theme::BODY_SIZE
-    } else {
-        crate::theme::META_SIZE
-    };
     let status_icon = match result {
         Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
             .size(px(status_icon_size))
@@ -132,7 +136,7 @@ pub(super) fn render_tool_call_row(
             &title,
             file_details.and_then(|details| details.preview.as_deref()),
             title_color,
-            title_size,
+            failed_or_denied,
             cx,
         ))
         .child(div().flex_none().child(disclosure_icon))
