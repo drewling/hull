@@ -4,11 +4,10 @@ use crate::{
 };
 use hull_core::PodId;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTeamDefinition {
     pub project: ProjectId,
     pub name: String,
@@ -18,7 +17,7 @@ pub struct ProjectTeamDefinition {
     pub missions: Vec<ProjectTeamMission>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTeamSeat {
     pub id: SeatId,
     pub name: String,
@@ -27,13 +26,13 @@ pub struct ProjectTeamSeat {
     pub pod: Option<PodId>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTeamPod {
     pub id: PodId,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTeamMission {
     pub id: MissionId,
     pub name: String,
@@ -42,7 +41,7 @@ pub struct ProjectTeamMission {
     pub slices: Vec<ProjectTeamSlice>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProjectTeamSlice {
     pub id: SliceId,
     pub name: String,

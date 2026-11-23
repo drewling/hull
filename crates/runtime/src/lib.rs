@@ -59,6 +59,7 @@ mod routines;
 mod runtime_builder;
 mod runtime_error;
 mod runtime_lifecycle;
+mod team_definition_file;
 use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
@@ -152,6 +153,7 @@ pub use seat_view::{
     SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use team_definition_file::ProjectTeamDefinitionIssue;
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 mod tools;
 mod wake_runtime;

@@ -1,0 +1,415 @@
+use crate::{project_file_write, project_root::BoundProjectRoot};
+use hull_core::{
+    ContentHash, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId, SeatModelRoute,
+    SeatModelTarget, SliceId,
+};
+use hull_store::{
+    ProjectTeamDefinition, ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{Cursor, Read},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::MetadataExt,
+    },
+    path::{Path, PathBuf},
+};
+use thiserror::Error;
+
+pub(crate) const TEAM_DEFINITION_FILE_PATH: &str = ".hull/team.toml";
+const TEAM_DEFINITION_VERSION: u32 = 1;
+const MAX_TEAM_DEFINITION_BYTES: usize = crate::MAX_PROJECT_FILE_BYTES;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectTeamDefinitionIssue {
+    pub path: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for ProjectTeamDefinitionIssue {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.path, self.reason)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ProjectTeamFileStatus {
+    Found(ProjectTeamDefinition),
+    Missing,
+    Invalid(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ProjectTeamFileRead {
+    pub status: ProjectTeamFileStatus,
+    pub expected_hash: Option<ContentHash>,
+}
+
+impl ProjectTeamFileRead {
+    pub(crate) fn issue(&self) -> Option<ProjectTeamDefinitionIssue> {
+        let reason = match &self.status {
+            ProjectTeamFileStatus::Found(_) => return None,
+            ProjectTeamFileStatus::Missing => {
+                "file is missing; using the current project graph".to_owned()
+            }
+            ProjectTeamFileStatus::Invalid(reason) => reason.clone(),
+        };
+        Some(ProjectTeamDefinitionIssue {
+            path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+            reason,
+        })
+    }
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum ProjectTeamFileWriteError {
+    #[error("the project folder or team-definition path is unsafe")]
+    InvalidPath,
+    #[error("the team-definition file changed while it was being saved")]
+    Conflict,
+    #[error("the team-definition file could not be written")]
+    Io,
+    #[error("the team-definition file exceeds the supported size")]
+    TooLarge,
+    #[error("the invalid team-definition file was preserved")]
+    InvalidFile,
+    #[error("the team definition could not be serialized")]
+    Serialize,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamDefinitionFile {
+    version: u32,
+    project: TeamProjectFile,
+    seats: Vec<TeamSeatFile>,
+    pods: Vec<TeamPodFile>,
+    missions: Vec<TeamMissionFile>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamProjectFile {
+    id: ProjectId,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_lead_seat_id: Option<SeatId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamSeatFile {
+    id: SeatId,
+    name: String,
+    role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_route: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pod_id: Option<PodId>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamPodFile {
+    id: PodId,
+    name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamMissionFile {
+    id: MissionId,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    done_condition: Option<String>,
+    slices: Vec<TeamSliceFile>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TeamSliceFile {
+    id: SliceId,
+    name: String,
+}
+
+impl TeamDefinitionFile {
+    fn from_definition(definition: &ProjectTeamDefinition) -> Self {
+        Self {
+            version: TEAM_DEFINITION_VERSION,
+            project: TeamProjectFile {
+                id: definition.project,
+                name: definition.name.clone(),
+                project_lead_seat_id: definition.project_lead_seat_id,
+            },
+            seats: definition
+                .seats
+                .iter()
+                .map(|seat| TeamSeatFile {
+                    id: seat.id,
+                    name: seat.name.clone(),
+                    role: seat.role.clone(),
+                    model_route: match &seat.model {
+                        SeatModelTarget::HostDefault => None,
+                        SeatModelTarget::Explicit(route) => Some(route.route_id.clone()),
+                    },
+                    pod_id: seat.pod,
+                })
+                .collect(),
+            pods: definition
+                .pods
+                .iter()
+                .map(|pod| TeamPodFile {
+                    id: pod.id,
+                    name: pod.name.clone(),
+                })
+                .collect(),
+            missions: definition
+                .missions
+                .iter()
+                .map(|mission| TeamMissionFile {
+                    id: mission.id,
+                    name: mission.name.clone(),
+                    goal: mission.goal.clone(),
+                    done_condition: mission.done_condition.clone(),
+                    slices: mission
+                        .slices
+                        .iter()
+                        .map(|slice| TeamSliceFile {
+                            id: slice.id,
+                            name: slice.name.clone(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    fn into_definition(self) -> Result<ProjectTeamDefinition, String> {
+        if self.version != TEAM_DEFINITION_VERSION {
+            return Err(format!("unsupported file version {}", self.version));
+        }
+        let seats = self
+            .seats
+            .into_iter()
+            .map(|seat| {
+                let model = match seat.model_route {
+                    Some(route_id) => SeatModelTarget::Explicit(
+                        SeatModelRoute::new(route_id).map_err(|_| "seat model route is invalid")?,
+                    ),
+                    None => SeatModelTarget::HostDefault,
+                };
+                Ok(ProjectTeamSeat {
+                    id: seat.id,
+                    name: seat.name,
+                    role: seat.role,
+                    model,
+                    pod: seat.pod_id,
+                })
+            })
+            .collect::<Result<Vec<_>, &str>>()?;
+        let pods = self
+            .pods
+            .into_iter()
+            .map(|pod| ProjectTeamPod {
+                id: pod.id,
+                name: pod.name,
+            })
+            .collect();
+        let missions = self
+            .missions
+            .into_iter()
+            .map(|mission| ProjectTeamMission {
+                id: mission.id,
+                name: mission.name,
+                goal: mission.goal,
+                done_condition: mission.done_condition,
+                slices: mission
+                    .slices
+                    .into_iter()
+                    .map(|slice| ProjectTeamSlice {
+                        id: slice.id,
+                        name: slice.name,
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(ProjectTeamDefinition {
+            project: self.project.id,
+            name: self.project.name,
+            project_lead_seat_id: self.project.project_lead_seat_id,
+            seats,
+            pods,
+            missions,
+        })
+    }
+}
+
+pub(crate) fn read_project_team_file(root: &Path) -> ProjectTeamFileRead {
+    let canonical_root = match fs::canonicalize(root) {
+        Ok(root) => root,
+        Err(_) => return invalid_read("project folder cannot be opened safely", None),
+    };
+    let bound = match BoundProjectRoot::open(canonical_root) {
+        Ok(root) => root,
+        Err(_) => return invalid_read("project folder changed or is unavailable", None),
+    };
+    let relative = match ProjectRelativePath::new(TEAM_DEFINITION_FILE_PATH.to_owned()) {
+        Ok(path) => path,
+        Err(_) => return invalid_read("team-definition path is invalid", None),
+    };
+    let (parent, leaf) = match bound.open_parent(&relative, false) {
+        Ok(target) => target,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
+        Err(_) => return invalid_read("file path cannot be opened safely", None),
+    };
+    // SAFETY: parent is an open directory and leaf is NUL-terminated.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if descriptor < 0 {
+        return match std::io::Error::last_os_error().kind() {
+            std::io::ErrorKind::NotFound => missing_read(),
+            _ => invalid_read("file cannot be opened safely", None),
+        };
+    }
+    // SAFETY: openat returned a fresh descriptor now owned by this File.
+    let mut file = unsafe { File::from_raw_fd(descriptor) };
+    let metadata = match file.metadata() {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => return invalid_read("path is not a regular file", None),
+    };
+    if metadata.len() > MAX_TEAM_DEFINITION_BYTES as u64 {
+        return invalid_read("file exceeds the 1 MiB size limit", None);
+    }
+    let mut bytes = Vec::new();
+    if file
+        .by_ref()
+        .take(MAX_TEAM_DEFINITION_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return invalid_read("file could not be read", None);
+    }
+    if bytes.len() > MAX_TEAM_DEFINITION_BYTES {
+        return invalid_read("file exceeds the 1 MiB size limit", None);
+    }
+    let hash = ContentHash::sha256(&bytes);
+    if bound.verify_current().is_err() {
+        return invalid_read("project folder changed while reading the file", None);
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(_) => return invalid_read("file is not valid UTF-8", Some(hash)),
+    };
+    let file = match toml::from_str::<TeamDefinitionFile>(text) {
+        Ok(file) => file,
+        Err(error) => return invalid_read(&format!("invalid TOML: {error}"), Some(hash)),
+    };
+    match file.into_definition() {
+        Ok(definition) => ProjectTeamFileRead {
+            status: ProjectTeamFileStatus::Found(definition),
+            expected_hash: Some(hash),
+        },
+        Err(reason) => invalid_read(&reason, Some(hash)),
+    }
+}
+
+pub(crate) fn write_project_team_file(
+    root: &Path,
+    definition: &ProjectTeamDefinition,
+    expected_hash: Option<&ContentHash>,
+) -> Result<(), ProjectTeamFileWriteError> {
+    let file = TeamDefinitionFile::from_definition(definition);
+    let text = toml::to_string_pretty(&file).map_err(|_| ProjectTeamFileWriteError::Serialize)?;
+    if text.len() > MAX_TEAM_DEFINITION_BYTES {
+        return Err(ProjectTeamFileWriteError::TooLarge);
+    }
+    let current = read_project_team_file(root);
+    if matches!(current.status, ProjectTeamFileStatus::Invalid(_)) {
+        return Err(ProjectTeamFileWriteError::InvalidFile);
+    }
+    if current.expected_hash.as_ref() != expected_hash {
+        return Err(ProjectTeamFileWriteError::Conflict);
+    }
+    let canonical_root =
+        fs::canonicalize(root).map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
+    let bound = BoundProjectRoot::open(canonical_root.clone())
+        .map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
+    let relative = ProjectRelativePath::new(TEAM_DEFINITION_FILE_PATH.to_owned())
+        .map_err(|_| ProjectTeamFileWriteError::InvalidPath)?;
+    let (parent, leaf) = bound
+        .open_parent(&relative, true)
+        .map_err(map_parent_open_error)?;
+    let metadata = parent
+        .metadata()
+        .map_err(|_| ProjectTeamFileWriteError::Io)?;
+    let target = project_file_write::ProjectMutationTarget {
+        absolute_path: PathBuf::from(bound.path()).join(relative.as_str()),
+        display_path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+        identity: project_file_write::ProjectMutationEntryIdentity {
+            parent_device: metadata.dev(),
+            parent_inode: metadata.ino(),
+            leaf_name_hex: hex(leaf.as_bytes()),
+        },
+    };
+    project_file_write::atomic_replace_project_file(
+        &target,
+        expected_hash,
+        Some(Cursor::new(text.into_bytes())),
+    )
+    .map_err(map_atomic_write_error)?;
+    bound
+        .verify_current()
+        .map_err(|_| ProjectTeamFileWriteError::Conflict)
+}
+
+fn missing_read() -> ProjectTeamFileRead {
+    ProjectTeamFileRead {
+        status: ProjectTeamFileStatus::Missing,
+        expected_hash: None,
+    }
+}
+
+fn invalid_read(reason: &str, expected_hash: Option<ContentHash>) -> ProjectTeamFileRead {
+    ProjectTeamFileRead {
+        status: ProjectTeamFileStatus::Invalid(reason.to_owned()),
+        expected_hash,
+    }
+}
+
+fn map_parent_open_error(error: std::io::Error) -> ProjectTeamFileWriteError {
+    if error.kind() == std::io::ErrorKind::NotFound
+        || error.kind() == std::io::ErrorKind::InvalidInput
+    {
+        ProjectTeamFileWriteError::InvalidPath
+    } else {
+        ProjectTeamFileWriteError::Io
+    }
+}
+
+fn map_atomic_write_error(
+    error: project_file_write::ProjectFileWriteError,
+) -> ProjectTeamFileWriteError {
+    match error {
+        project_file_write::ProjectFileWriteError::InvalidPath => {
+            ProjectTeamFileWriteError::InvalidPath
+        }
+        project_file_write::ProjectFileWriteError::Conflict => ProjectTeamFileWriteError::Conflict,
+        project_file_write::ProjectFileWriteError::Io => ProjectTeamFileWriteError::Io,
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests;
