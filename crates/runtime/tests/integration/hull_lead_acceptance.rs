@@ -1405,14 +1405,11 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         )
         .await
         .unwrap();
-    let hull_runtime::SeatMessageDelivery::Queued {
-        started: reply_started,
-        completion,
-        ..
-    } = reply
-    else {
+    let hull_runtime::SeatMessageDelivery::Queued { handle, .. } = reply else {
         panic!("reply should queue behind the active lead turn");
     };
+    let reply_started = handle.admitted;
+    let completion = handle.completion;
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(5), reply_started)
         .await
@@ -3215,8 +3212,8 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         .await
         .unwrap();
     let host_started = match host_delivery {
-        hull_runtime::SeatMessageDelivery::Submitted { started, .. }
-        | hull_runtime::SeatMessageDelivery::Queued { started, .. } => started.await,
+        hull_runtime::SeatMessageDelivery::Submitted { handle, .. }
+        | hull_runtime::SeatMessageDelivery::Queued { handle, .. } => handle.admitted.await,
     };
     let host_start = host_started.unwrap().unwrap();
     assert_eq!(host_start.owner, runtime.hull_seat_id());
@@ -3493,17 +3490,15 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     assert_eq!(partial.run, first);
     assert_eq!(partial.text, "first");
     let second = RunId::new();
-    let hull_runtime::SeatMessageDelivery::Queued {
-        started,
-        completion,
-        ..
-    } = runtime
+    let hull_runtime::SeatMessageDelivery::Queued { handle, .. } = runtime
         .send_to_seat_with_cancellation(input(second), tokio_util::sync::CancellationToken::new())
         .await
         .unwrap()
     else {
         panic!("second message must queue")
     };
+    let started = handle.admitted;
+    let completion = handle.completion;
     assert!(runtime.cancel_seat_message(second).await.unwrap());
     assert!(started.await.unwrap().is_err());
     assert!(completion.await.unwrap().is_err());
