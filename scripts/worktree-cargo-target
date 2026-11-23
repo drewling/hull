@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
+  printf '%s\n' "$CARGO_TARGET_DIR"
+  exit 0
+fi
+
+git_directory=$(git rev-parse --absolute-git-dir)
+git_directory=$(cd "$git_directory" && pwd -P)
+worktree_id=$(printf '%s' "$git_directory" | shasum -a 256 | cut -c 1-24)
+printf '%s/.hull-target-worktree-%s\n' "$HOME" "$worktree_id"
