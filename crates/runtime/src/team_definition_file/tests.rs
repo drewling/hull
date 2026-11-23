@@ -210,7 +210,7 @@ async fn project_rename_is_written_through_before_the_next_roster_read() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn team_file_write_failure_rolls_back_existing_definition_changes() {
+async fn team_file_write_failure_rolls_back_and_clears_stale_sync_issue() {
     use std::os::unix::fs::PermissionsExt;
 
     let directory = tempfile::tempdir().expect("runtime directory");
@@ -247,7 +247,7 @@ async fn team_file_write_failure_rolls_back_existing_definition_changes() {
         .await
         .expect("read project after failed write");
     assert_eq!(roster.project.name, "Store graph");
-    assert_eq!(issue, Some(ProjectTeamDefinitionIssueKind::SyncWriteFailed));
+    assert_eq!(issue, None);
     runtime
         .shutdown(ShutdownMode::Drain)
         .await

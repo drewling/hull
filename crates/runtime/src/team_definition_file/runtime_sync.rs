@@ -84,11 +84,7 @@ impl Runtime {
         definition: ProjectTeamDefinition,
     ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
         if definition == snapshot.definition {
-            if self.team_definition_issue_kind(project)
-                != Some(ProjectTeamDefinitionIssueKind::SyncWriteFailed)
-            {
-                self.set_team_definition_issue(project, None);
-            }
+            self.set_team_definition_issue(project, None);
             return Ok(prepared_team_definition(
                 snapshot,
                 bound_root,
@@ -116,6 +112,24 @@ impl Runtime {
         let current = self
             .store_call(move |store| store.project_team_definition(project))
             .await?;
+        self.finish_team_definition_reconciliation(
+            project,
+            current,
+            bound_root,
+            expected_hash,
+            definition,
+        )
+        .await
+    }
+
+    async fn finish_team_definition_reconciliation(
+        &self,
+        project: ProjectId,
+        current: hull_store::ProjectTeamDefinitionSnapshot,
+        bound_root: std::sync::Arc<BoundProjectRoot>,
+        expected_hash: Option<ContentHash>,
+        definition: ProjectTeamDefinition,
+    ) -> Result<ProjectTeamDefinitionPreparation, RuntimeError> {
         if current.definition == definition {
             self.set_team_definition_issue(project, None);
             return Ok(prepared_team_definition(
@@ -217,18 +231,6 @@ impl Runtime {
         }
     }
 
-    fn team_definition_issue_kind(
-        &self,
-        project: ProjectId,
-    ) -> Option<ProjectTeamDefinitionIssueKind> {
-        self.inner
-            .project_team_definition_issues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&project)
-            .copied()
-    }
-
     fn record_team_definition_write_issue(
         &self,
         project: ProjectId,
@@ -324,54 +326,72 @@ impl Runtime {
         if current.definition == preparation.definition {
             return Ok(ProjectTeamDefinitionWriteStatus::Unchanged);
         }
-        let result = self
+        match self
             .write_team_definition_file(
                 bound_root.clone(),
                 current.definition,
                 preparation.expected_hash,
             )
-            .await;
-        match result {
+            .await
+        {
             Ok(_) => {
                 self.set_team_definition_issue(project, None);
                 Ok(ProjectTeamDefinitionWriteStatus::Written)
             }
             Err(error) => {
-                let (file_valid, kind) = match self.read_bound_team_file(bound_root.clone()).await {
-                    Ok(file) => match file.status {
-                        ProjectTeamFileStatus::Found(_) => {
-                            (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
-                        }
-                        ProjectTeamFileStatus::Missing => {
-                            (false, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
-                        }
-                        ProjectTeamFileStatus::Invalid(_) => {
-                            (false, ProjectTeamDefinitionIssueKind::InvalidFile)
-                        }
-                    },
-                    Err(_) => (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed),
-                };
-                self.set_team_definition_issue(project, Some(kind));
-                report_team_definition_issue(Some(ProjectTeamDefinitionIssue {
-                    path: TEAM_DEFINITION_FILE_PATH.to_owned(),
-                    reason: error.to_string(),
-                }));
-                if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure
-                    && file_valid
-                    && !preparation.file_missing
-                {
-                    let root = preparation.root;
-                    let definition = preparation.definition;
-                    self.store_call(move |store| {
-                        store
-                            .sync_project_team_definition(&root, &definition)
-                            .map(|_| ())
-                    })
-                    .await?;
-                }
-                Ok(ProjectTeamDefinitionWriteStatus::Failed { kind, file_valid })
+                self.finish_team_definition_write_failure(
+                    project,
+                    preparation,
+                    bound_root,
+                    policy,
+                    error,
+                )
+                .await
             }
         }
+    }
+
+    async fn finish_team_definition_write_failure(
+        &self,
+        project: ProjectId,
+        preparation: ProjectTeamDefinitionPreparation,
+        bound_root: std::sync::Arc<BoundProjectRoot>,
+        policy: ProjectTeamDefinitionWritePolicy,
+        error: ProjectTeamFileWriteError,
+    ) -> Result<ProjectTeamDefinitionWriteStatus, RuntimeError> {
+        let (file_valid, kind) = match self.read_bound_team_file(bound_root).await {
+            Ok(file) => match file.status {
+                ProjectTeamFileStatus::Found(_) => {
+                    (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
+                }
+                ProjectTeamFileStatus::Missing => {
+                    (false, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
+                }
+                ProjectTeamFileStatus::Invalid(_) => {
+                    (false, ProjectTeamDefinitionIssueKind::InvalidFile)
+                }
+            },
+            Err(_) => (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed),
+        };
+        self.set_team_definition_issue(project, Some(kind));
+        report_team_definition_issue(Some(ProjectTeamDefinitionIssue {
+            path: TEAM_DEFINITION_FILE_PATH.to_owned(),
+            reason: error.to_string(),
+        }));
+        if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure
+            && file_valid
+            && !preparation.file_missing
+        {
+            let root = preparation.root;
+            let definition = preparation.definition;
+            self.store_call(move |store| {
+                store
+                    .sync_project_team_definition(&root, &definition)
+                    .map(|_| ())
+            })
+            .await?;
+        }
+        Ok(ProjectTeamDefinitionWriteStatus::Failed { kind, file_valid })
     }
 
     async fn read_bound_team_file(
@@ -392,33 +412,11 @@ impl Runtime {
         &self,
         selected_root: PathBuf,
     ) -> Result<Option<ProjectFolderImport>, ProjectFolderImportError> {
-        let (root, bound) = tokio::task::spawn_blocking(move || {
-            let root =
-                fs::canonicalize(selected_root).map_err(|_| crate::ProjectDefinitionError::Read)?;
-            let bound = BoundProjectRoot::open(root.clone())
-                .map_err(|_| crate::ProjectDefinitionError::Read)?;
-            Ok::<_, crate::ProjectDefinitionError>((root, bound))
-        })
-        .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)??;
-        let bound = std::sync::Arc::new(bound);
-        let file = self
-            .read_bound_team_file(bound.clone())
-            .await
-            .map_err(|error| match error {
-                RuntimeError::ProjectRootChanged => {
-                    ProjectFolderImportError::Definition(crate::ProjectDefinitionError::Read)
-                }
-                error => ProjectFolderImportError::Runtime(error),
-            })?;
-        let issue = file.issue();
-        let definition = match file.status {
-            ProjectTeamFileStatus::Found(definition) => definition,
-            ProjectTeamFileStatus::Missing => return Ok(None),
-            ProjectTeamFileStatus::Invalid(_) => {
-                report_team_definition_issue(issue);
-                return Ok(None);
-            }
+        let Some((root, bound, definition)) = self
+            .read_project_team_definition_for_import(selected_root)
+            .await?
+        else {
+            return Ok(None);
         };
         let project = definition.project;
         let name = definition.name.clone();
@@ -452,6 +450,47 @@ impl Runtime {
             name,
             created,
         }))
+    }
+
+    async fn read_project_team_definition_for_import(
+        &self,
+        selected_root: PathBuf,
+    ) -> Result<
+        Option<(
+            PathBuf,
+            std::sync::Arc<BoundProjectRoot>,
+            ProjectTeamDefinition,
+        )>,
+        ProjectFolderImportError,
+    > {
+        let (root, bound) = tokio::task::spawn_blocking(move || {
+            let root =
+                fs::canonicalize(selected_root).map_err(|_| crate::ProjectDefinitionError::Read)?;
+            let bound = BoundProjectRoot::open(root.clone())
+                .map_err(|_| crate::ProjectDefinitionError::Read)?;
+            Ok::<_, crate::ProjectDefinitionError>((root, bound))
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        let bound = std::sync::Arc::new(bound);
+        let file = self
+            .read_bound_team_file(bound.clone())
+            .await
+            .map_err(|error| match error {
+                RuntimeError::ProjectRootChanged => {
+                    ProjectFolderImportError::Definition(crate::ProjectDefinitionError::Read)
+                }
+                error => ProjectFolderImportError::Runtime(error),
+            })?;
+        let issue = file.issue();
+        match file.status {
+            ProjectTeamFileStatus::Found(definition) => Ok(Some((root, bound, definition))),
+            ProjectTeamFileStatus::Missing => Ok(None),
+            ProjectTeamFileStatus::Invalid(_) => {
+                report_team_definition_issue(issue);
+                Ok(None)
+            }
+        }
     }
 
     async fn apply_project_team_definition(

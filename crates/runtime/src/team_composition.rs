@@ -69,16 +69,10 @@ pub(super) async fn create_mission(
     }
     let Ok(arguments) = serde_json::from_value::<CreateMissionArguments>(call.arguments().clone())
     else {
-        return ToolOutcome::Error {
-            code: "invalid_mission_command".into(),
-            message: "mission creation requires a nonempty name".into(),
-        };
+        return invalid_mission_command("mission creation requires a nonempty name");
     };
     if arguments.name.trim().is_empty() {
-        return ToolOutcome::Error {
-            code: "invalid_mission_command".into(),
-            message: "mission creation requires a nonempty name".into(),
-        };
+        return invalid_mission_command("mission creation requires a nonempty name");
     }
     if arguments
         .goal
@@ -89,10 +83,9 @@ pub(super) async fn create_mission(
             .as_ref()
             .is_some_and(|value| value.trim().is_empty())
     {
-        return ToolOutcome::Error {
-            code: "invalid_mission_command".into(),
-            message: "mission goal and done condition must be nonempty when provided".into(),
-        };
+        return invalid_mission_command(
+            "mission goal and done condition must be nonempty when provided",
+        );
     }
     if cancellation.is_cancelled() {
         return ToolOutcome::Error {
@@ -743,6 +736,13 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
                 message: "team command outcome is uncertain; read the project roster before retrying"
                 .into(),
         },
+    }
+}
+
+fn invalid_mission_command(message: &str) -> ToolOutcome {
+    ToolOutcome::Error {
+        code: "invalid_mission_command".into(),
+        message: message.to_owned(),
     }
 }
 
