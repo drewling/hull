@@ -1,5 +1,6 @@
 //! Composed seat detail surface, independent of shell navigation.
 
+mod attachment;
 mod command_suggestions;
 mod first_run;
 mod header;
@@ -82,6 +83,7 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     text: String,
+    attachment: Option<attachment::PendingAttachment>,
     schedule: bool,
     send_generation: u64,
     previous_failures: Vec<RunId>,
@@ -117,6 +119,10 @@ pub(crate) struct SeatView {
     header_details: header::HeaderDetails,
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
+    attachment_task: Option<Task<()>>,
+    attachment: Option<attachment::PendingAttachment>,
+    attachment_error: Option<String>,
+    attachment_error_retry: bool,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -407,6 +413,10 @@ impl SeatView {
             header_details: header::HeaderDetails::default(),
             overflow_focus,
             message_task: None,
+            attachment_task: None,
+            attachment: None,
+            attachment_error: None,
+            attachment_error_retry: false,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -506,6 +516,10 @@ impl SeatView {
             self.target = target;
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
+            self.attachment_task = None;
+            self.attachment = None;
+            self.attachment_error = None;
+            self.attachment_error_retry = false;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;

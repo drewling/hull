@@ -8,8 +8,11 @@ use super::{
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
-        let message = submitted_draft.trim().to_owned();
-        if message.is_empty()
+        let attachment = self.attachment.clone();
+        let message =
+            super::attachment::message_with_attachment(&submitted_draft, attachment.as_ref());
+        if message.trim().is_empty()
+            || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
             || self.transcript.read(cx).is_hull_history_unresolved()
@@ -39,8 +42,10 @@ impl SeatView {
         if self.provider_recovery_blocks_send_now(cx) {
             return;
         }
+        self.attachment_error = None;
+        self.attachment_error_retry = false;
         let run = RunId::new();
-        self.record_pending_sent_draft(self.target, run, submitted_draft);
+        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment);
         self.composer_sending = true;
         self.composer_error = None;
         self.composer_notice = None;
@@ -93,12 +98,14 @@ impl SeatView {
         target: SeatViewTarget,
         run: RunId,
         text: String,
+        attachment: Option<super::attachment::PendingAttachment>,
     ) {
         self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
         self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
+            attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
             send_generation: self.composer_send_generation,
             previous_failures: self
@@ -155,6 +162,14 @@ impl SeatView {
                     pending.run = started.run;
                     let pending = pending.clone();
                     self.clear_submitted_draft(&pending, cx);
+                    if pending.attachment.is_some()
+                        && self.target == pending.target
+                        && self.composer_send_generation == pending.send_generation
+                        && self.attachment == pending.attachment
+                    {
+                        self.attachment = None;
+                        self.attachment_error = None;
+                    }
                 }
                 self.attach_started_run(started, None, cx);
             }

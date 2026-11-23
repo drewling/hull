@@ -312,6 +312,8 @@ pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
+/// The single-file chip shown in a composer draft.
+pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
