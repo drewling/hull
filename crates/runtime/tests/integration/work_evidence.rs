@@ -285,6 +285,12 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
 
 #[tokio::test]
 async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mutation() {
+    for (tool, arguments, custom_error) in oversized_outcome_calls() {
+        assert_outcome_rejected(tool, arguments, custom_error).await;
+    }
+}
+
+fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
     let oversized_text = "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1);
     let evidence = serde_json::json!([{
         "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
@@ -300,7 +306,7 @@ async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mut
             })
             .collect(),
     );
-    for (tool, args, custom_error) in [
+    vec![
         (
             "project.complete_work",
             serde_json::json!({"result": oversized_text}),
@@ -331,63 +337,67 @@ async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mut
             serde_json::json!({"reason":"done", "evidence": too_many_evidence}),
             false,
         ),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-        let provider = Arc::new(ScriptedProvider::new(vec![
-            tool_turn("oversized", tool, args),
-            text_turn("No outcome recorded"),
-        ]));
-        let runtime = fixture(&root, project, seat, task, provider.clone()).await;
-        start_turn(runtime.clone(), project, seat, task)
-            .await
+    ]
+}
+
+async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custom_error: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("oversized", tool, arguments),
+        text_turn("No outcome recorded"),
+    ]));
+    let runtime = fixture(&root, project, seat, task, provider.clone()).await;
+    start_turn(runtime.clone(), project, seat, task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_outcome_tool_error(&provider, tool, custom_error);
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_error: bool) {
+    provider.requests(|requests| {
+        let schema = &requests[0]
+            .tools
+            .iter()
+            .find(|schema| schema.name == tool)
             .unwrap()
-            .unwrap();
-        provider.requests(|requests| {
-            let schema = &requests[0]
-                .tools
-                .iter()
-                .find(|schema| schema.name == tool)
-                .unwrap()
-                .schema;
-            assert!(schema.to_string().contains("65536 UTF-8 bytes"));
-            assert!(schema.to_string().contains("65536 bytes"));
-            assert!(schema.to_string().contains("\"maxItems\":32"));
-            let errors = requests[1]
-                .messages
-                .iter()
-                .flat_map(Message::content)
-                .filter_map(|block| match block {
-                    ContentBlock::ToolResult(result) => match result.outcome() {
-                        ToolOutcome::Error { code, message } => {
-                            Some((code.clone(), message.clone()))
-                        }
-                        _ => None,
-                    },
+            .schema;
+        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
+        assert!(schema.to_string().contains("65536 bytes"));
+        assert!(schema.to_string().contains("\"maxItems\":32"));
+        let errors = requests[1]
+            .messages
+            .iter()
+            .flat_map(Message::content)
+            .filter_map(|block| match block {
+                ContentBlock::ToolResult(result) => match result.outcome() {
+                    ToolOutcome::Error { code, message } => Some((code.clone(), message.clone())),
                     _ => None,
-                })
-                .collect::<Vec<_>>();
-            let has_expected_error = if custom_error {
-                errors.iter().any(|(_, message)| {
-                    message.contains("65536 UTF-8 bytes")
-                        && message.contains("up to 32 distinct")
-                        && message.contains("65536 bytes")
-                        && message.contains("this call recorded no outcome")
-                })
-            } else {
-                errors
-                    .iter()
-                    .any(|(code, _)| code == "invalid_tool_arguments")
-            };
-            assert!(
-                has_expected_error,
-                "{tool} returned unexpected errors: {errors:?}"
-            );
-        });
-        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-        assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let has_expected_error = if custom_error {
+            errors.iter().any(|(_, message)| {
+                message.contains("65536 UTF-8 bytes")
+                    && message.contains("up to 32 distinct")
+                    && message.contains("65536 bytes")
+                    && message.contains("this call recorded no outcome")
+            })
+        } else {
+            errors
+                .iter()
+                .any(|(code, _)| code == "invalid_tool_arguments")
+        };
+        assert!(
+            has_expected_error,
+            "{tool} returned unexpected errors: {errors:?}"
+        );
+    });
 }
 
 #[tokio::test]
