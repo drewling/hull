@@ -45,7 +45,12 @@ with tempfile.TemporaryDirectory() as temporary:
             text=True,
         )
         target = result.stdout.strip()
-        assert target.startswith(f"{home}/.hull-target-worktree-"), target
+        assert target.startswith(
+            f"{home.resolve()}/.hull-targets.noindex/same-name-"
+        ), target
+        assert Path(target).is_absolute(), target
+        assert Path(target).parent.parent == home.resolve(), target
+        assert Path(target).is_dir(), "the default worktree target is created as needed"
         targets.append(target)
     assert targets[0] != targets[1], "same-basename worktrees must not share a target"
     stable = subprocess.run(
