@@ -653,11 +653,6 @@ impl DecisionsView {
     }
 }
 
-/// None of these errors proves that the submitted answer was rejected.
-fn retry_answer_status(_error: &ProjectLoadError) -> &'static str {
-    "Couldn’t confirm your answer was saved."
-}
-
 fn read_error(error: &ProjectLoadError) -> &'static str {
     match error {
         ProjectLoadError::Busy => "Hull is busy. Try again when it is ready.",

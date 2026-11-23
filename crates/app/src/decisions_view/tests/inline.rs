@@ -28,7 +28,37 @@ fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() 
 }
 
 #[test]
-fn unknown_answer_cannot_be_retried_after_the_question_is_answered() {
+fn retry_check_cancels_an_answered_command_without_losing_the_draft() {
+    let (mut snapshot, input) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.rows = vec![snapshot.clone()];
+    state.status = crate::decisions::InboxStatus::Ready;
+    assert!(state.begin_direct_detail(decision));
+    assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
+    state.draft = "Keep this draft".into();
+
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_answer_with_status(
+        input.answer.command,
+        "Couldn’t send answer.".into()
+    ));
+    let request = state.begin_reconciliation(decision).unwrap();
+    state.answer_in_flight = true;
+    snapshot.request.state = DecisionState::Answered;
+    assert!(state.finish_reconciliation(decision, request, Ok(Some(snapshot))));
+    assert!(state.cancel_pending_answer(
+        input.answer.command,
+        "This question was answered elsewhere. Your draft is kept.".into()
+    ));
+
+    assert!(state.pending_answer.is_none());
+    assert_eq!(state.draft, "Keep this draft");
+    assert!(!state.can_retry_answer());
+}
+
+#[test]
+fn unknown_answer_keeps_the_same_retry_after_transient_failure() {
     let (mut snapshot, input) = crate::decisions::test_support::fixture();
     let decision = snapshot.request.id;
     let mut state = crate::decisions::InboxState::default();
@@ -39,7 +69,7 @@ fn unknown_answer_cannot_be_retried_after_the_question_is_answered() {
     assert!(state.begin_answer(input.clone()));
     assert!(state.finish_answer_with_status(
         input.answer.command,
-        "Couldn’t confirm your answer was saved.".into()
+        "Couldn’t send answer.".into()
     ));
     assert!(state.can_retry_answer());
 
@@ -52,19 +82,6 @@ fn unknown_answer_cannot_be_retried_after_the_question_is_answered() {
     state.rows[0] = snapshot;
     assert!(state.selected_has_pending_answer());
     assert!(!state.can_retry_answer());
-}
-
-#[test]
-fn busy_and_stopped_answer_submissions_keep_the_unknown_outcome_message() {
-    for error in [
-        crate::runtime_data::ProjectLoadError::Busy,
-        crate::runtime_data::ProjectLoadError::ExecutorStopped,
-    ] {
-        assert_eq!(
-            retry_answer_status(&error),
-            "Couldn’t confirm your answer was saved."
-        );
-    }
 }
 
 #[gpui::test]
@@ -225,7 +242,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         assert_eq!(view.state.draft, "Keep this exact draft");
         assert_eq!(
             view.state.answer_status.as_deref(),
-            Some("Couldn’t confirm your answer was saved.")
+            Some("Couldn’t send answer.")
         );
         assert!(!view.state.can_answer());
         view.state.pending_answer.clone().unwrap()

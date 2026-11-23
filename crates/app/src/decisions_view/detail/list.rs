@@ -4,11 +4,10 @@ use gpui_component::ElementExt as _;
 impl DecisionsView {
     pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
         match self.state.status {
-            InboxStatus::Failed if !self.state.rows.is_empty() => {
+            InboxStatus::Failed | InboxStatus::Disconnected if !self.state.rows.is_empty() => {
                 Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
             }
-            InboxStatus::Failed => Some("Couldn’t refresh the Inbox."),
-            InboxStatus::Disconnected => Some("Hull is disconnected. Reconnect to continue."),
+            InboxStatus::Failed | InboxStatus::Disconnected => Some("Couldn’t load the Inbox."),
             InboxStatus::Loading | InboxStatus::Ready => None,
         }
     }
@@ -356,7 +355,8 @@ impl DecisionsView {
         #[cfg(not(feature = "offscreen-capture"))]
         let forced_stale = false;
         let stale = !self.state.rows.is_empty()
-            && (self.state.status == InboxStatus::Failed || forced_stale);
+            && (matches!(self.state.status, InboxStatus::Failed | InboxStatus::Disconnected)
+                || forced_stale);
         let message = if forced_stale && stale {
             Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
         } else {
@@ -386,7 +386,7 @@ impl DecisionsView {
                         .child(inbox_button_tooltip(
                             Button::new("retry-inbox-refresh")
                                 .label("Retry")
-                                .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                                .w(px(INBOX_REFRESH_RETRY_BUTTON_WIDTH))
                                 .h(px(CONTROL_HEIGHT))
                                 .rounded(px(CONTROL_RADIUS))
                                 .primary()
@@ -395,22 +395,39 @@ impl DecisionsView {
                         )),
                 );
             }
-            list = list.child(div().px(px(spacing::MD)).child(error_state(
-                "retry-inbox-load",
-                message,
-                false,
-                cx.listener(|this, _, _, cx| this.reload(false, cx)),
-                cx,
-            )));
-            if let Some(error) = self.state.error.as_ref() {
-                list = list.child(
-                    div()
-                        .px_3()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(error.clone()),
-                );
-            }
+            let tooltip = inbox_shortcut_label(
+                cx.try_global::<crate::keymap::KeymapState>(),
+                crate::keymap::ActionId::RetryInbox,
+                "R",
+                "Retry",
+            );
+            list = list.child(
+                div()
+                    .w_full()
+                    .mt(px(spacing::SM))
+                    .pt(px(spacing::XL))
+                    .px(px(spacing::XL))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.status_error)
+                            .child(message),
+                    )
+                    .child(inbox_button_tooltip(
+                        Button::new("retry-inbox-load")
+                            .label("Retry")
+                            .w(px(INBOX_LOAD_RETRY_BUTTON_WIDTH))
+                            .h(px(CONTROL_HEIGHT))
+                            .rounded(px(CONTROL_RADIUS))
+                            .primary()
+                            .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
+                        tooltip,
+                    )),
+            );
         }
         list
     }

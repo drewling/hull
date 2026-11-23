@@ -3,7 +3,8 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE, INBOX_RETRY_BUTTON_WIDTH,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE,
+    INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH,
     INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
@@ -18,6 +19,43 @@ impl DecisionsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let content = self.render_inline_answer_content(window, cx);
+        div()
+            .w_full()
+            .key_context("Inbox")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
+                this.focus_inbox_choices(window, cx);
+            }))
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.handle_inbox_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
+                    this.dictation.update(cx, |dictation, cx| {
+                        dictation.modifiers_changed(event.modifiers, cx)
+                    });
+                },
+            ))
+            .on_key_up(cx.listener(|this, event, _, cx| {
+                if this
+                    .dictation
+                    .update(cx, |dictation, cx| dictation.key_up(event, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(content)
+            .children(self.render_triage_retry(cx))
+    }
+
+    fn render_inline_answer_content(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let mut content = div()
             .id("inline-question-content")
             .debug_selector({
@@ -49,47 +87,15 @@ impl DecisionsView {
         } else if self.direct_decision_loading.is_some() {
             content = content.child(loading_state("Loading question…", cx));
         }
-        let can_answer = self.state.can_answer();
-        let initial_answer_pending = self.state.selected_has_pending_answer()
+        let pending_answer_visible = self.state.selected_has_pending_answer()
             && self
                 .state
                 .selected()
-                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open)
-            && self.state.answer_in_flight
-            && !self.state.answer_retry_in_flight;
-        if can_answer || initial_answer_pending {
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if self.state.can_answer() || pending_answer_visible {
             content = content.child(self.render_answer_footer(cx));
         }
-        content = self.render_detail_status(content, cx);
-        div()
-            .w_full()
-            .key_context("Inbox")
-            .track_focus(&self.focus_handle)
-            .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
-                this.focus_inbox_choices(window, cx);
-            }))
-            .capture_key_down(cx.listener(|this, event, window, cx| {
-                if this.handle_inbox_key(event, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .on_modifiers_changed(cx.listener(
-                |this, event: &gpui::ModifiersChangedEvent, _, cx| {
-                    this.dictation.update(cx, |dictation, cx| {
-                        dictation.modifiers_changed(event.modifiers, cx)
-                    });
-                },
-            ))
-            .on_key_up(cx.listener(|this, event, _, cx| {
-                if this
-                    .dictation
-                    .update(cx, |dictation, cx| dictation.key_up(event, cx))
-                {
-                    cx.stop_propagation();
-                }
-            }))
-            .child(content)
-            .children(self.render_triage_retry(cx))
+        self.render_detail_status(content, cx)
     }
 
     pub(super) fn render_detail(
@@ -170,15 +176,12 @@ impl DecisionsView {
             .overflow_hidden()
             .child(body);
         let can_answer = self.state.can_answer();
-        let selected_answer_pending = self.state.selected_has_pending_answer();
-        let initial_answer_pending = selected_answer_pending
+        let pending_answer_visible = self.state.selected_has_pending_answer()
             && self
                 .state
                 .selected()
-                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open)
-            && self.state.answer_in_flight
-            && !self.state.answer_retry_in_flight;
-        if can_answer || initial_answer_pending {
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if can_answer || pending_answer_visible {
             let detail = detail.child(self.render_answer_footer(cx));
             if can_answer {
                 detail.children(self.render_triage_retry(cx))
@@ -358,23 +361,20 @@ fn review_file_name(path: &str) -> &str {
 impl DecisionsView {
     fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let selected_answer_pending = self.state.selected_has_pending_answer();
-        let can_retry = self.state.can_retry_answer()
-            || (selected_answer_pending && self.state.answer_retry_in_flight);
+        let working = self.state.selected_has_pending_answer() && self.state.answer_in_flight;
+        let progress_label = if status == super::answer::ANSWER_CHECKING_STATUS {
+            "Checking…"
+        } else {
+            "Sending…"
+        };
+        let can_retry = self.state.can_retry_answer();
         let status_color = if can_retry {
             theme.status_error
         } else {
             theme.text_muted
         };
-        let mut row = div().w_full().flex().items_center().gap_2().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(LABEL_SIZE))
-                .text_color(status_color)
-                .child(status.to_owned()),
-        );
-        if selected_answer_pending && self.state.answer_retry_in_flight {
+        let mut row = div().w_full().flex().items_center().gap_2();
+        if working {
             row = row.child(
                 div()
                     .flex()
@@ -387,7 +387,16 @@ impl DecisionsView {
                         true,
                         cx,
                     ))
-                    .child("Retrying…"),
+                    .child(progress_label),
+            );
+        } else {
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(status_color)
+                    .child(status.to_owned()),
             );
         }
         if can_retry {
@@ -404,7 +413,6 @@ impl DecisionsView {
                     .h(px(CONTROL_HEIGHT))
                     .rounded(px(CONTROL_RADIUS))
                     .primary()
-                    .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 tooltip,
             ))
@@ -686,7 +694,7 @@ impl DecisionsView {
     fn render_answer_footer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
-        let can_answer = self.state.selected().is_some_and(|snapshot| {
+        let can_answer = self.state.can_answer() && self.state.selected().is_some_and(|snapshot| {
             super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
         });
         let answer_disabled = !can_answer || self.state.answer_in_flight;

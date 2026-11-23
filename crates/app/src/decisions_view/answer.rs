@@ -2,8 +2,8 @@
 use super::{
     Actor, AnswerOrigin, AnswerSubmissionError, CommandId, Context, DecisionAnswer,
     DecisionConstraint, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DecisionsView, InboxCountInvalidated, InboxStatus, Instant, ProjectLoadError,
-    continuation_wake, detail, retry_answer_status,
+    DecisionValue, DecisionsView, InboxCountInvalidated, Instant, ProjectLoadError,
+    continuation_wake, detail,
 };
 use hull_runtime::AnswerDecisionInput;
 
@@ -20,6 +20,8 @@ use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
+pub(super) const ANSWER_CHECKING_STATUS: &str = "Checking answer…";
+const ANSWER_FAILURE_STATUS: &str = "Couldn’t send answer.";
 
 impl DecisionsView {
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
@@ -80,7 +82,6 @@ impl DecisionsView {
                     handlers: &handlers,
                     record_enabled: can_record && !self.dictation.read(cx).model_missing(),
                     interactions_disabled: !can_record,
-                    preserve_disabled_appearance: self.state.selected_has_pending_answer(),
                     focus_handles: None,
                     action_focus: Some(&self.voice_focus_handle),
                     stop_focus: Some(&self.voice_stop_focus_handle),
@@ -198,7 +199,7 @@ impl DecisionsView {
     }
 
     pub(super) fn finish_successful_answer(&mut self, command: CommandId, cx: &mut Context<Self>) {
-        let finished = self.state.finish_answer(command, Ok(()));
+        let finished = self.state.finish_answer(command);
         let scope_changed = self.take_pending_scope_reload();
         if finished && !scope_changed {
             self.notices
@@ -226,16 +227,13 @@ impl DecisionsView {
                             this.reload_after_answer(cx);
                         }
                     }
-                    Err(AnswerSubmissionError::RetrySameCommand(error)) => {
+                    Err(AnswerSubmissionError::RetrySameCommand(_)) => {
                         this.state.finish_answer_with_status(
                             command,
-                            retry_answer_status(&error).to_owned(),
+                            ANSWER_FAILURE_STATUS.to_owned(),
                         );
                         let scope_reload = this.take_pending_scope_reload();
-                        if matches!(error, ProjectLoadError::ExecutorStopped) {
-                            this.notices.disconnected = true;
-                            this.state.status = InboxStatus::Disconnected;
-                        } else if scope_reload {
+                        if scope_reload {
                             this.reload(false, cx);
                         }
                     }
@@ -252,8 +250,43 @@ impl DecisionsView {
         if self.state.answer_in_flight {
             return;
         }
-        if let Some(input) = self.state.retry_answer() {
-            self.submit(input, cx);
+        if self.state.can_retry_answer() {
+            let Some(previous) = self.state.selected().cloned() else {
+                return;
+            };
+            let Some(command) = self
+                .state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command)
+            else {
+                return;
+            };
+            let decision = previous.request.id;
+            // Re-read before reusing the pending command; an Answered row is never resent.
+            let Some(request) = self.state.begin_reconciliation(decision) else {
+                return;
+            };
+            self.state.answer_in_flight = true;
+            self.state.answer_status = Some(ANSWER_CHECKING_STATUS.into());
+            let projects = if self
+                .direct_decision_target
+                .is_some_and(|(_, target)| target == decision)
+            {
+                self.direct_decision_projects.clone()
+            } else {
+                self.state.authorized_projects.clone()
+            };
+            let data = self.data.clone();
+            self.answer_task = Some(cx.spawn(async move |this, cx| {
+                let result = data
+                    .load_decision_snapshot(projects, previous.request.scope.project(), decision)
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.finish_retry_check(previous, request, command, result, cx);
+                })
+                .ok();
+            }));
         } else if let Some((project, decision)) =
             self.direct_decision_target.filter(|(_, decision)| {
                 self.state.selected == Some(*decision)
@@ -263,6 +296,120 @@ impl DecisionsView {
             self.load_direct_decision(project, decision, cx);
         } else {
             self.reload(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn finish_retry_check(
+        &mut self,
+        previous: hull_core::DecisionSnapshot,
+        request: CommandId,
+        command: CommandId,
+        result: Result<Option<hull_core::DecisionRecord>, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(current) = result else {
+            self.fail_retry_check(previous.request.id, request, command, cx);
+            return;
+        };
+        self.state.answer_in_flight = false;
+        let reconciliation = Ok(current.as_ref().map(|record| record.snapshot.clone()));
+        if !self
+            .state
+            .finish_reconciliation(previous.request.id, request, reconciliation)
+        {
+            self.fail_retry_check(previous.request.id, request, command, cx);
+            return;
+        }
+        self.finish_retry_check_result(previous, command, current, cx);
+        self.refresh_pending_inline_answer(cx);
+        cx.notify();
+    }
+
+    fn fail_retry_check(
+        &mut self,
+        decision: hull_core::DecisionId,
+        request: CommandId,
+        command: CommandId,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.finish_retry_check_failed(
+            decision,
+            request,
+            command,
+            ANSWER_FAILURE_STATUS.to_owned(),
+        ) {
+            self.state
+                .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
+        }
+        self.refresh_pending_inline_answer(cx);
+        cx.notify();
+    }
+
+    fn finish_retry_check_result(
+        &mut self,
+        previous: hull_core::DecisionSnapshot,
+        command: CommandId,
+        current: Option<hull_core::DecisionRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = current else {
+            self.state.cancel_pending_answer(
+                command,
+                "This question is no longer available. Your draft is kept.".into(),
+            );
+            cx.emit(InboxCountInvalidated);
+            self.reload_after_answer(cx);
+            return;
+        };
+        let unchanged = previous.request == current.snapshot.request
+            && previous.blocker_pin == current.snapshot.blocker_pin
+            && previous.source == current.snapshot.source;
+        let answer_matches_pending = current
+            .answer
+            .as_ref()
+            .zip(self.state.pending_answer.as_ref())
+            .is_some_and(|(answer, pending)| answer == &pending.answer);
+        match current.snapshot.request.state {
+            hull_core::DecisionState::Answered if answer_matches_pending =>
+            {
+                self.finish_successful_answer(command, cx);
+            }
+            hull_core::DecisionState::Answered => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question was answered elsewhere. Your draft is kept.".into(),
+                );
+                cx.emit(InboxCountInvalidated);
+                self.reload_after_answer(cx);
+            }
+            hull_core::DecisionState::Open if unchanged => {
+                self.state.answer_in_flight = false;
+                if let Some(input) = self.state.retry_answer() {
+                    self.submit(input, cx);
+                } else {
+                    self.state.finish_answer_with_status(
+                        command,
+                        ANSWER_FAILURE_STATUS.to_owned(),
+                    );
+                }
+            }
+            hull_core::DecisionState::Open => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question changed. Review it before answering again. Your draft is kept."
+                        .into(),
+                );
+                self.reload_after_answer(cx);
+            }
+            hull_core::DecisionState::Cancelled => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question is no longer open. Your draft is kept.".into(),
+                );
+                cx.emit(InboxCountInvalidated);
+                self.reload_after_answer(cx);
+            }
         }
     }
 
