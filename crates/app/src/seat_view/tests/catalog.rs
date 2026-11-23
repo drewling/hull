@@ -296,7 +296,7 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
             )
         });
     });
-    wait_for_saved_model_choice(window, &picker, "alternate-model").await;
+    wait_for_model_selection_applied(window, &picker, "alternate-model").await;
     let saved = executor
         .block_on(runtime.seat_model_selection(None, target.seat))
         .unwrap();
@@ -721,16 +721,19 @@ fn assert_model_load_error(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
-            picker.read(cx).menu_status().is_none(),
-            "error is not repeated in popup status"
+            matches!(
+                picker.read(cx).menu_status(),
+                Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+            ),
+            "a selection read failure with saved routes uses the inline retry state"
         );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|snapshot| {
-                    snapshot
-                        .label()
-                        .is_some_and(|label| label.starts_with("Couldn’t load models. Retry"))
+                    snapshot.label().is_some_and(|label| {
+                        label.starts_with("Can’t confirm the current model. Retry")
+                    })
                 })
         );
     });
@@ -779,7 +782,12 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
     window.simulate_click(chip.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
-            picker.open && picker.error.is_some() && !picker.is_loading()
+            picker.open
+                && matches!(
+                    picker.menu_status(),
+                    Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+                )
+                && !picker.is_loading()
         })
         .await;
     assert_model_load_error(window, &picker);
@@ -789,7 +797,12 @@ async fn model_menu_shows_retry_when_selection_cannot_load(test_cx: &mut gpui::T
     window.simulate_click(retry.center(), Modifiers::default());
     window
         .condition(&picker, |picker, _| {
-            picker.open && picker.error.is_some() && !picker.is_loading()
+            picker.open
+                && matches!(
+                    picker.menu_status(),
+                    Some(crate::composer_pill::ModelMenuNotice::SelectionUnavailableWithRoutes)
+                )
+                && !picker.is_loading()
         })
         .await;
 }
@@ -821,12 +834,7 @@ async fn select_discovered_model(
             .expect("discovered model choice")
     });
     window.update(|_, cx| picker.update(cx, |picker, cx| picker.select(target, cx)));
-    window
-        .condition(picker, |picker, _| {
-            picker.status.as_deref()
-                == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-        })
-        .await;
+    wait_for_model_selection_applied(window, picker, model).await;
 }
 
 async fn select_catalog_model_for_remount(
@@ -939,13 +947,13 @@ async fn remount_after_multiple_catalog_selections_keeps_offered_models_availabl
         .unwrap();
 }
 
-async fn assert_saved_notice_survives_project_refresh(
+async fn assert_immediate_save_does_not_claim_next_turn(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     seat_name: &str,
 ) {
     let before_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
-    assert_eq!(
+    assert_ne!(
         before_refresh.as_deref(),
         Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
     );
@@ -956,32 +964,23 @@ async fn assert_saved_notice_survives_project_refresh(
         .condition(picker, |picker, _| !picker.is_loading())
         .await;
     let after_refresh = window.update(|_, cx| picker.read(cx).notice(Some(seat_name)));
-    assert_eq!(
+    assert_ne!(
         after_refresh.as_deref(),
         Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN),
-        "a runtime project refresh preserves the saved-model notice"
+        "an immediate model save does not claim a next-turn change"
     );
-    let snapshots = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-    });
-    assert!(snapshots.iter().any(|snapshot| {
-        snapshot
-            .label()
-            .is_some_and(|label| label == crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
-    }));
 }
 
-async fn wait_for_saved_model_choice(
+async fn wait_for_model_selection_applied(
     window: &mut gpui::VisualTestContext,
     picker: &Entity<crate::model_picker::ModelPicker>,
     model: &str,
 ) {
     window
         .condition(picker, |picker, _| {
-            picker.label().ends_with(&format!(" · {model}"))
-                && picker.status.as_deref()
-                    == Some(crate::model_picker::MODEL_SELECTION_SAVED_FOR_NEXT_TURN)
+            !picker.is_loading()
+                && picker.submission_blocker().is_none()
+                && picker.label().ends_with(&format!(" · {model}"))
         })
         .await;
 }
@@ -1079,7 +1078,7 @@ async fn assert_failed_model_change_notice(
     assert!(
         notice
             .as_deref()
-            .is_some_and(|notice| notice.starts_with("Couldn't change the model.")),
+            .is_some_and(|notice| notice.starts_with("Couldn’t apply ")),
         "failed model change must replace the saved notice; got {notice:?}"
     );
     window.update(|window, cx| {
@@ -1089,7 +1088,7 @@ async fn assert_failed_model_change_notice(
                 .iter()
                 .any(|snapshot| snapshot
                     .label()
-                    .is_some_and(|label| { label.contains("Couldn't change the model.") }))
+                    .is_some_and(|label| label.contains("Couldn’t apply ")))
         );
     });
 }
@@ -1190,9 +1189,7 @@ async fn fail_pending_model_and_refresh_notice(
 }
 
 #[gpui::test]
-async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -1219,8 +1216,8 @@ async fn saved_model_notice_survives_refresh_and_clears_when_a_turn_starts(
             );
         });
     });
-    wait_for_saved_model_choice(window, &picker, "fixture-model").await;
-    assert_saved_notice_survives_project_refresh(window, &picker, "Builder").await;
+    wait_for_model_selection_applied(window, &picker, "fixture-model").await;
+    assert_immediate_save_does_not_claim_next_turn(window, &picker, "Builder").await;
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Hello Hull");
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -1317,8 +1314,8 @@ async fn selecting_provider_discovered_model_saves_it_for_the_seat(
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     click_catalog_candidate(window, &picker, candidate).await;
-    wait_for_saved_model_choice(window, &picker, candidate).await;
-    assert_saved_notice_survives_project_refresh(window, &picker, "Builder").await;
+    wait_for_model_selection_applied(window, &picker, candidate).await;
+    assert_immediate_save_does_not_claim_next_turn(window, &picker, "Builder").await;
     assert_model_chip_focused(window, &view);
     assert_reopens_by_keyboard(window, &view, &picker).await;
     let selection = executor

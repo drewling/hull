@@ -121,8 +121,7 @@ impl SeatView {
             .first()
             .map(|(_, error)| error.clone())
             .or_else(|| self.composer_error.clone())
-            .or(self.active_stop_error())
-            .or_else(|| picker.and_then(|picker| picker.error.clone()));
+            .or(self.active_stop_error());
         let notice = self
             .schedule_block_reason()
             .map(str::to_owned)

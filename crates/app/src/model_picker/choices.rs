@@ -56,7 +56,7 @@ pub(super) fn choices(
     choices
 }
 
-fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
+pub(super) fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
     let mut ordinals = BTreeMap::new();
     let mut names = HashMap::with_capacity(settings.route_summaries.len());
     for route in &settings.route_summaries {
@@ -504,18 +504,12 @@ mod tests {
         assert_eq!(shown[1].heading, None);
     }
 
-    #[test]
-    fn empty_and_disconnected_oauth_routes_offer_one_generic_connect_action() {
-        let no_routes = choices(&HostProviderRouteSettings::default(), None, true, &[]);
-        assert_eq!(no_routes.len(), 1);
-        assert_eq!(no_routes[0].label, "Connect a provider to choose a model");
-        let unreadable = HostProviderRouteSettings {
-            provider_config_unavailable: true,
-            ..HostProviderRouteSettings::default()
-        };
-        assert!(choices(&unreadable, None, true, &[]).is_empty());
-
-        let route = |id: &str, provider_name: &'static str, auth| ConfiguredRouteSummary {
+    fn oauth_route_summary(
+        id: &str,
+        provider_name: &'static str,
+        auth: hull_runtime::auth::AuthProvider,
+    ) -> ConfiguredRouteSummary {
+        ConfiguredRouteSummary {
             id: RouteId::from(id),
             provider_id: id.to_owned(),
             credential_route: None,
@@ -524,53 +518,70 @@ mod tests {
             oauth_provider: Some(auth),
             allows_keyless: false,
             has_credential_metadata: false,
+        }
+    }
+
+    #[test]
+    fn empty_route_snapshot_offers_generic_connect_action_and_unreadable_stays_empty() {
+        let no_routes = choices(&HostProviderRouteSettings::default(), None, true, &[]);
+        assert_eq!(no_routes.len(), 1);
+        assert_eq!(no_routes[0].label, "Connect a provider to choose a model");
+        let unreadable = HostProviderRouteSettings {
+            provider_config_unavailable: true,
+            ..HostProviderRouteSettings::default()
         };
+        assert!(choices(&unreadable, None, true, &[]).is_empty());
+    }
+
+    #[test]
+    fn disconnected_oauth_route_offers_generic_connect_action() {
         let anthropic = HostProviderRouteSettings {
-            route_summaries: vec![route(
+            route_summaries: vec![oauth_route_summary(
                 "anthropic-route",
                 "Anthropic",
                 hull_runtime::auth::AuthProvider::Anthropic,
             )],
             ..HostProviderRouteSettings::default()
         };
-        let anthropic_choice = choices(&anthropic, None, true, &[]);
-        assert_eq!(anthropic_choice.len(), 1);
-        assert_eq!(
-            anthropic_choice[0].label,
-            "Connect a provider to choose a model"
-        );
-        assert_eq!(
-            anthropic_choice[0].target,
-            Some(ModelChoiceTarget::OpenSettings)
-        );
+        let choice = choices(&anthropic, None, true, &[]);
+        assert_eq!(choice.len(), 1);
+        assert_eq!(choice[0].label, "Connect a provider to choose a model");
+        assert_eq!(choice[0].target, Some(ModelChoiceTarget::OpenSettings));
+    }
 
-        let mut connected_route = route(
+    #[test]
+    fn connected_oauth_route_keeps_its_saved_model_without_connect_action() {
+        let mut route = oauth_route_summary(
             "anthropic-route",
             "Anthropic",
             hull_runtime::auth::AuthProvider::Anthropic,
         );
-        connected_route.has_credential_metadata = true;
-        let connected = HostProviderRouteSettings {
-            route_summaries: vec![connected_route],
+        route.has_credential_metadata = true;
+        let settings = HostProviderRouteSettings {
+            route_summaries: vec![route],
             ..HostProviderRouteSettings::default()
         };
-        let connected_choice = choices(&connected, None, true, &[]);
-        assert_eq!(connected_choice[0].label, "saved-model");
-        assert!(connected_choice.iter().all(|choice| {
+        let choices = choices(&settings, None, true, &[]);
+
+        assert_eq!(choices[0].label, "saved-model");
+        assert!(choices.iter().all(|choice| {
             !matches!(
                 choice.target.as_ref(),
                 Some(ModelChoiceTarget::OpenSettings)
             )
         }));
+    }
 
-        let both_disconnected = HostProviderRouteSettings {
+    #[test]
+    fn multiple_disconnected_oauth_routes_share_one_generic_connect_action() {
+        let settings = HostProviderRouteSettings {
             route_summaries: vec![
-                route(
+                oauth_route_summary(
                     "anthropic-route",
                     "Anthropic",
                     hull_runtime::auth::AuthProvider::Anthropic,
                 ),
-                route(
+                oauth_route_summary(
                     "openai-route",
                     "OpenAI",
                     hull_runtime::auth::AuthProvider::OpenAi,
@@ -578,9 +589,10 @@ mod tests {
             ],
             ..HostProviderRouteSettings::default()
         };
-        let preferred = choices(&both_disconnected, None, true, &[]);
-        assert_eq!(preferred.len(), 1);
-        assert_eq!(preferred[0].label, "Connect a provider to choose a model");
+        let choices = choices(&settings, None, true, &[]);
+
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].label, "Connect a provider to choose a model");
     }
 
     #[test]
@@ -791,6 +803,32 @@ mod tests {
         };
 
         (settings, selection)
+    }
+
+    #[test]
+    fn failed_pending_selection_keeps_saved_group_headings_and_marks_only_current() {
+        let (settings, mut selection) = pending_fixture();
+        selection.selection.pending_failed = true;
+        let shown = choices(&settings, Some(&selection), true, &[]);
+
+        assert_eq!(shown[0].heading.as_deref(), Some("OpenAI"));
+        let current = shown
+            .iter()
+            .find(|choice| choice.label == "gpt-current")
+            .expect("current model is shown");
+        assert!(current.selected);
+        assert_eq!(current.tags, [ModelTag::Active]);
+        let failed = shown
+            .iter()
+            .find(|choice| choice.label == "gpt-test")
+            .expect("failed pending model remains available");
+        assert!(!failed.selected);
+        assert!(failed.tags.is_empty());
+        assert!(
+            shown.iter().all(|choice| {
+                !matches!(choice.target, Some(ModelChoiceTarget::Catalog { .. }))
+            })
+        );
     }
 
     fn menu_status(choices: Vec<ModelPickerChoice>) -> crate::composer_pill::ComposerStatus {

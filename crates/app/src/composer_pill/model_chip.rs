@@ -402,6 +402,7 @@ impl Composer {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
         let search_available = offers_model_search(&self.status.model_choices);
+        let theme = cx.hull_theme();
         // Connect-only empty menus use the row chevron as guidance; keyboard hints are shown only
         // when the menu contains models to search and choose.
         let legend = (open && search_available && window.last_input_was_keyboard())
@@ -416,7 +417,10 @@ impl Composer {
             .on_key_down(move |event, window, cx| {
                 Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
-            .child(crate::theme::focus_ring(popover, focus, window, cx))
+            .child(
+                crate::theme::focus_ring(popover, focus, window, cx)
+                    .when(open, |ring| ring.border_color(theme.border.opacity(0.))),
+            )
             .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()
     }

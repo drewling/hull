@@ -6,6 +6,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::RuntimeHostData;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelChangeError {
+    NotStarted,
+    OutcomeUnknown,
+    RuntimeReturnedError,
+}
+
 #[derive(Clone)]
 pub(crate) struct RuntimeModelData {
     host: RuntimeHostData,
@@ -27,6 +34,10 @@ impl RuntimeModelData {
 
     pub(crate) fn project(&self) -> Option<hull_core::ProjectId> {
         self.project
+    }
+
+    pub(crate) fn same_host(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.host.project_contexts, &other.host.project_contexts)
     }
 
     pub(super) async fn resolve_seat_route(
@@ -97,27 +108,28 @@ impl RuntimeModelData {
     pub(crate) async fn request_catalog_model_change(
         &self,
         request: hull_runtime::CatalogModelRequest,
-    ) -> Result<SeatModelSelection, String> {
+    ) -> Result<SeatModelSelection, ModelChangeError> {
         let data_dir = self
             .project_contexts
             .data_dir()
-            .ok_or_else(|| "Provider configuration is unavailable".to_owned())?
+            .ok_or(ModelChangeError::NotStarted)?
             .to_path_buf();
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
+            .ok_or(ModelChangeError::NotStarted)?;
         let runtime = self.runtime.clone();
-        self.executor
+        let result = self
+            .executor
             .spawn(async move {
                 let _guard = guard;
                 runtime
                     .request_catalog_model_change(&data_dir, request)
                     .await
-                    .map_err(|error| error.to_string())
             })
             .await
-            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|_| ModelChangeError::OutcomeUnknown)?;
+        result.map_err(|_| ModelChangeError::RuntimeReturnedError)
     }
 
     pub(crate) fn model_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
@@ -152,22 +164,23 @@ impl RuntimeModelData {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-    ) -> Result<SeatModelSelection, String> {
+    ) -> Result<SeatModelSelection, ModelChangeError> {
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
+            .ok_or(ModelChangeError::NotStarted)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
+        let result = self
+            .executor
             .spawn(async move {
                 let _guard = guard;
                 runtime
                     .request_seat_model_change(project, seat, expected_revision, target)
                     .await
-                    .map_err(|error| error.to_string())
             })
             .await
-            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|_| ModelChangeError::OutcomeUnknown)?;
+        result.map_err(|_| ModelChangeError::RuntimeReturnedError)
     }
 }

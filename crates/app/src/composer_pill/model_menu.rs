@@ -18,32 +18,23 @@ pub(super) const MODEL_NOT_CONNECTED_LABEL_SIZE: f32 = 11.0;
 pub(super) const MODEL_DIVIDER_HEIGHT: f32 = 1.0;
 pub(super) const MODEL_SKELETON_WIDTHS: [f32; 3] = [150.0, 104.0, 128.0];
 pub(super) const MODEL_SKELETON_HEIGHT: f32 = 10.0;
+mod render;
 mod rows;
 #[cfg(test)]
 mod tests;
 
 use super::model_warning;
-use rows::{choice_accessible_label, loading_status, provider_mark};
-
-use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Render, ScrollHandle,
-    Window, div, prelude::*, px,
+    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Window,
+    prelude::*,
 };
-use gpui_component::{
-    Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
-    tooltip::Tooltip,
-};
-use gpui_kit::TestSupportExt;
+use gpui_component::input::{InputEvent, InputState};
 
-use super::{ModelChoiceListener, ModelChoiceTarget, ModelPickerChoice};
-use crate::theme::{LABEL_SIZE, META_SIZE, spacing};
+use super::{ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice};
 
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
-    status: Option<String>,
+    status: Option<ModelMenuNotice>,
     handler: Option<ModelChoiceListener>,
     search: Entity<InputState>,
     menu_focus: FocusHandle,
@@ -55,7 +46,7 @@ pub(crate) struct ModelMenu {
 
 impl ModelMenu {
     pub(super) fn new(
-        (choices, status): (Vec<ModelPickerChoice>, Option<String>),
+        (choices, status): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>),
         handler: Option<ModelChoiceListener>,
         return_focus: FocusHandle,
         window: &mut Window,
@@ -94,7 +85,7 @@ impl ModelMenu {
     pub(crate) fn update_contents(
         &mut self,
         choices: Vec<ModelPickerChoice>,
-        status: Option<String>,
+        status: Option<ModelMenuNotice>,
         cx: &mut Context<Self>,
     ) {
         let contents_changed = self.choices != choices || self.status != status;
@@ -105,13 +96,17 @@ impl ModelMenu {
             });
         let highlighted_settings = self.settings_highlighted && !no_provider;
         self.settings_highlighted = highlighted_settings;
-        let was_loading = self.status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
+        let was_loading = self.status_text() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let highlighted_target = self
             .choices
             .get(self.selected)
             .filter(|choice| enabled(choice) || was_loading)
             .and_then(|choice| choice.target.clone());
-        let is_loading = status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
+        let is_loading = matches!(
+            status.as_ref(),
+            Some(ModelMenuNotice::Text(text))
+                if text == crate::model_picker::LOADING_MODEL_STATUS
+        );
         self.choices = choices;
         self.status = status;
         self.selected = if highlighted_settings {
@@ -154,6 +149,13 @@ impl ModelMenu {
                 .is_some_and(|label| label.to_lowercase().contains(&query))
     }
 
+    fn status_text(&self) -> Option<&str> {
+        match self.status.as_ref() {
+            Some(ModelMenuNotice::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
     fn no_provider_state(&self) -> bool {
         self.status.is_none()
             && self.choices.len() == 1
@@ -162,9 +164,29 @@ impl ModelMenu {
             })
     }
 
+    fn no_search_state(&self) -> bool {
+        self.no_provider_state()
+            || matches!(
+                self.status.as_ref(),
+                Some(
+                    ModelMenuNotice::SelectionUnavailableNoRoutes
+                        | ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes
+                        | ModelMenuNotice::ModelDetailsUnavailable
+                        | ModelMenuNotice::SavedDetailsUnavailable { .. }
+                )
+            )
+    }
+
+    fn status_has_row(&self) -> bool {
+        !matches!(
+            self.status.as_ref(),
+            Some(ModelMenuNotice::SelectionUnavailableWithRoutes)
+        )
+    }
+
     fn select_visible(&mut self, cx: &App) {
-        let searching = !self.search.read(cx).value().is_empty();
-        let loading = self.status.as_deref() == Some(crate::model_picker::LOADING_MODEL_STATUS);
+        let searching = !self.no_search_state() && !self.search.read(cx).value().is_empty();
+        let loading = self.status_text() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let current_visible = self.choices.get(self.selected).is_some_and(|choice| {
             (enabled(choice) || loading)
                 && self.visible(choice, cx)
@@ -212,10 +234,11 @@ impl ModelMenu {
             .enumerate()
             .filter(|(_, choice)| self.visible(choice, cx))
             .collect();
-        let no_models = !self.search.read(cx).value().is_empty()
+        let no_models = !self.no_search_state()
+            && !self.search.read(cx).value().is_empty()
             && !visible.iter().any(|(_, choice)| is_model(choice));
         let prefix = usize::from(self.no_provider_state())
-            + usize::from(self.status.is_some())
+            + usize::from(self.status.is_some() && self.status_has_row())
             + usize::from(no_models);
         let row = visible
             .iter()
@@ -243,7 +266,7 @@ impl ModelMenu {
                 window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             } else if let Some(handler) = &self.handler {
                 handler(target, window, cx);
-                if !matches!(target, super::ModelChoiceTarget::Retry) {
+                if !matches!(target, super::ModelChoiceTarget::RefreshSelection) {
                     self.return_focus.focus(window, cx);
                     cx.emit(DismissEvent);
                 }
@@ -270,7 +293,7 @@ pub(super) fn enabled(choice: &ModelPickerChoice) -> bool {
 
 impl Focusable for ModelMenu {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if self.no_provider_state() {
+        if self.no_search_state() {
             self.menu_focus.clone()
         } else {
             self.search.focus_handle(cx)
@@ -278,279 +301,3 @@ impl Focusable for ModelMenu {
     }
 }
 impl EventEmitter<DismissEvent> for ModelMenu {}
-
-impl Render for ModelMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings_index = self.choices.len();
-        let search_label = if let Some(choice) = self.choices.get(self.selected) {
-            format!(
-                "Search models. Highlighted: {}",
-                choice_accessible_label(choice, self.route_suffix(self.selected).as_deref())
-            )
-        } else if self.selected == settings_index {
-            "Search models. Highlighted: Manage providers…".to_owned()
-        } else {
-            "Search models. No model highlighted".to_owned()
-        };
-        let viewport = window.viewport_size();
-        let keyboard = window.last_input_was_keyboard();
-        let no_provider = self.no_provider_state();
-        let mut pending_heading = None;
-        let rows: Vec<_> = self
-            .choices
-            .iter()
-            .enumerate()
-            .filter_map(|(index, choice)| {
-                if choice.heading.is_some() {
-                    pending_heading = choice.heading.clone();
-                }
-                self.visible(choice, cx)
-                    .then(|| (index, pending_heading.take()))
-            })
-            .collect();
-        let no_models = !no_provider
-            && !self.search.read(cx).value().is_empty()
-            && !rows
-                .iter()
-                .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
-        div()
-            .id("model-menu")
-            .when(no_provider, |menu| {
-                menu.track_focus(&self.menu_focus).focusable()
-            })
-            .role(gpui::Role::Menu)
-            .aria_label("Choose model")
-            .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
-            .max_h(viewport.height * 0.6)
-            .p(px(MODEL_MENU_PADDING))
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .bg(cx.hull_theme().raised)
-            .border_1()
-            .border_color(cx.hull_theme().border)
-            .shadow(vec![crate::theme::menu_shadow()])
-            .on_action(
-                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    this.return_focus.focus(window, cx);
-                    cx.emit(DismissEvent);
-                    cx.stop_propagation();
-                }),
-            )
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                let modifiers = event.keystroke.modifiers;
-                if event.keystroke.key == "tab"
-                    && !modifiers.alt
-                    && !modifiers.control
-                    && !modifiers.platform
-                    && !modifiers.function
-                {
-                    cx.emit(DismissEvent);
-                    return;
-                }
-                if modifiers != gpui::Modifiers::default() {
-                    return;
-                }
-                match event.keystroke.key.as_str() {
-                    "up" => this.step(false, cx),
-                    "down" => this.step(true, cx),
-                    "enter" => this.activate(this.selected, window, cx),
-                    "space" if this.no_provider_state() => this.activate(this.selected, window, cx),
-                    "escape" => {
-                        this.return_focus.focus(window, cx);
-                        cx.emit(DismissEvent);
-                    }
-                    _ => return,
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-            }))
-            .when(!no_provider, |menu| {
-                menu.child(
-                    div()
-                        .h(px(MODEL_ROW_HEIGHT))
-                        .flex_shrink_0()
-                        .px(px(spacing::XS))
-                        .border_b_1()
-                        .border_color(cx.hull_theme().border)
-                        .child(
-                            Input::new(&self.search)
-                                .appearance(false)
-                                .bordered(false)
-                                .focus_bordered(false)
-                                .prefix(
-                                    Icon::new(IconName::Search)
-                                        .size(px(MODEL_ICON_SIZE))
-                                        .text_color(cx.hull_theme().text_muted),
-                                )
-                                .small()
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .aria_label(search_label)
-                                .w_full(),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .id("model-menu-results")
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .when(no_provider, |menu| {
-                        menu.child(rows::not_connected_status(cx))
-                    })
-                    .when_some(self.status.clone(), |menu, status| {
-                        if status == crate::model_picker::LOADING_MODEL_STATUS {
-                            return menu.child(loading_status(cx));
-                        }
-                        if status == crate::model_picker::MODEL_DISCOVERY_FAILED
-                            || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT
-                        {
-                            return menu
-                                .child(super::model_warning::discovery_warning(&status, cx));
-                        }
-                        menu.child(
-                            div()
-                                .id("model-session-status")
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::XS))
-                                .aria_label(status.clone())
-                                .min_w_0()
-                                .whitespace_normal()
-                                .px(px(spacing::SM))
-                                .py(px(spacing::XS))
-                                .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
-                                .child(div().min_w_0().whitespace_normal().child(status.clone()))
-                                .tooltip(move |window, cx| {
-                                    Tooltip::new(status.clone()).build(window, cx)
-                                }),
-                        )
-                    })
-                    .when(no_models, |menu| {
-                        // Say what was searched for and offer the one way out, as the approved frame does.
-                        let message = format!("No models match “{}”", self.search.read(cx).value());
-                        menu.child(
-                            div()
-                                .id("model-no-matches")
-                                .role(gpui::Role::Status)
-                                .aria_label(message.clone())
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .px(px(spacing::SM))
-                                .py(px(spacing::XS))
-                                .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
-                                .child(div().min_w_0().truncate().child(message))
-                                .child(
-                                    Button::new("model-search-clear")
-                                        .label("Clear search")
-                                        .xsmall()
-                                        .ghost()
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.search.update(cx, |search, cx| {
-                                                search.set_value("", window, cx);
-                                            });
-                                        })),
-                                )
-                                .test_support(),
-                        )
-                    })
-                    .children(rows.into_iter().filter_map(|(index, heading)| {
-                        self.choices.get(index).map(|choice| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_shrink_0()
-                                .when_some(heading, |row, heading| {
-                                    row.child(
-                                        div()
-                                            .h(px(MODEL_HEADING_HEIGHT))
-                                            .flex()
-                                            .items_end()
-                                            .gap(px(MODEL_TAG_PADDING))
-                                            .pb(px(spacing::XXS))
-                                            .pl(px(MODEL_HEADING_INSET))
-                                            .when_some(
-                                                provider_mark(&heading, cx.hull_theme().dark),
-                                                |row, (path, color)| {
-                                                    row.child(
-                                                        gpui::svg()
-                                                            .path(path)
-                                                            .size(px(MODEL_ICON_SIZE))
-                                                            .text_color(gpui::rgb(color))
-                                                            .flex_shrink_0(),
-                                                    )
-                                                },
-                                            )
-                                            .text_size(px(LABEL_SIZE))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(cx.hull_theme().text_faint)
-                                            .child(heading),
-                                    )
-                                })
-                                .pb(px(MODEL_ROW_GAP))
-                                .child(if is_removed(choice) {
-                                    model_warning::removed_notice(choice, cx).into_any_element()
-                                } else {
-                                    self.item(index, choice, cx)
-                                        .child(self.row(index, choice, keyboard, cx))
-                                        .into_any_element()
-                                })
-                        })
-                    }))
-                    .when(!no_provider, |menu| {
-                        menu.child(
-                            div()
-                                .id("model-menu-divider")
-                                .h(px(MODEL_DIVIDER_HEIGHT))
-                                .w_full()
-                                .mb(px(MODEL_ROW_GAP))
-                                .bg(cx.hull_theme().border),
-                        )
-                        .child(
-                            div()
-                                .id("model-settings")
-                                .role(gpui::Role::MenuItem)
-                                .aria_label("Manage providers…")
-                                .h(px(MODEL_ROW_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
-                                .pl(px(MODEL_TAG_PADDING))
-                                .pr(px(MODEL_ROW_INSET_RIGHT))
-                                .rounded(px(crate::theme::CONTROL_RADIUS))
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .when(self.selected == settings_index && keyboard, |row| {
-                                    row.bg(cx.hull_theme().hover).shadow(vec![
-                                        gpui::BoxShadow::new(
-                                            gpui::Pixels::ZERO,
-                                            gpui::Pixels::ZERO,
-                                            cx.hull_theme().focus.into(),
-                                        )
-                                        .spread_radius(px(spacing::XXXS))
-                                        .inset(),
-                                    ])
-                                })
-                                .hover(|row| row.bg(cx.hull_theme().hover))
-                                .cursor_pointer()
-                                .child(
-                                    Icon::new(gpui_kit::assets::IconName::SlidersHorizontal)
-                                        .size(px(MODEL_ACTION_ICON_SIZE)),
-                                )
-                                .child("Manage providers…")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.activate(settings_index, window, cx);
-                                }))
-                                .test_support(),
-                        )
-                    }),
-            )
-    }
-}

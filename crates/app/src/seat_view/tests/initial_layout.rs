@@ -145,11 +145,9 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The actual error and original pointer target share one mounted scenario."
-)]
-async fn late_model_error_keeps_the_editor_under_the_pointer(cx: &mut gpui::TestAppContext) {
+async fn late_model_selection_failure_keeps_the_editor_under_the_pointer(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let (_root, executor, runtime, data) = fixture();
@@ -172,25 +170,12 @@ async fn late_model_error_keeps_the_editor_under_the_pointer(cx: &mut gpui::Test
         });
         view
     });
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            items.iter().any(|item| {
-                item.label()
-                    .is_some_and(|label| label.contains("shutting down"))
-            })
-        },
-    )
-    .await;
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
-    let error = window.update(|_, cx| {
-        picker.update(cx, |picker, cx| {
-            let error = picker.error.take().unwrap();
-            cx.notify();
-            error
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading() && picker.menu_status().is_some()
         })
-    });
+        .await;
     window.run_until_parked();
     window.simulate_keystrokes("tab");
     let point = window.update(|window, cx| {
@@ -206,12 +191,6 @@ async fn late_model_error_keeps_the_editor_under_the_pointer(cx: &mut gpui::Test
             bounds.center().x,
             bounds.origin.y + bounds.size.height - gpui::px(2.),
         )
-    });
-    window.update(|_, cx| {
-        picker.update(cx, |picker, cx| {
-            picker.error = Some(error);
-            cx.notify();
-        })
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.simulate_click(point, Modifiers::default());
@@ -270,8 +249,8 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             !view.transcript.read(cx).is_initial_hull_history_pending()
         })
         .await;
-    // The stopped Runtime also causes a model error and a work-plan retry row. Wait for both so
-    // the history retry is distinguishable from the separate work-plan retry.
+    // The stopped Runtime also causes a work-plan retry row. Wait for it so the history retry is
+    // distinguishable from the separate work-plan retry.
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -281,7 +260,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
                     .iter()
                     .any(|item| item.label().is_some_and(|label| label.contains(text)))
             };
-            labelled("Retry loading saved steps") && labelled("shutting down")
+            labelled("Retry loading saved steps") && labelled("Retry")
         },
     )
     .await;

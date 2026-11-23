@@ -10,7 +10,7 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{LOADING_MODEL_STATUS, ModelPicker};
+use super::{LOADING_MODEL_STATUS, ModelMenuNotice, ModelPicker, pending_failure_message};
 use crate::runtime_data::RuntimeModelData;
 
 #[cfg(test)]
@@ -41,6 +41,9 @@ where
 
 impl ModelPicker {
     pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
+        if self.unsettled_write {
+            return;
+        }
         self.cancel_reload();
         if discover_models {
             self.discovered_models.clear();
@@ -56,7 +59,7 @@ impl ModelPicker {
         };
         self.loading = true;
         self.status = Some(super::LOADING_MODEL_STATUS.to_owned());
-        self.error = None;
+        self.menu_notice = None;
         self.sync_open_menu(cx);
         let settings = self.data.model_route_settings();
         self.settings = settings.as_ref().ok().cloned();
@@ -152,27 +155,30 @@ fn update_selection(
 ) -> bool {
     this.loading = false;
     let selection_loaded = match (selection, settings) {
-        (Ok(selection), Ok(settings)) => {
-            if selection.selection.pending_failed {
-                this.saved_notice_pending = false;
-            }
-            this.selection = Some(selection.clone());
-            this.settings = Some(settings.clone());
-            this.status = None;
-            this.error = None;
-            true
+        (Ok(selection), settings) => install_selection(this, &selection, settings),
+        (Err(_), Ok(_)) if this.confirmed_write.is_some() => {
+            this.selection = None;
+            this.settings = None;
+            set_saved_details_unavailable(this);
+            false
         }
-        (Err(error), Ok(settings)) => {
+        (Err(_), Err(_)) if this.confirmed_write.is_some() => {
+            this.selection = None;
+            this.settings = None;
+            set_saved_details_unavailable(this);
+            false
+        }
+        (Err(_), Ok(settings)) => {
             this.selection = None;
             this.settings = Some(settings);
-            this.error = Some(error);
+            this.menu_notice = Some(this.selection_unavailable_notice());
             this.status = None;
             false
         }
-        (Err(error), Err(_)) | (Ok(_), Err(error)) => {
+        (Err(_), Err(_)) => {
             this.selection = None;
             this.settings = None;
-            this.error = Some(error);
+            this.menu_notice = Some(ModelMenuNotice::SelectionUnavailableNoRoutes);
             this.status = None;
             false
         }
@@ -188,6 +194,47 @@ fn update_selection(
     this.sync_open_menu(cx);
     cx.notify();
     selection_loaded
+}
+
+fn install_selection(
+    this: &mut ModelPicker,
+    selection: &SeatModelSelectionView,
+    settings: Result<HostProviderRouteSettings, String>,
+) -> bool {
+    let route_settings = selection.route_settings.clone().or_else(|| settings.ok());
+    this.selection = Some(selection.clone());
+    this.settings = route_settings.clone();
+    this.confirmed_write = None;
+    this.status = None;
+    this.saved_notice_pending &=
+        selection.selection.pending.is_some() && !selection.selection.pending_failed;
+    if selection.selection.pending_failed {
+        this.saved_notice_pending = false;
+        this.menu_notice = Some(ModelMenuNotice::PendingModelFailed(Some(
+            pending_failure_message(selection),
+        )));
+        false
+    } else if route_settings.is_none() {
+        this.menu_notice = Some(ModelMenuNotice::ModelDetailsUnavailable);
+        false
+    } else {
+        this.menu_notice = None;
+        true
+    }
+}
+
+fn set_saved_details_unavailable(this: &mut ModelPicker) {
+    let next_turn = this.saved_notice_pending
+        && this
+            .confirmed_write
+            .as_ref()
+            .is_some_and(|selection| selection.pending.is_some() && !selection.pending_failed);
+    this.menu_notice = Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn });
+    this.status = Some(if next_turn {
+        "Saved for the next turn · details unavailable".to_owned()
+    } else {
+        "Model saved · details unavailable".to_owned()
+    });
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

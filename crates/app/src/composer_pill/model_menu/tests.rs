@@ -250,25 +250,22 @@ fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
+fn inline_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_choices = vec![ModelPickerChoice {
                 heading: None,
-                label: "Couldn’t load models.".to_owned(),
-                target: Some(ModelChoiceTarget::Retry),
-                selected: false,
-                disabled_reason: None,
+                label: "Can’t confirm the current model.".to_owned(),
+                target: Some(ModelChoiceTarget::RefreshSelection),
+                style: ModelPickerChoiceStyle::InlineRetry,
                 ..Default::default()
             }];
             cx.notify();
         })
     });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
     let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
     window.simulate_click(chip.center(), gpui::Modifiers::default());
     window.update(|window, cx| {
@@ -284,7 +281,7 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
                 .iter()
                 .filter(|item| {
                     item.role() == Some(gpui::Role::MenuItem)
-                        && item.label() == Some("Couldn’t load models. Retry")
+                        && item.label() == Some("Can’t confirm the current model. Retry")
                 })
                 .count(),
             1
@@ -294,21 +291,25 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
         }));
     });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
-    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Retry)));
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::RefreshSelection)
+        )
+    });
 }
 
 #[gpui::test]
-fn keyboard_retry_dispatches_model_reload(cx: &mut TestAppContext) {
+fn keyboard_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_choices = vec![ModelPickerChoice {
                 heading: None,
-                label: "Couldn’t load models.".to_owned(),
-                target: Some(ModelChoiceTarget::Retry),
-                selected: false,
-                disabled_reason: None,
+                label: "Can’t confirm the current model.".to_owned(),
+                target: Some(ModelChoiceTarget::RefreshSelection),
+                style: ModelPickerChoiceStyle::InlineRetry,
                 ..Default::default()
             }];
             cx.notify();
@@ -323,7 +324,12 @@ fn keyboard_retry_dispatches_model_reload(cx: &mut TestAppContext) {
         window.draw(cx).clear(cx);
     });
     window.simulate_keystrokes("enter");
-    window.update(|_, cx| assert_eq!(view.read(cx).selected, Some(ModelChoiceTarget::Retry)));
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(ModelChoiceTarget::RefreshSelection)
+        )
+    });
 }
 
 #[gpui::test]
@@ -492,15 +498,19 @@ fn refresh_menu_after_discovery_failure(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 choices,
-                Some(crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned()),
+                Some(ModelMenuNotice::Text(
+                    crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned(),
+                )),
                 cx,
             );
         });
         assert!(view.read(cx).props.model_menu_open);
         assert_eq!(menu.entity_id(), menu_id);
         assert_eq!(
-            menu.read(cx).status.as_deref(),
-            Some(crate::model_picker::MODEL_DISCOVERY_FAILED)
+            menu.read(cx).status,
+            Some(ModelMenuNotice::Text(
+                crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned()
+            ))
         );
         assert!(
             menu.read(cx).choices.iter().any(|choice| {
@@ -1294,7 +1304,9 @@ fn assert_keyboard_target_survives_loading(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 loading_choices,
-                Some(crate::model_picker::LOADING_MODEL_STATUS.to_owned()),
+                Some(ModelMenuNotice::Text(
+                    crate::model_picker::LOADING_MODEL_STATUS.to_owned(),
+                )),
                 cx,
             );
         });
@@ -1325,7 +1337,9 @@ fn assert_keyboard_target_survives_loading(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 loading_choices,
-                Some(crate::model_picker::LOADING_MODEL_STATUS.to_owned()),
+                Some(ModelMenuNotice::Text(
+                    crate::model_picker::LOADING_MODEL_STATUS.to_owned(),
+                )),
                 cx,
             );
         });
