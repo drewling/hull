@@ -2,6 +2,7 @@
 """Exercise signing coordination without touching real identities or Keychain items."""
 import hashlib
 import os
+import pwd
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,14 +20,20 @@ class DevSigning(unittest.TestCase):
         scripts = root / "scripts"
         tools = root / "tools"
         deps = root / "debug" / "deps"
-        for path in (scripts, tools, deps):
+        scratch_home = root / "home"
+        scratch_tmp = root / "tmp"
+        for path in (scripts, tools, deps, scratch_home, scratch_tmp):
             path.mkdir(parents=True)
         self.runner = scripts / "sign-dev-run"
         shutil.copy2(ROOT / "scripts/sign-dev-run", self.runner)
         self.binary = deps / "integration-test"
         self.child = root / "debug" / "hull"
+        self.scratch_home = str(scratch_home)
+        self.scratch_tmp = str(scratch_tmp)
+        self.helper_env_log = root / "helper-env.log"
+        self.app_env_log = root / "app-env.log"
         for path in (self.binary, self.child):
-            path.write_text("#!/bin/sh\nexit 0\n")
+            path.write_text("#!/bin/sh\nprintf '%s|%s\\n' \"$HOME\" \"$TMPDIR\" > \"$FAKE_APP_ENV_LOG\"\n")
             path.chmod(0o755)
         certificate = b"synthetic development certificate"
         fingerprint = hashlib.sha1(certificate).hexdigest().upper()
@@ -37,13 +44,21 @@ class DevSigning(unittest.TestCase):
             "FAKE_FINGERPRINT": fingerprint,
             "FAKE_CERTIFICATE": certificate.decode(),
             "FAKE_SIGN_LOG": str(root / "sign.log"),
+            "FAKE_HELPER_ENV_LOG": str(self.helper_env_log),
+            "FAKE_APP_ENV_LOG": str(self.app_env_log),
+            "HOME": self.scratch_home,
+            "TMPDIR": self.scratch_tmp,
         })
         self.tool(tools / "security", '''#!/usr/bin/env python3
 import os
+with open(os.environ['FAKE_HELPER_ENV_LOG'], 'a') as log:
+    log.write('security|' + os.environ['HOME'] + '|' + os.environ['TMPDIR'] + '\\n')
 print('  1) ' + os.environ['FAKE_FINGERPRINT'] + ' "Apple Development: Synthetic"')
 ''')
         self.tool(tools / "codesign", '''#!/usr/bin/env python3
 import json, os, pathlib, sys
+with open(os.environ['FAKE_HELPER_ENV_LOG'], 'a') as log:
+    log.write('codesign|' + os.environ['HOME'] + '|' + os.environ['TMPDIR'] + '\\n')
 path = pathlib.Path(sys.argv[-1])
 signed = pathlib.Path(str(path) + '.signed').exists()
 if '--force' in sys.argv:
@@ -81,6 +96,7 @@ sys.exit(1)
         self.tool(scripts / "sign-dev", '''#!/usr/bin/env python3
 import os, pathlib, sys, time
 time.sleep(0.05)
+with open(os.environ['FAKE_HELPER_ENV_LOG'], 'a') as log: log.write('sign-dev|' + os.environ['HOME'] + '|' + os.environ['TMPDIR'] + '\\n')
 path = pathlib.Path(sys.argv[1])
 with open(os.environ['FAKE_SIGN_LOG'], 'a') as log: log.write(str(path) + '\\n')
 pathlib.Path(str(path) + '.signed').touch()
@@ -98,6 +114,18 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         processes = [subprocess.Popen([self.runner, self.binary], env=self.env) for _ in range(2)]
         self.assertEqual([process.wait(timeout=10) for process in processes], [0, 0])
         self.assertCountEqual(self.log.read_text().splitlines(), [str(self.binary), str(self.child)])
+
+    def test_signing_helpers_use_account_home_but_child_keeps_scratch_home(self):
+        subprocess.run([self.runner, self.binary], env=self.env, check=True)
+        account_home = pwd.getpwuid(os.getuid()).pw_dir
+        helper_entries = self.helper_env_log.read_text().splitlines()
+        self.assertIn(f"security|{account_home}|{self.scratch_tmp}", helper_entries)
+        self.assertIn(f"codesign|{account_home}|{self.scratch_tmp}", helper_entries)
+        self.assertIn(f"sign-dev|{account_home}|{self.scratch_tmp}", helper_entries)
+        self.assertEqual(
+            self.app_env_log.read_text().splitlines(),
+            [f"{self.scratch_home}|{self.scratch_tmp}"],
+        )
 
     def test_parallel_verification_finishes_before_signing(self):
         import time
