@@ -104,15 +104,18 @@ fn render_tool_call_card(
     } else {
         row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
     };
+    let action = if expanded { "Hide" } else { "Show" };
+    let accessible_title = visible_tool_call_title(display_name, result);
+    let accessibility_label = if failed_or_denied {
+        format!("{action} details for {accessible_title}")
+    } else {
+        format!("{action} details for {accessible_title}, status {status}")
+    };
     let button = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .ghost()
         .selected(expanded && !failed_or_denied)
-        .accessibility_label(format!(
-            "{} details for {display_name}, status {}",
-            if expanded { "Hide" } else { "Show" },
-            status
-        ))
+        .accessibility_label(accessibility_label)
         .tooltip(if expanded {
             "Hide tool details"
         } else {

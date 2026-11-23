@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "One persisted transcript exercises all three outcomes and verifies unchanged history."
 )]
-async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
+async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -57,6 +57,34 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
             .append_transcript(run, AttemptId::FIRST, &result)
             .unwrap();
     }
+    for outcome in [
+        ToolOutcome::Error {
+            code: "fixture_error".into(),
+            message: "safe error".into(),
+        },
+        ToolOutcome::Denied {
+            reason: "safe denial".into(),
+        },
+    ] {
+        let id = ToolCallId::new();
+        let call = ToolCall::new(id, "run_checks", serde_json::json!({})).unwrap();
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &message)
+            .unwrap();
+        let result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &result)
+            .unwrap();
+    }
     store
         .finish_run(
             run,
@@ -73,7 +101,7 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
     window
-        .condition(&view, |view, _| view.rows.len() >= 6)
+        .condition(&view, |view, _| view.rows.len() >= 10)
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -84,9 +112,47 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
             .filter(|label| label.contains("details for") && label.contains("notes"))
             .collect();
         assert_eq!(cards.len(), 3);
+        assert!(
+            cards.iter().any(|label| label.contains("Failed")),
+            "{cards:?}"
+        );
+        assert!(
+            cards.iter().any(|label| label.contains("Denied")),
+            "{cards:?}"
+        );
         for label in cards {
             assert!(!label.contains("sk-fixture-path-token"));
             assert!(label.contains("[credential redacted]"));
+            if label.contains("Failed") {
+                assert_eq!(label.matches("Failed").count(), 1);
+            }
+            if label.contains("Denied") {
+                assert_eq!(label.matches("Denied").count(), 1);
+            }
+        }
+        let run_check_labels: Vec<_> = snapshots
+            .iter()
+            .filter_map(|item| item.label())
+            .filter(|label| label.contains("details for Run checks"))
+            .collect();
+        assert_eq!(run_check_labels.len(), 2, "{run_check_labels:?}");
+        assert!(
+            run_check_labels
+                .iter()
+                .any(|label| label.contains("Failed"))
+        );
+        assert!(
+            run_check_labels
+                .iter()
+                .any(|label| label.contains("Denied"))
+        );
+        for label in run_check_labels {
+            assert_eq!(
+                label.matches("Failed").count() + label.matches("Denied").count(),
+                1
+            );
+            assert!(!label.contains(", status Failed"));
+            assert!(!label.contains(", status Denied"));
         }
     });
     let history = store.transcripts_for_run(run).unwrap();
