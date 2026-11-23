@@ -401,7 +401,7 @@ fn format_seed_summary(
     } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
-            + usize::from(fixture == CaptureFixture::ToolRows) * 6
+            + usize::from(fixture == CaptureFixture::ToolRows) * 8
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -425,7 +425,7 @@ fn format_seed_summary(
         } else if matches!(fixture, CaptureFixture::BusySeatSend) {
             ", simulated post-send message to a busy seat"
         } else if fixture == CaptureFixture::ToolRows {
-            ", collapsed-success tool-row examples"
+            ", collapsed-success tool-row examples including a synthetic completed skill"
         } else if matches!(fixture, CaptureFixture::Away) {
             ", returned from an away interval"
         } else {
@@ -778,6 +778,15 @@ fn seed_tool_rows(
             Some(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: "Release review notes are ready.".into(),
+                }],
+            }),
+        ),
+        (
+            "skill",
+            serde_json::json!({"name": "project-review"}),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "# project-review\nReview changes and report the result.".into(),
                 }],
             }),
         ),
