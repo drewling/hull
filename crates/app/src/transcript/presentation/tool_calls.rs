@@ -176,12 +176,12 @@ fn render_tool_call_card(
                 div()
                     .w_full()
                     .mt(px(crate::theme::spacing::XS))
-                    .pb(px(crate::theme::spacing::SM))
+                    .pb(px(crate::theme::spacing::XS))
                     .child(result_block)
             } else {
                 div()
                     .w_full()
-                    .pb(px(crate::theme::spacing::SM))
+                    .pb(px(crate::theme::spacing::XS))
                     .child(result_block)
             };
             card = card.child(result_card);
