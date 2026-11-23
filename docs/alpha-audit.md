@@ -373,6 +373,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: in a project with a Lead and two other seats, open each seat chat and the Lead chat: the first message, every follow-up and every reply carry the true sender name; no "Assistant" label, no "Lead" label on a non-lead seat, no "Hull lead" wording, no self-delivery, no duplicate. Compare layout with the FigCraft transcript frames.
 - Depends on: none.
 
+**P3-33 Team definitions live in the project folder, not only in SQLite**, medium, build, M
+- Evidence: reported by Tayo. The Store tables list (§2) keeps `projects`, `pods`, `seats` and `missions` only in SQLite, so opening a folder or repo that was worked in before restores nothing from the folder itself, and the definitions can't be read, edited or committed. OpenRig keeps these as files in the project and reloads them on open.
+- How: keep it basic. Write the definitions of the project, its missions, pods and seats (names, roles, model choice, pod membership, mission goals) as one small plain-text file in the project folder (for example `.hull/team.toml`), written when the user changes them. When a folder is opened, read that file and create what is missing in the app; the file wins for definitions. SQLite keeps only runtime state (runs, messages, todo, last active). A missing or invalid file never blocks opening: show the path and the reason and continue with defaults. No migration framework, no sync daemon, no merge logic.
+- Accept: create a project with a lead, two seats, a pod and a mission; the file appears in the folder with those definitions and no runtime state; delete the app's data folder, reopen the same folder, and the same project, pod, seats and mission are back; editing a seat name in the file shows after reopen; a broken file shows its path and error and the app still opens.
+- Depends on: none. The seat and mission DTOs already exist in hull-core.
+
 ## 4. What to keep
 
 **Architecture and runtime**
