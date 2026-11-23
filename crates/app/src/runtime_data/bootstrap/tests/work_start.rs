@@ -86,11 +86,12 @@ fn completed_new_work_closes_only_its_project_obligation() {
         let task = plan.create.task;
         let expected_run = plan.run;
         let expected_owner = plan.create.owner;
-        let started = fixture
+        let mut started = fixture
             .data
             .start_work_with_progress(plan, None)
             .await
             .unwrap();
+        assert!(started.provisional.is_per_run());
         let admitted = tokio::time::timeout(Duration::from_secs(5), admitted_events.recv())
             .await
             .expect("the exact run admission is published")
@@ -106,6 +107,9 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .expect("the provider run starts");
         fixture.provider_release.notify_one();
         started.completion.await.unwrap().unwrap();
+        let output = started.provisional.recv().await.unwrap();
+        assert_eq!(output.run, started.run);
+        assert_eq!(output.text, "Started reply");
 
         let completed = fixture
             .runtime
@@ -198,19 +202,15 @@ async fn generate_prepared_work(
     let run = plan.run;
     let work = (plan.create.scope, plan.create.task);
     let owner = plan.create.owner;
-    let (admission_tx, admission) = tokio::sync::oneshot::channel();
-    let runtime = fixture.runtime.clone();
-    let generation = tokio::spawn(async move {
-        runtime
-            .generate_prepared_work_with_admission_receipt(
-                run,
-                work,
-                owner,
-                vec![plan.authored_message],
-                admission_tx,
-            )
-            .await
-    });
+    let delivery = fixture
+        .runtime
+        .generate_prepared_work_with_stream(run, work, owner, vec![plan.authored_message])
+        .expect("the prepared work delivery is registered");
+    let hull_runtime::PreparedWorkDelivery {
+        admitted: admission,
+        completion,
+        handle: _handle,
+    } = delivery;
     let admitted = tokio::time::timeout(Duration::from_secs(5), admission)
         .await
         .expect("the request-specific receipt arrives")
@@ -223,9 +223,10 @@ async fn generate_prepared_work(
         .await
         .expect("the admitted run reaches the provider");
     fixture.provider_release.notify_one();
-    generation
+    tokio::time::timeout(Duration::from_secs(5), completion)
         .await
-        .expect("the generation task joins")
+        .expect("the run completion arrives")
+        .expect("the completion sender remains alive")
         .expect("the admitted run completes");
     admitted
 }
