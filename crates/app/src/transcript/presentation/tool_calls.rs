@@ -67,13 +67,20 @@ fn render_tool_call_card(
         call.id()
     );
     let weak = render_context.weak.clone();
-    let name = if let Some(details) = &file_details {
-        details.title.clone()
-    } else if let Some(host) = host_name {
-        format!("{host} · {tool_name}")
+    let failed_or_denied = is_failure_or_denied(result);
+    let display_tool_name = if failed_or_denied && file_details.is_none() {
+        sentence_case_tool_name(&tool_name)
     } else {
         tool_name
     };
+    let name = if let Some(details) = &file_details {
+        details.title.clone()
+    } else if let Some(host) = host_name {
+        format!("{host} · {display_tool_name}")
+    } else {
+        display_tool_name
+    };
+    let denied = is_denied_result(result);
     let collapsed_success = !expanded
         && matches!(
             result.map(ToolResult::outcome),
@@ -100,7 +107,7 @@ fn render_tool_call_card(
     let button = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .ghost()
-        .selected(expanded)
+        .selected(expanded && !denied)
         .accessibility_label(format!(
             "{} details for {display_name}, status {}",
             if expanded { "Hide" } else { "Show" },
@@ -143,18 +150,31 @@ fn render_tool_call_card(
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
-            card = card.child(
+            let result_block = render_tool_result_block(&details, denied, cx);
+            let result_card = if denied {
+                div()
+                    .w_full()
+                    .mt(px(crate::theme::spacing::SM))
+                    .pb(px(crate::theme::spacing::SM))
+                    .child(result_block)
+            } else {
                 div()
                     .w_full()
                     .pb(px(crate::theme::spacing::SM))
-                    .child(render_tool_result_block(&details, cx)),
-            );
+                    .child(result_block)
+            };
+            card = card.child(result_card);
         }
     }
     card
 }
 
-fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> gpui::Div {
+fn render_tool_card_title(
+    name: &str,
+    preview: Option<&str>,
+    title_color: gpui::Rgba,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut title = div()
         .min_w_0()
@@ -165,7 +185,7 @@ fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> 
         .text_left()
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
-        .text_color(theme.text_muted)
+        .text_color(title_color)
         .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
 
     if let Some(preview) = preview {
@@ -201,41 +221,68 @@ fn visible_tool_call_title(name: &str, result: Option<&ToolResult>) -> String {
         Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
             format!("{name} · Failed")
         }
+        Some(hull_core::ToolOutcome::Denied { .. }) => format!("{name} · Denied"),
         _ => name.to_owned(),
     }
 }
 
-fn tool_call_status_icon(result: &ToolResult) -> gpui_component::IconName {
+fn is_failure_or_denied(result: Option<&ToolResult>) -> bool {
+    matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable"
+    ) || is_denied_result(result)
+}
+
+fn is_denied_result(result: Option<&ToolResult>) -> bool {
+    matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Denied { .. })
+    )
+}
+
+fn sentence_case_tool_name(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let Some(first) = words.next() else {
+        return String::new();
+    };
+    std::iter::once(first.to_owned())
+        .chain(words.map(str::to_lowercase))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
     match result.outcome() {
-        hull_core::ToolOutcome::Success { .. } => gpui_component::IconName::Check,
-        hull_core::ToolOutcome::Denied { .. } => gpui_component::IconName::CircleAlert,
-        hull_core::ToolOutcome::Cancelled => gpui_component::IconName::CircleX,
-        hull_core::ToolOutcome::Error { .. } => gpui_component::IconName::TriangleAlert,
+        hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
+        hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
+        hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,
+        hull_core::ToolOutcome::Error { code, .. } if code != "tool_unavailable" => {
+            gpui_kit::assets::IconName::X
+        }
+        hull_core::ToolOutcome::Error { .. } => gpui_kit::assets::IconName::TriangleAlert,
     }
 }
 
-fn visible_tool_call_status(result: Option<&ToolResult>) -> Option<&'static str> {
-    match result.map(ToolResult::outcome) {
-        Some(hull_core::ToolOutcome::Denied { .. }) => Some("Denied"),
-        _ => None,
-    }
-}
-
-fn render_tool_result_block(text: &str, cx: &gpui::App) -> gpui::Div {
+fn render_tool_result_block(text: &str, denied: bool, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
-    let content = div()
+    let mut content = div()
         .w_full()
         .max_h(px(crate::theme::META_SIZE * 14.0))
         .overflow_y_scrollbar()
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
-        .px(px(crate::theme::spacing::SM))
+        .px(px(if denied {
+            crate::theme::spacing::MD
+        } else {
+            crate::theme::spacing::SM
+        }))
         .py(px(crate::theme::spacing::XS))
         .text_size(px(crate::theme::META_SIZE))
-        .font_family("Menlo")
-        .text_color(theme.text)
-        .child(text.to_owned());
-    div().w_full().child(content)
+        .text_color(theme.text);
+    if !denied {
+        content = content.font_family("Menlo");
+    }
+    div().w_full().child(content.child(text.to_owned()))
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -593,54 +640,39 @@ mod denial_status_tests {
     use super::*;
 
     #[gpui::test]
-    fn tool_row_icons_show_completion_and_denial_status(cx: &mut gpui::TestAppContext) {
+    fn denied_tool_rows_put_the_status_in_the_red_sentence_case_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(|cx| {
             cx.set_global(crate::theme::Theme::for_appearance(
                 gpui::WindowAppearance::Light,
                 false,
             ));
             let theme = cx.hull_theme();
-            let (running_status, _) = tool_call_status(None, cx);
-            assert_eq!(running_status, "Running");
-            assert_eq!(visible_tool_call_status(None), None);
-            let completed = ToolResult::new(
-                hull_core::ToolCallId::new(),
-                hull_core::ToolOutcome::Success {
-                    content: Vec::new(),
-                },
-            );
-            let (completed_status, completed_color) = tool_call_status(Some(&completed), cx);
-            assert_eq!(completed_status, "Done");
-            assert_eq!(completed_color, theme.text_muted);
-            assert!(matches!(
-                tool_call_status_icon(&completed),
-                gpui_component::IconName::Check
-            ));
-
             let result = ToolResult::new(
                 hull_core::ToolCallId::new(),
                 hull_core::ToolOutcome::Denied {
                     reason: "A project rule stopped this.".to_owned(),
                 },
             );
-
             let (status, color) = tool_call_status(Some(&result), cx);
             assert_eq!(status, "Denied");
             assert_eq!(color, theme.status_error);
+            assert!(is_failure_or_denied(Some(&result)));
+            assert!(is_denied_result(Some(&result)));
             assert_eq!(
-                visible_tool_call_title("Run checks", Some(&result)),
-                "Run checks"
+                visible_tool_call_title(&sentence_case_tool_name("Run Checks"), Some(&result)),
+                "Run checks · Denied"
             );
-            assert_eq!(visible_tool_call_status(Some(&result)), Some("Denied"));
             assert!(matches!(
                 tool_call_status_icon(&result),
-                gpui_component::IconName::CircleAlert
+                gpui_kit::assets::IconName::X
             ));
         });
     }
 
     #[test]
-    fn collapsed_tool_rows_hide_success_running_unavailable_and_cancelled_words() {
+    fn success_running_unavailable_and_cancelled_titles_keep_their_existing_wording() {
         let completed = ToolResult::new(
             hull_core::ToolCallId::new(),
             hull_core::ToolOutcome::Success {
@@ -659,26 +691,37 @@ mod denial_status_tests {
             hull_core::ToolOutcome::Cancelled,
         );
 
-        assert_eq!(visible_tool_call_status(Some(&completed)), None);
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&completed)),
+            "Read File"
+        );
+        assert_eq!(visible_tool_call_title("Read File", None), "Read File");
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&unavailable)),
+            "Read File"
+        );
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&cancelled)),
+            "Read File"
+        );
+        assert!(!is_failure_or_denied(Some(&unavailable)));
+        assert!(!is_failure_or_denied(Some(&cancelled)));
         assert!(matches!(
             tool_call_status_icon(&completed),
-            gpui_component::IconName::Check
+            gpui_kit::assets::IconName::Check
         ));
-        assert_eq!(visible_tool_call_status(None), None);
-        assert_eq!(visible_tool_call_status(Some(&unavailable)), None);
         assert!(matches!(
             tool_call_status_icon(&unavailable),
-            gpui_component::IconName::TriangleAlert
+            gpui_kit::assets::IconName::TriangleAlert
         ));
-        assert_eq!(visible_tool_call_status(Some(&cancelled)), None);
         assert!(matches!(
             tool_call_status_icon(&cancelled),
-            gpui_component::IconName::CircleX
+            gpui_kit::assets::IconName::CircleX
         ));
     }
 
     #[test]
-    fn failed_tool_rows_show_failure_in_the_title_not_a_separate_status() {
+    fn failed_tool_rows_put_the_failure_in_the_red_title_and_use_an_x_icon() {
         let result = ToolResult::new(
             hull_core::ToolCallId::new(),
             hull_core::ToolOutcome::Error {
@@ -688,13 +731,13 @@ mod denial_status_tests {
         );
 
         assert_eq!(
-            visible_tool_call_title("Run checks", Some(&result)),
+            visible_tool_call_title(&sentence_case_tool_name("Run Checks"), Some(&result)),
             "Run checks · Failed"
         );
-        assert_eq!(visible_tool_call_status(Some(&result)), None);
+        assert!(is_failure_or_denied(Some(&result)));
         assert!(matches!(
             tool_call_status_icon(&result),
-            gpui_component::IconName::TriangleAlert
+            gpui_kit::assets::IconName::X
         ));
     }
 }

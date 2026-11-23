@@ -1,6 +1,6 @@
 use super::{
-    ToolFileCardDetails, ToolResult, div, px, render_tool_card_title, tool_call_status,
-    visible_tool_call_status, visible_tool_call_title,
+    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, render_tool_card_title,
+    tool_call_status, visible_tool_call_title,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
@@ -52,6 +52,12 @@ pub(super) fn render_tool_call_row(
     cx: &gpui::App,
 ) -> gpui::Div {
     let (_, status_color) = tool_call_status(result, cx);
+    let failed_or_denied = is_failure_or_denied(result);
+    let title_color = if failed_or_denied {
+        status_color
+    } else {
+        cx.hull_theme().text_muted
+    };
     let status_icon = match result {
         Some(result) => gpui_component::Icon::new(super::tool_call_status_icon(result))
             .size(px(crate::theme::ICON_SIZE))
@@ -67,7 +73,7 @@ pub(super) fn render_tool_call_row(
     .size(px(crate::theme::ICON_SIZE))
     .text_color(cx.hull_theme().text_muted);
     let title = visible_tool_call_title(name, result);
-    let mut row = div()
+    div()
         .w_full()
         .flex()
         .items_center()
@@ -76,16 +82,8 @@ pub(super) fn render_tool_call_row(
         .child(render_tool_card_title(
             &title,
             file_details.and_then(|details| details.preview.as_deref()),
+            title_color,
             cx,
-        ));
-    if let Some(status) = visible_tool_call_status(result) {
-        row = row.child(
-            div()
-                .flex_none()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(status_color)
-                .child(status),
-        );
-    }
-    row.child(div().flex_none().child(disclosure_icon))
+        ))
+        .child(div().flex_none().child(disclosure_icon))
 }
