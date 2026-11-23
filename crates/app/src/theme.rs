@@ -318,6 +318,10 @@ pub const CONTROL_HEIGHT: f32 = 28.0;
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 /// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
 pub const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
+/// FigCraft Inbox retained-refresh Retry width.
+pub const INBOX_REFRESH_RETRY_BUTTON_WIDTH: f32 = 64.0;
+/// FigCraft Inbox initial-load Retry width.
+pub const INBOX_LOAD_RETRY_BUTTON_WIDTH: f32 = 144.0;
 pub const INBOX_RETRY_STATUS_GAP: f32 = 6.0;
 pub const INBOX_ANSWER_INPUT_SIZE: f32 = 13.0;
 pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;

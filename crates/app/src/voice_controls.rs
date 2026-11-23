@@ -75,7 +75,6 @@ pub(crate) struct VoiceControlProps<'a> {
     pub handlers: &'a VoiceControlHandlers,
     pub record_enabled: bool,
     pub interactions_disabled: bool,
-    pub preserve_disabled_appearance: bool,
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
     pub action_focus: Option<&'a FocusHandle>,
     pub stop_focus: Option<&'a FocusHandle>,
@@ -239,13 +238,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     if let Some(color) = spec.icon_color {
         control = control.text_color(color);
     }
-    if props.preserve_disabled_appearance {
+    control = control.when(props.interactions_disabled, |button| {
         let theme = props.cx.hull_theme();
-        control = control
+        button
             .bg(gpui::transparent_black())
             .text_color(theme.text)
-            .border_color(theme.border);
-    }
+            .border_color(theme.border)
+    });
     let tooltip_id = format!("{id}.tooltip");
     let control = if spec.suffix == "voice-record" && !props.record_enabled {
         div()
