@@ -18,8 +18,7 @@ impl ToolRegistration {
                     "result": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank account of what this work produced or established, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
                     "evidence": {
                         "type": "array",
-                        "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
-                        "description": "Optional internal Hull artifact references explicitly provided to you, up to the disclosed Store bound. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. The combined JSON result and evidence must fit the disclosed byte limit. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -65,8 +64,7 @@ impl ToolRegistration {
                     "reason": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank reason the whole task was canceled, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
                     "evidence": {
                         "type": "array",
-                        "maxItems": hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
-                        "description": "Optional internal Hull artifact references explicitly provided to you, up to the disclosed Store bound. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. The combined JSON reason and evidence must fit the disclosed byte limit. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -361,11 +359,7 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     let empty: [serde_json::Value; 0] = [];
     let evidence = match object.get("evidence") {
         None => &empty[..],
-        Some(serde_json::Value::Array(evidence))
-            if evidence.len() <= hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS =>
-        {
-            evidence.as_slice()
-        }
+        Some(serde_json::Value::Array(evidence)) => evidence.as_slice(),
         Some(_) => return false,
     };
     !text.trim().is_empty()
@@ -393,11 +387,10 @@ fn valid_cancellation_arguments(arguments: &CancelWorkArguments) -> bool {
 }
 
 fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
-    evidence.len() <= hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS
-        && !evidence
-            .iter()
-            .enumerate()
-            .any(|(index, artifact)| evidence[..index].contains(artifact))
+    !evidence
+        .iter()
+        .enumerate()
+        .any(|(index, artifact)| evidence[..index].contains(artifact))
         && hull_core::json_size::serialized_json_fits(
             &(result, evidence),
             hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES,
@@ -409,9 +402,8 @@ fn invalid_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_outcome".into(),
         message: format!(
-            "completion needs a nonblank result of at most {} UTF-8 bytes, up to {} distinct attached evidence references, and at most {} bytes for the combined JSON result and evidence; this call recorded no outcome",
+            "completion needs a nonblank result of at most {} UTF-8 bytes, distinct attached evidence references, and at most {} bytes for the combined JSON result and evidence; this call recorded no outcome",
             hull_store::MAX_WORK_OUTCOME_BYTES,
-            hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
             hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
         ),
     }
@@ -421,9 +413,8 @@ fn invalid_cancellation_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_cancellation".into(),
         message: format!(
-            "cancellation needs a nonblank reason of at most {} UTF-8 bytes, up to {} distinct attached evidence references, and at most {} bytes for the combined JSON reason and evidence; this call recorded no outcome",
+            "cancellation needs a nonblank reason of at most {} UTF-8 bytes, distinct attached evidence references, and at most {} bytes for the combined JSON reason and evidence; this call recorded no outcome",
             hull_store::MAX_WORK_OUTCOME_BYTES,
-            hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS,
             hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
         ),
     }

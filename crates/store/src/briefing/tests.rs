@@ -128,7 +128,7 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
 }
 
 #[test]
-fn completion_rejects_more_evidence_than_readers_support_without_mutating_task() {
+fn evidence_above_prior_count_limit_reaches_snapshot_and_briefing() {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("evidence-count.sqlite3")).unwrap();
     let project = ProjectId::new();
@@ -140,24 +140,44 @@ fn completion_rejects_more_evidence_than_readers_support_without_mutating_task()
         .create_seat(project, owner, "owner", "worker")
         .unwrap();
     let task = create_work(&store, project, owner);
-    let before = store.work_snapshot(project, task, 100).unwrap();
-    let evidence = (0..=MAX_WORK_OUTCOME_EVIDENCE_REFS)
+    let interval = AwayIntervalId::new();
+    store
+        .set_presence(hull_core::SetPresenceInput {
+            command_id: CommandId::new(),
+            actor: Actor::User,
+            expected_revision: AwayPolicyRevision::FIRST,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .unwrap();
+    let evidence = (0..40)
         .map(|index| ArtifactRef {
-            path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
+            path: ProjectRelativePath::new(format!("proof/{index:03}.txt")).unwrap(),
             content_hash: ContentHash::sha256(index.to_string().as_bytes()),
             media_type: None,
             integrity_commitment: None,
         })
-        .collect();
+        .collect::<Vec<_>>();
 
-    let result = store.complete_work_with_evidence(task, owner, evidence);
+    store
+        .complete_work_with_evidence(task, owner, evidence.clone())
+        .unwrap();
 
-    assert!(matches!(result, Err(StoreError::LimitExceeded)));
-    let after = store.work_snapshot(project, task, 100).unwrap();
-    assert_eq!(after.state, crate::TaskState::Pending);
-    assert!(after.evidence.is_empty());
-    assert!(after.completion.is_none());
-    assert_eq!(after, before);
+    let snapshot = store.work_snapshot(project, task, 100).unwrap();
+    assert_eq!(snapshot.evidence.len(), evidence.len());
+    let briefing = store
+        .away_briefing(AwayBriefingInput {
+            interval,
+            authorized_projects: vec![project],
+            include_host: false,
+        })
+        .unwrap();
+    let item = briefing
+        .items
+        .iter()
+        .find(|item| item.task == Some(task))
+        .expect("completed task appears in briefing");
+    assert_eq!(item.evidence, evidence);
 }
 
 #[test]
@@ -174,11 +194,11 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
         .unwrap();
     let task = create_work(&store, project, owner);
     let before = store.work_snapshot(project, task, 100).unwrap();
-    let evidence = (0..MAX_WORK_OUTCOME_EVIDENCE_REFS)
+    let evidence = (0..2)
         .map(|index| ArtifactRef {
             path: ProjectRelativePath::new(format!("proof/{index}.txt")).unwrap(),
             content_hash: ContentHash::sha256(index.to_string().as_bytes()),
-            media_type: Some("x".repeat(40_000)),
+            media_type: Some("x".repeat(600_000)),
             integrity_commitment: None,
         })
         .collect();
@@ -232,23 +252,6 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
         store.work_snapshot(project, task, 50),
         Err(StoreError::LimitExceeded)
     ));
-    assert!(matches!(
-        store.away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        }),
-        Err(StoreError::LimitExceeded)
-    ));
-
-    let excessive_count = format!("[{}]", vec!["null"; MAX_BRIEFING_EVIDENCE + 1].join(","));
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute(
-            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
-            params![excessive_count, task.to_string()],
-        )
-        .unwrap();
     assert!(matches!(
         store.away_briefing(AwayBriefingInput {
             interval,
@@ -484,33 +487,29 @@ fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
         .unwrap();
     let task = create_work(&store, project, owner);
     let connection = rusqlite::Connection::open(&path).unwrap();
-    for evidence_json in [
-        format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1)),
-        format!("[{}]", vec!["null"; MAX_BRIEFING_EVIDENCE + 1].join(",")),
-    ] {
-        connection
-            .execute(
-                "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
-                params![evidence_json, task.to_string()],
-            )
-            .unwrap();
-        let evidence = ArtifactRef {
-            path: ProjectRelativePath::new("proof/done.txt").unwrap(),
-            content_hash: ContentHash::sha256(b"done"),
-            media_type: None,
-            integrity_commitment: None,
-        };
-        assert!(matches!(
-            store.complete_work_with_evidence(task, owner, vec![evidence],),
-            Err(StoreError::LimitExceeded)
-        ));
-        let state: String = connection
-            .query_row(
-                "SELECT state FROM tasks WHERE id=?1",
-                [task.to_string()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(state, "pending");
-    }
+    let evidence_json = format!("[\"{}\"]", "x".repeat(MAX_WORK_EVIDENCE_BYTES + 1));
+    connection
+        .execute(
+            "UPDATE tasks SET evidence_json=?1 WHERE id=?2",
+            params![evidence_json, task.to_string()],
+        )
+        .unwrap();
+    let evidence = ArtifactRef {
+        path: ProjectRelativePath::new("proof/done.txt").unwrap(),
+        content_hash: ContentHash::sha256(b"done"),
+        media_type: None,
+        integrity_commitment: None,
+    };
+    assert!(matches!(
+        store.complete_work_with_evidence(task, owner, vec![evidence],),
+        Err(StoreError::LimitExceeded)
+    ));
+    let state: String = connection
+        .query_row(
+            "SELECT state FROM tasks WHERE id=?1",
+            [task.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "pending");
 }

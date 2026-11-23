@@ -11,9 +11,6 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 pub const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_WORK_OUTCOME_BYTES: usize = MAX_WORK_OUTCOME_PAYLOAD_BYTES;
-/// Shared per-task evidence bound used by outcome writes, snapshots, and briefings.
-pub const MAX_WORK_OUTCOME_EVIDENCE_REFS: usize = 32;
-
 struct WorkOutcomeDeclaration {
     task: TaskId,
     run: RunId,
@@ -27,11 +24,10 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
     if result.trim().is_empty() || result.contains('\0') || result.len() > MAX_WORK_OUTCOME_BYTES {
         return Err(StoreError::InvalidWorkOutcomeInput);
     }
-    if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS
-        || evidence
-            .iter()
-            .enumerate()
-            .any(|(index, reference)| evidence[..index].contains(reference))
+    if evidence
+        .iter()
+        .enumerate()
+        .any(|(index, reference)| evidence[..index].contains(reference))
     {
         return Err(StoreError::WorkEvidenceMismatch);
     }

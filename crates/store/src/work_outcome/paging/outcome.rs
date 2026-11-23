@@ -1,4 +1,4 @@
-use super::super::{MAX_WORK_OUTCOME_EVIDENCE_REFS, MAX_WORK_OUTCOME_PAYLOAD_BYTES};
+use super::super::MAX_WORK_OUTCOME_PAYLOAD_BYTES;
 use crate::{ProjectId, StoreError, TaskId};
 use hull_core::{
     ArtifactRef, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
@@ -281,9 +281,6 @@ fn declaration_for(
     let evidence_json = evidence_json.ok_or(StoreError::MalformedRecord)?;
     let evidence: Vec<ArtifactRef> = serde_json::from_str(evidence_json)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-        return Err(StoreError::LimitExceeded);
-    }
     Ok(Declaration {
         kind,
         revision,
