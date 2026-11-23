@@ -1,6 +1,6 @@
 use super::{
-    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, render_tool_card_title,
-    tool_call_status, visible_tool_call_title,
+    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status,
+    visible_tool_call_title,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
@@ -44,6 +44,40 @@ pub(super) fn render_collapsed_success_tool_row(
         )
 }
 
+fn render_tool_card_title(
+    name: &str,
+    preview: Option<&str>,
+    title_color: gpui::Rgba,
+    title_size: f32,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let theme = cx.hull_theme();
+    let mut title = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::XXS))
+        .text_left()
+        .text_size(px(title_size))
+        .font_weight(gpui::FontWeight::NORMAL)
+        .text_color(title_color)
+        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
+
+    if let Some(preview) = preview {
+        title = title.child(
+            div()
+                .min_w_0()
+                .text_size(px(crate::theme::META_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .text_ellipsis()
+                .child(preview.to_owned()),
+        );
+    }
+    title
+}
+
 pub(super) fn render_tool_call_row(
     name: &str,
     file_details: Option<&ToolFileCardDetails>,
@@ -67,6 +101,11 @@ pub(super) fn render_tool_call_row(
         status_color
     } else {
         cx.hull_theme().text_muted
+    };
+    let title_size = if failed_or_denied {
+        crate::theme::BODY_SIZE
+    } else {
+        crate::theme::META_SIZE
     };
     let status_icon = match result {
         Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
@@ -93,6 +132,7 @@ pub(super) fn render_tool_call_row(
             &title,
             file_details.and_then(|details| details.preview.as_deref()),
             title_color,
+            title_size,
             cx,
         ))
         .child(div().flex_none().child(disclosure_icon))

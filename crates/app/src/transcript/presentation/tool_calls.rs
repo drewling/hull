@@ -139,8 +139,11 @@ fn render_tool_call_card(
         button
             .w_full()
             .min_w_0()
+            .when(failed_or_denied, |this| {
+                this.h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+            })
             .when(!expanded && failed_or_denied, |this| {
-                this.pr(px(crate::theme::spacing::XXS))
+                this.pr(px(crate::theme::spacing::XS))
             })
     };
     let mut card = div().w_full().py(px(crate::theme::spacing::XS));
@@ -151,6 +154,16 @@ fn render_tool_call_card(
     } else {
         card.px(px(crate::theme::spacing::MD))
     };
+    if failed_or_denied {
+        let row_width = if render_context.window.bounds().size.width
+            < px(crate::theme::TOOL_ROW_NARROW_BREAKPOINT)
+        {
+            crate::theme::NARROW_TOOL_ROW_MAX_WIDTH
+        } else {
+            crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH
+        };
+        card = card.max_w(px(row_width + 2.0 * crate::theme::spacing::MD));
+    }
     card = card.child(button);
     if expanded {
         let details = tool_result_details_text(result);
@@ -159,7 +172,7 @@ fn render_tool_call_card(
             let result_card = if denied {
                 div()
                     .w_full()
-                    .mt(px(crate::theme::spacing::SM))
+                    .mt(px(crate::theme::spacing::XS))
                     .pb(px(crate::theme::spacing::SM))
                     .child(result_block)
             } else {
@@ -172,39 +185,6 @@ fn render_tool_call_card(
         }
     }
     card
-}
-
-fn render_tool_card_title(
-    name: &str,
-    preview: Option<&str>,
-    title_color: gpui::Rgba,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let mut title = div()
-        .min_w_0()
-        .flex_1()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::XXS))
-        .text_left()
-        .text_size(px(crate::theme::META_SIZE))
-        .font_weight(gpui::FontWeight::NORMAL)
-        .text_color(title_color)
-        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
-
-    if let Some(preview) = preview {
-        title = title.child(
-            div()
-                .min_w_0()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(preview.to_owned()),
-        );
-    }
-    title
 }
 
 fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static str, gpui::Rgba) {
@@ -275,7 +255,11 @@ fn render_tool_result_block(
             crate::theme::spacing::SM
         }))
         .py(px(crate::theme::spacing::XS))
-        .text_size(px(crate::theme::META_SIZE))
+        .text_size(px(if failed_or_denied {
+            crate::theme::LABEL_SIZE
+        } else {
+            crate::theme::META_SIZE
+        }))
         .text_color(theme.text);
     if !failed_or_denied {
         content = content.font_family("Menlo");
