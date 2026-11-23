@@ -51,7 +51,7 @@ use hull_core::{
 use hull_runtime::{AnswerDecisionInput, DecisionInboxFilter};
 
 use crate::{
-    decisions::{InboxState, InboxStatus},
+    decisions::{InboxState, InboxStatus, InboxTab},
     hull_row::HullRow,
     notices::Notices,
     runtime_data::{
@@ -238,9 +238,9 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         let filter_changed =
-            project_scope.is_some() && self.state.filter != DecisionInboxFilter::WaitingOnYou;
+            project_scope.is_some() && self.state.filter != InboxTab::NeedsYou;
         if project_scope.is_some() {
-            self.state.change_filter(DecisionInboxFilter::WaitingOnYou);
+            self.state.change_filter(InboxTab::NeedsYou);
         }
         if self.project_scope == project_scope && !filter_changed {
             return;
@@ -297,7 +297,13 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut view = Self::build(data, initial_filter, project_scope, window, cx);
+        let mut view = Self::build(
+            data,
+            InboxTab::from_filter(initial_filter),
+            project_scope,
+            window,
+            cx,
+        );
         view._clock = Some(Self::start_clock(cx));
         view.reload(false, cx);
         cx.on_next_frame(window, Self::focus);
@@ -318,7 +324,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (project, seat, run, message, call) = target;
-        let mut view = Self::build(data, DecisionInboxFilter::WaitingOnYou, project, window, cx);
+        let mut view = Self::build(data, InboxTab::NeedsYou, project, window, cx);
         view.inline = true;
         view.inline_source = Some((seat, run, message, call));
         view.state.status = InboxStatus::Ready;
@@ -328,7 +334,7 @@ impl DecisionsView {
 
     fn build(
         data: RuntimeHostData,
-        initial_filter: DecisionInboxFilter,
+        initial_filter: InboxTab,
         project_scope: Option<ProjectId>,
         window: &mut Window,
         cx: &mut Context<Self>,

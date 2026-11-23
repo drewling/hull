@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use tokio::sync::oneshot;
 
 use super::{
-    CommandId, Context, DecisionId, DecisionsView, InboxStatus, ProjectId, ProjectLoadError,
+    CommandId, Context, DecisionId, DecisionsView, InboxStatus, InboxTab, ProjectId,
+    ProjectLoadError,
     inbox_query_project_ids, load_project_seat_names, load_workspace_projects, read_error,
 };
 
@@ -191,8 +192,10 @@ impl DecisionsView {
                 projects: query_ids.clone(),
                 include_host: project_scope.is_none(),
             };
-            let result = data.load_inbox(request, query(), filter, cursor).await;
-            let handling = if !append && filter == hull_runtime::DecisionInboxFilter::WaitingOnYou {
+            let result = data
+                .load_inbox(request, query(), filter.runtime_filter(), cursor)
+                .await;
+            let handling = if !append && filter == InboxTab::NeedsYou {
                 Some(data.load_handling_inbox(query(), previously_loaded).await)
             } else {
                 None

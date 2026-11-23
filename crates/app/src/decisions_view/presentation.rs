@@ -58,7 +58,7 @@ impl DecisionsView {
 
     fn select_filter(
         &mut self,
-        filter: DecisionInboxFilter,
+        filter: InboxTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -103,9 +103,9 @@ impl DecisionsView {
             (
                 0usize,
                 waiting_label.as_str(),
-                DecisionInboxFilter::WaitingOnYou,
+                InboxTab::NeedsYou,
             ),
-            (1, INBOX_FILTER_ORDER[1], DecisionInboxFilter::Answered),
+            (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;
             let mut button = Button::new(("inbox-tab", index))
