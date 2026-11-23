@@ -4,6 +4,9 @@
 # "deny" in Cargo.toml [workspace.lints.clippy] and remove it from this list.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+CARGO_TARGET_DIR=$(scripts/worktree-cargo-target)
+export CARGO_TARGET_DIR
+printf 'CARGO_TARGET_DIR=%s\n' "$CARGO_TARGET_DIR" >&2
 lints="panic indexing_slicing let_underscore_future \
 allow_attributes allow_attributes_without_reason too_many_lines too_many_arguments \
 fn_params_excessive_bools struct_excessive_bools disallowed_methods needless_pass_by_value"

@@ -27,4 +27,4 @@ jobs:
         run: |
           export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
           # Build both the app and CLI so UI-capture stores can be seeded with the current schema.
-          scripts/ui-capture/dev.sh build
+          HULL_DEV_TARGET="$HOME/.hull-target-dev" scripts/ui-capture/dev.sh build
