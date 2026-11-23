@@ -245,7 +245,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
