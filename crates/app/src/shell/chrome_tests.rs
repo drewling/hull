@@ -1,5 +1,5 @@
 use super::*;
-use crate::sidebar::PROJECT_PAGE_SIZE;
+use crate::{sidebar::PROJECT_PAGE_SIZE, test_wait::RealCondition as _};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 use hull_runtime::Store as ProjectStore;
 
@@ -1119,9 +1119,12 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         sidebar
     });
     window
-        .condition(&sidebar, |sidebar, _| {
-            sidebar.projects().len() == PROJECT_PAGE_SIZE
-        })
+        .real_condition(
+            &sidebar,
+            std::time::Duration::from_secs(3),
+            "project switcher initial page",
+            |sidebar, _| sidebar.projects().len() == PROJECT_PAGE_SIZE,
+        )
         .await;
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
@@ -1138,14 +1141,24 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
     scroll_switcher_to_bottom(window);
     click_switcher_item(window, "Load more projects");
     window
-        .condition(&shell, |_, _| failures.get() > before)
+        .real_condition(
+            &shell,
+            std::time::Duration::from_secs(3),
+            "project switcher load-more failure notification",
+            |_, _| failures.get() > before,
+        )
         .await;
     assert_switcher_failure(window, "Couldn't load more projects");
     retry_failed_switcher(window, &shell, &failures, "Couldn't load more projects").await;
     let before = failures.get();
     window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx)));
     window
-        .condition(&shell, |_, _| failures.get() > before)
+        .real_condition(
+            &shell,
+            std::time::Duration::from_secs(3),
+            "project switcher refresh failure notification",
+            |_, _| failures.get() > before,
+        )
         .await;
     assert_switcher_failure(window, "Couldn't refresh projects");
     retry_failed_switcher(window, &shell, &failures, "Couldn't refresh projects").await;
@@ -1210,7 +1223,12 @@ async fn retry_failed_switcher(
     scroll_switcher_to_bottom(window);
     click_switcher_item(window, "Retry loading projects");
     window
-        .condition(shell, |_, _| failures.get() > before)
+        .real_condition(
+            shell,
+            std::time::Duration::from_secs(3),
+            "project switcher retry failure notification",
+            |_, _| failures.get() > before,
+        )
         .await;
     assert_switcher_failure(window, label);
 }
