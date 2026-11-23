@@ -1,7 +1,7 @@
 use crate::StoreError;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
-use sha2_legacy::Sha256;
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use std::{
     ffi::CString,
     fs::File,
