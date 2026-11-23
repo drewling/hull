@@ -73,29 +73,30 @@ impl Store {
 
     /// Applies a folder-authored project graph in one transaction, preserving runtime state.
     ///
-    /// File values replace definition fields for matching IDs and create missing rows. Omitted
-    /// rows are retained because their runtime history may still reference them. Runs, messages,
-    /// todos, active-work state, and last-active data are never written by this operation.
+    /// File values replace definition fields for matching IDs and create missing rows. A missing
+    /// lead ID leaves Runtime-owned lead lifecycle state unchanged. Omitted rows are retained
+    /// because their runtime history may still reference them. Runs, messages, todos, active-work
+    /// state, and last-active data are never written by this operation.
     ///
     /// # Errors
     /// Returns an error for an invalid graph, a project/root or ID conflict, or a database failure.
     pub fn sync_project_team_definition(
         &self,
         root: &Path,
-        definition: ProjectTeamDefinition,
+        definition: &ProjectTeamDefinition,
     ) -> Result<ProjectTeamDefinitionSyncOutcome, StoreError> {
-        validate_definition(root, &definition)?;
+        validate_definition(root, definition)?;
         let root = super::project_paths::canonical_project_root(root)?;
         let root_text = root.to_str().ok_or(StoreError::InvalidProjectRoot)?;
         let name = normalize_project_name(&definition.name)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let created = ensure_project(&transaction, &definition, &name, root_text)?;
-            upsert_pods(&transaction, &definition)?;
-            upsert_seats(&transaction, &definition)?;
-            upsert_missions(&transaction, &definition)?;
-            sync_project_lead(&transaction, &definition)?;
+            let created = ensure_project(&transaction, definition, &name, root_text)?;
+            upsert_pods(&transaction, definition)?;
+            upsert_seats(&transaction, definition)?;
+            upsert_missions(&transaction, definition)?;
+            sync_project_lead(&transaction, definition)?;
             transaction.commit()?;
             Ok(if created {
                 ProjectTeamDefinitionSyncOutcome::Created
@@ -373,11 +374,6 @@ fn sync_project_lead(
     definition: &ProjectTeamDefinition,
 ) -> Result<(), StoreError> {
     let Some(lead) = definition.project_lead_seat_id else {
-        transaction.execute(
-            "UPDATE projects SET lead_state='uninitialized',lead_seat_id=NULL
-             WHERE id=?1 AND lead_state='designated'",
-            [definition.project.to_string()],
-        )?;
         return Ok(());
     };
     let lead_exists: bool = transaction.query_row(

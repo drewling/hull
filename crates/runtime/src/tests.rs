@@ -577,8 +577,14 @@ pub(crate) async fn create_project_and_task(
     seat: SeatId,
     task: TaskId,
 ) {
+    let project_root = runtime
+        .inner
+        .artifact_root
+        .join("test-projects")
+        .join(project.to_string());
+    std::fs::create_dir_all(&project_root).unwrap();
     runtime
-        .create_project(project, "fixture".into(), std::env::temp_dir())
+        .create_project(project, "fixture".into(), project_root)
         .await
         .unwrap();
     create_test_seat(runtime, project, seat).await;

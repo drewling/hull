@@ -1332,7 +1332,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         tool_turn(
             "bounded",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":3}),
+            serde_json::json!({"project_id":target, "max_entries":4}),
         ),
         tool_turn(
             "escape",
@@ -1358,7 +1358,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         tool_turn(
             "hull",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":3}),
+            serde_json::json!({"project_id":target, "max_entries":4}),
         ),
         text_turn("hull done"),
         tool_turn(
@@ -1435,7 +1435,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         let outcomes = requests[5].messages.iter().flat_map(Message::content).filter_map(|block| {
             if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
         }).collect::<Vec<_>>();
-        assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))));
+        assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))), "first list result: {:?}", outcomes.first());
         assert!(matches!(outcomes.get(1), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
         assert!(matches!(outcomes.get(2), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
         assert!(matches!(outcomes.get(3), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "project_unavailable"));

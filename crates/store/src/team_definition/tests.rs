@@ -9,7 +9,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     let mut definition = team_definition();
     assert_eq!(
         store
-            .sync_project_team_definition(project_root.path(), definition.clone())
+            .sync_project_team_definition(project_root.path(), &definition)
             .unwrap(),
         ProjectTeamDefinitionSyncOutcome::Created
     );
@@ -37,7 +37,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     definition.missions[0].goal = Some("Edited goal".to_owned());
     assert_eq!(
         store
-            .sync_project_team_definition(project_root.path(), definition.clone())
+            .sync_project_team_definition(project_root.path(), &definition)
             .unwrap(),
         ProjectTeamDefinitionSyncOutcome::Updated
     );
@@ -68,13 +68,33 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
 }
 
 #[test]
+fn folder_definition_without_lead_preserves_runtime_designation() {
+    let data = tempfile::tempdir().expect("temporary Store data");
+    let project_root = tempfile::tempdir().expect("project folder");
+    let store = Store::open(data.path().join("store.sqlite")).expect("open Store");
+    let definition = team_definition();
+    store
+        .sync_project_team_definition(project_root.path(), &definition)
+        .unwrap();
+
+    let mut without_file_lead = definition.clone();
+    without_file_lead.project_lead_seat_id = None;
+    store
+        .sync_project_team_definition(project_root.path(), &without_file_lead)
+        .unwrap();
+
+    let designation = store.project_lead_designation(definition.project).unwrap();
+    assert_eq!(designation.seat, definition.project_lead_seat_id);
+}
+
+#[test]
 fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_project() {
     let data = tempfile::tempdir().expect("temporary Store data");
     let project_root = tempfile::tempdir().expect("project folder");
     let store = Store::open(data.path().join("store.sqlite")).expect("open Store");
     let definition = team_definition();
     store
-        .sync_project_team_definition(project_root.path(), definition.clone())
+        .sync_project_team_definition(project_root.path(), &definition)
         .unwrap();
 
     let extra_seat = ProjectTeamSeat {
@@ -87,10 +107,10 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     let mut expanded = definition.clone();
     expanded.seats.push(extra_seat.clone());
     store
-        .sync_project_team_definition(project_root.path(), expanded)
+        .sync_project_team_definition(project_root.path(), &expanded)
         .unwrap();
     store
-        .sync_project_team_definition(project_root.path(), definition.clone())
+        .sync_project_team_definition(project_root.path(), &definition)
         .unwrap();
     assert!(
         store
@@ -104,7 +124,7 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     let mut another = definition;
     another.project = ProjectId::new();
     assert!(matches!(
-        store.sync_project_team_definition(project_root.path(), another),
+        store.sync_project_team_definition(project_root.path(), &another),
         Err(StoreError::ProjectDefinitionConflict)
     ));
 }

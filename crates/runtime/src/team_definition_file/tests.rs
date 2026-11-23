@@ -171,6 +171,139 @@ async fn project_roster_applies_authored_team_file_before_reading_store_roster()
 }
 
 #[tokio::test]
+async fn project_rename_is_written_through_before_the_next_roster_read() {
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    runtime
+        .project_roster(project, 10)
+        .await
+        .expect("materialize team file");
+
+    runtime
+        .rename_project(project, "Renamed project".to_owned())
+        .await
+        .expect("rename project");
+    let ProjectTeamFileStatus::Found(definition) =
+        read_project_team_file(&bound_root(&root)).status
+    else {
+        panic!("Runtime should keep a valid team definition");
+    };
+    assert_eq!(definition.name, "Renamed project");
+    let (roster, issue) = runtime
+        .project_roster_with_team_definition_issue(project, 10)
+        .await
+        .expect("read renamed roster");
+    assert_eq!(roster.project.name, "Renamed project");
+    assert_eq!(issue, None);
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn team_file_write_failure_rolls_back_existing_definition_changes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    runtime
+        .project_roster(project, 10)
+        .await
+        .expect("materialize team file");
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let original = fs::read(&path).expect("team file bytes");
+    let parent = path.parent().expect("team file directory");
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555))
+        .expect("make team file directory read-only");
+
+    let result = runtime
+        .rename_project(project, "Unpersisted project".to_owned())
+        .await;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o755))
+        .expect("restore team file directory permissions");
+    assert!(matches!(
+        result,
+        Err(RuntimeError::ProjectTeamDefinitionSyncFailed)
+    ));
+    assert_eq!(fs::read(path).expect("preserved team file"), original);
+    let (roster, issue) = runtime
+        .project_roster_with_team_definition_issue(project, 10)
+        .await
+        .expect("read project after failed write");
+    assert_eq!(roster.project.name, "Store graph");
+    assert_eq!(issue, Some(ProjectTeamDefinitionIssueKind::SyncWriteFailed));
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn team_file_write_failure_keeps_a_new_store_seat_for_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("runtime directory");
+    let root = directory.path().join("project");
+    fs::create_dir(&root).expect("project root");
+    let runtime = open_runtime(&directory);
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Store graph".to_owned(), root.clone())
+        .await
+        .expect("create project");
+    runtime
+        .project_roster(project, 10)
+        .await
+        .expect("materialize team file");
+
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let original = fs::read(&path).expect("team file bytes");
+    let parent = path.parent().expect("team file directory");
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555))
+        .expect("make team file directory read-only");
+    let seat = SeatId::new();
+    let result = runtime
+        .create_seat(project, seat, "Worker".to_owned(), "implementer".to_owned())
+        .await;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o755))
+        .expect("restore team file directory permissions");
+
+    assert!(result.is_ok());
+    assert_eq!(fs::read(&path).expect("preserved team file"), original);
+    let roster = runtime
+        .project_roster(project, 10)
+        .await
+        .expect("retry team-file sync");
+    assert!(roster.seats.iter().any(|candidate| candidate.id == seat));
+    assert!(
+        fs::read_to_string(path)
+            .expect("retried team file")
+            .contains("name = \"Worker\"")
+    );
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("shutdown Runtime");
+}
+
+#[tokio::test]
 async fn missing_team_file_is_materialized_from_store_graph() {
     let directory = tempfile::tempdir().expect("runtime directory");
     let root = directory.path().join("project");
@@ -214,11 +347,12 @@ async fn invalid_team_file_falls_back_to_store_and_preserves_bytes() {
     let path = root.join(TEAM_DEFINITION_FILE_PATH);
     let original = fs::read(&path).expect("invalid team file bytes");
 
-    let roster = runtime
-        .project_roster(project, 10)
+    let (roster, issue) = runtime
+        .project_roster_with_team_definition_issue(project, 10)
         .await
         .expect("invalid file must not block roster");
     assert_eq!(roster.project.name, "Store graph");
+    assert_eq!(issue, Some(ProjectTeamDefinitionIssueKind::InvalidFile));
     assert_eq!(fs::read(path).expect("preserved team file"), original);
     runtime
         .shutdown(ShutdownMode::Drain)

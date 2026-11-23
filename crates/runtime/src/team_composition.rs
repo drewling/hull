@@ -1,3 +1,4 @@
+use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
     RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput,
@@ -108,9 +109,13 @@ pub(super) async fn create_mission(
         done_condition: arguments.done_condition,
     };
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.create_mission_for_run_owner(input, run, owner)
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| store.create_mission_for_run_owner(input, run, owner),
+        )
         .await
     {
         Ok(_) => success(format!("Created mission {mission}.")),
@@ -155,9 +160,13 @@ pub(super) async fn create_slice(
         name: arguments.name,
     };
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.create_slice_for_run_owner(input, run, owner)
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| store.create_slice_for_run_owner(input, run, owner),
+        )
         .await
     {
         Ok(_) => success(format!("Created slice {slice}.")),
@@ -229,20 +238,26 @@ pub(super) async fn create_seat(
         }
     };
     let created = runtime
-        .store_change(Some(project), None, move |store| {
-            store.create_seat_for_run(
-                hull_core::CreateSeatInput {
-                    project,
-                    seat,
-                    name,
-                    role: "worker".into(),
-                    actor: Actor::Seat(actor),
-                    initial_model,
-                },
-                run,
-                owner,
-            )
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| {
+                store.create_seat_for_run(
+                    hull_core::CreateSeatInput {
+                        project,
+                        seat,
+                        name,
+                        role: "worker".into(),
+                        actor: Actor::Seat(actor),
+                        initial_model,
+                    },
+                    run,
+                    owner,
+                )
+            },
+        )
         .await;
     if let Err(error) = created {
         return seat_command_failure(error);
@@ -256,9 +271,13 @@ pub(super) async fn create_seat(
             actor: Actor::Seat(actor),
         };
         if runtime
-            .store_change(Some(project), None, move |store| {
-                store.set_seat_pod_for_run_owner(assignment, run, owner)
-            })
+            .store_change_with_team_definition(
+                project,
+                Some(project),
+                None,
+                ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+                move |store| store.set_seat_pod_for_run_owner(assignment, run, owner),
+            )
             .await
             .is_err()
         {
@@ -453,18 +472,24 @@ pub(super) async fn create_pod(
     };
     let name = name.to_owned();
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.create_pod_for_run_owner(
-                CreatePodInput {
-                    project,
-                    pod,
-                    name,
-                    actor: Actor::Seat(actor),
-                },
-                run,
-                owner,
-            )
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| {
+                store.create_pod_for_run_owner(
+                    CreatePodInput {
+                        project,
+                        pod,
+                        name,
+                        actor: Actor::Seat(actor),
+                    },
+                    run,
+                    owner,
+                )
+            },
+        )
         .await
     {
         Ok(_) => success(format!("Created pod {pod}.")),
@@ -495,18 +520,24 @@ pub(super) async fn set_seat_pod(
         .pod
         .map_or_else(|| "Ungrouped".to_owned(), |pod| pod.to_string());
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.set_seat_pod_for_run_owner(
-                SetSeatPodInput {
-                    project,
-                    seat: arguments.seat,
-                    pod: arguments.pod,
-                    actor: Actor::Seat(actor),
-                },
-                run,
-                owner,
-            )
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| {
+                store.set_seat_pod_for_run_owner(
+                    SetSeatPodInput {
+                        project,
+                        seat: arguments.seat,
+                        pod: arguments.pod,
+                        actor: Actor::Seat(actor),
+                    },
+                    run,
+                    owner,
+                )
+            },
+        )
         .await
     {
         Ok(_) => success(format!("Seat {} is now in {assignment}.", arguments.seat)),
@@ -535,18 +566,24 @@ pub(super) async fn rename_pod(
     };
     let pod = arguments.pod;
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.rename_pod_for_run_owner(
-                RenamePodInput {
-                    project,
-                    pod,
-                    name: arguments.name,
-                    actor: Actor::Seat(actor),
-                },
-                run,
-                owner,
-            )
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| {
+                store.rename_pod_for_run_owner(
+                    RenamePodInput {
+                        project,
+                        pod,
+                        name: arguments.name,
+                        actor: Actor::Seat(actor),
+                    },
+                    run,
+                    owner,
+                )
+            },
+        )
         .await
     {
         Ok(_) => success(format!("Renamed pod {pod}.")),
@@ -575,18 +612,24 @@ pub(super) async fn rename_seat(
     };
     let seat = arguments.seat;
     match runtime
-        .store_change(Some(project), None, move |store| {
-            store.rename_seat_for_run_owner(
-                RenameSeatInput {
-                    project,
-                    seat,
-                    name: arguments.name,
-                    actor: Actor::Seat(actor),
-                },
-                run,
-                owner,
-            )
-        })
+        .store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| {
+                store.rename_seat_for_run_owner(
+                    RenameSeatInput {
+                        project,
+                        seat,
+                        name: arguments.name,
+                        actor: Actor::Seat(actor),
+                    },
+                    run,
+                    owner,
+                )
+            },
+        )
         .await
     {
         Ok(_) => success(format!("Renamed seat {seat}.")),
