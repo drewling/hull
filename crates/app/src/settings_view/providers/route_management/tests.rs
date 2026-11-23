@@ -461,7 +461,7 @@ async fn wait_for_route_management_state(
     predicate: impl Fn(&SettingsView) -> bool,
 ) {
     window
-        .real_condition(settings, Duration::from_secs(30), expected, |view, _| {
+        .real_condition_for(settings, Duration::from_secs(30), expected, |view, _| {
             predicate(view)
         })
         .await;

@@ -1119,12 +1119,9 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         sidebar
     });
     window
-        .real_condition(
-            &sidebar,
-            std::time::Duration::from_secs(3),
-            "project switcher initial page",
-            |sidebar, _| sidebar.projects().len() == PROJECT_PAGE_SIZE,
-        )
+        .real_condition(&sidebar, "project switcher initial page", |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
         .await;
     let switcher = project_switcher_bounds(window)[0];
     window.simulate_click(switcher.center(), Modifiers::default());
@@ -1143,7 +1140,6 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
     window
         .real_condition(
             &shell,
-            std::time::Duration::from_secs(3),
             "project switcher load-more failure notification",
             |_, _| failures.get() > before,
         )
@@ -1155,7 +1151,6 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
     window
         .real_condition(
             &shell,
-            std::time::Duration::from_secs(3),
             "project switcher refresh failure notification",
             |_, _| failures.get() > before,
         )
@@ -1225,7 +1220,6 @@ async fn retry_failed_switcher(
     window
         .real_condition(
             shell,
-            std::time::Duration::from_secs(3),
             "project switcher retry failure notification",
             |_, _| failures.get() > before,
         )
