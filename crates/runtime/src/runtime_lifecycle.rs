@@ -26,15 +26,15 @@ impl Runtime {
             let registered = self.inner.run_registered.notified();
             tokio::pin!(registered);
             registered.as_mut().enable();
-            let active = self
-                .inner
-                .active
-                .lock()
-                .map_err(|_| RuntimeError::StoreWorkerFailed)?
-                .iter()
-                .map(|(id, run)| (*id, run.clone()))
-                .collect::<Vec<_>>();
             if mode == ShutdownMode::CancelActive {
+                let active = self
+                    .inner
+                    .active
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?
+                    .iter()
+                    .map(|(id, run)| (*id, run.clone()))
+                    .collect::<Vec<_>>();
                 for (_, run) in &active {
                     run.cancellation.cancel();
                 }
