@@ -16,7 +16,7 @@ use hull_core::{
     Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, ProjectLeadState,
     ProjectRelativePath, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, SetSeatPodInput,
     SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
-    ToolCallId, ToolOutcome, ToolResult,
+    ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -34,6 +34,7 @@ enum CaptureFixture {
     RevokedLead,
     AskUserResult,
     SavedSummary,
+    Delegation,
     Away,
     AwayLong,
     AwayEmpty,
@@ -67,6 +68,8 @@ const TRANSCRIPT: &[(Role, &str)] = &[
 ];
 
 const BUSY_SEAT_SEND_MESSAGE: &str = "After this run finishes, review the current retry behavior.";
+
+const DELEGATION_REQUEST: &str = "Check the release notes for the alpha build and report any gaps.";
 
 const CODE_BLOCK_MESSAGE: &str = r#"```
 plain sample line one
@@ -235,6 +238,10 @@ fn parse_args(
         ),
         Some("--busy-seat-send-fixture") => (
             CaptureFixture::BusySeatSend,
+            args.next().map(PathBuf::from).ok_or(())?,
+        ),
+        Some("--delegation-fixture") => (
+            CaptureFixture::Delegation,
             args.next().map(PathBuf::from).ok_or(())?,
         ),
         Some("--revoked-lead-fixture") => (
@@ -615,6 +622,8 @@ fn seed_transcript(
     let mut last_message = None;
     let transcript: Vec<(Role, &str)> = if fixture == CaptureFixture::CodeBlock {
         vec![(Role::Assistant, CODE_BLOCK_MESSAGE)]
+    } else if fixture == CaptureFixture::Delegation {
+        Vec::new()
     } else {
         TRANSCRIPT
             .iter()
@@ -670,6 +679,55 @@ fn seed_transcript(
             }],
         );
         commit_message(message)?;
+    }
+    if matches!(fixture, CaptureFixture::Delegation) {
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: DELEGATION_REQUEST.into(),
+            }],
+        ))?;
+        let call_id = ToolCallId::new();
+        let call = ToolCall::new(
+            call_id,
+            "send_message",
+            serde_json::json!({ "to": "Reviewer", "message": DELEGATION_REQUEST }),
+        )?;
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![
+                ContentBlock::Text {
+                    text: "I'll send this to Reviewer and report back.".into(),
+                },
+                ContentBlock::ToolCall(call),
+            ],
+        ))?;
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(
+                call_id,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: "Message sent to Reviewer.".into(),
+                    }],
+                },
+            ))],
+        ))?;
+        commit_message(Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: "Reviewer is checking the release notes now.".into(),
+            }],
+        ))?;
+    }
+    if matches!(fixture, CaptureFixture::Delegation) {
+        // The delegation scene ends its run cleanly, so the seat shows no interrupted or restart state.
+        store.finish_run(run, RunState::Completed, seat, None)?;
+        return Ok(());
     }
     let items = capture_seed_todo_items();
     store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {

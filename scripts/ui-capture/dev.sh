@@ -122,6 +122,9 @@ shot|recording)
       fi
       SEED_ARGS=(--code-block-fixture)
     fi
+    if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]]; then
+      SEED_ARGS=(--delegation-fixture)
+    fi
     if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
       if [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
         echo "empty Hull capture cannot use an Away fixture" >&2
