@@ -17,6 +17,30 @@ pub(crate) enum InboxStatus {
     Disconnected,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InboxTab {
+    NeedsYou,
+    Answered,
+}
+
+impl InboxTab {
+    pub const fn from_filter(filter: DecisionInboxFilter) -> Self {
+        match filter {
+            DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => {
+                Self::NeedsYou
+            }
+            DecisionInboxFilter::Answered => Self::Answered,
+        }
+    }
+
+    pub const fn runtime_filter(self) -> DecisionInboxFilter {
+        match self {
+            Self::NeedsYou => DecisionInboxFilter::WaitingOnYou,
+            Self::Answered => DecisionInboxFilter::Answered,
+        }
+    }
+}
+
 /// Count state shared with the sidebar. Unknown data is never rendered as zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxCountState {
@@ -26,7 +50,7 @@ pub(crate) enum InboxCountState {
 }
 
 pub(crate) struct InboxState {
-    pub filter: DecisionInboxFilter,
+    pub filter: InboxTab,
     pub rows: Vec<DecisionSnapshot>,
     pub handling_rows: Vec<DecisionSnapshot>,
     pub handling_count: Option<usize>,
@@ -63,7 +87,7 @@ pub(crate) struct InboxState {
 impl Default for InboxState {
     fn default() -> Self {
         Self {
-            filter: DecisionInboxFilter::WaitingOnYou,
+            filter: InboxTab::NeedsYou,
             rows: vec![],
             handling_rows: vec![],
             handling_count: None,
@@ -100,7 +124,7 @@ impl Default for InboxState {
     }
 }
 impl InboxState {
-    pub fn change_filter(&mut self, filter: DecisionInboxFilter) {
+    pub fn change_filter(&mut self, filter: InboxTab) {
         if self.filter != filter {
             self.select(None);
         }
@@ -139,7 +163,7 @@ impl InboxState {
         self.selection_after_removal = None;
     }
 
-    pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
+    pub fn begin_load(&mut self, filter: InboxTab) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
         self.preserve_selected_load = self
@@ -384,7 +408,7 @@ impl InboxState {
             .into_iter()
             .flat_map(|(_, _, decisions)| decisions)
             .collect();
-        if self.handling_expanded && self.filter == DecisionInboxFilter::WaitingOnYou {
+        if self.handling_expanded && self.filter == InboxTab::NeedsYou {
             visible.extend(self.handling_rows.iter().map(|row| row.request.id));
         }
         visible
@@ -407,7 +431,7 @@ impl InboxState {
                             .iter()
                             .any(|row| row.request.id == r.request.id))
                     && (self.selected_is_direct_detail()
-                        || self.filter == DecisionInboxFilter::WaitingOnYou)
+                        || self.filter == InboxTab::NeedsYou)
                     && r.request
                         .current_holder()
                         .is_some_and(|holder| host || holder == Actor::User)
@@ -482,7 +506,7 @@ impl InboxState {
                 });
                 if !request_unchanged
                     && self.direct_detail_id != Some(decision)
-                    && self.filter != DecisionInboxFilter::Answered
+                    && self.filter != InboxTab::Answered
                     && snapshot.request.state != DecisionState::Open
                 {
                     self.rows.retain(|row| row.request.id != decision);
@@ -525,9 +549,8 @@ impl InboxState {
     }
     pub fn empty_message(&self) -> &'static str {
         match self.filter {
-            DecisionInboxFilter::WaitingOnYou => "Nothing waiting on you",
-            DecisionInboxFilter::InProgressElsewhere => "Nothing in progress elsewhere",
-            DecisionInboxFilter::Answered => "No answered decisions yet",
+            InboxTab::NeedsYou => "Nothing waiting on you",
+            InboxTab::Answered => "No answered decisions yet",
         }
     }
     pub fn begin_answer(&mut self, input: AnswerDecisionInput) -> bool {

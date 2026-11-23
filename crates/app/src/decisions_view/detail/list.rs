@@ -45,7 +45,7 @@ impl DecisionsView {
         } else {
             format!("{requester} · {summary}")
         };
-        let answered = self.state.filter == DecisionInboxFilter::Answered;
+        let answered = self.state.filter == InboxTab::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
         let row_kind = if handling {
@@ -185,11 +185,8 @@ impl DecisionsView {
             list = list.child(loading_state("Loading questions…", cx));
         } else if self.state.rows.is_empty() && self.state.status == InboxStatus::Ready {
             let guidance = match self.state.filter {
-                DecisionInboxFilter::WaitingOnYou => "Questions for you will appear here.",
-                DecisionInboxFilter::InProgressElsewhere => {
-                    "Questions your teammates are handling will appear here."
-                }
-                DecisionInboxFilter::Answered => "Completed decisions will appear here.",
+                InboxTab::NeedsYou => "Questions for you will appear here.",
+                InboxTab::Answered => "Completed decisions will appear here.",
             };
             let scroll_list = div()
                 .id("inbox-list")
@@ -258,7 +255,7 @@ impl DecisionsView {
     }
 
     fn render_handling_group(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.state.filter != DecisionInboxFilter::WaitingOnYou {
+        if self.state.filter != InboxTab::NeedsYou {
             return None;
         }
         if self.state.handling_error && self.state.handling_count.is_none_or(|count| count == 0) {

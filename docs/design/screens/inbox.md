@@ -19,7 +19,7 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | State | What shows |
 |---|---|
 | Loading | Skeleton rows; header and tabs real. |
-| Empty | Per tab, with the Inbox icon: "Nothing waiting on you" / "Questions routed to you will appear here."; "No answered decisions yet" / "Completed decisions will appear here." |
+| Empty | Per tab, with the Inbox icon: "Nothing waiting on you" / "Questions for you will appear here."; "No answered decisions yet" / "Completed decisions will appear here." |
 | Error | "Could not load Inbox" with Retry in place of the list; "Inbox connection stopped" uses the same Retry. |
 | Refresh failed | Keep loaded rows; muted line under the header "Could not refresh Inbox. Showing your last loaded items." |
 | More questions | Ghost "Load more" below the list; a failed page uses the refresh error. The list scrolls alone. |
