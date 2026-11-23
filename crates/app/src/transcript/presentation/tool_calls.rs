@@ -190,9 +190,18 @@ fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static st
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_error),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
+    }
+}
+
+fn visible_tool_call_title(name: &str, result: Option<&ToolResult>) -> String {
+    match result.map(ToolResult::outcome) {
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
+            format!("{name} · Failed")
+        }
+        _ => name.to_owned(),
     }
 }
 
@@ -207,9 +216,6 @@ fn tool_call_status_icon(result: &ToolResult) -> gpui_component::IconName {
 
 fn visible_tool_call_status(result: Option<&ToolResult>) -> Option<&'static str> {
     match result.map(ToolResult::outcome) {
-        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
-            Some("Failed")
-        }
         Some(hull_core::ToolOutcome::Denied { .. }) => Some("Denied"),
         _ => None,
     }
@@ -620,7 +626,11 @@ mod denial_status_tests {
 
             let (status, color) = tool_call_status(Some(&result), cx);
             assert_eq!(status, "Denied");
-            assert_eq!(color, theme.status_waiting);
+            assert_eq!(color, theme.status_error);
+            assert_eq!(
+                visible_tool_call_title("Run checks", Some(&result)),
+                "Run checks"
+            );
             assert_eq!(visible_tool_call_status(Some(&result)), Some("Denied"));
             assert!(matches!(
                 tool_call_status_icon(&result),
@@ -668,7 +678,7 @@ mod denial_status_tests {
     }
 
     #[test]
-    fn failed_tool_rows_keep_the_failure_word() {
+    fn failed_tool_rows_show_failure_in_the_title_not_a_separate_status() {
         let result = ToolResult::new(
             hull_core::ToolCallId::new(),
             hull_core::ToolOutcome::Error {
@@ -677,7 +687,11 @@ mod denial_status_tests {
             },
         );
 
-        assert_eq!(visible_tool_call_status(Some(&result)), Some("Failed"));
+        assert_eq!(
+            visible_tool_call_title("Run checks", Some(&result)),
+            "Run checks · Failed"
+        );
+        assert_eq!(visible_tool_call_status(Some(&result)), None);
         assert!(matches!(
             tool_call_status_icon(&result),
             gpui_component::IconName::TriangleAlert
