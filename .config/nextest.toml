@@ -4,6 +4,15 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [profile.ci]
 fail-fast = false
 failure-output = "final"
+status-level = "retry"
+final-status-level = "flaky"
+
+# Temporary CI-only stopgap; remove after dev.qa's GPUI wait fix is integrated.
+# The removal is tracked by qitem-20261123144832-107250ecb84bbceb.
+[[profile.ci.overrides]]
+filter = 'test(/settings_view::providers::/)'
+retries = 2
+failure-output = "immediate"
 
 [test-groups]
 serial = { max-threads = 1 }
