@@ -20,6 +20,11 @@ elif [[ ${1:-} == build ]]; then
 else
   TARGET=$HOME/.hull-target-dev
 fi
+# Build and shot may run from different working directories; relative overrides belong to this worktree.
+case "$TARGET" in
+  /*) ;;
+  *) TARGET="$ROOT/$TARGET" ;;
+esac
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
 BIN="$TARGET/release/hull-app"
 CLI_BIN="$TARGET/release/hull"
