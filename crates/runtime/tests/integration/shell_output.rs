@@ -501,11 +501,9 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
     let owner_delivery =
         submit_project_shell_run(&runtime, project, owner, owner_task, owner_run).await;
     let (started, completion) = match owner_delivery {
-        hull_runtime::SeatMessageDelivery::Submitted {
-            started,
-            completion,
-            ..
-        } => (started, completion),
+        hull_runtime::SeatMessageDelivery::Submitted { handle, .. } => {
+            (handle.admitted, handle.completion)
+        }
         hull_runtime::SeatMessageDelivery::Queued { .. } => {
             panic!("a new project seat run should be submitted immediately")
         }

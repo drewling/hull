@@ -8,7 +8,9 @@ use crate::{Runtime, RuntimeError};
 use serde::{Deserialize, Serialize};
 
 mod message;
-pub use message::{DeliverSeatMessageInput, RunHandle, SeatMessageDelivery, SeatMessageExecution};
+mod run_handle;
+pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
+pub use run_handle::{RunDeltas, RunHandle};
 
 /// Request to reuse or provision the seat for one Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

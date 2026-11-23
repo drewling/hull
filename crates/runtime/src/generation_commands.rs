@@ -1,5 +1,5 @@
 use super::{Runtime, RuntimeError};
-use crate::{RunAdmitted, RunHandle, generation_payload};
+use crate::{RunAdmitted, RunDeltas, generation_payload};
 use hull_core::{Message, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
 use tokio::sync::{mpsc, oneshot};
@@ -33,7 +33,7 @@ pub struct PreparedWorkDelivery {
     /// Authoritative run completion. Closing the provisional stream does not complete the run.
     pub completion: oneshot::Receiver<Result<(), RuntimeError>>,
     /// Bounded provisional output for this run only.
-    pub handle: RunHandle,
+    pub handle: RunDeltas,
 }
 
 impl Runtime {
@@ -123,7 +123,7 @@ impl Runtime {
         Ok(PreparedWorkDelivery {
             admitted,
             completion,
-            handle: RunHandle {
+            handle: RunDeltas {
                 deltas: provisional_receiver,
             },
         })

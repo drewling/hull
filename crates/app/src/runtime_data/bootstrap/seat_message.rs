@@ -166,20 +166,10 @@ impl super::RuntimeHostData {
                     .send_to_seat_with_cancellation(input, cancellation.clone())
                     .await
                 {
-                    Ok(SeatMessageDelivery::Submitted {
-                        started,
-                        completion,
-                        handle,
-                        ..
-                    })
-                    | Ok(SeatMessageDelivery::Queued {
-                        started,
-                        completion,
-                        handle,
-                        ..
-                    }) => (
-                        started,
-                        completion,
+                    Ok(SeatMessageDelivery::Submitted { handle, .. })
+                    | Ok(SeatMessageDelivery::Queued { handle, .. }) => (
+                        handle.admitted,
+                        handle.completion,
                         RunProvisionalReceiver::PerRun(handle.deltas),
                     ),
                     Err(error) => {

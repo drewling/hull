@@ -135,8 +135,8 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         .await
         .unwrap();
     let duplicate_started = match duplicate {
-        hull_runtime::SeatMessageDelivery::Submitted { started, .. }
-        | hull_runtime::SeatMessageDelivery::Queued { started, .. } => started.await,
+        hull_runtime::SeatMessageDelivery::Submitted { handle, .. }
+        | hull_runtime::SeatMessageDelivery::Queued { handle, .. } => handle.admitted.await,
     };
     assert!(
         matches!(
@@ -170,8 +170,8 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         .await
         .unwrap();
     let next_started = match next_delivery {
-        hull_runtime::SeatMessageDelivery::Submitted { started, .. }
-        | hull_runtime::SeatMessageDelivery::Queued { started, .. } => started.await,
+        hull_runtime::SeatMessageDelivery::Submitted { handle, .. }
+        | hull_runtime::SeatMessageDelivery::Queued { handle, .. } => handle.admitted.await,
     };
     next_started.unwrap().unwrap();
     assert_eq!(
@@ -555,10 +555,6 @@ async fn wait_for_sentinel_gate(started: &Notify) {
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This regression observes both queued sends and persisted route selection across their full delivery lifecycle."
-)]
 #[tokio::test]
 async fn explicit_sentinel_route_survives_queued_seat_delivery() {
     let root = tempfile::tempdir().unwrap();
@@ -594,14 +590,11 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
         )
         .await
         .unwrap();
-    let SeatMessageDelivery::Queued {
-        started: admitted,
-        completion,
-        ..
-    } = queued
-    else {
+    let SeatMessageDelivery::Queued { handle, .. } = queued else {
         panic!("second message must be queued");
     };
+    let admitted = handle.admitted;
+    let completion = handle.completion;
     release.notify_one();
     assert!(matches!(
         first.await.unwrap().unwrap(),
@@ -1191,14 +1184,11 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         )
         .await
         .unwrap();
-    let SeatMessageDelivery::Queued {
-        started: queued_started,
-        mut completion,
-        ..
-    } = queued
-    else {
+    let SeatMessageDelivery::Queued { handle, .. } = queued else {
         panic!("message should queue behind active turn");
     };
+    let queued_started = handle.admitted;
+    let mut completion = handle.completion;
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
