@@ -98,16 +98,14 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 ModelPickerChoice {
                     heading: None,
                     label: "Unavailable route".to_owned(),
-                    detail: "Configuration changed".to_owned(),
                     target: None,
                     selected: false,
-                    disabled_reason: Some("Choose another model".to_owned()),
+                    disabled_reason: Some("Choose another configured model".to_owned()),
                     ..Default::default()
                 },
                 ModelPickerChoice {
                     heading: None,
                     label: "GPT-4.1".to_owned(),
-                    detail: "OpenAI · openai:gpt-4.1".to_owned(),
                     target: Some(saved_target()),
                     selected: true,
                     disabled_reason: None,
@@ -116,16 +114,12 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 ModelPickerChoice {
                     heading: None,
                     label: "Claude Haiku".to_owned(),
-                    detail: "Anthropic · anthropic:haiku".to_owned(),
                     target: Some(explicit_target()),
                     selected: false,
                     disabled_reason: None,
                     ..Default::default()
                 },
             ],
-            model_menu_status: Some(
-                "Local session: Unknown. Checked locally when this menu opened.".to_owned(),
-            ),
             ..ComposerStatus::default()
         },
     }
@@ -263,8 +257,7 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| {
             this.props.model_choices = vec![ModelPickerChoice {
                 heading: None,
-                label: "Couldn't load saved selection.".to_owned(),
-                detail: String::new(),
+                label: "Couldn’t load models.".to_owned(),
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
@@ -291,7 +284,7 @@ fn retry_button_dispatches_model_reload(cx: &mut TestAppContext) {
                 .iter()
                 .filter(|item| {
                     item.role() == Some(gpui::Role::MenuItem)
-                        && item.label() == Some("Couldn't load saved selection. Retry")
+                        && item.label() == Some("Couldn’t load models. Retry")
                 })
                 .count(),
             1
@@ -312,8 +305,7 @@ fn keyboard_retry_dispatches_model_reload(cx: &mut TestAppContext) {
         view.update(cx, |this, cx| {
             this.props.model_choices = vec![ModelPickerChoice {
                 heading: None,
-                label: "Couldn't load saved selection.".to_owned(),
-                detail: String::new(),
+                label: "Couldn’t load models.".to_owned(),
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
@@ -456,7 +448,7 @@ fn assert_navigation_skips_disabled_routes(
     }
 }
 
-fn refresh_menu_after_credential_timeout(
+fn refresh_menu_after_discovery_failure(
     view: &Entity<ModelMenuHarness>,
     menu_id: EntityId,
     window: &mut VisualTestContext,
@@ -485,7 +477,7 @@ fn refresh_menu_after_credential_timeout(
                 .iter_mut()
                 .find(|choice| choice.label == "Claude Haiku")
                 .expect("explicit route choice")
-                .disabled_reason = Some("Route became unavailable".to_owned());
+                .disabled = true;
         }
         if reorder_routes {
             choices.swap(1, 2);
@@ -500,7 +492,7 @@ fn refresh_menu_after_credential_timeout(
         menu.update(cx, |menu, cx| {
             menu.update_contents(
                 choices,
-                Some("Local session: Unknown (lookup timed out)".to_owned()),
+                Some(crate::model_picker::MODEL_DISCOVERY_FAILED.to_owned()),
                 cx,
             );
         });
@@ -508,7 +500,7 @@ fn refresh_menu_after_credential_timeout(
         assert_eq!(menu.entity_id(), menu_id);
         assert_eq!(
             menu.read(cx).status.as_deref(),
-            Some("Local session: Unknown (lookup timed out)")
+            Some(crate::model_picker::MODEL_DISCOVERY_FAILED)
         );
         assert!(
             menu.read(cx).choices.iter().any(|choice| {
@@ -596,6 +588,94 @@ fn open_model_menu(view: &Entity<ModelMenuHarness>, window: &mut VisualTestConte
     })
 }
 
+#[gpui::test]
+fn no_provider_menu_uses_its_generic_single_settings_action(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.props.model_choices = vec![ModelPickerChoice {
+                label: "Connect a provider to choose a model".to_owned(),
+                target: Some(ModelChoiceTarget::OpenSettings),
+                ..Default::default()
+            }];
+            view.props.model_menu_status = None;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        let focus = view.read(cx).composer.read(cx).focus.model.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        let menu = view
+            .read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .expect("open menu");
+        assert!(menu.focus_handle(cx).is_focused(window));
+        assert!(menu.read(cx).no_provider_state());
+        assert_eq!(menu.read(cx).selected, 0);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots.iter().any(|snapshot| {
+                snapshot.role() == Some(gpui::Role::Status)
+                    && snapshot.label() == Some("No provider connected")
+            }),
+            "disconnected status missing: {:?}",
+            snapshots
+                .iter()
+                .map(|snapshot| (snapshot.role(), snapshot.label()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Connect a provider to choose a model")
+            })
+        );
+        assert!(
+            snapshots
+                .iter()
+                .all(|snapshot| snapshot.label() != Some("Manage providers…"))
+        );
+        assert!(snapshots.iter().all(|snapshot| {
+            snapshot.label().is_none_or(|label| {
+                !label.starts_with("Search models.") && !label.starts_with("Keys:")
+            })
+        }));
+    });
+    window.simulate_keystrokes("down");
+    window.update(|_, cx| {
+        let menu = view
+            .read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .expect("open menu");
+        assert_eq!(
+            menu.read(cx).selected,
+            0,
+            "only the connect action is selectable"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(view.read(cx).provider_settings_opened);
+        assert!(view.read(cx).selected.is_none());
+    });
+}
+
 fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTestContext) {
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
@@ -603,20 +683,21 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
                 SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("unavailable").unwrap()),
             ));
             this.props.model_choices[0].selected = true;
+            this.props.model_choices[0].disabled = true;
+            this.props.model_choices[0].disabled_reason = None;
+            this.props.model_choices[0].tags = vec![ModelTag::Offline];
             this.props.model_choices[1].selected = false;
             this.props.model_choices[1].target = Some(ModelChoiceTarget::Catalog {
                 source_route: hull_runtime::RouteId::from(FIRST_ROUTE_ID),
                 model: "same-model".to_owned(),
             });
             this.props.model_choices[1].label = "same-model".to_owned();
-            this.props.model_choices[1].detail = "Offered by OpenAI-compatible".to_owned();
             this.props.model_choices[1].route_label = Some("OpenAI-compatible 1".to_owned());
             this.props.model_choices[2].target = Some(ModelChoiceTarget::Catalog {
                 source_route: hull_runtime::RouteId::from(SECOND_ROUTE_ID),
                 model: "same-model".to_owned(),
             });
             this.props.model_choices[2].label = "same-model".to_owned();
-            this.props.model_choices[2].detail = "Offered by OpenAI-compatible".to_owned();
             this.props.model_choices[2].route_label = Some("OpenAI-compatible 2".to_owned());
             cx.notify();
         });
@@ -656,7 +737,6 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
                 .extend((0..15).map(|index| ModelPickerChoice {
                     heading: (index % 5 == 0).then(|| format!("Fixture group {index}")),
                     label: format!("Fixture model {index:02}"),
-                    detail: "Local fixture".to_owned(),
                     target: Some(ModelChoiceTarget::Catalog {
                         source_route: hull_runtime::RouteId::from("fixture"),
                         model: format!("fixture-{index:02}"),
@@ -700,10 +780,7 @@ fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppCon
         assert_eq!(search.focused(), Some(true));
         let row = items
             .iter()
-            .find(|item| {
-                item.label()
-                    .is_some_and(|label| label.starts_with("Fixture model 14,"))
-            })
+            .find(|item| item.label() == Some("Fixture model 14"))
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let bounds = menu.read(cx).scroll.bounds();
@@ -737,10 +814,7 @@ fn keyboard_highlight_in_long_model_list_stays_visible(cx: &mut TestAppContext) 
         assert!(search.label().unwrap().contains("Fixture model 14"));
         let row = items
             .iter()
-            .find(|item| {
-                item.label()
-                    .is_some_and(|label| label.starts_with("Fixture model 14,"))
-            })
+            .find(|item| item.label() == Some("Fixture model 14"))
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let results = menu.read(cx).scroll.bounds();
@@ -774,13 +848,13 @@ fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut 
             .iter()
             .find(|item| {
                 item.label()
-                    .is_some_and(|label| label.contains("Highlighted: Manage providers"))
+                    .is_some_and(|label| label.contains("Highlighted: Manage providers…"))
             })
             .unwrap();
         assert_eq!(search.focused(), Some(true));
         let settings = items
             .iter()
-            .find(|item| item.label() == Some("Manage providers"))
+            .find(|item| item.label() == Some("Manage providers…"))
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let results = menu.read(cx).scroll.bounds();
@@ -807,7 +881,7 @@ fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut 
             .iter()
             .find(|item| {
                 item.label()
-                    .is_some_and(|label| label.starts_with("Fixture model 13,"))
+                    .is_some_and(|label| label == "Fixture model 13")
             })
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
@@ -839,7 +913,7 @@ fn filtered_model_highlight_and_empty_results_remain_visible(cx: &mut TestAppCon
             .iter()
             .find(|item| {
                 item.label()
-                    .is_some_and(|label| label.starts_with("Fixture model 04,"))
+                    .is_some_and(|label| label == "Fixture model 04")
             })
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
@@ -915,7 +989,7 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
             .into_iter()
             .find(|item| {
                 item.label()
-                    .is_some_and(|label| label.starts_with("GPT-4.1,"))
+                    .is_some_and(|label| label.starts_with("GPT-4.1"))
             })
             .unwrap()
             .bounds()
@@ -928,7 +1002,7 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
 }
 
 #[gpui::test]
-fn searching_and_moving_highlight_keeps_text_focus_and_saved_selection_distinct(
+fn searching_keeps_text_focus_and_saved_selection_when_provider_action_is_highlighted(
     cx: &mut TestAppContext,
 ) {
     cx.update(crate::theme::init_test_app);
@@ -953,24 +1027,26 @@ fn searching_and_moving_highlight_keeps_text_focus_and_saved_selection_distinct(
             search
                 .label()
                 .unwrap()
-                .contains("Highlighted: Claude Haiku")
+                .contains("Highlighted: Manage providers…"),
+            "search label was {:?}",
+            search.label()
         );
         assert_eq!(search.value(), Some("a"));
-        let saved = items
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let saved = menu
+            .read(cx)
+            .choices
             .iter()
-            .find(|item| {
-                item.label()
-                    .is_some_and(|label| label.starts_with("GPT-4.1,"))
-            })
-            .expect("saved model remains available");
+            .find(|choice| choice.label == "GPT-4.1")
+            .expect("saved model remains selected while filtered out");
+        assert!(saved.selected);
         let highlighted = items
             .iter()
             .find(|item| {
                 item.label()
-                    .is_some_and(|label| label.starts_with("Claude Haiku,"))
+                    .is_some_and(|label| label.starts_with("Claude Haiku"))
             })
-            .expect("highlighted model remains available");
-        assert_eq!(saved.checked(), Some(true));
+            .expect("matching model remains available");
         assert_eq!(highlighted.checked(), Some(false));
     });
     window.simulate_input("i");
@@ -1004,7 +1080,7 @@ fn search_highlight_distinguishes_equal_model_names_by_route(cx: &mut TestAppCon
                         && item.focused() == Some(true)
                         && item
                             .label()
-                            .is_some_and(|label| label.contains("route OpenAI-compatible 1"))
+                            .is_some_and(|label| label.contains("OpenAI-compatible 1"))
                 })
         );
     });
@@ -1019,7 +1095,7 @@ fn search_highlight_distinguishes_equal_model_names_by_route(cx: &mut TestAppCon
                         && item.focused() == Some(true)
                         && item
                             .label()
-                            .is_some_and(|label| label.contains("route OpenAI-compatible 2"))
+                            .is_some_and(|label| label.contains("OpenAI-compatible 2"))
                 })
         );
     });
@@ -1040,7 +1116,7 @@ fn model_search_filters_and_selects_the_matching_route(cx: &mut TestAppContext) 
         }));
         assert!(!items.iter().any(|item| {
             item.label()
-                .is_some_and(|label| label.starts_with("GPT-4.1,"))
+                .is_some_and(|label| label.starts_with("GPT-4.1"))
         }));
     });
     window.simulate_keystrokes("enter");
@@ -1124,13 +1200,17 @@ fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         for label in [
-            "same-model, Offered by OpenAI-compatible, route OpenAI-compatible 1",
-            "same-model, Offered by OpenAI-compatible, route OpenAI-compatible 2",
+            "same-model, OpenAI-compatible 1",
+            "same-model, OpenAI-compatible 2",
         ] {
             assert_eq!(
-                snapshots.iter().filter(|item| {
-                    item.role() == Some(gpui::Role::MenuItemRadio) && item.label() == Some(label)
-                }).count(),
+                snapshots
+                    .iter()
+                    .filter(|item| {
+                        item.role() == Some(gpui::Role::MenuItemRadio)
+                            && item.label() == Some(label)
+                    })
+                    .count(),
                 1,
                 "each route should have one accessible item"
             );
@@ -1142,15 +1222,13 @@ fn model_choices_expose_distinct_accessible_routes_and_disabled_saved_state(
         }));
         let unavailable = snapshots
             .iter()
-            .find(|item| {
-                item.label() == Some("Unavailable route · Saved, Configuration changed, unavailable: Choose another model")
-            })
+            .find(|item| item.label() == Some("Unavailable route · Saved, Offline"))
             .expect("unavailable saved route has an accessible node");
         assert_eq!(unavailable.role(), Some(gpui::Role::MenuItemRadio));
         assert_eq!(unavailable.disabled(), Some(true));
         assert_eq!(unavailable.checked(), Some(true));
         assert!(snapshots.iter().any(|item| {
-            item.role() == Some(gpui::Role::MenuItem) && item.label() == Some("Manage providers")
+            item.role() == Some(gpui::Role::MenuItem) && item.label() == Some("Manage providers…")
         }));
     });
 }
@@ -1179,10 +1257,7 @@ fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| {
-                item.label()
-                    == Some("same-model, Offered by OpenAI-compatible, route OpenAI-compatible 1")
-            })
+            .find(|item| item.label() == Some("same-model, OpenAI-compatible 1"))
             .expect("first configured route accessible item")
             .bounds()
             .center()
@@ -1214,7 +1289,7 @@ fn assert_keyboard_target_survives_loading(
             .expect("open menu");
         let mut loading_choices = view.read(cx).props.model_choices.clone();
         for choice in &mut loading_choices {
-            choice.disabled_reason = Some("Wait for the saved selection to load".to_owned());
+            choice.disabled = true;
         }
         menu.update(cx, |menu, cx| {
             menu.update_contents(
@@ -1245,7 +1320,7 @@ fn assert_keyboard_target_survives_loading(
         );
         let mut loading_choices = view.read(cx).props.model_choices.clone();
         for choice in &mut loading_choices {
-            choice.disabled_reason = Some("Wait for the saved selection to load".to_owned());
+            choice.disabled = true;
         }
         menu.update(cx, |menu, cx| {
             menu.update_contents(
@@ -1286,7 +1361,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
     let menu_id = open_model_menu(&view, window);
     assert_keyboard_target_survives_loading(&view, window);
     assert_navigation_skips_disabled_routes(&view, window);
-    refresh_menu_after_credential_timeout(&view, menu_id, window, 1, false, true);
+    refresh_menu_after_discovery_failure(&view, menu_id, window, 1, false, true);
     activate_enabled_route_and_restore_focus(&view, window);
 
     let settings_menu_id = open_model_menu(&view, window);
@@ -1301,7 +1376,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
             .expect("open menu");
         assert_eq!(menu.read(cx).selected, 3, "Settings is the final menu row");
     });
-    refresh_menu_after_credential_timeout(&view, settings_menu_id, window, 3, false, false);
+    refresh_menu_after_discovery_failure(&view, settings_menu_id, window, 3, false, false);
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| assert!(!view.read(cx).props.model_menu_open));
@@ -1318,7 +1393,7 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
             .expect("open menu");
         assert_eq!(menu.read(cx).selected, 2);
     });
-    refresh_menu_after_credential_timeout(&view, unavailable_menu_id, window, 1, true, false);
+    refresh_menu_after_discovery_failure(&view, unavailable_menu_id, window, 1, true, false);
     window.simulate_keystrokes("escape");
     window.run_until_parked();
 }

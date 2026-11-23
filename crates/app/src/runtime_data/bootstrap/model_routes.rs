@@ -4,7 +4,7 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{ReadAdmission, RuntimeHostData};
+use super::RuntimeHostData;
 
 #[derive(Clone)]
 pub(crate) struct RuntimeModelData {
@@ -118,35 +118,6 @@ impl RuntimeModelData {
             })
             .await
             .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
-    }
-
-    pub(crate) async fn observe_seat_model_credentials(
-        &self,
-        seat: SeatId,
-    ) -> Result<hull_runtime::SeatModelCredentialObservation, String> {
-        let data_dir = self
-            .project_contexts
-            .data_dir()
-            .ok_or_else(|| "Local credential storage is unavailable".to_owned())?
-            .to_path_buf();
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy | ReadAdmission::Closed => {
-                return Err("Local credential lookup is unavailable".to_owned());
-            }
-        };
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .observe_seat_model_credentials(&data_dir, project, seat)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-            .await
-            .map_err(|_| "Local credential lookup stopped".to_owned())?
     }
 
     pub(crate) fn model_route_settings(&self) -> Result<HostProviderRouteSettings, String> {

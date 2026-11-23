@@ -2,11 +2,12 @@
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, Context, IntoElement, div, prelude::*, px};
-use gpui_component::{Selectable, list::ListItem, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, Selectable, list::ListItem, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
 use super::{
-    MODEL_ICON_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
+    MODEL_ACTION_ICON_SIZE, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
+    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
     MODEL_SKELETON_HEIGHT, MODEL_SKELETON_WIDTHS, MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu,
     enabled, is_model,
 };
@@ -30,7 +31,10 @@ impl ModelMenu {
             .when(model_choice, |item| {
                 item.aria_toggled(choice.selected.into())
             })
-            .accessibility_label(choice_accessible_label(choice))
+            .accessibility_label(choice_accessible_label(
+                choice,
+                self.route_suffix(index).as_deref(),
+            ))
             .disabled(!enabled(choice))
             .focusable(false)
             .tab_stop(false)
@@ -39,7 +43,7 @@ impl ModelMenu {
     }
 
     /// Shows the safe provider-and-ordinal label when another listed model has the same name.
-    fn route_suffix(&self, index: usize) -> Option<String> {
+    pub(super) fn route_suffix(&self, index: usize) -> Option<String> {
         let choice = self.choices.get(index)?;
         if !is_model(choice) {
             return None;
@@ -65,28 +69,39 @@ impl ModelMenu {
             return self.retry_row(index, choice, cx).into_any_element();
         }
         let theme = cx.hull_theme();
-        let highlighted = self.selected == index;
+        let settings_action = matches!(choice.target, Some(ModelChoiceTarget::OpenSettings));
+        let highlighted = self.selected == index && (!settings_action || keyboard);
+        let highlight_fill = highlighted && !(settings_action && keyboard);
+        let left_inset = if settings_action {
+            MODEL_TAG_PADDING
+        } else {
+            MODEL_ROW_INSET_LEFT
+        };
         let label = choice.label.clone();
         // The frame shows only the name and its tags; the rest of what is known is in the tooltip.
-        let tooltip = choice_accessible_label(choice);
+        let tooltip = choice_accessible_label(choice, self.route_suffix(index).as_deref());
         div()
             .h(px(MODEL_ROW_HEIGHT))
             .w_full()
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .pl(px(MODEL_ROW_INSET_LEFT))
+            .pl(px(left_inset))
             .pr(px(MODEL_ROW_INSET_RIGHT))
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .text_size(px(crate::theme::BODY_SIZE))
             .text_color(theme.text)
-            .when(highlighted, |row| row.bg(theme.hover))
+            .when(highlight_fill, |row| row.bg(theme.hover))
             .hover(|row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
                 row.shadow(vec![
-                    gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
-                        .spread_radius(px(spacing::XXXS))
-                        .inset(),
+                    gpui::BoxShadow::new(
+                        gpui::Pixels::ZERO,
+                        gpui::Pixels::ZERO,
+                        theme.focus.into(),
+                    )
+                    .spread_radius(px(spacing::XXXS))
+                    .inset(),
                 ])
             })
             .child(
@@ -118,6 +133,14 @@ impl ModelMenu {
                     .text_color(theme.text_muted)
                     .child(tag.label())
             }))
+            .when(settings_action, |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(MODEL_ACTION_ICON_SIZE))
+                        .text_color(theme.text_muted)
+                        .flex_shrink_0(),
+                )
+            })
             .into_any_element()
     }
 
@@ -161,6 +184,31 @@ impl ModelMenu {
     }
 }
 
+/// The neutral empty-connection heading from the named model-menu frame.
+pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    div()
+        .id("model-not-connected-status")
+        .role(gpui::Role::Status)
+        .aria_label("No provider connected")
+        .h(px(MODEL_NOT_CONNECTED_HEIGHT))
+        .mb(px(super::MODEL_ROW_GAP))
+        .flex()
+        .items_center()
+        .gap(px(MODEL_TAG_PADDING))
+        .pl(px(MODEL_TAG_PADDING))
+        .text_size(px(MODEL_NOT_CONNECTED_LABEL_SIZE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_faint)
+        .child(
+            Icon::new(gpui_kit::assets::IconName::Plug)
+                .size(px(super::MODEL_ICON_SIZE))
+                .text_color(theme.text_faint),
+        )
+        .child("No provider connected")
+        .test_support()
+}
+
 /// "Checking providers…" with the shared spinner and three placeholder lines while the lists load.
 pub(super) fn loading_status(cx: &App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -198,7 +246,10 @@ pub(super) fn loading_status(cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
-pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
+pub(super) fn choice_accessible_label(
+    choice: &ModelPickerChoice,
+    route_suffix: Option<&str>,
+) -> String {
     let mut label = if choice.selected && !enabled(choice) {
         format!("{} · Saved", choice.label)
     } else {
@@ -208,16 +259,18 @@ pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
         label.push_str(", ");
         label.push_str(tag.spoken());
     }
-    let detail = choice.route_label.as_ref().map_or_else(
-        || choice.detail.clone(),
-        |route_label| format!("{}, route {route_label}", choice.detail),
-    );
+    if let Some(route_suffix) = route_suffix {
+        label.push_str(", ");
+        label.push_str(route_suffix.strip_prefix(" · ").unwrap_or(route_suffix));
+    }
+    if let Some(reason) = &choice.disabled_reason {
+        label.push_str(", ");
+        label.push_str(reason);
+    }
     if matches!(choice.target, Some(ModelChoiceTarget::Retry)) {
-        "Couldn't load saved selection. Retry".to_owned()
-    } else if let Some(reason) = &choice.disabled_reason {
-        format!("{label}, {detail}, unavailable: {reason}")
+        format!("{} Retry", choice.label)
     } else {
-        format!("{label}, {detail}")
+        label
     }
 }
 

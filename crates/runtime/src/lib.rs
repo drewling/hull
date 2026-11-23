@@ -65,7 +65,6 @@ use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
 mod runtime_read;
-mod seat_credentials;
 mod seat_messages;
 pub mod seat_model;
 mod seat_view;
@@ -141,10 +140,6 @@ pub use provider_route_management::{
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
 pub use runtime_read::{ReviewLinkActivation, ReviewLinkUnavailableReason};
-pub use seat_credentials::{
-    SeatModelCredentialObservation, SeatModelCredentialRoute, SeatModelCredentialStatus,
-    SeatModelCredentialUnknownReason,
-};
 pub use seat_model::{
     CatalogModelRequest, RouteModelDiscovery, SeatModelRouteStatus, SeatModelSelectionView,
     SeatModelUnavailableReason, catalog_models,

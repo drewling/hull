@@ -3,15 +3,13 @@ use gpui::{AppContext, Context, Entity, Task};
 use hull_core::{SeatId, SeatModelTarget};
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
-pub(crate) const LOADING_MODEL_STATUS: &str = "Loading models…";
-pub(crate) const SELECTION_LOAD_FAILED: &str = "The saved selection could not be loaded.";
-pub(crate) const MODEL_DISCOVERY_CHECKING: &str = "Checking provider routes for models…";
+pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn.";
 pub(crate) const MODEL_DISCOVERY_FAILED: &str =
-    "Could not load models from one or more provider routes. Check provider settings.";
-pub(crate) const MODEL_DISCOVERY_INCOMPLETE: &str = "Some provider models may be missing.";
+    "Couldn’t load some models. Check provider settings.";
+pub(crate) const MODEL_DISCOVERY_INCOMPLETE: &str = "Some models may be missing.";
 pub(crate) const MODEL_DISCOVERY_TIMED_OUT: &str =
-    "Checking provider routes for models timed out. Try again.";
+    "Model lookup timed out. Open the menu again to retry.";
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChipState, ModelChoiceTarget, ModelMenuState, ModelPickerChoice};
@@ -19,12 +17,12 @@ use crate::runtime_data::RuntimeModelData;
 
 mod choices;
 pub(crate) use choices::REMOVED_MODEL_LABEL;
-mod credentials;
 mod discovery;
 
 fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool {
     settings.is_some_and(|settings| {
-        settings.default_route.is_none()
+        !settings.provider_config_unavailable
+            && settings.default_route.is_none()
             && settings.configured_routes.is_empty()
             && settings.route_summaries.is_empty()
     })
@@ -52,7 +50,6 @@ pub(crate) struct ModelPicker {
     saved_notice_pending: bool,
     pub status: Option<String>,
     pub error: Option<String>,
-    pub credential_notice: Option<String>,
 }
 
 impl ModelPicker {
@@ -75,7 +72,6 @@ impl ModelPicker {
             saved_notice_pending: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             error: None,
-            credential_notice: None,
         }
     }
 
@@ -117,7 +113,7 @@ impl ModelPicker {
         self.open = open;
         if !open {
             self.cancel_discovery();
-            if self.status.as_deref() == Some(MODEL_DISCOVERY_CHECKING) {
+            if self.status.as_deref() == Some(LOADING_MODEL_STATUS) {
                 self.status = None;
             }
             *self.menu.borrow_mut() = None;
@@ -290,6 +286,11 @@ impl ModelPicker {
         let Some(selection) = &self.selection else {
             return "Model unknown".to_owned();
         };
+        if has_no_configured_model(self.settings.as_ref())
+            && selection.selection.current == SeatModelTarget::HostDefault
+        {
+            return "No model selected".to_owned();
+        }
         if matches!(
             &selection.current_route,
             SeatModelRouteStatus::Unavailable { .. }
@@ -334,18 +335,13 @@ impl ModelPicker {
                 ) {
                     continue;
                 }
-                choice.disabled_reason = Some(if self.loading || self.saving {
-                    "Wait for the saved selection to load".to_owned()
-                } else {
-                    SELECTION_LOAD_FAILED.to_owned()
-                });
+                choice.disabled = true;
             }
         }
         if self.error.is_some() && !self.loading && !self.saving {
             choices.push(ModelPickerChoice {
                 heading: None,
-                label: "Couldn't load saved selection.".to_owned(),
-                detail: String::new(),
+                label: "Couldn’t load models.".to_owned(),
                 target: Some(ModelChoiceTarget::Retry),
                 selected: false,
                 disabled_reason: None,
@@ -360,7 +356,6 @@ impl ModelPicker {
             .then(|| self.error.clone())
             .flatten()
             .or_else(|| self.status.clone())
-            .or_else(|| self.credential_notice.clone())
     }
 
     fn sync_open_menu(&self, cx: &mut Context<Self>) {
@@ -517,6 +512,10 @@ mod tests {
         assert!(has_no_configured_model(Some(
             &HostProviderRouteSettings::default()
         )));
+        assert!(!has_no_configured_model(Some(&HostProviderRouteSettings {
+            provider_config_unavailable: true,
+            ..HostProviderRouteSettings::default()
+        })));
 
         let route_id = RouteId::from("openai:standard");
         let configured = HostProviderRouteSettings {

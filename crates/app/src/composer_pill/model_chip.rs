@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::focus::{ModelFocusTarget, UnavailablePickerPolicy, model_focus_target};
 use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
-    ModelChipState, model_menu,
+    ModelChipState, ModelChoiceTarget, ModelPickerChoice, model_menu,
 };
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
 
@@ -22,6 +22,7 @@ fn model_trigger(
     label: &str,
     stable_width: bool,
     quiet: bool,
+    open: bool,
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
@@ -50,7 +51,9 @@ fn model_trigger(
         } else {
             theme.border
         })
-        .focus_visible(|style| style.border_color(theme.focus))
+        .when(!open, |button| {
+            button.focus_visible(|style| style.border_color(theme.focus))
+        })
         .dropdown_caret(true)
         .tab_stop(false)
 }
@@ -295,6 +298,7 @@ impl Composer {
             label,
             self.config.reserve_model_status_line,
             quiet,
+            open,
             cx,
         );
         let return_focus = focus.clone();
@@ -397,9 +401,11 @@ impl Composer {
     ) -> AnyElement {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
-        // The legend is transient guidance for keyboard use of an open picker. It sits under the
-        // chip in the flow, so no status line beneath it is covered.
-        let legend = (open && window.last_input_was_keyboard()).then(|| picker_legend(cx));
+        let search_available = offers_model_search(&self.status.model_choices);
+        // Connect-only empty menus use the row chevron as guidance; keyboard hints are shown only
+        // when the menu contains models to search and choose.
+        let legend = (open && search_available && window.last_input_was_keyboard())
+            .then(|| picker_legend(cx));
         div()
             .id(format!("{id}.keyboard"))
             .min_w_0()
@@ -486,18 +492,24 @@ impl Composer {
     }
 }
 
-/// Keyboard hints for the open picker, as designed in the loaded picker frame with its legend.
+fn offers_model_search(choices: &[ModelPickerChoice]) -> bool {
+    choices.iter().any(|choice| {
+        matches!(
+            choice.target,
+            Some(ModelChoiceTarget::Configured(_) | ModelChoiceTarget::Catalog { .. })
+        )
+    })
+}
+
+/// Keyboard hints for the open picker, with search only when the menu contains model choices.
 fn picker_legend(cx: &gpui::App) -> impl IntoElement {
-    let hints = [
-        ("↑↓", "move"),
-        ("↵", "select"),
-        ("esc", "close"),
-        ("←", "search"),
-    ];
+    let hints = [("↑↓", "move"), ("↵", "select"), ("esc", "close")];
+    let accessible_label =
+        "Keys: up and down move, Return selects, Escape closes, Left goes to search";
     div()
         .id("model-picker-legend")
         .role(gpui::Role::Status)
-        .aria_label("Keys: up and down move, Return selects, Escape closes, Left goes to search")
+        .aria_label(accessible_label)
         .flex()
         .items_center()
         .gap(px(spacing::MD))
@@ -513,4 +525,35 @@ fn picker_legend(cx: &gpui::App) -> impl IntoElement {
                 .child(keys)
                 .child(action)
         }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XXS))
+                .child("←")
+                .child("search"),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_recovery_actions_do_not_advertise_model_search() {
+        let connect = ModelPickerChoice {
+            target: Some(ModelChoiceTarget::OpenSettings),
+            ..Default::default()
+        };
+        let model = ModelPickerChoice {
+            target: Some(ModelChoiceTarget::Catalog {
+                source_route: hull_runtime::RouteId::from("route"),
+                model: "model".to_owned(),
+            }),
+            ..Default::default()
+        };
+
+        assert!(!offers_model_search(&[connect]));
+        assert!(offers_model_search(&[model]));
+    }
 }
