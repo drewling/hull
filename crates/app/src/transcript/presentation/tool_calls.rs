@@ -123,7 +123,9 @@ fn render_tool_call_card(
         });
     let button = if collapsed_success {
         button
-            .w(px(crate::theme::COLLAPSED_TOOL_ROW_WIDTH))
+            .w_full()
+            .min_w_0()
+            .max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
             .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
             .px(px(crate::theme::spacing::XS))
     } else {
