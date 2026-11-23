@@ -1,0 +1,62 @@
+use crate::keymap::{ActionId, KeymapState};
+use crate::settings_view::{SettingsPage, SettingsView};
+
+#[gpui::test]
+async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(
+            keymap_dir.path().join("keymap.json"),
+        ));
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(1000.0)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+    });
+
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .expect("Command palette shortcut chip is laid out");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let recording = settings.update(cx, |view, _| view.recording);
+        assert_eq!(recording, Some(ActionId::OpenCommandPalette));
+    });
+
+    window.simulate_keystrokes("cmd-\\");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let (recording, notice, palette_chord, sidebar_chord) = settings.update(cx, |view, cx| {
+            (
+                view.recording,
+                view.notice.clone(),
+                cx.global::<KeymapState>()
+                    .chord(ActionId::OpenCommandPalette)
+                    .map(str::to_owned),
+                cx.global::<KeymapState>()
+                    .chord(ActionId::ToggleSidebar)
+                    .map(str::to_owned),
+            )
+        });
+        assert_eq!(recording, None);
+        assert_eq!(
+            notice,
+            Some((
+                Some(ActionId::OpenCommandPalette),
+                "Already used by Toggle sidebar".to_owned(),
+            ))
+        );
+        assert_eq!(palette_chord.as_deref(), Some("secondary-k"));
+        assert_eq!(sidebar_chord.as_deref(), Some("secondary-\\"));
+    });
+    assert!(
+        window.debug_bounds("settings-notice").is_none(),
+        "a visible row keeps the refusal message inline"
+    );
+}

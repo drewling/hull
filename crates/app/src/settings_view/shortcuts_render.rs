@@ -11,12 +11,17 @@ use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_FIELD_LINE_HEIGHT, SHORTCUT_FIELD_RADIUS,
+        SHORTCUT_KEY_MIN_WIDTH, SHORTCUT_RECORDING_FIELD_WIDTH, SURFACE_RADIUS, spacing,
+    },
 };
 use gpui_kit::TestSupportExt as _;
 
 /// The label's line, which the row's controls are centred on.
 const LABEL_LINE_HEIGHT: f32 = 20.0;
+/// The frame's 74px detail row includes the group's 1px top border.
+const SHORTCUT_ROW_DETAIL_HEIGHT: f32 = SHORTCUT_ROW_HEIGHT + 29.0;
 
 use super::{
     SettingsView,
@@ -310,6 +315,7 @@ fn render_row(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
+    let description = render_row_description(&row, cx);
     let ShortcutRow {
         binding,
         display,
@@ -323,18 +329,25 @@ fn render_row(
     } = row;
     let id = binding.id;
     let customized = state.is_customized(id);
+    let detail_row = recording || conflict.is_some() || notice.is_some();
+    let row_selected = selected && !recording && notice.is_none();
+    let min_height = if detail_row {
+        SHORTCUT_ROW_DETAIL_HEIGHT
+    } else {
+        SHORTCUT_ROW_HEIGHT
+    };
     let mut row = theme.list_row(
         div()
             .id(format!("shortcut-row-{}", binding.id.key()))
-            .min_h(px(SHORTCUT_ROW_HEIGHT))
+            .min_h(px(min_height))
             .px(px(spacing::SM))
-            .py(px(spacing::XS))
+            .py(px(spacing::SM))
             .flex()
             .items_start()
             .gap(px(spacing::SM))
             .border_color(theme.border)
             .when(separator_before, gpui::Styled::border_t_1)
-            .when(selected, |style| style.bg(theme.selected))
+            .when(row_selected, |style| style.bg(theme.selected))
             .on_click({
                 let weak = (*weak).clone();
                 move |_, window, cx| {
@@ -343,7 +356,7 @@ fn render_row(
                         .ok();
                 }
             }),
-        selected,
+        row_selected,
     );
     if keyboard_focus == Some(id) {
         row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)]);
@@ -356,19 +369,7 @@ fn render_row(
     } else {
         row
     };
-    // The hint line exists only while this row records, so rows at rest keep the shared pitch. Starting
-    // to record grows this row and the rows below it reflow; focus stays on the row.
-    let description = render_row_description(binding, id, conflict, notice, cx);
-    let description = if recording {
-        description.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Press Escape to cancel. Backspace or Delete clears."),
-        )
-    } else {
-        description
-    };
+    // Detail rows keep their first line aligned with the resting row and grow below it.
     let result = row.child(description);
     // The controls share the label's centre line, so they stay level with the label while the hint line
     // appears under it.
@@ -396,12 +397,14 @@ fn render_row(
         );
     }
     controls = controls.child(render_shortcut_chip(
-        binding,
-        &display,
-        keystroke.as_ref(),
-        recording,
-        weak,
-        focus,
+        ShortcutChip {
+            binding,
+            display: &display,
+            keystroke: keystroke.as_ref(),
+            recording,
+            weak,
+            focus,
+        },
         cx,
     ));
     if conflict.is_some() {
@@ -410,16 +413,12 @@ fn render_row(
     result.child(controls)
 }
 
-fn render_row_description(
-    binding: &'static ActionBinding,
-    id: ActionId,
-    conflict: Option<(ActionId, ActionId)>,
-    notice: Option<&str>,
-    cx: &gpui::App,
-) -> gpui::Div {
+fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
-    div()
-        .flex_1()
+    let binding = row.binding;
+    let id = binding.id;
+    let has_detail = row.recording || row.conflict.is_some() || row.notice.is_some();
+    let label = div()
         .flex()
         .flex_col()
         .gap(px(spacing::XXXS))
@@ -436,11 +435,21 @@ fn render_row_description(
                     .text_color(theme.text_muted)
                     .child(binding.context),
             )
-        })
-        .when_some(conflict, |this, (first, second)| {
+        });
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(if has_detail {
+            spacing::SM
+        } else {
+            spacing::XXXS
+        }))
+        .child(label)
+        .when_some(row.conflict, |this, (first, second)| {
             this.child(render_conflict_detail(id, first, second, cx))
         })
-        .when_some(notice, |this, notice| {
+        .when_some(row.notice, |this, notice| {
             this.child(
                 div()
                     .text_size(px(META_SIZE))
@@ -448,11 +457,28 @@ fn render_row_description(
                     .child(notice.to_owned()),
             )
         })
+        .when(row.recording, |this| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Press Escape to cancel. Backspace or Delete clears."),
+            )
+        })
 }
 
 struct ChipFocus<'a> {
     window: &'a Window,
     chip: Option<&'a FocusHandle>,
+}
+
+struct ShortcutChip<'a, 'window> {
+    binding: &'a ActionBinding,
+    display: &'a str,
+    keystroke: Option<&'a Keystroke>,
+    recording: bool,
+    weak: &'a gpui::WeakEntity<SettingsView>,
+    focus: &'a ChipFocus<'window>,
 }
 
 fn render_conflict_detail(
@@ -471,69 +497,85 @@ fn render_conflict_detail(
         .child(format!("Conflict with {other_label}. {winner} wins."))
 }
 
-fn render_shortcut_chip(
-    binding: &ActionBinding,
-    display: &str,
-    keystroke: Option<&Keystroke>,
-    recording: bool,
-    weak: &gpui::WeakEntity<SettingsView>,
-    focus: &ChipFocus<'_>,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let id = binding.id;
-    let label = recording.then_some("Type shortcut");
-    let click = {
-        let weak = (*weak).clone();
-        move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut gpui::App| {
-            // The view or window may already be closed.
-            weak.update(cx, |this, cx| this.start_recording(id, window, cx))
-                .ok();
-        }
-    };
-    let button = Button::new(format!("shortcut-chip-{}", binding.id.key()))
-        .tab_stop(focus.chip.is_none())
-        .min_w(px(CONTROL_HEIGHT_SM))
-        .when_some(label, Button::label)
-        .when_some(keystroke.filter(|_| !recording), |button, stroke| {
-            button.child(
-                Kbd::new(stroke.clone())
-                    .outline()
-                    .text_color(theme.text)
-                    .text_size(px(META_SIZE)),
-            )
-        })
-        .when(keystroke.is_none() && !recording, |button| {
-            button.label(display.to_owned())
-        })
-        .accessibility_label(if recording {
-            format!("Recording shortcut for {}", binding.label)
-        } else {
-            format!("Change shortcut for {}: {display}", binding.label)
-        })
-        .tooltip(format!("Change shortcut for {}", binding.label));
-    // Recording is shown by the "Type shortcut" label and a focus-coloured ring, never an inverted fill.
-    // The ring belongs to the recording state, so a pointer start shows it as well as a keyboard one.
-    let button = if recording {
-        div()
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(theme.focus)
-            .child(button.outline().on_click(click))
-            .into_any_element()
+fn render_shortcut_chip(chip: ShortcutChip<'_, '_>, cx: &gpui::App) -> impl IntoElement + use<> {
+    let button = render_shortcut_button(&chip, cx);
+    let button = if let Some(chip_focus) = chip.focus.chip {
+        crate::theme::focus_ring(button, chip_focus, chip.focus.window, cx).into_any_element()
     } else {
-        button.ghost().on_click(click).into_any_element()
-    };
-    let button = if let Some(chip_focus) = focus.chip {
-        crate::theme::focus_ring(button, chip_focus, focus.window, cx).into_any_element()
-    } else {
-        button.into_any_element()
+        button
     };
     div()
-        .debug_selector(|| format!("shortcut-chip-{}", binding.id.key()))
+        .debug_selector(|| format!("shortcut-chip-{}", chip.binding.id.key()))
         .flex()
         .flex_col()
         .items_end()
         .gap(px(spacing::XXXS))
         .child(button)
+}
+
+fn render_shortcut_key(stroke: &Keystroke, text_color: gpui::Rgba) -> gpui::AnyElement {
+    Kbd::new(stroke.clone())
+        .outline()
+        .text_color(text_color)
+        .text_size(px(BODY_SIZE))
+        .line_height(px(SHORTCUT_FIELD_LINE_HEIGHT))
+        .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
+        .h(px(CONTROL_HEIGHT_SM))
+        .rounded(px(SHORTCUT_FIELD_RADIUS))
+        .px(px(spacing::ICON_GAP))
+        .flex()
+        .items_center()
+        .justify_center()
+        .into_any_element()
+}
+
+fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let action = chip.binding.id;
+    Button::new(format!("shortcut-chip-{}", action.key()))
+        .small()
+        .compact()
+        .tab_stop(chip.focus.chip.is_none())
+        .min_w(px(CONTROL_HEIGHT_SM))
+        .when(chip.recording, |button| {
+            button
+                .w(px(SHORTCUT_RECORDING_FIELD_WIDTH))
+                .h(px(CONTROL_HEIGHT_SM))
+                .rounded(px(SHORTCUT_FIELD_RADIUS))
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .line_height(px(SHORTCUT_FIELD_LINE_HEIGHT))
+                        .child("Type shortcut"),
+                )
+        })
+        .when_some(
+            chip.keystroke.filter(|_| !chip.recording),
+            |button, stroke| button.px_0().child(render_shortcut_key(stroke, theme.text)),
+        )
+        .when(chip.keystroke.is_none() && !chip.recording, |button| {
+            button.label(chip.display.to_owned())
+        })
+        .accessibility_label(if chip.recording {
+            format!("Recording shortcut for {}", chip.binding.label)
+        } else {
+            format!(
+                "Change shortcut for {}: {}",
+                chip.binding.label, chip.display
+            )
+        })
+        .tooltip(format!("Change shortcut for {}", chip.binding.label))
+        .when(chip.recording, |button| {
+            button.outline().border_color(theme.focus)
+        })
+        .when(!chip.recording, |button| button.ghost())
+        .on_click({
+            let weak = chip.weak.clone();
+            move |_, window, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.start_recording(action, window, cx))
+                    .ok();
+            }
+        })
+        .into_any_element()
 }
