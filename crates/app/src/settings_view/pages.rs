@@ -93,9 +93,9 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_back_button(&self, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
-        let back = HullRow::new("settings-back")
+        HullRow::new("settings-back")
             .track_focus(&self.back_focus)
             .focusable()
             .items_center()
@@ -114,7 +114,12 @@ impl SettingsView {
                     .text_color(theme.text_faint),
             )
             .child("Back to Hull")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)));
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)))
+    }
+
+    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.hull_theme();
+        let back = self.settings_back_button(cx);
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
