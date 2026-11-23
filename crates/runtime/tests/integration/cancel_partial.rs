@@ -5,7 +5,7 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -742,6 +742,68 @@ async fn shutdown_reports_failure_to_persist_cancelled_run() {
     assert!(generation.await.unwrap().is_err());
     assert_eq!(provider.request_count(), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snapshot()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir().unwrap();
+    let (project, lead, project_root) = portable_project(root.path());
+    let started = Arc::new(Notify::new());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), started.clone(), Arc::new(Notify::new()));
+    runtime
+        .import_project_folder(project_root)
+        .await
+        .unwrap()
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(project, task, "Work".into(), lead)
+        .await
+        .unwrap();
+    runtime
+        .request_seat_model_change(
+            project,
+            lead,
+            0,
+            hull_runtime::SeatModelTarget::Explicit(
+                hull_runtime::SeatModelRoute::new("primary").unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let prompt = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text { text: "Go".into() }],
+    );
+    let work = (hull_core::Scope::of_project(project), task);
+    let delivery = runtime
+        .generate_prepared_work_with_stream(run, work, lead, vec![prompt])
+        .unwrap();
+    let admitted = delivery.admitted;
+    let completion = delivery.completion;
+    let _handle = delivery.handle;
+    let shutdown = runtime.shutdown(ShutdownMode::CancelActive);
+    tokio::pin!(shutdown);
+    // Current-thread scheduling leaves the prepared operation unpolled through this first snapshot.
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    let admission = tokio::time::timeout(Duration::from_secs(10), admitted).await??;
+    assert_eq!(admission.run, run);
+    tokio::time::timeout(Duration::from_secs(10), started.notified()).await?;
+    assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
+    let joined = async move { tokio::join!(shutdown.as_mut(), completion) };
+    let (shutdown_result, completion_result) =
+        tokio::time::timeout(Duration::from_secs(10), joined).await?;
+    shutdown_result?;
+    assert!(completion_result.unwrap().is_err());
+    assert_eq!(provider.request_count(), 1);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let state = store.run_record(Some(project), run).unwrap().unwrap().state;
+    assert_eq!(state, RunState::Cancelled);
+    Ok(())
 }
 
 #[tokio::test]
