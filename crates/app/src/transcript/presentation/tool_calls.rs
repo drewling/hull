@@ -136,7 +136,12 @@ fn render_tool_call_card(
             .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
             .px(px(crate::theme::spacing::XS))
     } else {
-        button.w_full()
+        button
+            .w_full()
+            .min_w_0()
+            .when(!expanded && failed_or_denied, |this| {
+                this.pr(px(crate::theme::spacing::XXS))
+            })
     };
     let mut card = div().w_full().py(px(crate::theme::spacing::XS));
     card = if collapsed_success {

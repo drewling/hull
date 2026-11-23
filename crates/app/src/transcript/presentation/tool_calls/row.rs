@@ -53,6 +53,16 @@ pub(super) fn render_tool_call_row(
 ) -> gpui::Div {
     let (_, status_color) = tool_call_status(result, cx);
     let failed_or_denied = is_failure_or_denied(result);
+    let status_icon_size = if failed_or_denied {
+        crate::theme::ICON_SIZE_SM
+    } else {
+        crate::theme::ICON_SIZE
+    };
+    let row_gap = if failed_or_denied {
+        crate::theme::spacing::XS
+    } else {
+        crate::theme::spacing::SM
+    };
     let title_color = if failed_or_denied {
         status_color
     } else {
@@ -60,7 +70,7 @@ pub(super) fn render_tool_call_row(
     };
     let status_icon = match result {
         Some(result) => gpui_component::Icon::new(super::tool_call_status_icon(result))
-            .size(px(crate::theme::ICON_SIZE))
+            .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
         None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
@@ -77,7 +87,7 @@ pub(super) fn render_tool_call_row(
         .w_full()
         .flex()
         .items_center()
-        .gap(px(crate::theme::spacing::SM))
+        .gap(px(row_gap))
         .child(div().flex_none().child(status_icon))
         .child(render_tool_card_title(
             &title,

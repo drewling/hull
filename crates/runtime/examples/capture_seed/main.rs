@@ -401,7 +401,7 @@ fn format_seed_summary(
     } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
-            + usize::from(fixture == CaptureFixture::ToolRows) * 8
+            + usize::from(fixture == CaptureFixture::ToolRows) * 11
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -425,7 +425,7 @@ fn format_seed_summary(
         } else if matches!(fixture, CaptureFixture::BusySeatSend) {
             ", simulated post-send message to a busy seat"
         } else if fixture == CaptureFixture::ToolRows {
-            ", collapsed-success tool-row examples including a synthetic completed skill"
+            ", synthetic Running, success, Failed, Denied, and long-title tool rows"
         } else if matches!(fixture, CaptureFixture::Away) {
             ", returned from an away interval"
         } else {
@@ -671,6 +671,9 @@ fn seed_transcript(
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;
+    if fixture == CaptureFixture::ToolRows {
+        store.finish_run(run, hull_core::RunState::Completed, seat, None)?;
+    }
     Ok(())
 }
 
@@ -753,6 +756,11 @@ fn seed_tool_rows(
     let project_list = r#"[{"id":"p1","name":"Garden"},{"id":"p2","name":"Studio"},{"id":"p3","name":"Field guide"},{"id":"p4","name":"Home"}]"#;
     let calls = [
         (
+            "project.read_file",
+            serde_json::json!({"path": "README.md"}),
+            None,
+        ),
+        (
             "send_message",
             serde_json::json!({"to": "Hull lead", "text": "Please review the project plan."}),
             Some(ToolOutcome::Success {
@@ -771,6 +779,21 @@ fn seed_tool_rows(
             }),
         ),
         (
+            "run_checks",
+            serde_json::json!({}),
+            Some(ToolOutcome::Error {
+                code: "checks_failed".into(),
+                message: "The validation command returned a non-zero exit status.".into(),
+            }),
+        ),
+        (
+            "run_checks",
+            serde_json::json!({}),
+            Some(ToolOutcome::Denied {
+                reason: "The project policy denied this action.".into(),
+            }),
+        ),
+        (
             "project.read_file",
             serde_json::json!({
                 "path": "reports/2026/releases/alpha/long-review/final/very-long-release-acceptance-notes.md"
@@ -778,15 +801,6 @@ fn seed_tool_rows(
             Some(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: "Release review notes are ready.".into(),
-                }],
-            }),
-        ),
-        (
-            "skill",
-            serde_json::json!({"name": "project-review"}),
-            Some(ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: "# project-review\nReview changes and report the result.".into(),
                 }],
             }),
         ),
