@@ -656,7 +656,12 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned());
+            view.record_pending_sent_draft(
+                target,
+                failed_run,
+                "spoken words".to_owned(),
+                None,
+            );
             view.apply_send_result(Err("temporary send failure".to_owned()), failed_run, cx);
             assert_eq!(view.editor.read(cx).value(), "spoken words");
 
@@ -672,7 +677,12 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             assert!(view.composer_notice.is_none());
 
             let completed_run = RunId::new();
-            view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned());
+            view.record_pending_sent_draft(
+                target,
+                completed_run,
+                "spoken words".to_owned(),
+                None,
+            );
             view.apply_run_transition(target, completed_run, RunState::Failed, cx);
             assert_eq!(view.editor.read(cx).value(), "spoken words");
             view.apply_run_transition(target, completed_run, RunState::Completed, cx);
@@ -696,7 +706,12 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let edited_run = RunId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(target, edited_run, "submitted text".to_owned());
+            view.record_pending_sent_draft(
+                target,
+                edited_run,
+                "submitted text".to_owned(),
+                None,
+            );
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("newer draft", window, editor_cx);
             });
@@ -845,21 +860,27 @@ struct HullChatResponseFixture {
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
     data: crate::runtime_data::RuntimeHostData,
+    provider: Arc<ScriptedProvider>,
 }
 
 impl HullChatResponseFixture {
     fn new() -> Self {
+        Self::with_provider_input_tokens(None)
+    }
+
+    fn with_provider_input_tokens(input_tokens: Option<u32>) -> Self {
         let root = TempDir::new().unwrap();
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
-        let (runtime, data) = Self::host_runtime(&root, &executor);
+        let (runtime, data, provider) = Self::host_runtime(&root, &executor, input_tokens);
         Self {
             root,
             runtime,
             executor,
             data,
+            provider,
         }
     }
 
@@ -892,7 +913,12 @@ impl HullChatResponseFixture {
     fn host_runtime(
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
-    ) -> (Runtime, crate::runtime_data::RuntimeHostData) {
+        input_tokens: Option<u32>,
+    ) -> (
+        Runtime,
+        crate::runtime_data::RuntimeHostData,
+        Arc<ScriptedProvider>,
+    ) {
         let route_id = RouteId::from("hull-chat-focus-route");
         let provider_id = ProviderId::from("hull-chat-focus-provider");
         let routes = serde_json::json!({
@@ -900,10 +926,10 @@ impl HullChatResponseFixture {
             "routes": [{
                 "id": "hull-chat-focus-route",
                 "provider_id": "hull-chat-focus-provider",
-                "provider": "chat_completions",
-                "endpoint": "https://example.invalid/v1",
+                "provider": "anthropic",
+                "endpoint": "https://api.anthropic.com",
                 "api_key_env": "PATH",
-                "model": "fixture-model"
+                "model": "claude-haiku-5-5"
             }]
         });
         std::fs::write(
@@ -911,24 +937,27 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider = Arc::new(ScriptedProvider::new(vec![
-            text_turn("Hull replied"),
-            text_turn("Hull continued"),
-        ]));
+        let provider =
+            ScriptedProvider::new(vec![text_turn("Hull replied"), text_turn("Hull continued")]);
+        let provider = match input_tokens {
+            Some(tokens) => provider.with_input_tokens(tokens),
+            None => provider,
+        };
+        let provider = Arc::new(provider);
         let runtime = Runtime::new(
             Store::open(root.path().join("hull.sqlite")).unwrap(),
             root.path().join("artifacts"),
             vec![Route::new(
                 route_id.clone(),
                 provider_id.clone(),
-                "https://example.invalid",
-                "fixture-model",
+                "https://api.anthropic.com",
+                "claude-haiku-5-5",
                 Some(hull_runtime::CredentialRef::from("hull-focus-credential")),
             )],
             vec![ProviderRegistration {
                 id: provider_id,
-                name: "Hull focus fixture".into(),
-                adapter: provider,
+                name: "Anthropic".into(),
+                adapter: provider.clone(),
             }],
         )
         .unwrap();
@@ -943,7 +972,7 @@ impl HullChatResponseFixture {
             root.path().to_path_buf(),
         )
         .host_data();
-        (runtime, data)
+        (runtime, data, provider)
     }
 
     fn host_route_settings(route_id: RouteId) -> hull_runtime::HostProviderRouteSettings {
@@ -954,14 +983,41 @@ impl HullChatResponseFixture {
                 id: route_id,
                 provider_id: "hull-chat-focus-provider".into(),
                 credential_route: None,
-                model: "fixture-model".into(),
-                provider_name: "OpenAI",
+                model: "claude-haiku-5-5".into(),
+                provider_name: "Anthropic",
                 oauth_provider: None,
                 allows_keyless: false,
                 has_credential_metadata: true,
             }],
             ..Default::default()
         }
+    }
+
+    fn assert_provider_received_attachment(&self, file_path: &std::path::Path, expected: &str) {
+        let source_path = file_path.to_string_lossy().into_owned();
+        let (received, path_exposed) = self.provider.requests(|requests| {
+            let mut received = false;
+            let mut path_exposed = false;
+            for request in requests {
+                for message in &request.messages {
+                    for content in message.content() {
+                        if let hull_core::ContentBlock::Text { text } = content {
+                            received |= text.contains(expected);
+                            path_exposed |= text.contains(&source_path);
+                        }
+                    }
+                }
+            }
+            (received, path_exposed)
+        });
+        assert!(
+            received,
+            "the complete attachment and user draft reach a provider request only after Send"
+        );
+        assert!(
+            !path_exposed,
+            "the source path must not reach provider context"
+        );
     }
 
     fn assert_replies_persisted(&self, target: SeatViewTarget, expected_replies: &[&str]) {
@@ -1127,6 +1183,431 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verifies file selection preservation and explicit-send persistence through the shared Hull composer."
+)]
+async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+
+    let file_path = fixture.root.path().join("notes.md");
+    let file_content = "x".repeat(64 * 1024);
+    let file_text = file_content.as_str();
+    std::fs::write(&file_path, file_text).unwrap();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Review this file");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .attach_file
+                .is_focused(window),
+            "Attach file follows the editor in keyboard focus order"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    let selected_path = file_path.clone();
+    window.simulate_path_prompt_response(move |options| {
+        assert!(options.files);
+        assert!(!options.directories);
+        assert!(!options.multiple);
+        Some(vec![selected_path])
+    });
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        let attachment = view.attachment.as_ref().expect("selected file");
+        assert_eq!(attachment.display_name, "notes.md");
+        assert_eq!(attachment.contents, file_text);
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty(),
+        "selection alone must not persist a chat message"
+    );
+    let saved_draft =
+        std::fs::read_to_string(fixture.root.path().join("composer-draft.json")).unwrap();
+    assert!(saved_draft.contains("Review this file"));
+    assert!(!saved_draft.contains(file_text));
+    assert!(!saved_draft.contains(file_path.to_string_lossy().as_ref()));
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attachment_error = Some("Couldn’t open the file picker.".to_owned());
+            view.attachment_error_retry = true;
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .debug_bounds("seat-chat.attachment-error.retry")
+        .expect("the picker failure offers Retry");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let focus = view.composer.read(cx).focus.send.clone();
+            focus.focus(window, cx);
+        });
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .attachment_retry
+                .is_focused(window),
+            "file-picker Retry follows Send in the Tab order"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.simulate_path_prompt_response(|options| {
+        assert!(options.files);
+        assert!(!options.directories);
+        assert!(!options.multiple);
+        None
+    });
+    window
+        .condition(&view, |view, _| {
+            view.attachment_task.is_none() && view.attachment_error.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.attachment_error_retry);
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty(),
+        "picker Retry must reopen the chooser without resending"
+    );
+
+    let unsupported_path = fixture.root.path().join("image.png");
+    std::fs::write(&unsupported_path, b"not a text file").unwrap();
+    select_attachment_path(window, Some(unsupported_path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment_error.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("Choose a .txt or .md file.")
+        );
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
+    let too_large_path = fixture.root.path().join("large.txt");
+    std::fs::write(&too_large_path, vec![b'x'; 64 * 1024 + 1]).unwrap();
+    select_attachment_path(window, Some(too_large_path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment_error.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("File exceeds 64 KiB. Choose a smaller file.")
+        );
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
+    let invalid_path = fixture.root.path().join("invalid.txt");
+    std::fs::write(&invalid_path, [0xff, 0xfe]).unwrap();
+    select_attachment_path(window, Some(invalid_path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment_error.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("File must be UTF-8 text.")
+        );
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
+    let unreadable_path = fixture.root.path().join("directory.txt");
+    std::fs::create_dir(&unreadable_path).unwrap();
+    select_attachment_path(window, Some(unreadable_path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment_error.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.attachment_error.as_deref(),
+            Some("Couldn't read file. Try again.")
+        );
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
+    select_attachment_path(window, None);
+    window
+        .condition(&view, |view, _| {
+            view.attachment_task.is_none() && view.attachment_error.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.attachment.as_ref().map(|file| file.contents.as_str()),
+            Some(file_text)
+        );
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let remove_bounds = window
+        .debug_bounds("seat-chat.attachment-remove")
+        .expect("the attachment chip exposes Remove");
+    window.simulate_click(remove_bounds.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| view.attachment.is_none())
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file");
+    });
+
+    select_attachment_path(window, Some(file_path.clone()));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send_bounds = window
+        .debug_bounds("seat-chat.send")
+        .expect("a file and text enable Send");
+    window.simulate_click(send_bounds.center(), Modifiers::default());
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+                && view.attachment.is_none()
+        })
+        .await;
+
+    let runs = fixture
+        .executor
+        .block_on(fixture.data.load_seat_transcript_runs(target))
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    let page = fixture
+        .executor
+        .block_on(
+            fixture
+                .data
+                .load_transcript_content_page(target, runs[0].run, None),
+        )
+        .unwrap();
+    let user_messages = page
+        .blocks
+        .iter()
+        .filter(|block| block.message.role() == hull_core::Role::User)
+        .flat_map(|block| block.message.content())
+        .filter_map(|content| match content {
+            hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let expected_message =
+        format!("Attached text file: notes.md\n\n{file_text}\n\nUser message:\nReview this file");
+    assert_eq!(user_messages, [expected_message.as_str()]);
+    assert!(!user_messages[0].contains(file_path.to_string_lossy().as_ref()));
+    fixture.assert_provider_received_attachment(&file_path, user_messages[0]);
+    assert_eq!(std::fs::read_to_string(&file_path).unwrap(), file_text);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.create_project(
+            project,
+            "Attachment seat project".into(),
+            fixture.root.path().to_owned(),
+        ))
+        .unwrap();
+    fixture
+        .executor
+        .block_on(fixture.runtime.create_seat(
+            project,
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
+        .unwrap();
+    let seat = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let project_data = RuntimeProjectData::for_test(
+        fixture.runtime.clone(),
+        fixture.executor.handle().clone(),
+        project,
+        "Attachment seat project",
+    );
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    let host_data = fixture.data.clone();
+    let draft_path = fixture.root.path().join("seat-composer-draft.json");
+    let (harness, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            SeatView::new_with_draft_preferences_path(
+                host_data,
+                target,
+                Some((project_data, seat)),
+                draft_path,
+                window,
+                cx,
+            )
+        });
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+
+    let file_path = fixture.root.path().join("seat-notes.txt");
+    let file_content = "x".repeat(64 * 1024);
+    let file_text = file_content.as_str();
+    std::fs::write(&file_path, file_text).unwrap();
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Review the seat file");
+    select_attachment_path(window, Some(file_path.clone()));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty(),
+        "the seat composer must keep a selected file in the draft until Send"
+    );
+    let saved_draft =
+        std::fs::read_to_string(fixture.root.path().join("seat-composer-draft.json")).unwrap();
+    assert!(!saved_draft.contains(file_text));
+    assert!(!saved_draft.contains(file_path.to_string_lossy().as_ref()));
+
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send_bounds = window
+        .debug_bounds("seat-chat.send")
+        .expect("the seat composer renders Send");
+    window.simulate_click(send_bounds.center(), Modifiers::default());
+    window
+        .condition(&view, |view, cx| {
+            !view.composer_sending
+                && matches!(view.current_run, Ok(None))
+                && view.editor.read(cx).value().is_empty()
+                && view.attachment.is_none()
+        })
+        .await;
+
+    let runs = fixture
+        .executor
+        .block_on(fixture.data.load_seat_transcript_runs(target))
+        .unwrap();
+    assert_eq!(runs.len(), 1);
+    let expected_message = format!(
+        "Attached text file: seat-notes.txt\n\n{file_text}\n\nUser message:\nReview the seat file"
+    );
+    fixture.assert_provider_received_attachment(&file_path, &expected_message);
+    fixture.assert_replies_persisted(target, &["Hull replied"]);
+    assert_eq!(std::fs::read_to_string(&file_path).unwrap(), file_text);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn hull_chat_continues_without_a_project_after_scripted_replies(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1180,6 +1661,23 @@ async fn send_hull_message(
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
+}
+
+fn select_attachment_path(
+    window: &mut gpui::VisualTestContext,
+    selection: Option<std::path::PathBuf>,
+) {
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let attach_bounds = window
+        .debug_bounds("seat-chat.attach-file")
+        .expect("the Hull composer renders Attach file");
+    window.simulate_click(attach_bounds.center(), Modifiers::default());
+    window.simulate_path_prompt_response(move |options| {
+        assert!(options.files);
+        assert!(!options.directories);
+        assert!(!options.multiple);
+        selection.map(|path| vec![path])
+    });
 }
 
 #[gpui::test]

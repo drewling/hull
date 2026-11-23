@@ -9,9 +9,12 @@ Primary action: Send in the shared composer ("Message Hull"), Enter. Only this c
         chat column, centred, 720 max   (no repeated Hull header)
         user messages as blocks, assistant text primary
 
-        [ Message Hull                         ctx ring  (Send/Stop) ]
+        [ Message Hull                                          ]
+        [ file chip (when selected)                            ]
+        [ The full text is sent to your provider and saved in this chat when you send. ]
+        [ +   model chip                    ctx ring  (Send/Stop) ]
 ```
-Empty state with a project: the Hull mark, "What do you want to achieve today?" and the composer, then "Try asking" with three cards (Review priorities, Project overview, Plan next steps; a title and a one-line prompt each) that fill an empty draft without sending and never overwrite typed text; the cards show only once a project has loaded and the draft is empty; after the first message the composer drops to the bottom. Sidebar: Hull sits above Inbox with an unread dot, no count; selecting it keeps the selected project. View and draft survive navigation and restart. Attachments and file drop are hidden until Runtime supports them (never a dead control). Conversational voice needs its own spec.
+Empty state with a project: the Hull mark, "What do you want to achieve today?" and the composer, then "Try asking" with three cards (Review priorities, Project overview, Plan next steps; a title and a one-line prompt each) that fill an empty draft without sending and never overwrite typed text; the cards show only once a project has loaded and the draft is empty; after the first message the composer drops to the bottom. Sidebar: Hull sits above Inbox with an unread dot, no count; selecting it keeps the selected project. View and draft survive navigation and restart. The shared composer offers a + entry that opens the native picker directly for one UTF-8 .txt or .md file up to 64 KiB; no choice menu, file drop, image or general attachment support. A selected file appears as a removable chip with the secondary line "The full text is sent to your provider and saved in this chat when you send." directly below it; the line is visible only while a file is selected. The full contents join the user message only on explicit Send. Cancel, invalid selection, picker failure or read failure preserves the old selection and text; picker failure shows "Couldn’t open the file picker." with a filled Retry that reopens the native picker, while validation and read errors show below the card. Conversational voice needs its own spec.
 
 ## States
 
@@ -37,6 +40,6 @@ Empty state with a project: the Hull mark, "What do you want to achieve today?" 
 
 ## Keys
 
-Enter sends, Shift-Enter newline, Esc stops a running turn (Stop tooltip "Stop" with Esc), Tab reaches Copy, Retry and the ring.
+Enter sends, Shift-Enter newline, Esc stops a running turn (Stop tooltip "Stop" with Esc), Tab includes the selected-file Remove action and Attach file before model controls, then the file-picker Retry after Send when shown, followed by the existing Copy, Retry and ring stops.
 
 Reference: [Cursor chat](../references/mobbin/01-cursor-agent-chat.webp), [Langdock chat](../references/mobbin/04-langdock-agent-chat.webp), [Gemini home](../references/mobbin/15-gemini-agent-home.webp)
