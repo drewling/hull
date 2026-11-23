@@ -401,7 +401,7 @@ fn format_seed_summary(
     } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
-            + usize::from(fixture == CaptureFixture::ToolRows) * 4
+            + usize::from(fixture == CaptureFixture::ToolRows) * 6
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -767,6 +767,17 @@ fn seed_tool_rows(
             Some(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: project_list.into(),
+                }],
+            }),
+        ),
+        (
+            "project.read_file",
+            serde_json::json!({
+                "path": "reports/2026/releases/alpha/long-review/final/very-long-release-acceptance-notes.md"
+            }),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "Release review notes are ready.".into(),
                 }],
             }),
         ),
