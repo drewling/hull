@@ -1,4 +1,5 @@
 use super::AppShell;
+use crate::test_wait::RealCondition as _;
 
 mod tests;
 use gpui::Modifiers;
@@ -621,6 +622,10 @@ impl Drop for FolderTestPhase {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises first-folder recovery, provider navigation, and composer focus end to end."
+)]
 async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppContext) {
     let mut phase = FolderTestPhase("startup");
     test_cx.executor().allow_parking();
@@ -631,7 +636,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
     window
-        .condition(&shell, |shell, cx| {
+        .real_condition(&shell, "first-folder chat startup", |shell, cx| {
             shell.destination_restore_finished
                 && shell.sidebar.read(cx).has_no_projects()
                 && shell.hull_conversation.is_some()
@@ -639,7 +644,9 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         .await;
     let chat = window.update(|_, cx| shell.read(cx).hull_conversation.clone().unwrap());
     window
-        .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
+        .real_condition(&chat, "first-folder open state", |chat, cx| {
+            chat.showing_open_folder(cx)
+        })
         .await;
     phase.0 = "provider controls";
     verify_provider_controls(window, &shell, &chat).await;
@@ -649,7 +656,9 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(|_| None);
     window
-        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .real_condition(&shell, "folder picker cancellation", |shell, _| {
+            shell.project_picker_task.is_none()
+        })
         .await;
     assert_composer_focused(window, "focus returns to Hull composer after cancelling");
     phase.0 = "open folder picker";
@@ -661,7 +670,9 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         Some(vec![folder])
     });
     window
-        .condition(&shell, |shell, _| shell.project_picker_task.is_none())
+        .real_condition(&shell, "folder picker completion", |shell, _| {
+            shell.project_picker_task.is_none()
+        })
         .await;
     assert_composer_focused(
         window,
@@ -669,13 +680,15 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     );
     phase.0 = "project completion";
     window
-        .condition(&shell, |shell, cx| {
+        .real_condition(&shell, "first-folder project completion", |shell, cx| {
             !shell.sidebar.read(cx).projects().is_empty() && shell.project_command_task.is_none()
         })
         .await;
     assert_first_project_in_hull(window, &shell);
     window
-        .condition(&chat, |chat, cx| !chat.showing_open_folder(cx))
+        .real_condition(&chat, "first-folder project chat state", |chat, cx| {
+            !chat.showing_open_folder(cx)
+        })
         .await;
 }
 
@@ -797,7 +810,7 @@ async fn verify_provider_controls(
     phase.0 = "provider pointer activation";
     window.simulate_click(provider_button.center(), Modifiers::default());
     window
-        .condition(shell, |shell, _| {
+        .real_condition(shell, "provider pointer activation", |shell, _| {
             shell.destination == super::AppDestination::Settings
         })
         .await;
@@ -830,7 +843,7 @@ async fn verify_provider_keyboard(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window
-        .condition(shell, |shell, _| {
+        .real_condition(shell, "provider keyboard activation", |shell, _| {
             shell.destination == super::AppDestination::Settings
         })
         .await;
@@ -850,7 +863,7 @@ async fn return_to_hull_chat(
         );
     });
     window
-        .condition(shell, |shell, _| {
+        .real_condition(shell, "return to Hull conversation", |shell, _| {
             shell.destination == super::AppDestination::HullConversation
         })
         .await;

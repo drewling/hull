@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_wait::RealCondition as _;
 use hull_core::ProjectId;
 use hull_runtime::skills::SkillSourceId;
 use hull_runtime::{
@@ -102,7 +103,9 @@ async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_remo
     });
     let view = view_slot.borrow().clone().expect("mounted Skills view");
     window
-        .condition(&view, |view, _| has_loaded_source(view, &source_id))
+        .real_condition(&view, "Skills initial source load", |view, _| {
+            has_loaded_source(view, &source_id)
+        })
         .await;
     let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &source_id));
 
@@ -116,7 +119,9 @@ async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_remo
         });
     });
     window
-        .condition(&view, |view, _| !view.loading && view.snapshot.is_some())
+        .real_condition(&view, "Skills project switch refresh", |view, _| {
+            !view.loading && view.snapshot.is_some()
+        })
         .await;
     let snapshot = fixture
         .executor
@@ -157,7 +162,11 @@ async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
     });
     let view = view_slot.borrow().clone().expect("mounted Skills view");
     window
-        .condition(&view, |view, _| has_loaded_source(view, &fixture.source.id))
+        .real_condition(
+            &view,
+            "Skills initial source load before malformed config",
+            |view, _| has_loaded_source(view, &fixture.source.id),
+        )
         .await;
     let stale_source = window.update(|_, cx| loaded_source(view.read(cx), &fixture.source.id));
     fixture
@@ -169,7 +178,9 @@ async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
     window
         .update(|_, cx| view.update(cx, |view, cx| view.set_project(Some(fixture.project_b), cx)));
     window
-        .condition(&view, |view, _| !view.loading && view.error.is_some())
+        .real_condition(&view, "Skills malformed source config error", |view, _| {
+            !view.loading && view.error.is_some()
+        })
         .await;
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
