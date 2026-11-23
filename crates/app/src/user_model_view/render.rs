@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Icon, Sizable, h_flex, switch::Switch};
+use gpui_component::{Disableable, Sizable, h_flex, switch::Switch};
 use hull_core::UserProfileSnapshot;
 
 use super::{Confirmation, ProfileChange, UserModelView};
@@ -9,15 +9,11 @@ use crate::theme::{
     learned_layout, spacing,
 };
 
+mod empty;
+use empty::render_empty_state_body;
+
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
 const SECTION_HEADING_SIZE: f32 = 16.0;
-/// The empty state's icon disc, from the frame (44px with a 14px glyph).
-const EMPTY_ICON_DISC: f32 = 44.0;
-const EMPTY_ICON_SIZE: f32 = 14.0;
-/// The empty-state explanation wraps to centred lines of about this width.
-const EMPTY_TEXT_MAX_WIDTH: f32 = 300.0;
-/// The Learned empty icon uses the rose seat tone (FigCraft color/seat-symbol-rose), as drawn.
-const EMPTY_ICON_TONE: usize = 4;
 
 fn heading(text: &'static str) -> gpui::Div {
     div()
@@ -234,6 +230,8 @@ impl UserModelView {
                     )
                     .child(
                         div()
+                            .relative()
+                            .top(px(learned_layout::LEARNING_HELPER_TOP_SHIFT))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Pause learning to stop new updates to this profile."),
@@ -241,6 +239,10 @@ impl UserModelView {
             )
             .child(
                 Switch::new("profile-learning")
+                    .self_start()
+                    .relative()
+                    .top(px(learned_layout::LEARNING_SWITCH_TOP_SHIFT))
+                    .left(px(learned_layout::LEARNING_SWITCH_LEFT_SHIFT))
                     .checked(learning)
                     .disabled(self.busy)
                     .accessibility_label("Learn from answers and overrides")
@@ -372,6 +374,8 @@ impl UserModelView {
             .border_color(theme.border)
             .child(
                 div()
+                    .relative()
+                    .top(px(learned_layout::FOOTER_COPY_TOP_SHIFT))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXXS))
@@ -552,40 +556,4 @@ impl UserModelView {
                     )),
             )
     }
-}
-
-/// The approved empty state: nothing learned yet, with no profile or evidence sections to show.
-fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::Div {
-    let theme = cx.hull_theme();
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(spacing::XS))
-        .pt(px(spacing::XXXL + spacing::XS))
-        .pb(px(spacing::XXXL))
-        .child(
-            div()
-                .size(px(EMPTY_ICON_DISC))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(theme.surface)
-                .child(
-                    Icon::new(gpui_kit::assets::IconName::Sparkles)
-                        .size(px(EMPTY_ICON_SIZE))
-                        .text_color(theme.seat_tones[EMPTY_ICON_TONE]),
-                ),
-        )
-        .child(heading("Nothing learned yet"))
-        .child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .text_center()
-                .max_w(px(EMPTY_TEXT_MAX_WIDTH))
-                .child("As you answer questions and override choices, Hull will start to build a profile here."),
-        )
 }

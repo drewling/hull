@@ -359,8 +359,30 @@ pub mod spacing {
 }
 
 /// Geometry measured from the approved Learned Settings frame (64424513795).
+pub(crate) const NARROW_WINDOW_BREAKPOINT: f32 = 960.0;
+pub(crate) const SETTINGS_FONT_FAMILY: &str = "Inter";
+
+pub(crate) mod settings_layout {
+    pub const BACK_BUTTON_TOP_SHIFT: f32 = 11.0;
+    pub const NAV_ROWS_EXTRA_TOP_INSET: f32 = 5.0;
+}
+
 pub(crate) mod learned_layout {
     pub const COLUMN_SHIFT: f32 = 13.0;
+    pub const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
+    pub const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
+    pub const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
+    pub const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
+    pub const HEADER_SUBTITLE_TOP_SHIFT: f32 = 4.0;
+    pub const EMPTY_ICON_TOP_INSET: f32 = 70.0;
+    pub const EMPTY_ICON_TITLE_GAP: f32 = 20.0;
+    pub const EMPTY_TITLE_LEFT_SHIFT: f32 = 1.0;
+    pub const EMPTY_COPY_TEXT_TOP_SHIFT: f32 = 1.0;
+    pub const EMPTY_COPY_LINE_HEIGHT: f32 = 21.0;
+    pub const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
+    pub const LEARNING_SWITCH_TOP_SHIFT: f32 = -5.0;
+    pub const LEARNING_SWITCH_LEFT_SHIFT: f32 = 1.0;
+    pub const FOOTER_COPY_TOP_SHIFT: f32 = 2.0;
     pub const BODY_TOP_SHIFT: f32 = 19.0;
     pub const RESET_BUTTON_WIDTH: f32 = 100.0;
     pub const RESET_BUTTON_HEIGHT: f32 = 24.0;

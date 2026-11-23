@@ -11,7 +11,7 @@ use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, META_SIZE, learned_layout, spacing},
+    theme::{BODY_SIZE, META_SIZE, NARROW_WINDOW_BREAKPOINT, learned_layout, spacing},
 };
 use std::collections::HashMap;
 
@@ -220,10 +220,17 @@ impl SettingsView {
 }
 
 impl SettingsView {
-    fn render_learned(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_learned(&self, cx: &mut Context<Self>, wide_window: bool) -> gpui::AnyElement {
         settings_section(
-            "What Hull has learned",
-            "A global profile learned from your answers and overrides.",
+            div()
+                .relative()
+                .top(px(-learned_layout::HEADER_TITLE_TOP_SHIFT))
+                .left(px(learned_layout::HEADER_TITLE_LEFT_SHIFT))
+                .child("What Hull has learned"),
+            div()
+                .relative()
+                .top(px(-learned_layout::HEADER_SUBTITLE_TOP_SHIFT))
+                .child("A global profile learned from your answers and overrides."),
             None,
             self.learned.as_ref().map_or_else(
                 || {
@@ -247,24 +254,29 @@ impl SettingsView {
             cx,
         )
         .id("settings-learned-section")
-        .ml(px(-learned_layout::COLUMN_SHIFT))
+        .when(wide_window, |section| {
+            section.ml(px(-learned_layout::COLUMN_SHIFT))
+        })
         .flex_1()
         .flex()
         .flex_col()
         .into_any_element()
     }
-}
 
-impl Render for SettingsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
-        let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
-        let page_body = match self.page {
+    fn render_page_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match self.page {
             SettingsPage::Providers => self
                 .provider_profiles
                 .render(self.runtime_starting, cx)
                 .into_any_element(),
-            SettingsPage::Learned => self.render_learned(cx),
+            SettingsPage::Learned => self.render_learned(
+                cx,
+                window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
+            ),
             SettingsPage::Skills => self.skills.as_ref().map_or_else(
                 || {
                     div()
@@ -285,7 +297,15 @@ impl Render for SettingsView {
                     page.child(shortcuts_render::render_shortcut_notice(id, text, cx))
                 })
                 .into_any_element(),
-        };
+        }
+    }
+}
+
+impl Render for SettingsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let is_mcp_page = matches!(self.page, SettingsPage::Mcp);
+        let page_body = self.render_page_body(window, cx);
         div()
             .id("settings-shortcuts-page")
             .when(is_mcp_page, |page| {
