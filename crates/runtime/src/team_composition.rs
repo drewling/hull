@@ -263,20 +263,24 @@ pub(super) async fn create_seat(
             pod: Some(pod),
             actor: Actor::Seat(actor),
         };
-        if runtime
+        if let Err(error) = runtime
             .store_change_with_team_definition(
                 project,
                 Some(project),
                 None,
-                ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+                ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
                 move |store| store.set_seat_pod_for_run_owner(assignment, run, owner),
             )
             .await
-            .is_err()
         {
-            return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                    message: "the seat was created, but pod assignment is uncertain; read the project roster before retrying".into(),
+            return match error {
+                RuntimeError::ProjectTeamDefinitionSyncFailed => ToolOutcome::Error {
+                    code: "project_team_definition_sync_failed".into(),
+                    message: format!(
+                        "seat {seat} was created but remains unassigned because the project team-file update failed; its initial instructions were not sent. Resolve the sync issue, then assign the seat and send those instructions."
+                    ),
+                },
+                error => command_failure(error),
             };
         }
     }

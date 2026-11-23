@@ -245,6 +245,92 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     assert!(input.contains("Inspect the issue"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression must exercise the failed write, tool result, and later reconciliation on one Runtime."
+)]
+async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let (seat, task, pod) = (SeatId::new(), TaskId::new(), hull_core::PodId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-seat",
+            "project.create_seat",
+            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue", "pod":pod}),
+        ),
+        text_turn("Finished"),
+    ]));
+    let (runtime, project, route) = drain_fixture(
+        &root,
+        provider.clone(),
+        ToolRegistration::project_create_seat,
+        (seat, task),
+    )
+    .await;
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project,
+            pod,
+            name: "Build".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    runtime.project_roster(project, 100).await.unwrap();
+
+    let team_directory = root.path().join(".hull");
+    let team_file = team_directory.join("team.toml");
+    let original = std::fs::read(&team_file).unwrap();
+    std::fs::set_permissions(&team_directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+    runtime
+        .generate(
+            seat,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Create a helper in the Build pod".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    std::fs::set_permissions(&team_directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(std::fs::read(&team_file).unwrap(), original);
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(
+            |block| matches!(block, ContentBlock::ToolResult(result)
+            if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, message }
+                if code == "project_team_definition_sync_failed" && message.contains("unassigned")))
+        ))
+    });
+    let roster = runtime.project_roster(project, 100).await.unwrap();
+    assert!(
+        roster
+            .seats
+            .iter()
+            .any(|seat| seat.name == "Helper" && seat.pod.is_none())
+    );
+    assert!(
+        std::fs::read_to_string(team_file)
+            .unwrap()
+            .contains("name = \"Helper\"")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn task_result_survives_an_unrelated_oversized_user_message() {
     let root = TempDir::new().unwrap();
