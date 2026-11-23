@@ -107,7 +107,7 @@ fn render_tool_call_card(
     let button = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .ghost()
-        .selected(expanded && !denied)
+        .selected(expanded && !failed_or_denied)
         .accessibility_label(format!(
             "{} details for {display_name}, status {}",
             if expanded { "Hide" } else { "Show" },
@@ -155,7 +155,7 @@ fn render_tool_call_card(
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, denied, cx);
+            let result_block = render_tool_result_block(&details, denied, failed_or_denied, cx);
             let result_card = if denied {
                 div()
                     .w_full()
@@ -256,19 +256,12 @@ fn sentence_case_tool_name(name: &str) -> String {
         .join(" ")
 }
 
-fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
-    match result.outcome() {
-        hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
-        hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
-        hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,
-        hull_core::ToolOutcome::Error { code, .. } if code != "tool_unavailable" => {
-            gpui_kit::assets::IconName::X
-        }
-        hull_core::ToolOutcome::Error { .. } => gpui_kit::assets::IconName::TriangleAlert,
-    }
-}
-
-fn render_tool_result_block(text: &str, denied: bool, cx: &gpui::App) -> gpui::Div {
+fn render_tool_result_block(
+    text: &str,
+    denied: bool,
+    failed_or_denied: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
@@ -284,7 +277,7 @@ fn render_tool_result_block(text: &str, denied: bool, cx: &gpui::App) -> gpui::D
         .py(px(crate::theme::spacing::XS))
         .text_size(px(crate::theme::META_SIZE))
         .text_color(theme.text);
-    if !denied {
+    if !failed_or_denied {
         content = content.font_family("Menlo");
     }
     div().w_full().child(content.child(text.to_owned()))
@@ -670,7 +663,7 @@ mod denial_status_tests {
                 "Run checks · Denied"
             );
             assert!(matches!(
-                tool_call_status_icon(&result),
+                row::tool_call_status_icon(&result),
                 gpui_kit::assets::IconName::X
             ));
         });
@@ -712,15 +705,15 @@ mod denial_status_tests {
         assert!(!is_failure_or_denied(Some(&unavailable)));
         assert!(!is_failure_or_denied(Some(&cancelled)));
         assert!(matches!(
-            tool_call_status_icon(&completed),
+            row::tool_call_status_icon(&completed),
             gpui_kit::assets::IconName::Check
         ));
         assert!(matches!(
-            tool_call_status_icon(&unavailable),
+            row::tool_call_status_icon(&unavailable),
             gpui_kit::assets::IconName::TriangleAlert
         ));
         assert!(matches!(
-            tool_call_status_icon(&cancelled),
+            row::tool_call_status_icon(&cancelled),
             gpui_kit::assets::IconName::CircleX
         ));
     }
@@ -741,7 +734,7 @@ mod denial_status_tests {
         );
         assert!(is_failure_or_denied(Some(&result)));
         assert!(matches!(
-            tool_call_status_icon(&result),
+            row::tool_call_status_icon(&result),
             gpui_kit::assets::IconName::X
         ));
     }

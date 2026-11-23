@@ -69,7 +69,7 @@ pub(super) fn render_tool_call_row(
         cx.hull_theme().text_muted
     };
     let status_icon = match result {
-        Some(result) => gpui_component::Icon::new(super::tool_call_status_icon(result))
+        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
             .size(px(status_icon_size))
             .text_color(status_color)
             .into_any_element(),
@@ -96,4 +96,16 @@ pub(super) fn render_tool_call_row(
             cx,
         ))
         .child(div().flex_none().child(disclosure_icon))
+}
+
+pub(super) fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
+    match result.outcome() {
+        hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
+        hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
+        hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,
+        hull_core::ToolOutcome::Error { code, .. } if code != "tool_unavailable" => {
+            gpui_kit::assets::IconName::X
+        }
+        hull_core::ToolOutcome::Error { .. } => gpui_kit::assets::IconName::TriangleAlert,
+    }
 }
