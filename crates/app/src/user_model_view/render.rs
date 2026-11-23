@@ -10,7 +10,9 @@ use crate::theme::{
 };
 
 mod empty;
+mod evidence_text;
 use empty::render_empty_state_body;
+use evidence_text::format_evidence_text;
 
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
 const SECTION_HEADING_SIZE: f32 = 16.0;
@@ -485,7 +487,7 @@ impl UserModelView {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(BODY_SIZE))
-                    .child(evidence.text.clone()),
+                    .child(format_evidence_text(&evidence.text)),
             );
         if matches!(self.confirmation, Some(Confirmation::Forget(id)) if id == evidence_id) {
             row =
