@@ -174,7 +174,7 @@ impl Runtime {
         self.generate_operation_inner(input, None).await
     }
 
-    async fn generate_operation_inner(
+    pub(super) async fn generate_operation_inner(
         &self,
         input: generation_payload::GenerateInnerInput,
         operation: Option<tokio_util::task::task_tracker::TaskTrackerToken>,

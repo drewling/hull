@@ -29,6 +29,7 @@ impl Drop for ActiveRunGuard {
         if let Some(active) = removed {
             self.inner
                 .notify_queued_seat_messages((active.project, active.owner));
+            self.inner.routine_scheduler_changed.notify_one();
         }
     }
 }

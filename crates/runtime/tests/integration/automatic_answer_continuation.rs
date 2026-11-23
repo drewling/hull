@@ -4,21 +4,22 @@ use hull_core::{
     BlockedWorkItem, CommandId, ContentBlock, ContentHash, DecisionAnswer, DecisionHopState,
     DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
     DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, PresenceMode, ProjectId,
-    ProjectRelativePath, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, TaskId, Timestamp,
-    WakeId,
+    DecisionRouteHop, DecisionState, DecisionUrgency, DecisionValue, Message, MessageId,
+    PresenceMode, ProjectId, ProjectRelativePath, Role, RunId, RunState, Scope, SeatId,
+    SetPresenceInput, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings,
-    ProviderRegistration, Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome,
-    WorkExecutionInputV1,
-    testing::{ScriptedProvider, text_turn, tool_turn},
+    ProviderRegistration, Runtime, RuntimeChange, SeatMessageExecution, ShutdownMode,
+    WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
+    testing::{ScriptedProvider, text_turn, tool_calls_turn, tool_turn},
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionForRunInput, Store,
 };
-use std::{fs, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc, time::Duration};
+use tokio::sync::Notify;
 
 const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
 
@@ -62,6 +63,69 @@ fn build_runtime(
     )
     .unwrap();
     (runtime, store)
+}
+
+fn set_default_provider_route(runtime: &Runtime, route: &RouteId) {
+    runtime
+        .set_initial_host_provider_route_settings(HostProviderRouteSettings {
+            default_route: Some(route.clone()),
+            ..HostProviderRouteSettings::default()
+        })
+        .unwrap();
+}
+
+async fn deliver_host_message(runtime: &Runtime, route: &RouteId, prompt: &str) {
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: prompt.into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+async fn wait_for_completed_run(
+    changes: &mut tokio::sync::broadcast::Receiver<RuntimeChange>,
+    project: Option<ProjectId>,
+    owner: SeatId,
+) -> RunId {
+    let expectation = if project.is_some() {
+        "Runtime scheduler must complete the admitted project wake"
+    } else {
+        "Runtime scheduler must complete the admitted host wake"
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(RuntimeChange::Run(change)) = changes.recv().await
+                && change.project == project
+                && change.owner == owner
+                && change.state == Some(RunState::Completed)
+            {
+                break change.run;
+            }
+        }
+    })
+    .await
+    .expect(expectation)
 }
 
 async fn seed_project_work(
@@ -348,12 +412,16 @@ async fn enable_away(runtime: &Runtime) {
 }
 
 async fn harness() -> Harness {
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
+    harness_with_provider(provider).await
+}
+
+async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
     let (runtime, store) = build_runtime(root.path(), &route, &provider);
     let work_input = seed_project_work(
         &runtime,
@@ -527,6 +595,163 @@ async fn assert_dispatched_continuation(h: &Harness) {
             .len(),
         0
     );
+}
+
+#[tokio::test]
+async fn runtime_scheduler_admits_project_continuation_without_replaying_it() {
+    let h = Box::pin(harness()).await;
+    set_default_provider_route(&h.runtime, &h.route);
+    let mut changes = h.runtime.subscribe_changes();
+    h.runtime.start_routine_scheduler().unwrap();
+    h.runtime
+        .answer_decision(automatic_answer(&h))
+        .await
+        .unwrap();
+
+    let run = wait_for_completed_run(&mut changes, Some(h.project), h.seat).await;
+    assert_eq!(h.provider.request_count(), 1);
+    assert!(
+        h.runtime
+            .pending_wakes_due(h.project, Timestamp::now(), 8)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        h.runtime
+            .run_record(Some(h.project), run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        RunState::Completed
+    );
+    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(h.provider.request_count(), 1, "the wake must not replay");
+}
+
+#[tokio::test]
+async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let h = Box::pin(harness_with_provider(provider.clone())).await;
+    set_default_provider_route(&h.runtime, &h.route);
+    h.runtime
+        .answer_decision(automatic_answer(&h))
+        .await
+        .unwrap();
+    let mut pending = h
+        .runtime
+        .pending_wakes_due(h.project, Timestamp::now(), 8)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    let wake = pending.remove(0);
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.runtime.dispatch_wake_until_admitted(WakeDispatchInput {
+            project: Some(h.project),
+            wake: wake.clone(),
+            route: Some(h.route.clone()),
+            effort: None,
+            max_output_tokens: None,
+        }),
+    )
+    .await
+    .expect("wake dispatch must return without waiting for the provider")
+    .unwrap();
+    let hull_runtime::WakeDispatchStart::Dispatched { mut delivery, .. } = result else {
+        panic!("the eligible wake must be admitted");
+    };
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .expect("the admitted run reaches the provider");
+    assert_eq!(provider.request_count(), 1);
+    assert!(matches!(
+        delivery.completion.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        h.runtime
+            .dispatch_wake(WakeDispatchInput {
+                project: Some(h.project),
+                wake,
+                route: Some(h.route.clone()),
+                effort: None,
+                max_output_tokens: None,
+            })
+            .await,
+        Err(hull_runtime::RuntimeError::Store(
+            hull_runtime::StoreError::OwnerBusy
+        ))
+    ));
+    release.notify_one();
+    assert!(delivery.completion.await.unwrap().is_ok());
+    h.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn runtime_scheduler_dispatches_host_continuation_after_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let route = RouteId::from("host-scheduler-continuation-route");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "question",
+            "project.ask_user",
+            serde_json::json!({"question": "Continue?", "options": ["Yes", "No"]}),
+        )]),
+        text_turn("continued after the host answer"),
+    ]));
+    let (runtime, _) = build_runtime(root.path(), &route, &provider);
+    set_default_provider_route(&runtime, &route);
+    let lead = runtime.hull_seat_id();
+    deliver_host_message(&runtime, &route, "Ask me").await;
+    assert_eq!(provider.request_count(), 1);
+    let context = DecisionReadContext::for_local_user_including_host(vec![]);
+    let page = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    let decision = &page.decisions[0];
+    let option = &decision.request.response_options[0];
+    let mut changes = runtime.subscribe_changes();
+    runtime.start_routine_scheduler().unwrap();
+    runtime
+        .answer_decision(AnswerDecisionInput {
+            answer: DecisionAnswer {
+                decision: decision.request.id,
+                command: CommandId::new(),
+                actor: Actor::User,
+                origin: AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: DecisionResponsePayload::Choose {
+                    value: DecisionValue::Text(option.label.clone()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(WakeId::new()),
+        })
+        .await
+        .unwrap();
+
+    wait_for_completed_run(&mut changes, None, lead).await;
+    assert_eq!(provider.request_count(), 2);
+    assert!(
+        runtime
+            .pending_host_wakes_due_page(Timestamp::now(), None, 10)
+            .await
+            .unwrap()
+            .wakes
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert_eq!(provider.request_count(), 2, "the host wake must not replay");
 }
 
 #[tokio::test]
@@ -1251,30 +1476,7 @@ async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_questi
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let delivery = runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                command_id: CommandId::new(),
-                seat: runtime.hull_seat_id(),
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Help me choose".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: route.clone(),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    delivery.wait_for_completion().await.unwrap();
+    deliver_host_message(&runtime, &route, "Help me choose").await;
     assert_eq!(
         provider.request_count(),
         1,
