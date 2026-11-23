@@ -10,11 +10,8 @@ mod projection;
 
 use crate::away::load_presence;
 use crate::{
-    MAX_WORK_OUTCOME_EVIDENCE_REFS, Store, StoreError, WorkEvidenceRecord, parse_id,
-    work_snapshot::MAX_WORK_EVIDENCE_BYTES,
+    Store, StoreError, WorkEvidenceRecord, parse_id, work_snapshot::MAX_WORK_EVIDENCE_BYTES,
 };
-
-const MAX_BRIEFING_EVIDENCE: usize = MAX_WORK_OUTCOME_EVIDENCE_REFS;
 
 #[derive(serde::Deserialize)]
 struct BlockerSnapshot {
@@ -395,16 +392,9 @@ fn load_work_evidence(
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
         "SELECT project_id,
-         CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN
-                    CASE WHEN json_array_length(evidence_json)<=?3 THEN evidence_json END
-                END
+         CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN evidence_json END
          FROM tasks WHERE id=?1",
-        params![
-            task.to_string(),
-            evidence_byte_limit,
-            i64::try_from(MAX_BRIEFING_EVIDENCE)
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-        ],
+        params![task.to_string(), evidence_byte_limit],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if parse_id::<ProjectId>(&stored_project)? != project {
@@ -419,16 +409,13 @@ fn parse_work_evidence(task: TaskId, evidence_json: &str) -> Result<Vec<Artifact
         return Err(StoreError::LimitExceeded);
     }
     let records: Vec<WorkEvidenceRecord> = serde_json::from_str(evidence_json)?;
-    if records.len() > MAX_BRIEFING_EVIDENCE {
-        return Err(StoreError::LimitExceeded);
-    }
     let mut evidence = Vec::new();
     for record in records {
         if record.task != task {
             continue;
         }
         let encoded = serde_json::to_string(&record.artifact)?;
-        if encoded.len() > MAX_WORK_EVIDENCE_BYTES || evidence.len() == MAX_BRIEFING_EVIDENCE {
+        if encoded.len() > MAX_WORK_EVIDENCE_BYTES {
             return Err(StoreError::LimitExceeded);
         }
         evidence.push((encoded, record.artifact));
@@ -438,7 +425,7 @@ fn parse_work_evidence(task: TaskId, evidence_json: &str) -> Result<Vec<Artifact
 }
 
 fn decision_evidence(pinned: &[ArtifactRef]) -> Result<Vec<ArtifactRef>, StoreError> {
-    if pinned.len() > MAX_BRIEFING_EVIDENCE {
+    if !hull_core::json_size::serialized_json_fits(pinned, MAX_WORK_EVIDENCE_BYTES)? {
         return Err(StoreError::LimitExceeded);
     }
     let bytes = serde_json::to_vec(pinned)?;

@@ -112,6 +112,48 @@ fn start_turn_with_run(
 }
 
 #[tokio::test]
+async fn runtime_accepts_and_reads_more_than_32_verified_work_evidence_refs() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let runtime = fixture(&root, project, seat, task, provider).await;
+    let mut evidence = Vec::new();
+    for index in 0..40 {
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::Text {
+                text: format!("evidence item {index}"),
+            }],
+        );
+        evidence.push(
+            runtime
+                .write_work_evidence_artifact(project, RunId::new(), &message)
+                .await
+                .unwrap(),
+        );
+    }
+
+    runtime
+        .complete_work_with_evidence(project, task, seat, evidence.clone())
+        .await
+        .unwrap();
+    assert!(runtime.work_snapshot(project, task, 32).await.is_err());
+    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+    assert_eq!(
+        snapshot
+            .evidence
+            .iter()
+            .map(|record| record.artifact.clone())
+            .collect::<Vec<_>>(),
+        evidence
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn generated_evidence_over_one_mebibyte_can_complete_work() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -295,17 +337,6 @@ fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
     let evidence = serde_json::json!([{
         "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
     }]);
-    let too_many_evidence = serde_json::Value::Array(
-        (0..=hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS)
-            .map(|index| {
-                serde_json::json!({
-                    "path": format!("out-{index}.txt"),
-                    "content_hash": ContentHash::sha256(index.to_string().as_bytes()),
-                    "media_type": "text/plain"
-                })
-            })
-            .collect(),
-    );
     vec![
         (
             "project.complete_work",
@@ -326,16 +357,6 @@ fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
             "project.cancel_work",
             serde_json::json!({"reason":"done", "evidence": evidence}),
             true,
-        ),
-        (
-            "project.complete_work",
-            serde_json::json!({"result":"done", "evidence": too_many_evidence}),
-            false,
-        ),
-        (
-            "project.cancel_work",
-            serde_json::json!({"reason":"done", "evidence": too_many_evidence}),
-            false,
         ),
     ]
 }
@@ -368,7 +389,7 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
             .schema;
         assert!(schema.to_string().contains("65536 UTF-8 bytes"));
         assert!(schema.to_string().contains("65536 bytes"));
-        assert!(schema.to_string().contains("\"maxItems\":32"));
+        assert!(!schema.to_string().contains("\"maxItems\""));
         let errors = requests[1]
             .messages
             .iter()
@@ -384,7 +405,7 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
         let has_expected_error = if custom_error {
             errors.iter().any(|(_, message)| {
                 message.contains("65536 UTF-8 bytes")
-                    && message.contains("up to 32 distinct")
+                    && message.contains("distinct attached evidence references")
                     && message.contains("65536 bytes")
                     && message.contains("this call recorded no outcome")
             })
@@ -498,7 +519,7 @@ fn large_outcome_provider(
 
 async fn create_large_outcome_evidence(runtime: &Runtime, project: ProjectId) -> Vec<ArtifactRef> {
     let mut evidence = Vec::new();
-    for index in 0..hull_store::MAX_WORK_OUTCOME_EVIDENCE_REFS {
+    for index in 0..40 {
         let message = Message::new(
             MessageId::new(),
             Role::Assistant,
@@ -525,7 +546,7 @@ fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) 
             .unwrap()
             .schema;
         assert!(schema.to_string().contains("65536 UTF-8 bytes"));
-        assert!(schema.to_string().contains("\"maxItems\":32"));
+        assert!(!schema.to_string().contains("\"maxItems\""));
         assert!(
             requests[1]
                 .messages
