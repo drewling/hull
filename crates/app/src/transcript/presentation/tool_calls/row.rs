@@ -5,6 +5,45 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
+pub(super) fn render_collapsed_success_tool_row(
+    name: &str,
+    count: Option<&str>,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let theme = cx.hull_theme();
+    let title = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::ICON_GAP))
+        .child(
+            div().flex_none().child(
+                gpui_component::Icon::new(gpui_component::IconName::Check)
+                    .size(px(crate::theme::ICON_SIZE))
+                    .text_color(theme.text_muted),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_left()
+                .text_size(px(crate::theme::BODY_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .text_ellipsis()
+                .child(title),
+        )
+        .child(
+            div().flex_none().child(
+                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                    .size(px(crate::theme::ICON_SIZE))
+                    .text_color(theme.text_muted),
+            ),
+        )
+}
+
 pub(super) fn render_tool_call_row(
     name: &str,
     file_details: Option<&ToolFileCardDetails>,

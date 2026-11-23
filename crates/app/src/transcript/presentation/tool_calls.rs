@@ -74,10 +74,30 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let row = row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx);
+    let collapsed_success = !expanded
+        && matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
+        );
+    let preview = file_details
+        .as_ref()
+        .and_then(|details| details.preview.as_deref());
+    let row = if collapsed_success {
+        row::render_collapsed_success_tool_row(
+            &name,
+            collapsed_success_preview(call.name(), preview),
+            cx,
+        )
+    } else {
+        row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
+    };
     let mut card = div()
         .w_full()
-        .px(px(crate::theme::spacing::MD))
+        .px(px(if collapsed_success {
+            crate::theme::spacing::XS
+        } else {
+            crate::theme::spacing::MD
+        }))
         .py(px(crate::theme::spacing::XS))
         .child(
             Button::new(id.clone())
@@ -453,6 +473,17 @@ pub(in crate::transcript) fn tool_file_card_details(
     Some(ToolFileCardDetails { title, preview })
 }
 
+fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> Option<&'a str> {
+    if matches!(
+        decode_provider_tool_name(tool_name).as_deref(),
+        Some("list_projects" | "project.list_seats" | "project.list_active_work")
+    ) {
+        preview
+    } else {
+        None
+    }
+}
+
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
     let Some(decoded) = decode_provider_tool_name(name) else {
         return ("Unknown tool".to_owned(), None);
@@ -477,6 +508,35 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
         ("Unknown tool".to_owned(), None)
     } else {
         (display, host)
+    }
+}
+
+#[cfg(test)]
+mod collapsed_success_preview_tests {
+    use super::collapsed_success_preview;
+
+    #[test]
+    fn collapsed_success_titles_include_only_authoritative_list_counts() {
+        assert_eq!(
+            collapsed_success_preview("list_projects", Some("4 projects")),
+            Some("4 projects")
+        );
+        assert_eq!(
+            collapsed_success_preview("project.list_seats", Some("2 seats so far")),
+            Some("2 seats so far")
+        );
+        assert_eq!(
+            collapsed_success_preview("project.list_active_work", Some("0 items")),
+            Some("0 items")
+        );
+        assert_eq!(
+            collapsed_success_preview("send_message", Some("Sent · private excerpt")),
+            None
+        );
+        assert_eq!(
+            collapsed_success_preview("project.read_task_result", Some("Finished")),
+            None
+        );
     }
 }
 

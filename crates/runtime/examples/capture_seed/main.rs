@@ -401,7 +401,7 @@ fn format_seed_summary(
     } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
-            + usize::from(fixture == CaptureFixture::ToolRows) * 7
+            + usize::from(fixture == CaptureFixture::ToolRows) * 4
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -425,7 +425,7 @@ fn format_seed_summary(
         } else if matches!(fixture, CaptureFixture::BusySeatSend) {
             ", simulated post-send message to a busy seat"
         } else if fixture == CaptureFixture::ToolRows {
-            ", transcript tool-row status states"
+            ", collapsed-success tool-row examples"
         } else if matches!(fixture, CaptureFixture::Away) {
             ", returned from an away interval"
         } else {
@@ -750,35 +750,25 @@ fn seed_tool_rows(
     run: RunId,
     attempt: AttemptId,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let project_list = r#"[{"id":"p1","name":"Garden"},{"id":"p2","name":"Studio"},{"id":"p3","name":"Field guide"},{"id":"p4","name":"Home"}]"#;
     let calls = [
         (
-            "project.read_file",
-            serde_json::json!({"path": "notes/review.md"}),
+            "send_message",
+            serde_json::json!({"to": "Hull lead", "text": "Please review the project plan."}),
             Some(ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: "First line\nSecond line".into(),
+                    text: "Message sent to Hull lead.".into(),
                 }],
             }),
         ),
         (
-            "project.write_file",
-            serde_json::json!({"path": "todo.md", "content": "One\nTwo"}),
-            Some(ToolOutcome::Error {
-                code: "fixture_failure".into(),
-                message: "The fixture write failed safely.".into(),
+            "list_projects",
+            serde_json::json!({}),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: project_list.into(),
+                }],
             }),
-        ),
-        (
-            "project.write_file",
-            serde_json::json!({"path": "blocked.md", "content": "Not written"}),
-            Some(ToolOutcome::Denied {
-                reason: "A project rule stopped this.".into(),
-            }),
-        ),
-        (
-            "project.read_file",
-            serde_json::json!({"path": "notes/next.md"}),
-            None,
         ),
     ];
     for (name, arguments, outcome) in calls {
