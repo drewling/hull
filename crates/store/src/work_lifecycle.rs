@@ -1,8 +1,7 @@
 use super::{
-    Actor, ArtifactRef, MAX_PROJECT_ROSTER_LIMIT, MAX_WORK_OUTCOME_EVIDENCE_REFS, ProjectId,
-    SeatId, Store, StoreError, TaskId, Timestamp, WorkSnapshot, increment_work_revision, parse_id,
-    timestamp_text, validate_evidence_obligation, validate_work_not_cancelled, work_scope,
-    work_snapshot,
+    Actor, ArtifactRef, MAX_PROJECT_ROSTER_LIMIT, ProjectId, SeatId, Store, StoreError, TaskId,
+    Timestamp, WorkSnapshot, increment_work_revision, parse_id, timestamp_text,
+    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -130,9 +129,6 @@ impl Store {
     ) -> Result<(), StoreError> {
         if evidence.is_empty() {
             return Err(StoreError::WorkEvidenceMismatch);
-        }
-        if evidence.len() > MAX_WORK_OUTCOME_EVIDENCE_REFS {
-            return Err(StoreError::LimitExceeded);
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

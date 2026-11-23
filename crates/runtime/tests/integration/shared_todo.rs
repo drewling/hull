@@ -13,6 +13,131 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
+async fn oversized_plan_tool_failure_discloses_limit_without_advancing_revision() {
+    let scratch = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let items = oversized_plan_items();
+    assert!(serde_json::to_vec(&items).unwrap().len() > hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES);
+    let arguments = serde_json::json!({
+        "action": "replace",
+        "expected_revision": 0,
+        "items": items,
+    });
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[("oversized", "todo", arguments)]),
+        text_turn("The plan was not saved."),
+    ]));
+    let (runtime, route, task) =
+        prepared_todo_runtime(&scratch, project, seat, provider.clone()).await;
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let before = runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap();
+    assert_eq!(before.revision, 0);
+    runtime
+        .generate(
+            seat,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::new(project, None, None).unwrap(), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Save this plan".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    assert_todo_plan_too_large_error(&provider);
+    let after = runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
+        .await
+        .unwrap();
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(after.items, before.items);
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+fn oversized_plan_items() -> Vec<TodoItem> {
+    (0..6_000)
+        .map(|index| TodoItem {
+            id: TodoItemId::new(),
+            title: "x".repeat(100),
+            status: if index == 0 {
+                TodoStatus::InProgress
+            } else {
+                TodoStatus::Pending
+            },
+            blocked_reason: None,
+        })
+        .collect()
+}
+
+fn assert_todo_plan_too_large_error(provider: &ScriptedProvider) {
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+            matches!(block, ContentBlock::ToolResult(result)
+                if matches!(result.outcome(), ToolOutcome::Error { code, message }
+                    if code == "todo_plan_too_large"
+                        && message.contains(&hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES.to_string())))));
+    });
+}
+
+async fn prepared_todo_runtime(
+    scratch: &tempfile::TempDir,
+    project: ProjectId,
+    seat: SeatId,
+    provider: Arc<ScriptedProvider>,
+) -> (Runtime, RouteId, TaskId) {
+    let route = RouteId::from("oversized-todo");
+    let provider_id = ProviderId::from("oversized-todo");
+    let runtime = Runtime::new_with_tools(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+        vec![],
+        None,
+    )
+    .unwrap();
+    runtime
+        .create_project(project, "Plans".into(), scratch.path().into())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "Plan work".into(), seat)
+        .await
+        .unwrap();
+    (runtime, route, task)
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "One journey exercises shared plans across all three agent contexts."
