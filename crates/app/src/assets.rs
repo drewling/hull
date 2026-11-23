@@ -97,7 +97,10 @@ mod tests {
     #[test]
     fn failed_tool_status_icon_is_available_to_the_asset_source() {
         let path = gpui_kit::assets::IconName::X.path();
-        let icon = AppAssets.load(&path).unwrap().expect("failed tool status icon");
+        let icon = AppAssets
+            .load(&path)
+            .unwrap()
+            .expect("failed tool status icon");
         assert!(!icon.is_empty());
     }
 
