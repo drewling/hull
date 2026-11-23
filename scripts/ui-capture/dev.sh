@@ -122,6 +122,9 @@ shot|recording)
       fi
       SEED_ARGS=(--code-block-fixture)
     fi
+    if [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]]; then
+      SEED_ARGS=(--host-delegation-fixture)
+    fi
     if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
         [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
