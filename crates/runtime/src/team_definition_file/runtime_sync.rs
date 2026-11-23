@@ -330,7 +330,7 @@ impl Runtime {
             .write_team_definition_file(
                 bound_root.clone(),
                 current.definition,
-                preparation.expected_hash,
+                preparation.expected_hash.clone(),
             )
             .await
         {
