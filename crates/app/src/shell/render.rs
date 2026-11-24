@@ -511,12 +511,8 @@ impl AppShell {
                 let sidebar = self.sidebar.read(cx);
                 let no_projects = sidebar.has_no_projects();
                 let project_count = sidebar.loaded_project_count();
-                let error = self
-                    .portable_import_notice
-                    .as_ref()
-                    .and_then(|notice| notice.choose_folder.then(|| notice.message.clone()));
                 view.update(cx, |view, cx| {
-                    view.set_open_folder_prompt(no_projects, project_count, error, cx)
+                    view.set_open_folder_prompt(no_projects, project_count, cx)
                 });
             }
             return self.hull_conversation.as_ref().map_or_else(
