@@ -224,7 +224,7 @@ elif sys.argv[1] in ("kill", "remove"):
     assert json.loads((root / "seed-observed").read_text())[0] == "--empty-hull-fixture"
     result = run("dev.sh", ["shot", root / "conflicting-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_EMPTY_HULL": "1", "HULL_AWAY_CAPTURE": "rows"})
-    assert result.returncode == 2 and "cannot use an Away fixture" in result.stderr
+    assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
     result = run("dev.sh", ["shot", root / "code-block-out", scenario],
                  {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
@@ -255,7 +255,21 @@ elif sys.argv[1] in ("kill", "remove"):
     ]:
         result = run("dev.sh", ["shot", root / f"code-block-conflict-{name}", scenario],
                      {"TMPDIR": str(scratch), "HULL_CAPTURE_CODE_BLOCK": "1", **overrides})
-        assert result.returncode == 2 and "cannot be combined" in result.stderr
+        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
+    for name, overrides in [
+        ("project-home-inbox", {"HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1", "HULL_CAPTURE_INBOX_HANDLING_FIXTURE": "1"}),
+        ("project-home-away", {"HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1", "HULL_AWAY_CAPTURE": "rows"}),
+        ("inbox-empty-hull", {"HULL_CAPTURE_INBOX_HANDLING_FIXTURE": "1", "HULL_CAPTURE_EMPTY_HULL": "1"}),
+    ]:
+        result = run("dev.sh", ["shot", root / f"fixture-conflict-{name}", scenario],
+                     {"TMPDIR": str(scratch), **overrides})
+        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
+    for switch, fixture in [("HULL_CAPTURE_PROJECT_HOME_FIXTURE", "--project-home-fixture"),
+                            ("HULL_CAPTURE_INBOX_HANDLING_FIXTURE", "--inbox-handling-fixture")]:
+        result = run("dev.sh", ["shot", root / f"fixture-{switch.lower()}", scenario],
+                     {"TMPDIR": str(scratch), switch: "1"})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert json.loads((root / "seed-observed").read_text())[0] == fixture
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
                  "HULL_CAPTURE_CODE_BLOCK": "1"}
