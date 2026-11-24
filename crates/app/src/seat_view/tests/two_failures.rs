@@ -255,7 +255,7 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
         assert!(
             snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
+                .is_some_and(|label| label.contains("The provider returned HTTP 401"))),
             "first run failure must stay visible despite queued follow-up"
         );
         assert!(

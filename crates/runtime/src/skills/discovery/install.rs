@@ -305,9 +305,14 @@ fn create_stage(
         Ok(directory) => directory,
         Err(_) => {
             // SAFETY: The just-created child is addressed relative to the same open parent.
-            let _ = unsafe {
-                libc::unlinkat(root.as_raw_fd(), stage_name.as_ptr(), libc::AT_REMOVEDIR)
-            };
+            if unsafe { libc::unlinkat(root.as_raw_fd(), stage_name.as_ptr(), libc::AT_REMOVEDIR) }
+                != 0
+            {
+                tracing::warn!(
+                    error = %io::Error::last_os_error(),
+                    "could not remove failed skill install staging directory"
+                );
+            }
             return Err(PackageInstallError::FilesystemFailure);
         }
     };
