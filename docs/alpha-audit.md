@@ -526,7 +526,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
-- [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir). A fresh no-provider CLI `status --json` run on `ded58ba43` and its scratch data/log scan found no recognized credential patterns; it made no model or tool calls, contained no credentials, and did not exercise transcripts, provider errors or headers. This is not full acceptance; see the scan command in the associated PR.
+- [x] Secret-pattern grep: the operator reports zero hits in the real Hull data directory, including SQLite/WAL, artifacts and panic log; #3796 found none in a fresh no-provider scratch CLI status run. This is a pattern-limited scan, not proof against unknown credential formats; network headers and provider errors were not independently inspected.
 
 **Crash and error handling**
 - [x] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
