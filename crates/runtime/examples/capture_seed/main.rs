@@ -27,6 +27,7 @@ enum CaptureFixture {
     Standard,
     EmptyHull,
     CodeBlock,
+    ToolRows,
     InboxHandling,
     ProjectHome,
     BusySeatSend,
@@ -215,6 +216,7 @@ fn main() -> ExitCode {
 const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--empty-hull-fixture", CaptureFixture::EmptyHull),
     ("--code-block-fixture", CaptureFixture::CodeBlock),
+    ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
@@ -247,7 +249,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -265,7 +267,7 @@ async fn seed(
     );
     let todo_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar | CaptureFixture::RevokedLead | CaptureFixture::ToolRows
     );
     fs::create_dir_all(root)?;
     let requested_project = ProjectId::new();
@@ -399,6 +401,7 @@ fn format_seed_summary(
     } else {
         TRANSCRIPT.len()
             + usize::from(matches!(fixture, CaptureFixture::BusySeatSend))
+            + usize::from(fixture == CaptureFixture::ToolRows) * 11
             + usize::from(matches!(
                 fixture,
                 CaptureFixture::AskUserResult | CaptureFixture::SavedSummary
@@ -421,6 +424,8 @@ fn format_seed_summary(
             ", simulated saved compaction summary"
         } else if matches!(fixture, CaptureFixture::BusySeatSend) {
             ", simulated post-send message to a busy seat"
+        } else if fixture == CaptureFixture::ToolRows {
+            ", synthetic Running, success, Failed, Denied, and long-title tool rows"
         } else if matches!(fixture, CaptureFixture::Away) {
             ", returned from an away interval"
         } else {
@@ -611,6 +616,9 @@ fn seed_transcript(
         commit_message(message)?;
         last_message = Some(id);
     }
+    if fixture == CaptureFixture::ToolRows {
+        seed_tool_rows(store, run, attempt)?;
+    }
     if matches!(fixture, CaptureFixture::SavedSummary) {
         let covered = last_message.ok_or("summary requires a preceding message")?;
         let message = Message::new(
@@ -663,6 +671,9 @@ fn seed_transcript(
         expected_revision: 0,
         content: TodoPlanContent { items },
     })?;
+    if fixture == CaptureFixture::ToolRows {
+        store.finish_run(run, hull_core::RunState::Completed, seat, None)?;
+    }
     Ok(())
 }
 
@@ -735,6 +746,84 @@ fn text_message(role: Role, text: &str) -> Message {
         role,
         vec![ContentBlock::Text { text: text.into() }],
     )
+}
+
+fn seed_tool_rows(
+    store: &Store,
+    run: RunId,
+    attempt: AttemptId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let project_list = r#"[{"id":"p1","name":"Garden"},{"id":"p2","name":"Studio"},{"id":"p3","name":"Field guide"},{"id":"p4","name":"Home"}]"#;
+    let calls = [
+        (
+            "project.read_file",
+            serde_json::json!({"path": "README.md"}),
+            None,
+        ),
+        (
+            "send_message",
+            serde_json::json!({"to": "Hull lead", "text": "Please review the project plan."}),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "Message sent to Hull lead.".into(),
+                }],
+            }),
+        ),
+        (
+            "list_projects",
+            serde_json::json!({}),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: project_list.into(),
+                }],
+            }),
+        ),
+        (
+            "run_checks",
+            serde_json::json!({}),
+            Some(ToolOutcome::Error {
+                code: "checks_failed".into(),
+                message: "The validation command returned a non-zero exit status.".into(),
+            }),
+        ),
+        (
+            "run_checks",
+            serde_json::json!({}),
+            Some(ToolOutcome::Denied {
+                reason: "The project policy denied this action.".into(),
+            }),
+        ),
+        (
+            "project.read_file",
+            serde_json::json!({
+                "path": "reports/2026/releases/alpha/long-review/final/very-long-release-acceptance-notes.md"
+            }),
+            Some(ToolOutcome::Success {
+                content: vec![ContentBlock::Text {
+                    text: "Release review notes are ready.".into(),
+                }],
+            }),
+        ),
+    ];
+    for (name, arguments, outcome) in calls {
+        let call = ToolCall::new(ToolCallId::new(), name, arguments)?;
+        let call_id = call.id();
+        let call_message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        store.append_transcript(run, attempt, &call_message)?;
+        if let Some(outcome) = outcome {
+            let result_message = Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(call_id, outcome))],
+            );
+            store.append_transcript(run, attempt, &result_message)?;
+        }
+    }
+    Ok(())
 }
 
 fn capture_seed_todo_items() -> Vec<TodoItem> {

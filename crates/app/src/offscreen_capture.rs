@@ -14,7 +14,8 @@ pub(crate) mod voice;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
-    Modifiers, MouseMoveEvent, Pixels, PlatformInput, Size, Window, point, px, size,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -53,6 +54,7 @@ impl gpui::Global for CaptureScenario {}
 enum Step {
     Key(Keystroke),
     Text(String),
+    Click(f32, f32),
     Sleep(Duration),
     Shot(String),
 }
@@ -212,6 +214,32 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 cx,
             );
         }
+        Step::Click(x, y) => {
+            let position = point(px(*x), px(*y));
+            window.dispatch_event(
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        }
         Step::Text(text) => {
             for ch in text.chars() {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
@@ -274,6 +302,19 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
 fn parse_token(token: &str) -> Result<Step, String> {
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
+    }
+    if let Some(coordinates) = token.strip_prefix("click:") {
+        let (x, y) = coordinates
+            .split_once(',')
+            .ok_or_else(|| format!("invalid click token {token}"))?;
+        let parse_coordinate = |value: &str| {
+            value
+                .parse::<f32>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .ok_or_else(|| format!("invalid click token {token}"))
+        };
+        return Ok(Step::Click(parse_coordinate(x)?, parse_coordinate(y)?));
     }
     if let Some(ms) = token.strip_prefix("sleep:") {
         let ms = ms

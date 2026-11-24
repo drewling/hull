@@ -1,3 +1,5 @@
+mod row;
+
 use super::{
     Button, ButtonVariants, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS,
     MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, Selectable,
@@ -58,160 +60,214 @@ fn render_tool_call_card(
         .get(&(message_key.run(), call.id()));
     let (tool_name, host_name) = tool_name_display(call.name());
     let file_details = tool_file_card_details(call, result);
-    let (status, status_color) = tool_call_status(result, cx);
+    let status = tool_call_status(result, cx).0;
     let id = format!(
         "transcript-tool-call-{}-{}",
         message_key.suffix(),
         call.id()
     );
     let weak = render_context.weak.clone();
-    let name = if let Some(details) = &file_details {
-        details.title.clone()
-    } else if let Some(host) = host_name {
-        format!("{host} · {tool_name}")
+    let failed_or_denied = is_failure_or_denied(result);
+    let display_tool_name = if failed_or_denied && file_details.is_none() {
+        sentence_case_tool_name(&tool_name)
     } else {
         tool_name
     };
-    let mut card = div()
-        .w_full()
-        .px(px(crate::theme::spacing::MD))
-        .py(px(crate::theme::spacing::XS))
-        .child(
-            Button::new(id.clone())
-                .debug_selector(move || id.clone())
-                .w_full()
-                .ghost()
-                .selected(expanded)
-                .accessibility_label(format!(
-                    "{} details for {name}, status {}",
-                    if expanded { "Hide" } else { "Show" },
-                    status
-                ))
-                .tooltip(if expanded {
-                    "Hide tool details"
-                } else {
-                    "Show tool details"
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::SM))
-                        .child(gpui_component::Icon::new(if expanded {
-                            gpui_component::IconName::ChevronDown
-                        } else {
-                            gpui_component::IconName::ChevronRight
-                        }))
-                        .child(render_tool_card_title(
-                            &name,
-                            file_details
-                                .as_ref()
-                                .and_then(|details| details.preview.as_deref()),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::META_SIZE))
-                                .text_color(status_color)
-                                .child(status),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    let _released_view = weak.update(cx, |this, cx| {
-                        if !this.expanded_tool_calls.remove(&call_key) {
-                            this.expanded_tool_calls.insert(call_key);
-                        }
-                        cx.notify();
-                    });
-                }),
+    let name = if let Some(details) = &file_details {
+        details.title.clone()
+    } else if let Some(host) = host_name {
+        format!("{host} · {display_tool_name}")
+    } else {
+        display_tool_name
+    };
+    let denied = is_denied_result(result);
+    let collapsed_success = !expanded
+        && matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
         );
+    let preview = file_details
+        .as_ref()
+        .and_then(|details| details.preview.as_deref());
+    let collapsed_title = if collapsed_success {
+        collapsed_success_title(call.name(), &name)
+    } else {
+        None
+    };
+    let display_name = collapsed_title.as_deref().unwrap_or(&name);
+    let row = if collapsed_success {
+        row::render_collapsed_success_tool_row(
+            display_name,
+            collapsed_success_preview(call.name(), preview),
+            cx,
+        )
+    } else {
+        row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
+    };
+    let action = if expanded { "Hide" } else { "Show" };
+    let accessible_title = visible_tool_call_title(display_name, result);
+    let accessibility_label = if failed_or_denied {
+        format!("{action} details for {accessible_title}")
+    } else {
+        format!("{action} details for {accessible_title}, status {status}")
+    };
+    let button = Button::new(id.clone())
+        .debug_selector(move || id.clone())
+        .ghost()
+        .selected(expanded && !failed_or_denied)
+        .accessibility_label(accessibility_label)
+        .tooltip(if expanded {
+            "Hide tool details"
+        } else {
+            "Show tool details"
+        })
+        .child(row)
+        .on_click(move |_, _, cx| {
+            // The view or window may already be closed.
+            let _released_view = weak.update(cx, |this, cx| {
+                if !this.expanded_tool_calls.remove(&call_key) {
+                    this.expanded_tool_calls.insert(call_key);
+                }
+                cx.notify();
+            });
+        });
+    let button = if collapsed_success {
+        button
+            .w_full()
+            .min_w_0()
+            .max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
+            .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+            .px(px(crate::theme::spacing::XS))
+    } else {
+        button
+            .w_full()
+            .min_w_0()
+            .when(failed_or_denied, |this| {
+                this.h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+            })
+            .when(!expanded && failed_or_denied, |this| {
+                this.pr(px(crate::theme::spacing::XS))
+            })
+    };
+    let mut card = div().w_full().py(px(crate::theme::spacing::XS));
+    card = if collapsed_success {
+        card.px(px(crate::theme::spacing::XS))
+            .flex()
+            .justify_center()
+    } else {
+        card.px(px(crate::theme::spacing::MD))
+    };
+    if failed_or_denied {
+        let row_width = if render_context.window.bounds().size.width
+            < px(crate::theme::TOOL_ROW_NARROW_BREAKPOINT)
+        {
+            crate::theme::NARROW_TOOL_ROW_MAX_WIDTH
+        } else {
+            crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH
+        };
+        card = card.max_w(px(row_width + 2.0 * crate::theme::spacing::MD));
+    }
+    card = card.child(button);
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
-            card = card.child(
+            let result_block = render_tool_result_block(&details, denied, failed_or_denied, cx);
+            let result_card = if denied {
                 div()
                     .w_full()
-                    .flex()
-                    .flex_col()
-                    .pl(px(crate::theme::spacing::LG))
-                    .pb(px(crate::theme::spacing::SM))
-                    .child(render_tool_detail_section("Result", &details, cx)),
-            );
+                    .mt(px(crate::theme::spacing::XS))
+                    .pb(px(crate::theme::spacing::XS))
+                    .child(result_block)
+            } else {
+                div()
+                    .w_full()
+                    .pb(px(crate::theme::spacing::XS))
+                    .child(result_block)
+            };
+            card = card.child(result_card);
         }
     }
     card
 }
 
-fn render_tool_card_title(name: &str, preview: Option<&str>, cx: &gpui::App) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let title = div()
-        .min_w_0()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .text_left()
-        .text_size(px(crate::theme::META_SIZE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text)
-        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
-
-    if let Some(preview) = preview {
-        title.child(
-            div()
-                .min_w_0()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(preview.to_owned()),
-        )
-    } else {
-        title
-    }
-}
-
 fn tool_call_status(result: Option<&ToolResult>, cx: &gpui::App) -> (&'static str, gpui::Rgba) {
     let theme = cx.hull_theme();
     match result.map(ToolResult::outcome) {
-        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.status_running),
+        Some(hull_core::ToolOutcome::Success { .. }) => ("Done", theme.text_muted),
         Some(hull_core::ToolOutcome::Error { code, .. }) if code == "tool_unavailable" => {
             ("Unavailable", theme.status_error)
         }
         Some(hull_core::ToolOutcome::Error { .. }) => ("Failed", theme.status_error),
-        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_waiting),
+        Some(hull_core::ToolOutcome::Denied { .. }) => ("Denied", theme.status_error),
         Some(hull_core::ToolOutcome::Cancelled) => ("Cancelled", theme.text_muted),
         None => ("Running", theme.status_waiting),
     }
 }
 
-fn render_tool_detail_section(label: &str, text: &str, cx: &gpui::App) -> gpui::Div {
+fn visible_tool_call_title(name: &str, result: Option<&ToolResult>) -> String {
+    match result.map(ToolResult::outcome) {
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable" => {
+            format!("{name} · Failed")
+        }
+        Some(hull_core::ToolOutcome::Denied { .. }) => format!("{name} · Denied"),
+        _ => name.to_owned(),
+    }
+}
+
+fn is_failure_or_denied(result: Option<&ToolResult>) -> bool {
+    matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Error { code, .. }) if code != "tool_unavailable"
+    ) || is_denied_result(result)
+}
+
+fn is_denied_result(result: Option<&ToolResult>) -> bool {
+    matches!(
+        result.map(ToolResult::outcome),
+        Some(hull_core::ToolOutcome::Denied { .. })
+    )
+}
+
+fn sentence_case_tool_name(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let Some(first) = words.next() else {
+        return String::new();
+    };
+    std::iter::once(first.to_owned())
+        .chain(words.map(str::to_lowercase))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn render_tool_result_block(
+    text: &str,
+    denied: bool,
+    failed_or_denied: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
     let theme = cx.hull_theme();
-    let content = div()
+    let mut content = div()
         .w_full()
+        .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
         .max_h(px(crate::theme::META_SIZE * 14.0))
         .overflow_y_scrollbar()
         .rounded(px(crate::theme::CONTROL_RADIUS))
-        .bg(theme.bg)
-        .px(px(crate::theme::spacing::SM))
+        .bg(theme.surface)
+        .px(px(if denied {
+            crate::theme::spacing::MD
+        } else {
+            crate::theme::spacing::SM
+        }))
         .py(px(crate::theme::spacing::XS))
-        .text_color(theme.text)
-        .child(text.to_owned());
-    let content = content.text_size(px(crate::theme::BODY_SIZE));
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(crate::theme::spacing::XS))
-        .child(
-            div()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child(label.to_owned()),
-        )
-        .child(content)
+        .text_size(px(crate::theme::META_SIZE))
+        .font_weight(gpui::FontWeight::NORMAL)
+        .text_color(theme.text);
+    if failed_or_denied {
+        content = content.font_family(".AppleSystemUIFont");
+    } else {
+        content = content.font_family("Menlo");
+    }
+    div().w_full().child(content.child(text.to_owned()))
 }
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
@@ -466,72 +522,30 @@ pub(in crate::transcript) fn tool_file_card_details(
     } else {
         None
     };
-    let content = if !is_success {
-        None
-    } else if is_write {
-        call.arguments()
-            .get("content")
-            .and_then(serde_json::Value::as_str)
-    } else {
-        result.and_then(|result| match result.outcome() {
-            hull_core::ToolOutcome::Success { content } => content.iter().find_map(|block| {
-                if let ContentBlock::Text { text } = block {
-                    Some(text.as_str())
-                } else {
-                    None
-                }
-            }),
-            _ => None,
-        })
-    };
-    let preview = preview.or_else(|| {
-        content
-            .filter(|text| !text.trim().is_empty())
-            .and_then(|text| {
-                let lines = if is_write {
-                    Some(text.lines().count())
-                } else {
-                    read_file_preview_line_count(text)
-                }?;
-                let line_label = if lines == 1 { "line" } else { "lines" };
-                Some(bounded_text(
-                    &format!("{lines} {line_label}"),
-                    MAX_TOOL_CARD_PREVIEW_CHARS,
-                ))
-            })
-    });
-
     Some(ToolFileCardDetails { title, preview })
 }
 
-fn read_file_preview_line_count(text: &str) -> Option<usize> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
-        return Some(text.lines().count());
-    };
-    let Some(object) = value.as_object() else {
-        return Some(text.lines().count());
-    };
-    if object
-        .get("consistency")
-        .and_then(serde_json::Value::as_str)
-        != Some("observed_content_not_atomic_snapshot")
-    {
-        return Some(text.lines().count());
+fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> Option<&'a str> {
+    if matches!(
+        decode_provider_tool_name(tool_name).as_deref(),
+        Some("list_projects" | "project.list_seats" | "project.list_active_work")
+    ) {
+        preview
+    } else {
+        None
     }
+}
 
-    let complete = object
-        .get("complete")
-        .and_then(serde_json::Value::as_bool)?;
-    let has_more = object
-        .get("has_more")
-        .and_then(serde_json::Value::as_bool)?;
-    if !complete || has_more {
+fn collapsed_success_title(tool_name: &str, title: &str) -> Option<String> {
+    if !matches!(
+        decode_provider_tool_name(tool_name).as_deref(),
+        Some("send_message")
+    ) {
         return None;
     }
-    object
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .map(|page_text| page_text.lines().count())
+    title
+        .strip_prefix("Message to ")
+        .map(|recipient| format!("Messaged {recipient}"))
 }
 
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
@@ -562,11 +576,58 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 }
 
 #[cfg(test)]
+mod collapsed_success_display_tests {
+    use super::{collapsed_success_preview, collapsed_success_title};
+
+    #[test]
+    fn collapsed_success_titles_include_only_authoritative_list_counts() {
+        assert_eq!(
+            collapsed_success_preview("list_projects", Some("4 projects")),
+            Some("4 projects")
+        );
+        assert_eq!(
+            collapsed_success_preview("project.list_seats", Some("2 seats so far")),
+            Some("2 seats so far")
+        );
+        assert_eq!(
+            collapsed_success_preview("project.list_active_work", Some("0 items")),
+            Some("0 items")
+        );
+        assert_eq!(
+            collapsed_success_preview("send_message", Some("Sent · private excerpt")),
+            None
+        );
+        assert_eq!(
+            collapsed_success_preview("project.read_task_result", Some("Finished")),
+            None
+        );
+    }
+
+    #[test]
+    fn collapsed_success_messages_use_the_approved_past_tense_title() {
+        assert_eq!(
+            collapsed_success_title("send_message", "Message to Hull lead"),
+            Some("Messaged Hull lead".to_owned())
+        );
+        assert_eq!(
+            collapsed_success_title("list_projects", "Listed projects"),
+            None
+        );
+        assert_eq!(
+            collapsed_success_title("send_message", "Message Hull lead"),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
 mod denial_status_tests {
     use super::*;
 
     #[gpui::test]
-    fn denied_tool_card_displays_denied_label_and_waiting_color(cx: &mut gpui::TestAppContext) {
+    fn denied_tool_rows_put_the_status_in_the_red_sentence_case_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(|cx| {
             cx.set_global(crate::theme::Theme::for_appearance(
                 gpui::WindowAppearance::Light,
@@ -579,10 +640,89 @@ mod denial_status_tests {
                     reason: "A project rule stopped this.".to_owned(),
                 },
             );
-
             let (status, color) = tool_call_status(Some(&result), cx);
             assert_eq!(status, "Denied");
-            assert_eq!(color, theme.status_waiting);
+            assert_eq!(color, theme.status_error);
+            assert!(is_failure_or_denied(Some(&result)));
+            assert!(is_denied_result(Some(&result)));
+            assert_eq!(
+                visible_tool_call_title(&sentence_case_tool_name("Run Checks"), Some(&result)),
+                "Run checks · Denied"
+            );
+            assert!(matches!(
+                row::tool_call_status_icon(&result),
+                gpui_kit::assets::IconName::X
+            ));
         });
+    }
+
+    #[test]
+    fn success_running_unavailable_and_cancelled_titles_keep_their_existing_wording() {
+        let completed = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Success {
+                content: Vec::new(),
+            },
+        );
+        let unavailable = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Error {
+                code: "tool_unavailable".to_owned(),
+                message: "unavailable".to_owned(),
+            },
+        );
+        let cancelled = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Cancelled,
+        );
+
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&completed)),
+            "Read File"
+        );
+        assert_eq!(visible_tool_call_title("Read File", None), "Read File");
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&unavailable)),
+            "Read File"
+        );
+        assert_eq!(
+            visible_tool_call_title("Read File", Some(&cancelled)),
+            "Read File"
+        );
+        assert!(!is_failure_or_denied(Some(&unavailable)));
+        assert!(!is_failure_or_denied(Some(&cancelled)));
+        assert!(matches!(
+            row::tool_call_status_icon(&completed),
+            gpui_kit::assets::IconName::Check
+        ));
+        assert!(matches!(
+            row::tool_call_status_icon(&unavailable),
+            gpui_kit::assets::IconName::TriangleAlert
+        ));
+        assert!(matches!(
+            row::tool_call_status_icon(&cancelled),
+            gpui_kit::assets::IconName::CircleX
+        ));
+    }
+
+    #[test]
+    fn failed_tool_rows_put_the_failure_in_the_red_title_and_use_an_x_icon() {
+        let result = ToolResult::new(
+            hull_core::ToolCallId::new(),
+            hull_core::ToolOutcome::Error {
+                code: "fixture_error".to_owned(),
+                message: "safe error".to_owned(),
+            },
+        );
+
+        assert_eq!(
+            visible_tool_call_title(&sentence_case_tool_name("Run Checks"), Some(&result)),
+            "Run checks · Failed"
+        );
+        assert!(is_failure_or_denied(Some(&result)));
+        assert!(matches!(
+            row::tool_call_status_icon(&result),
+            gpui_kit::assets::IconName::X
+        ));
     }
 }
