@@ -213,8 +213,6 @@ pub enum StoreError {
     InvalidWorkOutcomeInput,
     #[error("work already has a cancellation declaration")]
     WorkAlreadyCancelled,
-    #[error("work execution input pin changed before admission")]
-    WorkExecutionInputChanged,
     #[error("work obligation is blocked")]
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
