@@ -249,8 +249,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
             !view.transcript.read(cx).is_initial_hull_history_pending()
         })
         .await;
-    // The stopped Runtime also causes a work-plan retry row. Wait for it so the history retry is
-    // distinguishable from the separate work-plan retry.
+    // Wait for the history failure and its retry action.
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -260,7 +259,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
                     .iter()
                     .any(|item| item.label().is_some_and(|label| label.contains(text)))
             };
-            labelled("Retry loading saved steps") && labelled("Retry")
+            labelled("Load Hull chat history before sending") && labelled("Retry")
         },
     )
     .await;
