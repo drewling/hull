@@ -28,14 +28,6 @@ pub(crate) enum ProjectHomeSection<T> {
     Failed(ProjectLoadError),
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) enum ProjectLeadRestoreState {
-    #[default]
-    Idle,
-    Restoring,
-    Failed(String),
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ProjectRootRecoveryFeedback {
     #[default]
@@ -156,7 +148,6 @@ pub(crate) struct ProjectHomeModel {
     pub root_recovery_path: Option<PathBuf>,
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
-    pub lead_restore: ProjectLeadRestoreState,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
     pub needs_you: ProjectHomeSection<usize>,
     pub active_work_expanded: bool,
@@ -205,7 +196,6 @@ impl ProjectHomeModel {
             root_recovery_path: None,
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
             lead_designation: ProjectHomeSection::Loading,
-            lead_restore: ProjectLeadRestoreState::Idle,
             seats: ProjectHomeSection::Loading,
             needs_you: ProjectHomeSection::Loading,
             active_work_expanded: false,
@@ -317,11 +307,6 @@ impl ProjectHomeModel {
             _ => None,
         };
         (role, pod_name)
-    }
-
-    pub(crate) fn record_restored_lead(&mut self, designation: ProjectLeadDesignation) {
-        self.lead_designation = ProjectHomeSection::Ready(designation);
-        self.lead_restore = ProjectLeadRestoreState::Idle;
     }
 
     pub(crate) fn begin_root_recovery(&mut self) -> bool {

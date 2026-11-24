@@ -655,9 +655,18 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     let run_now = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|item| item.label() == Some("This was a scheduled message for the project lead. Choose Run now or restore the lead.")));
-        assert!(!snapshots.iter().any(|item| item.label() == Some("Schedule")));
-        snapshots.iter().find(|item| item.label() == Some("Run now")).expect("explicit conversion action").bounds()
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("This scheduled message needs a project lead. Choose Run now.")));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Schedule"))
+        );
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Run now"))
+            .expect("explicit conversion action")
+            .bounds()
     });
     window.simulate_click(run_now.center(), gpui::Modifiers::default());
     window.update(|window, cx| {

@@ -357,13 +357,12 @@ fn project_list_lead(
     seat_name: Option<String>,
 ) -> Result<(Option<SeatId>, Option<String>), StoreError> {
     let state = match state_text {
-        "uninitialized" => ProjectLeadState::Uninitialized,
+        "uninitialized" | "revoked" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
-        "revoked" => ProjectLeadState::Revoked,
         _ => return Err(StoreError::InvalidProjectLeadDesignation),
     };
     match (state, seat_text) {
-        (ProjectLeadState::Uninitialized | ProjectLeadState::Revoked, None) => Ok((None, None)),
+        (ProjectLeadState::Uninitialized, None) => Ok((None, None)),
         (ProjectLeadState::Designated, Some(seat_text)) => {
             let seat =
                 parse_id(&seat_text).map_err(|_| StoreError::InvalidProjectLeadDesignation)?;

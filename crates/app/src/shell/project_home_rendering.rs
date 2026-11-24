@@ -436,9 +436,6 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    if let Some(recovery) = super::project_lead_recovery::project_lead_recovery(model, shell, cx) {
-        sections = sections.child(recovery);
-    }
     sections = sections
         .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
         .children(completed_results.cloned());

@@ -13,10 +13,10 @@ use hull_core::{
     CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, ProjectLeadState,
-    ProjectRelativePath, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, SetSeatPodInput,
-    SliceId, SourceRevision, TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus,
-    ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, ProjectRelativePath, Role,
+    RunId, RunState, Scope, SeatId, SetPresenceInput, SetSeatPodInput, SliceId, SourceRevision,
+    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -32,7 +32,6 @@ enum CaptureFixture {
     ProjectHome,
     BusySeatSend,
     Sidebar,
-    RevokedLead,
     AskUserResult,
     SavedSummary,
     Delegation,
@@ -223,7 +222,6 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
     ("--host-delegation-fixture", CaptureFixture::HostDelegation),
-    ("--revoked-lead-fixture", CaptureFixture::RevokedLead),
     ("--ask-user-result-fixture", CaptureFixture::AskUserResult),
     ("--saved-summary-fixture", CaptureFixture::SavedSummary),
     ("--away-long-fixture", CaptureFixture::AwayLong),
@@ -249,7 +247,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -263,12 +261,9 @@ async fn seed(
 ) -> Result<String, Box<dyn std::error::Error>> {
     let sidebar_fixture = matches!(
         fixture,
-        CaptureFixture::Sidebar | CaptureFixture::ProjectHome | CaptureFixture::RevokedLead
+        CaptureFixture::Sidebar | CaptureFixture::ProjectHome
     );
-    let todo_fixture = matches!(
-        fixture,
-        CaptureFixture::Sidebar | CaptureFixture::RevokedLead | CaptureFixture::ToolRows
-    );
+    let todo_fixture = matches!(fixture, CaptureFixture::Sidebar | CaptureFixture::ToolRows);
     fs::create_dir_all(root)?;
     let requested_project = ProjectId::new();
     let store = Store::open(root.join("hull.sqlite"))?;
@@ -361,9 +356,6 @@ async fn seed(
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
     }
-    if matches!(fixture, CaptureFixture::RevokedLead) {
-        seed_revoked_lead_fixture(&runtime, project).await?;
-    }
     if let Some(interval) = away_interval {
         set_presence(&store, PresenceMode::Present, Some(interval))?;
     }
@@ -432,27 +424,6 @@ fn format_seed_summary(
             ""
         }
     )
-}
-
-async fn seed_revoked_lead_fixture(
-    runtime: &Runtime,
-    project: ProjectId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let designation = runtime.project_lead_designation(project).await?;
-    let designation = if designation.state == ProjectLeadState::Uninitialized {
-        runtime
-            .ensure_default_project_lead(project)
-            .await?
-            .designation
-    } else {
-        designation
-    };
-    let seat = designation
-        .seat
-        .filter(|_| designation.state == ProjectLeadState::Designated)
-        .ok_or("revoked-lead fixture needs an active default lead")?;
-    runtime.revoke_project_lead(project, seat).await?;
-    Ok(())
 }
 
 async fn create_capture_seats(

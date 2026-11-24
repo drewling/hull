@@ -385,7 +385,7 @@ fn sync_project_lead(
         return Err(StoreError::InvalidProjectDefinition);
     }
     transaction.execute(
-        "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1 AND lead_state!='revoked'",
+        "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
         params![definition.project.to_string(), lead.to_string()],
     )?;
     Ok(())
