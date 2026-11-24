@@ -88,12 +88,6 @@ impl AppShell {
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
-        if self.destination.is_inbox()
-            && !destination.is_inbox()
-            && let Some(inbox) = &self.inbox
-        {
-            inbox.update(cx, |inbox, _| inbox.invalidate_review_link_activation());
-        }
         if destination != AppDestination::AwayBriefing && destination != self.destination {
             self.away.update(cx, |away, _| away.cancel_return());
         }

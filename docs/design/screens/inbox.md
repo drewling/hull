@@ -8,7 +8,7 @@ Inbox   3 unanswered
 [Needs you 3] [Answered 12]
 GROUP  count          | Question (wraps, never cut)
 o Question title  3h  | meta line, context, source
-  project · Waiting.. | Review links (optional)
+  project · Waiting…  | Context and answer choices
   ...  (rows 68 min)  | Choose an answer: radio rows
   Hull is handling 1  | Or add your own: Your answer…
                       |                        [Answer]
@@ -30,7 +30,6 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | Recommended | Agent-recommended row is marked "Recommended" with a one-line reason, still unselected. A pure acknowledgement ("Got it") may be the focused primary but needs a click or Enter. |
 | Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An answer with an unknown outcome offers Retry with the draft kept and never claims failure. |
 | Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |
-| Review links | Optional rows after the context: label plus destination. Nothing fetched or opened on render. URL asks "Open example.com/x in your browser?" (Open, Cancel). Files and artifacts reveal in Finder, checked against the project root or artifact store at open time, never run, symlinks rejected, no hashes or ids shown. Links stay with the question across restart. Problems show a muted line "File not found." or "Outside this project."; refusals say "Could not open this link." Rows that cannot act are plain text. |
 
 ## Keys
 J and K move, Enter opens or accepts, Cmd-Return answers, X rejects, R retries a failed answer, Esc goes detail to list with row focus, Left and Right switch tabs. Choices are one radio group: Up and Down move, Enter, Space or click selects, digits 1 and 2 select only when focus is not in the editor. Esc in the editor returns to the choices and keeps the draft.

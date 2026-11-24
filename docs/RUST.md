@@ -139,8 +139,8 @@ fails if it breaks (paths under `crates/`):
 6. web_fetch pins DNS and blocks local redirects.
    Tests: `fetch_pins_connections_to_the_validated_dns_addresses`,
    `fetch_stops_a_public_to_loopback_redirect_before_the_second_request` (runtime/src/web_fetch/tests.rs).
-7. Agent-supplied URLs are confirmed before opening and displayed with control/bidi characters stripped.
-   Test: `review_link_display_formats_destinations_and_removes_display_controls` (app/src/decisions_view/detail/review_links.rs).
+7. Agent-supplied URLs and paths are not opened from the Inbox. Any future open action must confirm the destination and strip control/bidi characters before display.
+   Test: `inbox_does_not_open_or_offer_agent_review_references` (app/src/decisions_view/tests/references.rs).
 8. MCP sessions never reinitialize and replay a call after an expired session.
    Test: `expired_http_session_fails_the_call_without_reinitializing_or_replaying_it` (mcp/tests/protocol.rs).
 9. Store open never deletes a file it cannot identify as Hull's (schema identity check in `persistence.rs`).
