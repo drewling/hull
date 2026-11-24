@@ -89,13 +89,6 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let contents_changed = self.choices != choices || self.status != status;
-        let no_provider = status.is_none()
-            && choices.len() == 1
-            && choices.first().is_some_and(|choice| {
-                matches!(choice.target, Some(ModelChoiceTarget::OpenSettings))
-            });
-        let highlighted_settings = self.settings_highlighted && !no_provider;
-        self.settings_highlighted = highlighted_settings;
         let was_loading = self.status_text() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let highlighted_target = self
             .choices
@@ -109,7 +102,7 @@ impl ModelMenu {
         );
         self.choices = choices;
         self.status = status;
-        self.selected = if highlighted_settings {
+        self.selected = if self.settings_highlighted {
             self.choices.len()
         } else {
             highlighted_target
@@ -205,7 +198,7 @@ impl ModelMenu {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let settings_index = (!self.no_provider_state()).then_some(self.choices.len());
+        let settings_index = Some(self.choices.len());
         let indices: Vec<_> = self
             .choices
             .iter()

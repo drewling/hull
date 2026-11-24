@@ -287,52 +287,50 @@ impl Render for ModelMenu {
                                 })
                         })
                     }))
-                    .when(!no_provider, |menu| {
-                        menu.child(
-                            div()
-                                .id("model-menu-divider")
-                                .h(px(MODEL_DIVIDER_HEIGHT))
-                                .w_full()
-                                .mb(px(MODEL_ROW_GAP))
-                                .bg(cx.hull_theme().border),
-                        )
-                        .child(
-                            div()
-                                .id("model-settings")
-                                .role(gpui::Role::MenuItem)
-                                .aria_label("Manage providers…")
-                                .h(px(MODEL_ROW_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
-                                .pl(px(MODEL_TAG_PADDING))
-                                .pr(px(MODEL_ROW_INSET_RIGHT))
-                                .rounded(px(crate::theme::CONTROL_RADIUS))
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .when(self.selected == settings_index && keyboard, |row| {
-                                    row.bg(cx.hull_theme().hover).shadow(vec![
-                                        gpui::BoxShadow::new(
-                                            gpui::Pixels::ZERO,
-                                            gpui::Pixels::ZERO,
-                                            cx.hull_theme().focus.into(),
-                                        )
-                                        .spread_radius(px(spacing::XXXS))
-                                        .inset(),
-                                    ])
-                                })
-                                .hover(|row| row.bg(cx.hull_theme().hover))
-                                .cursor_pointer()
-                                .child(
-                                    Icon::new(gpui_kit::assets::IconName::SlidersHorizontal)
-                                        .size(px(MODEL_ACTION_ICON_SIZE)),
-                                )
-                                .child("Manage providers…")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.activate(settings_index, window, cx);
-                                }))
-                                .test_support(),
-                        )
-                    }),
+                    .child(
+                        div()
+                            .id("model-menu-divider")
+                            .h(px(MODEL_DIVIDER_HEIGHT))
+                            .w_full()
+                            .mb(px(MODEL_ROW_GAP))
+                            .bg(cx.hull_theme().border),
+                    )
+                    .child(
+                        div()
+                            .id("model-settings")
+                            .role(gpui::Role::MenuItem)
+                            .aria_label("Manage providers…")
+                            .h(px(MODEL_ROW_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .pl(px(MODEL_TAG_PADDING))
+                            .pr(px(MODEL_ROW_INSET_RIGHT))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .when(self.selected == settings_index && keyboard, |row| {
+                                row.bg(cx.hull_theme().hover).shadow(vec![
+                                    gpui::BoxShadow::new(
+                                        gpui::Pixels::ZERO,
+                                        gpui::Pixels::ZERO,
+                                        cx.hull_theme().focus.into(),
+                                    )
+                                    .spread_radius(px(spacing::XXXS))
+                                    .inset(),
+                                ])
+                            })
+                            .hover(|row| row.bg(cx.hull_theme().hover))
+                            .cursor_pointer()
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::SlidersHorizontal)
+                                    .size(px(MODEL_ACTION_ICON_SIZE)),
+                            )
+                            .child("Manage providers…")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate(settings_index, window, cx);
+                            }))
+                            .test_support(),
+                    ),
             )
     }
 }
