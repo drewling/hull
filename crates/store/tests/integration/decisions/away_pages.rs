@@ -130,7 +130,6 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
 
     store
         .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
             decision: answered_id,
             expected_revision: DecisionRevision::FIRST,
             actor: Actor::Seat(requester),
