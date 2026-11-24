@@ -284,7 +284,7 @@ impl DecisionsView {
                     .load_decision_snapshot(projects, previous.request.scope.project(), decision)
                     .await;
                 this.update(cx, |this, cx| {
-                    this.finish_retry_check(previous, request, command, result, cx);
+                    this.finish_retry_check(&previous, request, command, result, cx);
                 })
                 .ok();
             }));
@@ -303,7 +303,7 @@ impl DecisionsView {
 
     fn finish_retry_check(
         &mut self,
-        previous: hull_core::DecisionSnapshot,
+        previous: &hull_core::DecisionSnapshot,
         request: CommandId,
         command: CommandId,
         result: Result<Option<hull_core::DecisionRecord>, ProjectLoadError>,
@@ -349,7 +349,7 @@ impl DecisionsView {
 
     fn finish_retry_check_result(
         &mut self,
-        previous: hull_core::DecisionSnapshot,
+        previous: &hull_core::DecisionSnapshot,
         command: CommandId,
         current: Option<hull_core::DecisionRecord>,
         cx: &mut Context<Self>,
