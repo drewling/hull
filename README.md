@@ -42,7 +42,7 @@ Every agent in a project is a seat. Open its chat to follow the conversation and
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox with seeded example questions, asker details, an answer field and two answer choices">
+<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox list with seeded example questions, their asker and age, and the Needs you and Answered tabs">
 
 ### Start work in a sentence
 

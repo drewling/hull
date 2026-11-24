@@ -167,6 +167,12 @@ shot|recording)
       fi
       SEED_ARGS=(--empty-hull-fixture)
     fi
+    if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]]; then
+      SEED_ARGS=(--project-home-fixture)
+    fi
+    if [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]]; then
+      SEED_ARGS=(--inbox-handling-fixture)
+    fi
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
