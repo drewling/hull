@@ -4,6 +4,44 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 
 ---
 
+## 0. Work order (read this first)
+
+This is the order the remaining alpha work is done in, about 11 hours with parallel seats. An item that is not on this list does not start; it goes under "Later" at the end of this section. Deletions come first because they shrink the code, the tests and the builds that everything after them pays for. The lead keeps the status of each item on its row and marks it here in the PR that finishes it.
+
+**Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
+1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
+2. Claim an item with a comment on its row before writing code; if you stop, say so there.
+3. Two different fixes for the same failing check have not worked: leave the PR as a draft, write what fails and what was tried in its description, tell the lead, and take the next item. A failure that also happens on main is the lead's to assign.
+4. About 90 minutes from claim to first PR. If an item is bigger, split it into PRs that each delete or finish something visible.
+5. Deletion first. A simplification PR removes more lines than it adds. Do not add a layer, a type, a flag or a test file the item does not name. If a fix seems to need a new abstraction, stop and ask the lead.
+6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
+7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
+8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
+
+**Wave 1: deletions and the blockers (start now, in parallel)**
+| Item | What | Owner |
+|---|---|---|
+| P2-75 | Revoked lead state, onboarding card, review-link confirmations, appearance submenu | Runtime, App, Cleanup, QA |
+| P2-70 | Unknown-outcome and no-replay machinery | Runtime, Store |
+| P2-57 | Provider settings: one error and Retry | Cleanup |
+| P2-45 | Generation and epoch counters | App |
+| P2-20 | StoreError to about 12 variants, with each table deletion | Store |
+| P3-19 | Remove Auto model selection | App |
+| P1-07 | Test-only seams and ticket names out of production | Cleanup |
+| P1-09 | Away answers like the user (blocker) | Runtime |
+| P3-03 | Answer in the thread that asked (blocker) | App |
+
+**Wave 2: simplify the core under the kept features** (Runtime and Store; App follows each)
+P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
+
+**Wave 3: UI matches FigCraft** (App, Cleanup, FigCraft, Design)
+Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
+
+**Wave 4: prove it and ship** (QA, Design, lead)
+Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
+
+**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-30 shared animation timing, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+
 ## 1. Verdict
 
 Hull does what GOAL asks for. It does it with roughly twice the code it needs. Most of the extra code is protective machinery that GOAL.md item 11 rules out for alpha: "At most the turn that was in flight is lost. No crash-proof guarantees."
