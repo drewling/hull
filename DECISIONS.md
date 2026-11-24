@@ -5,7 +5,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 ## Product and UX
 
 - **2026-11-10 Agent coordination uses messaging.** One `send_message` tool is available to every seat and the Hull lead. Delegation, handoff and wakes are messages.
-- **2026-11-12 Work starts in lead chat.** Cmd-N opens the current project lead chat, or Hull chat without a project. Schedule is a choice in the project lead composer; the lead clarifies and creates one-off or recurring routines. Keep slash-command and skill discovery in the palette and composer; selection never sends. Preserve drafts, provider recovery and no-replay behavior.
+- **2026-11-12 Work starts in lead chat.** Cmd-N opens the current project lead chat, or Hull chat without a project. Schedule is a choice in the project lead composer; the lead clarifies and creates one-off or recurring routines. Keep slash-command and skill discovery in the palette and composer; selection never sends. Preserve drafts and no-replay behavior; provider setup saves plainly and exposes one explicit Retry.
 - **2026-11-06 No take-control mode.** No take-control or hand-back mode, lease, typing guard or held queue. Seat chat sends normally; a mid-run message goes to the seat's next turn. Automatic messages never touch an unsent draft.
 - **2026-10-23 Projects-first app map.** `docs/design/ia.md` is the UX authority: inbox above a projects-first sidebar, no pods nav level, seat rows lead with task title.
 - **2026-10-23 Toolkit.** Use `gpui-pre` 0.3.9 with `gpui-kit` / `gpui-component` 0.8.0 on Rust 1.99.1. Fix defects in place; no second renderer.

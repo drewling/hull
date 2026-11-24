@@ -71,6 +71,7 @@ impl fmt::Debug for ProviderRouteSetupInput {
 }
 
 /// Opaque unsaved draft used to add exactly the model list that was just previewed.
+#[derive(Clone)]
 pub struct ProviderRouteDraftHandle {
     provider: ProviderRouteSetupKind,
     endpoint: String,
@@ -104,20 +105,13 @@ pub enum ProviderRoutePreviewOutcome {
     Failed,
 }
 
-/// Result of the explicit Add mutation. Unknown outcomes must not be automatically retried.
+/// Result of explicitly adding a route.
 #[derive(Debug)]
 pub enum ProviderRouteAddOutcome {
     Added {
         snapshot: ProviderRouteSnapshot,
     },
     Stale {
-        current_revision: Option<SourceRevision>,
-    },
-    NotApplied,
-    Partial {
-        snapshot: ProviderRouteSnapshot,
-    },
-    Unknown {
         current_revision: Option<SourceRevision>,
     },
 }
@@ -226,17 +220,12 @@ impl Runtime {
         }
     }
 
-    /// Persists one explicitly selected model from a successful unsaved preview.
+    /// Saves one explicitly selected model from a successful unsaved preview.
     ///
-    /// The operation keeps the current default route, stores API keys only in Keychain, and
-    /// classifies uncertain file or Keychain outcomes without retrying them.
+    /// The operation keeps the current default route and stores API keys only in Keychain.
     ///
     /// # Errors
     /// Returns an error when Runtime cannot admit the operation or the selected model is invalid.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Consuming the non-cloneable secret-bearing preview prevents reuse after an uncertain Add."
-    )]
     pub fn add_provider_route(
         &self,
         data_dir: &Path,
@@ -255,12 +244,8 @@ impl Runtime {
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         let Some((_file, document, revision)) = read_host_provider_route_document(data_dir)? else {
-            return Ok(if draft.source_revision.is_some() {
-                ProviderRouteAddOutcome::Stale {
-                    current_revision: None,
-                }
-            } else {
-                ProviderRouteAddOutcome::NotApplied
+            return Ok(ProviderRouteAddOutcome::Stale {
+                current_revision: None,
             });
         };
         if draft.source_revision.as_ref() != Some(&revision) {
@@ -268,7 +253,7 @@ impl Runtime {
                 current_revision: Some(revision),
             });
         }
-        self.apply_provider_route_add(data_dir, &draft, selected_model_id, (document, revision))
+        self.apply_provider_route_add(data_dir, &draft, selected_model_id, document)
     }
 
     fn apply_provider_route_add(
@@ -276,97 +261,45 @@ impl Runtime {
         data_dir: &Path,
         draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
-        document_and_revision: (serde_json::Value, SourceRevision),
+        document: serde_json::Value,
     ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
-        let (document, revision) = document_and_revision;
         let prepared = prepare_route_add(document, draft, selected_model_id)?;
-        let credentials = match persist_route_add_credential(
-            prepared.credential_ref.as_ref(),
-            draft.api_key.as_ref(),
-        ) {
-            RouteAddCredentialOutcome::Stored(credentials) => credentials,
-            RouteAddCredentialOutcome::NotStored => {
-                return Ok(ProviderRouteAddOutcome::NotApplied);
-            }
-            RouteAddCredentialOutcome::Unknown => {
-                return Ok(ProviderRouteAddOutcome::Unknown {
-                    current_revision: Some(revision),
-                });
-            }
+        let credentials =
+            persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?;
+        let Some((_file, _document, current_revision)) =
+            read_host_provider_route_document(data_dir)?
+        else {
+            clear_route_add_credential(credentials);
+            return Ok(ProviderRouteAddOutcome::Stale {
+                current_revision: None,
+            });
         };
-        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &revision);
-        self.finish_provider_route_add(data_dir, credentials, revision, write_outcome)
-    }
-
-    fn finish_provider_route_add(
-        &self,
-        data_dir: &Path,
-        credentials: Option<(KeychainCredentialStore, CredentialRef)>,
-        source_revision: SourceRevision,
-        write_outcome: RouteAddWriteOutcome,
-    ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
-        match write_outcome {
-            RouteAddWriteOutcome::Saved { file, revision } => {
-                let refreshed = self.refresh_host_provider_routes_admitted(data_dir).is_ok();
-                let Ok(snapshot) = snapshot_from_file(file, Some(revision.clone())) else {
-                    return Ok(ProviderRouteAddOutcome::Unknown {
-                        current_revision: Some(revision),
-                    });
-                };
-                Ok(if refreshed {
-                    ProviderRouteAddOutcome::Added { snapshot }
-                } else {
-                    ProviderRouteAddOutcome::Partial { snapshot }
-                })
-            }
-            RouteAddWriteOutcome::NotApplied => {
-                if clear_route_add_credential(credentials) {
-                    Ok(ProviderRouteAddOutcome::NotApplied)
-                } else {
-                    Ok(ProviderRouteAddOutcome::Unknown {
-                        current_revision: Some(source_revision),
-                    })
-                }
-            }
-            RouteAddWriteOutcome::Stale { current_revision } => {
-                if clear_route_add_credential(credentials) {
-                    Ok(ProviderRouteAddOutcome::Stale { current_revision })
-                } else {
-                    Ok(ProviderRouteAddOutcome::Unknown { current_revision })
-                }
-            }
-            RouteAddWriteOutcome::Unknown { current_revision } => {
-                Ok(ProviderRouteAddOutcome::Unknown { current_revision })
-            }
+        if draft.source_revision.as_ref() != Some(&current_revision) {
+            clear_route_add_credential(credentials);
+            return Ok(ProviderRouteAddOutcome::Stale {
+                current_revision: Some(current_revision),
+            });
         }
+        let path = crate::host_provider_routes_path(data_dir);
+        if let Err(error) =
+            crate::host_config::write_route_config_atomically(&path, &prepared.bytes)
+        {
+            if !clear_route_add_credential(credentials) {
+                tracing::warn!("provider credential could not be cleared after config save failed");
+            }
+            return Err(HostProviderConfigError::Read(error));
+        }
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        let (file, revision) =
+            read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
+        let snapshot = snapshot_from_file(file, Some(revision))?;
+        Ok(ProviderRouteAddOutcome::Added { snapshot })
     }
 }
 
 struct PreparedRouteAdd {
-    route_id: String,
-    provider_id: String,
     credential_ref: Option<CredentialRef>,
     bytes: Vec<u8>,
-}
-
-enum RouteAddCredentialOutcome {
-    Stored(Option<(KeychainCredentialStore, CredentialRef)>),
-    NotStored,
-    Unknown,
-}
-
-enum RouteAddWriteOutcome {
-    Saved {
-        file: RouteFile,
-        revision: SourceRevision,
-    },
-    NotApplied,
-    Stale {
-        current_revision: Option<SourceRevision>,
-    },
-    Unknown {
-        current_revision: Option<SourceRevision>,
-    },
 }
 
 fn prepare_route_add(
@@ -408,8 +341,6 @@ fn prepare_route_add(
         return Err(HostProviderConfigError::Invalid);
     }
     Ok(PreparedRouteAdd {
-        route_id,
-        provider_id,
         credential_ref: credential_ref.as_deref().map(CredentialRef::from),
         bytes,
     })
@@ -418,24 +349,23 @@ fn prepare_route_add(
 fn persist_route_add_credential(
     reference: Option<&CredentialRef>,
     secret: Option<&Arc<Secret>>,
-) -> RouteAddCredentialOutcome {
+) -> Result<Option<(KeychainCredentialStore, CredentialRef)>, HostProviderConfigError> {
     match (reference, secret) {
-        (None, None) => RouteAddCredentialOutcome::Stored(None),
+        (None, None) => Ok(None),
         (Some(reference), Some(secret)) => {
-            // Save first so Keychain denial cannot leave a configured route without its key.
-            let Ok(store) = KeychainCredentialStore::open() else {
-                return RouteAddCredentialOutcome::NotStored;
-            };
-            if store.set(reference, secret).is_ok() {
-                return RouteAddCredentialOutcome::Stored(Some((store, reference.clone())));
-            }
-            if store.clear(reference).is_ok() {
-                RouteAddCredentialOutcome::NotStored
-            } else {
-                RouteAddCredentialOutcome::Unknown
-            }
+            let store = KeychainCredentialStore::open().map_err(|_| {
+                HostProviderConfigError::Read(std::io::Error::other(
+                    "could not save provider credential",
+                ))
+            })?;
+            store.set(reference, secret).map_err(|_| {
+                HostProviderConfigError::Read(std::io::Error::other(
+                    "could not save provider credential",
+                ))
+            })?;
+            Ok(Some((store, reference.clone())))
         }
-        _ => RouteAddCredentialOutcome::NotStored,
+        _ => Err(HostProviderConfigError::Invalid),
     }
 }
 
@@ -443,61 +373,6 @@ fn clear_route_add_credential(
     credentials: Option<(KeychainCredentialStore, CredentialRef)>,
 ) -> bool {
     credentials.is_none_or(|(store, reference)| store.clear(&reference).is_ok())
-}
-
-fn write_and_verify_route_add(
-    data_dir: &Path,
-    prepared: &PreparedRouteAdd,
-    source_revision: &SourceRevision,
-) -> RouteAddWriteOutcome {
-    let (_current_file, _current_document, current_revision) =
-        match read_host_provider_route_document(data_dir) {
-            Ok(Some(current)) => current,
-            Ok(None) => {
-                return RouteAddWriteOutcome::Stale {
-                    current_revision: None,
-                };
-            }
-            Err(_) => {
-                return RouteAddWriteOutcome::Unknown {
-                    current_revision: None,
-                };
-            }
-        };
-    if &current_revision != source_revision {
-        return RouteAddWriteOutcome::Stale {
-            current_revision: Some(current_revision),
-        };
-    }
-    let path = crate::host_provider_routes_path(data_dir);
-    let write_succeeded =
-        crate::host_config::write_route_config_atomically(&path, &prepared.bytes).is_ok();
-    let observed = read_host_provider_route_document(data_dir);
-    let Some((file, _document, current_revision)) = (match observed {
-        Ok(Some((file, document, revision))) => Some((file, document, revision)),
-        Ok(None) | Err(_) => None,
-    }) else {
-        return RouteAddWriteOutcome::Unknown {
-            current_revision: None,
-        };
-    };
-    let route_was_saved = file
-        .routes
-        .iter()
-        .any(|route| route.id == prepared.route_id && route.provider_id == prepared.provider_id);
-    if route_was_saved {
-        return RouteAddWriteOutcome::Saved {
-            file,
-            revision: current_revision,
-        };
-    }
-    if !write_succeeded && current_revision == source_revision.clone() {
-        RouteAddWriteOutcome::NotApplied
-    } else {
-        RouteAddWriteOutcome::Unknown {
-            current_revision: Some(current_revision),
-        }
-    }
 }
 
 fn resolve_setup(
@@ -733,7 +608,12 @@ mod tests {
             .add_provider_route(data_dir, draft, &selected_model)
             .unwrap();
 
-        assert!(matches!(outcome, ProviderRouteAddOutcome::NotApplied));
+        assert!(matches!(
+            outcome,
+            ProviderRouteAddOutcome::Stale {
+                current_revision: None
+            }
+        ));
         assert!(!path.exists());
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
@@ -906,10 +786,11 @@ mod tests {
         let mut denied = data_dir_permissions.clone();
         denied.set_mode(0o500);
         std::fs::set_permissions(data_dir, denied).unwrap();
-        let outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
+        let path = crate::host_provider_routes_path(data_dir);
+        let outcome = crate::host_config::write_route_config_atomically(&path, &prepared.bytes);
         std::fs::set_permissions(data_dir, data_dir_permissions).unwrap();
 
-        assert!(matches!(outcome, RouteAddWriteOutcome::NotApplied));
+        assert!(outcome.is_err());
         assert!(clear_route_add_credential(credentials));
         assert!(!observer.contains(reference).unwrap());
     }
@@ -943,149 +824,6 @@ mod tests {
 
         assert!(matches!(outcome, Err(HostProviderConfigError::Invalid)));
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-
-    #[test]
-    fn route_add_refuses_a_concurrent_external_edit_before_writing() {
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path();
-        crate::initialize_host_provider_routes(data_dir).unwrap();
-        let path = crate::host_provider_routes_path(data_dir);
-        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
-            .unwrap()
-            .unwrap();
-        let draft = ProviderRouteDraftHandle {
-            provider: ProviderRouteSetupKind::OpenAiApiKey,
-            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
-            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
-            model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: Some(source_revision.clone()),
-        };
-        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
-        let reference = prepared.credential_ref.as_ref().unwrap();
-        let (store, observer) =
-            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
-        store
-            .set(reference, draft.api_key.as_ref().unwrap())
-            .unwrap();
-
-        let mut concurrent_edit: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        concurrent_edit["concurrent_edit"] = true.into();
-        let concurrent_bytes = serde_json::to_vec_pretty(&concurrent_edit).unwrap();
-        std::fs::write(&path, &concurrent_bytes).unwrap();
-        let outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
-
-        assert!(matches!(outcome, RouteAddWriteOutcome::Stale { .. }));
-        assert_eq!(std::fs::read(&path).unwrap(), concurrent_bytes);
-        assert!(clear_route_add_credential(Some((store, reference.clone()))));
-        assert!(!observer.contains(reference).unwrap());
-    }
-
-    #[tokio::test]
-    async fn route_add_cleans_key_when_file_is_missing_at_prewrite_check() {
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path();
-        crate::initialize_host_provider_routes(data_dir).unwrap();
-        let path = crate::host_provider_routes_path(data_dir);
-        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
-            .unwrap()
-            .unwrap();
-        let draft = ProviderRouteDraftHandle {
-            provider: ProviderRouteSetupKind::OpenAiApiKey,
-            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
-            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
-            model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: Some(source_revision.clone()),
-        };
-        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
-        let reference = prepared.credential_ref.as_ref().unwrap();
-        let (store, observer) =
-            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
-        store
-            .set(reference, draft.api_key.as_ref().unwrap())
-            .unwrap();
-        assert!(observer.contains(reference).unwrap());
-
-        std::fs::remove_file(&path).unwrap();
-        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
-        assert!(matches!(
-            &write_outcome,
-            RouteAddWriteOutcome::Stale {
-                current_revision: None
-            }
-        ));
-        let runtime = new_runtime(data_dir);
-        let outcome = runtime
-            .finish_provider_route_add(
-                data_dir,
-                Some((store, reference.clone())),
-                source_revision,
-                write_outcome,
-            )
-            .unwrap();
-
-        assert!(matches!(
-            outcome,
-            ProviderRouteAddOutcome::Stale {
-                current_revision: None
-            }
-        ));
-        assert!(!observer.contains(reference).unwrap());
-        assert!(!path.exists());
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn route_add_keeps_key_when_prewrite_route_read_fails() {
-        let directory = tempfile::tempdir().unwrap();
-        let data_dir = directory.path();
-        crate::initialize_host_provider_routes(data_dir).unwrap();
-        let path = crate::host_provider_routes_path(data_dir);
-        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
-            .unwrap()
-            .unwrap();
-        let draft = ProviderRouteDraftHandle {
-            provider: ProviderRouteSetupKind::OpenAiApiKey,
-            endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
-            api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
-            model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: Some(source_revision.clone()),
-        };
-        let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
-        let reference = prepared.credential_ref.as_ref().unwrap();
-        let (store, observer) =
-            hull_providers::testing::memory_provider_credential_store_pair().unwrap();
-        store
-            .set(reference, draft.api_key.as_ref().unwrap())
-            .unwrap();
-        std::fs::write(&path, b"{").unwrap();
-        let write_outcome = write_and_verify_route_add(data_dir, &prepared, &source_revision);
-        assert!(matches!(
-            &write_outcome,
-            RouteAddWriteOutcome::Unknown {
-                current_revision: None
-            }
-        ));
-        let runtime = new_runtime(data_dir);
-        let outcome = runtime
-            .finish_provider_route_add(
-                data_dir,
-                Some((store, reference.clone())),
-                source_revision,
-                write_outcome,
-            )
-            .unwrap();
-
-        assert!(matches!(
-            outcome,
-            ProviderRouteAddOutcome::Unknown {
-                current_revision: None
-            }
-        ));
-        assert!(observer.contains(reference).unwrap());
-        assert_eq!(std::fs::read(&path).unwrap(), b"{");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
