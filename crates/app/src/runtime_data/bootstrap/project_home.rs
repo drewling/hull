@@ -236,7 +236,6 @@ impl RuntimeProjectData {
             .await
             .unwrap_or(ProjectRootRecoveryOutcome::CouldNotCheck)
     }
-
 }
 
 async fn observed_project_root_issue(

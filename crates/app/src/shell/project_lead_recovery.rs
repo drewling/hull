@@ -1,6 +1,7 @@
 use super::*;
 use crate::project_home::ProjectHomeSection;
 use crate::theme::ActiveHullTheme as _;
+use gpui_kit::TestSupportExt;
 use hull_core::ProjectLeadState;
 
 pub(super) fn project_lead_recovery(
@@ -15,9 +16,13 @@ pub(super) fn project_lead_recovery(
             let theme = cx.hull_theme();
             Some(
                 div()
+                    .id("project-lead-revoked-status")
+                    .role(gpui::Role::Status)
+                    .aria_label("This project has no lead.")
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child("This project has no lead.")
+                    .test_support()
                     .into_any_element(),
             )
         }
@@ -47,9 +52,13 @@ pub(super) fn project_lead_recovery(
                             .gap(px(spacing::SM))
                             .child(
                                 div()
+                                    .id("project-lead-status-unavailable")
+                                    .role(gpui::Role::Status)
+                                    .aria_label("Default lead status unavailable")
                                     .text_size(px(BODY_SIZE))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Default lead status unavailable"),
+                                    .child("Default lead status unavailable")
+                                    .test_support(),
                             )
                             .child(
                                 div()
