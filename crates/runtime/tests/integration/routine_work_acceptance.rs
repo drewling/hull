@@ -11,38 +11,35 @@ use hull_runtime::{
     testing::{ScriptedProvider, text_turn},
 };
 use hull_store::Store;
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 
-#[tokio::test]
-async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
--> Result<(), Box<dyn std::error::Error>> {
-    let directory = TempDir::new()?;
-    let database = directory.path().join("hull.sqlite3");
-    let artifact_root = directory.path().join("artifacts");
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(&database)?,
-        artifact_root.clone(),
-        vec![],
-        vec![],
-    )?;
-    create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let (task, wake) = admit_routine_task(&runtime, project, seat).await?;
-    runtime.shutdown(ShutdownMode::Drain).await?;
-    drop(runtime);
-
-    let reopened = Runtime::new(Store::open(&database)?, artifact_root, vec![], vec![])?;
-    assert_reopened_task(&reopened, project, seat, task, wake).await?;
-    reopened.shutdown(ShutdownMode::Drain).await?;
-    Ok(())
+struct ContextReadyRuntimeFixture {
+    directory: TempDir,
+    data_dir: PathBuf,
+    project_root: PathBuf,
+    runtime: Runtime,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+    provider: Arc<ScriptedProvider>,
 }
 
-#[tokio::test]
-async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
--> Result<(), Box<dyn std::error::Error>> {
+struct ContextReadyWakeFixture {
+    directory: TempDir,
+    data_dir: PathBuf,
+    project_root: PathBuf,
+    project: ProjectId,
+    runtime: Runtime,
+    wake: WakeId,
+    attempts: u32,
+    started: Arc<Notify>,
+    release: Arc<Notify>,
+    provider: Arc<ScriptedProvider>,
+}
+
+fn context_ready_runtime_fixture() -> Result<ContextReadyRuntimeFixture, Box<dyn std::error::Error>>
+{
     let directory = TempDir::new()?;
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
@@ -76,76 +73,161 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
         default_route: Some(route),
         ..HostProviderRouteSettings::default()
     })?;
+    Ok(ContextReadyRuntimeFixture {
+        directory,
+        data_dir,
+        project_root,
+        runtime,
+        started,
+        release,
+        provider,
+    })
+}
+
+async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn std::error::Error>>
+{
+    let runtime_fixture = context_ready_runtime_fixture()?;
     let project = ProjectId::new();
     let seat = SeatId::new();
-    runtime
-        .create_project(project, "Context readiness".into(), project_root.clone())
+    runtime_fixture
+        .runtime
+        .create_project(
+            project,
+            "Context readiness".into(),
+            runtime_fixture.project_root.clone(),
+        )
         .await?;
-    runtime
+    runtime_fixture
+        .runtime
         .create_seat(project, seat, "Routine owner".into(), "implementer".into())
         .await?;
     let now = Timestamp::now();
-    let routine = create_one_off(&runtime, project, seat, now).await?;
-    let candidate = runtime
+    let routine = create_one_off(&runtime_fixture.runtime, project, seat, now).await?;
+    let candidate = runtime_fixture
+        .runtime
         .prepare_scheduled_occurrence(project, routine, now)
         .await?
         .expect("the scheduled occurrence is due");
-    let admitted = runtime
+    let admitted = runtime_fixture
+        .runtime
         .admit_scheduled_occurrence(project, candidate)
         .await?;
     let wake = admitted.wake.expect("a due routine creates a project wake");
-    let attempts = runtime
+    let attempts = runtime_fixture
+        .runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
         .await?
         .first()
         .expect("the new wake is pending")
         .attempts;
+    Ok(ContextReadyWakeFixture {
+        directory: runtime_fixture.directory,
+        data_dir: runtime_fixture.data_dir,
+        project_root: runtime_fixture.project_root,
+        project,
+        runtime: runtime_fixture.runtime,
+        wake,
+        attempts,
+        started: runtime_fixture.started,
+        release: runtime_fixture.release,
+        provider: runtime_fixture.provider,
+    })
+}
 
-    runtime.start_routine_scheduler()?;
-    assert!(
-        tokio::time::timeout(Duration::from_millis(250), started.notified())
-            .await
-            .is_err()
-    );
+async fn assert_wake_stays_pending(
+    runtime: &Runtime,
+    project: ProjectId,
+    wake: WakeId,
+    attempts: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
     let pending = runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
         .await?;
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id, wake);
     assert_eq!(pending[0].attempts, attempts);
+    Ok(())
+}
 
-    let unavailable_root = directory.path().join("project-moved");
-    fs::rename(&project_root, &unavailable_root)?;
+#[tokio::test]
+async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let database = directory.path().join("hull.sqlite3");
+    let artifact_root = directory.path().join("artifacts");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = Runtime::new(
+        Store::open(&database)?,
+        artifact_root.clone(),
+        vec![],
+        vec![],
+    )?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    let (task, wake) = admit_routine_task(&runtime, project, seat).await?;
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    drop(runtime);
+
+    let reopened = Runtime::new(Store::open(&database)?, artifact_root, vec![], vec![])?;
+    assert_reopened_task(&reopened, project, seat, task, wake).await?;
+    reopened.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = context_ready_wake_fixture().await?;
+    fixture.runtime.start_routine_scheduler()?;
     assert!(
-        runtime
-            .register_host_project_context(&data_dir, project)
+        tokio::time::timeout(Duration::from_millis(250), fixture.started.notified())
             .await
             .is_err()
     );
-    let pending = runtime
-        .pending_wakes_due(project, Timestamp::now(), 10)
-        .await?;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, wake);
-    assert_eq!(pending[0].attempts, attempts);
+    assert_wake_stays_pending(
+        &fixture.runtime,
+        fixture.project,
+        fixture.wake,
+        fixture.attempts,
+    )
+    .await?;
 
-    fs::rename(&unavailable_root, &project_root)?;
-    runtime
-        .register_host_project_context(&data_dir, project)
+    let unavailable_root = fixture.directory.path().join("project-moved");
+    fs::rename(&fixture.project_root, &unavailable_root)?;
+    assert!(
+        fixture
+            .runtime
+            .register_host_project_context(&fixture.data_dir, fixture.project)
+            .await
+            .is_err()
+    );
+    assert_wake_stays_pending(
+        &fixture.runtime,
+        fixture.project,
+        fixture.wake,
+        fixture.attempts,
+    )
+    .await?;
+
+    fs::rename(&unavailable_root, &fixture.project_root)?;
+    fixture
+        .runtime
+        .register_host_project_context(&fixture.data_dir, fixture.project)
         .await?;
-    tokio::time::timeout(Duration::from_secs(10), started.notified())
+    tokio::time::timeout(Duration::from_secs(10), fixture.started.notified())
         .await
         .expect("context registration wakes the scheduler for pending work");
     assert!(
-        runtime
-            .pending_wakes_due(project, Timestamp::now(), 10)
+        fixture
+            .runtime
+            .pending_wakes_due(fixture.project, Timestamp::now(), 10)
             .await?
             .is_empty()
     );
-    release.notify_one();
-    runtime.shutdown(ShutdownMode::Drain).await?;
+    fixture.release.notify_one();
+    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
     assert_eq!(
-        provider.request_count(),
+        fixture.provider.request_count(),
         1,
         "the wake is admitted only once"
     );
