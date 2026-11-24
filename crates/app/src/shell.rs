@@ -299,6 +299,9 @@ impl AppShell {
         self.request_project_list(cx);
         self.request_project_entry_load(cx);
         cx.notify();
+        // Runtime bootstrap can make the shell usable before the native window paints its first
+        // ready frame. An entity notification alone did not reliably schedule that cold-start redraw.
+        cx.refresh_windows();
     }
 
     fn install_global_runtime_host(
