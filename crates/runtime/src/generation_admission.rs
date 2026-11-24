@@ -142,7 +142,7 @@ pub(super) async fn prepare(
     let prior_chat_history = match input.work {
         Some((scope, _)) => {
             runtime
-                .load_completed_chat_history(scope.project(), input.owner)
+                .load_generation_chat_history(scope.project(), input.owner)
                 .await?
         }
         None => runtime.load_host_chat_history().await?,
