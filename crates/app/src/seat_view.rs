@@ -105,7 +105,6 @@ pub(crate) struct SeatView {
     show_open_folder: bool,
     loaded_project_count: Option<usize>,
     first_run_dismissed: bool,
-    open_folder_error: Option<String>,
     data: RuntimeHostData,
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
     current_run: Result<Option<RunId>, ViewError>,
@@ -165,16 +164,11 @@ impl SeatView {
         &mut self,
         show: bool,
         project_count: Option<usize>,
-        error: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.show_open_folder != show
-            || self.loaded_project_count != project_count
-            || self.open_folder_error != error
-        {
+        if self.show_open_folder != show || self.loaded_project_count != project_count {
             self.show_open_folder = show;
             self.loaded_project_count = project_count;
-            self.open_folder_error = error;
             cx.notify();
         }
     }
@@ -394,7 +388,6 @@ impl SeatView {
             show_open_folder: false,
             loaded_project_count: None,
             first_run_dismissed: false,
-            open_folder_error: None,
             data,
             project_seat,
             current_run,
