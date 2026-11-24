@@ -264,14 +264,14 @@ async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() 
         ),
         text_turn("Finished"),
     ]));
-    let (runtime, project, route) = drain_fixture(
+    let (runtime, project, route, store) = drain_fixture_at_with_store(
         &root,
         provider.clone(),
-        ToolRegistration::project_create_seat,
+        |project| vec![ToolRegistration::project_create_seat(project)],
         (seat, task),
+        ProjectId::new(),
     )
     .await;
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     store
         .create_pod(hull_core::CreatePodInput {
             project,
@@ -917,10 +917,23 @@ async fn drain_fixture_at(
     (seat, task): (SeatId, TaskId),
     project: ProjectId,
 ) -> (Runtime, ProjectId, RouteId) {
+    let (runtime, project, route, _) =
+        drain_fixture_at_with_store(root, provider, tools, (seat, task), project).await;
+    (runtime, project, route)
+}
+
+async fn drain_fixture_at_with_store(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+    project: ProjectId,
+) -> (Runtime, ProjectId, RouteId, Store) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
+        store.clone(),
         root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
@@ -950,7 +963,7 @@ async fn drain_fixture_at(
         .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
-    (runtime, project, route)
+    (runtime, project, route, store)
 }
 
 #[tokio::test]
