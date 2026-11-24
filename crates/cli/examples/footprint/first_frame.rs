@@ -7,6 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The standalone benchmark polls the app log for its real first-frame event."
+)]
 pub(super) fn wait_for_first_usable_frame(
     stderr_path: &Path,
     pid: i32,
@@ -59,6 +63,10 @@ fn trace_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
         .find_map(|part| part.strip_prefix(field))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The RSS benchmark needs one-second wall-clock sample intervals."
+)]
 pub(super) fn sample_process_rss(pid: i32) -> Result<(u64, u64, u64), Box<dyn Error>> {
     let mut samples = Vec::with_capacity(super::RSS_SAMPLE_COUNT);
     samples.push(process_rss(pid)?);

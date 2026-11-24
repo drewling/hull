@@ -30,7 +30,7 @@ impl StartupTrace {
     }
 }
 
-pub(crate) fn record_first_usable_frame(started_at: Instant, span: Span, runtime_error: bool) {
+pub(crate) fn record_first_usable_frame(started_at: &Instant, span: &Span, runtime_error: bool) {
     let elapsed_ms = started_at.elapsed().as_secs_f64() * 1_000.0;
     let runtime_result = if runtime_error {
         "retryable_error"
@@ -41,7 +41,7 @@ pub(crate) fn record_first_usable_frame(started_at: Instant, span: Span, runtime
     span.record("runtime_result", runtime_result);
     tracing::info!(
         target: "hull_startup",
-        parent: &span,
+        parent: span,
         first_usable_frame_ms = elapsed_ms,
         runtime_result,
         "first usable shell frame"

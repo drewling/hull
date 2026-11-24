@@ -324,6 +324,10 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The benchmark waits for the app to settle before sampling RSS."
+)]
 fn measure(
     app: &Path,
     data: &Path,
