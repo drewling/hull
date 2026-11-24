@@ -116,23 +116,16 @@ impl SeatTodoView {
         self.state = match result {
             Ok(page) => match first_page(self.target, page) {
                 Some(plan) => {
-                    if !self.has_completed_initial_load {
-                        self.expanded = self.initial_expansion_override.take().unwrap_or(false);
-                        self.has_completed_initial_load = true;
-                    }
+                    self.expanded = true;
                     TodoPlanLoadState::Ready(plan)
                 }
                 None => {
                     self.expanded = true;
-                    self.has_completed_initial_load = true;
-                    self.initial_expansion_override = None;
                     TodoPlanLoadState::Changed
                 }
             },
             Err(error) => {
                 self.expanded = true;
-                self.has_completed_initial_load = true;
-                self.initial_expansion_override = None;
                 TodoPlanLoadState::Failed(error)
             }
         };

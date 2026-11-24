@@ -129,6 +129,7 @@ pub(crate) struct SeatView {
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
+    todo_open: bool,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     restoring_draft: Option<String>,
@@ -416,6 +417,7 @@ impl SeatView {
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
+            todo_open: false,
             editor,
             draft_preferences_path,
             restoring_draft: None,
@@ -529,6 +531,7 @@ impl SeatView {
             self.composer_error = error;
         }
         if target_changed {
+            self.todo_open = false;
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let attention = project_seat
                     .as_ref()

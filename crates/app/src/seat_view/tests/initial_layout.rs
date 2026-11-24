@@ -283,7 +283,7 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
         assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
         assert!(!view.read(cx).composer_sending);
     });
-    // The failed Hull work plan also shows a "Retry" above the transcript; the history retry is the lower one.
+    // The model error also shows a "Retry" above the transcript; the history retry is the lower one.
     let retry = snapshots
         .iter()
         .filter(|item| item.label() == Some("Retry"))

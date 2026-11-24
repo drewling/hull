@@ -88,28 +88,12 @@ fn dispatch_matched_platform_key(window: &mut gpui::VisualTestContext, name: &st
     });
 }
 
-async fn wait_for_focused_plan_button(
-    window: &mut gpui::VisualTestContext,
-    label: &'static str,
-) -> Vec<gpui_kit::base::test_support::ElementSnapshot> {
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some(label) && item.focused() == Some(true))
-        },
-    )
-    .await
-}
-
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "The real shell, seat plan, and matched key pairs form one keyboard journey."
 )]
-async fn seat_work_plan_toggles_with_enter_and_space_without_sending_the_composer_draft(
+async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_draft(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.executor().allow_parking();
@@ -159,7 +143,7 @@ async fn seat_work_plan_toggles_with_enter_and_space_without_sending_the_compose
         |items| {
             items
                 .iter()
-                .any(|item| item.label() == Some("Expand work plan"))
+                .any(|item| item.label() == Some("Show work plan"))
         },
     )
     .await;
@@ -175,9 +159,7 @@ async fn seat_work_plan_toggles_with_enter_and_space_without_sending_the_compose
             window.draw(cx).clear(cx);
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| {
-                    item.label() == Some("Expand work plan") && item.focused() == Some(true)
-                })
+                .any(|item| item.label() == Some("Show work plan") && item.focused() == Some(true))
         });
         if focused {
             break;
@@ -185,21 +167,80 @@ async fn seat_work_plan_toggles_with_enter_and_space_without_sending_the_compose
     }
     assert!(focused, "the work plan should be keyboard reachable");
 
-    let mut final_snapshots = Vec::new();
-    for (key, label) in [
-        ("enter", "Collapse work plan"),
-        ("enter", "Expand work plan"),
-        ("space", "Collapse work plan"),
-        ("space", "Expand work plan"),
-    ] {
-        dispatch_matched_platform_key(window, key);
-        final_snapshots = wait_for_focused_plan_button(window, label).await;
-        assert_eq!(
-            sends.load(Ordering::SeqCst),
-            0,
-            "{key} on the work plan must not send the composer draft"
-        );
+    dispatch_matched_platform_key(window, "enter");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Hide work plan"))
+        },
+    )
+    .await;
+    assert_eq!(
+        sends.load(Ordering::SeqCst),
+        0,
+        "Enter must not send the draft"
+    );
+    dispatch_matched_platform_key(window, "escape");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Show work plan"))
+        },
+    )
+    .await;
+
+    focused = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("shift-tab");
+        focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Show work plan") && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
     }
+    assert!(
+        focused,
+        "the work plan should remain keyboard reachable after dismissal"
+    );
+
+    dispatch_matched_platform_key(window, "space");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Hide work plan"))
+        },
+    )
+    .await;
+    assert_eq!(
+        sends.load(Ordering::SeqCst),
+        0,
+        "Space must not send the draft"
+    );
+    dispatch_matched_platform_key(window, "escape");
+    let final_snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Show work plan"))
+        },
+    )
+    .await;
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
     assert!(
         final_snapshots
             .iter()

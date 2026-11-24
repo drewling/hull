@@ -265,7 +265,6 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
-                    .when_some(self.todo_view.clone(), gpui::ParentElement::child)
                     .children(first_run)
                     .when(!showing_first_run, |view| {
                         view.child(self.transcript.clone())
