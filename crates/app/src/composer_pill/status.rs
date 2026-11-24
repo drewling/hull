@@ -11,6 +11,8 @@ use gpui_component::{
 };
 use gpui_kit::TestSupportExt;
 
+const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
+
 /// Darkens a fill for hover and pressed without lowering the label contrast the way opacity does.
 fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
     gpui::Rgba {
@@ -156,14 +158,23 @@ impl Composer {
         Some(
             div()
                 .id(format!("{id_prefix}.error"))
+                .w_full()
+                .min_w_0()
                 .role(gpui::Role::Status)
                 .aria_label(error.clone())
                 .flex()
-                .items_center()
+                .flex_col()
+                .items_start()
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
                 .text_color(theme.status_error)
-                .child(error)
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .max_w(px(FAILURE_MESSAGE_MAX_WIDTH))
+                        .child(error),
+                )
                 .when_some(retry, |this, (label, handler)| {
                     this.child(
                         Button::new(retry_id.clone())

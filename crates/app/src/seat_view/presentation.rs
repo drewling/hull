@@ -22,9 +22,10 @@ pub(super) fn turn_failure_message(
             | hull_runtime::RuntimeError::UnknownRoute
             | hull_runtime::RuntimeError::InvalidRouteSet),
         )) => Some(pre_dispatch_route_failure_message(error)),
-        Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => {
-            Some(format!("{error} Check the provider in Settings."))
-        }
+        Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => Some(format!(
+            "{} Check the provider in Settings.",
+            provider_error_message(error)
+        )),
         Ok(Err(hull_runtime::RuntimeError::SavedPlanRefreshFailed(_))) => Some(
             "The saved work plan could not be read before provider dispatch. Refresh it before trying again."
                 .to_owned(),
@@ -43,7 +44,20 @@ pub(super) fn turn_failure_message(
 }
 fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     if provider_setup_error(error) {
-        return format!("{error} Check the provider in Settings.");
+        return format!(
+            "{} Check the provider in Settings.",
+            provider_error_message(error)
+        );
+    }
+    if matches!(
+        error,
+        hull_runtime::ProviderError::Transient
+            | hull_runtime::ProviderError::Caused {
+                kind: hull_runtime::FailureKind::Transient,
+                ..
+            }
+    ) {
+        return "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again.".to_owned();
     }
     if matches!(
         error.failure_kind(),
@@ -54,7 +68,21 @@ fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     ) {
         return error.to_string();
     }
-    format!("{error} Check the transcript before sending again.")
+    format!(
+        "{} Check the transcript before sending again.",
+        provider_error_message(error)
+    )
+}
+
+fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
+    let message = error.to_string();
+    let message = message.trim_end();
+    let punctuation = if matches!(message.chars().next_back(), Some('.' | '!' | '?')) {
+        ""
+    } else {
+        "."
+    };
+    format!("Provider error: {message}{punctuation}")
 }
 
 fn pre_dispatch_route_failure_message(error: &hull_runtime::RuntimeError) -> String {
