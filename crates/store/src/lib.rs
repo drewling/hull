@@ -177,8 +177,6 @@ pub enum StoreError {
     InvalidProjectLeadDesignation,
     #[error("project has no active lead designation")]
     ProjectLeadUnavailable,
-    #[error("project lead designation changed before the command was applied")]
-    ProjectLeadChanged,
     #[error("pod does not belong to the requested project")]
     PodNotFound,
     #[error("pod ID already exists")]
