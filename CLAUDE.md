@@ -12,7 +12,7 @@
 
 - `/Users/light/.hull-target-dev` is for automatic main Dev builds only. Build in your own worktree-bound `CARGO_TARGET_DIR`; don't clean another lane or reset global caches.
 - Sign Hull dev executables, tests and captures with the shared Apple Development identity. Synthetic runs use a unique `HULL_KEYCHAIN_SERVICE_SUFFIX`, scratch `HOME`, `TMPDIR` and `--data-dir`; keep `SHELL`, `CARGO_HOME` and `RUSTUP_HOME`. Developer ID and notarization aren't alpha prerequisites.
-- The owner authorizes use of available accounts, dev certificates and permissions for Hull work. Don't expose credentials, account identifiers or OAuth callback URLs.
+- The owner authorizes use of available accounts, dev certificates and permissions for Hull work. Keep credentials out of commits.
 - UI work: check actual behavior, attach signed captures to the PR, and compare with the approved FigCraft design. FigCraft wins on look and layout.
 - After tests or captures, close the Hull instances you launched and remove scratch you no longer need.
 
