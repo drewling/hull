@@ -1,14 +1,19 @@
 //! Measure the real desktop `RuntimeHost` against isolated SQLite stores.
-//! Startup is measured from launchd submit until the app process opens its SQLite store.
-//! Idle RSS is sampled after the app has remained up for ten seconds.
+//! SQLite-open time is measured from launchd submit until the app opens its store; it is not the
+//! first-frame metric. RSS sampling requires the production first-usable-shell trace, then waits
+//! ten seconds before taking eleven one-second `ps` samples. The raw CSV records each window's
+//! minimum and maximum; idle CPU uses the measured sample-window duration.
 //!
 //! Build the release app with `cargo build --locked --release -p hull-app`, then run:
 //! `HULL_SCRATCH_DIR=/tmp/hull-footprint cargo run --locked -p hull-cli --example footprint -- --app-bin "${CARGO_TARGET_DIR:-$HOME/.hull-target}/release/hull-app"`.
-//! Five samples each at 1, 5 and 20 durable seats; idle CPU is sampled over ten seconds.
+//! Five interleaved samples each at 1, 5 and 20 durable seats.
 
 #[cfg(not(target_os = "macos"))]
 compile_error!("the desktop footprint runner currently requires macOS");
 
+mod first_frame;
+
+use first_frame::{process_cpu_seconds, sample_process_rss, wait_for_first_usable_frame};
 use hull_core::{ProjectId, SeatId};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 use std::{
@@ -23,7 +28,11 @@ use std::{
 
 const SAMPLES: usize = 5;
 const SEAT_COUNTS: [usize; 3] = [1, 5, 20];
+const FIRST_USABLE_FRAME_TIMEOUT: Duration = Duration::from_secs(60);
+const SETTLE_SECONDS: u64 = 10;
 const IDLE_SECONDS: u64 = 10;
+const RSS_SAMPLE_COUNT: usize = IDLE_SECONDS as usize + 1;
+const RSS_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const ADDED_SEAT_RSS_GROWTH_FACTOR: f64 = 1.2;
 const START_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -34,15 +43,31 @@ struct FootprintThresholds {
 
 struct CohortMeasurement {
     seats: usize,
-    startup_ms: f64,
+    first_usable_frame_ms: f64,
+    sqlite_open_ms: f64,
     idle_rss_kib: u64,
+    idle_rss_window_min_kib: u64,
+    idle_rss_window_max_kib: u64,
+    idle_cpu_percent: f64,
+}
+
+struct RunMeasurement {
+    first_usable_frame_ms: f64,
+    sqlite_open_ms: f64,
+    idle_seconds: f64,
+    idle_rss_min_kib: u64,
+    idle_rss_kib: u64,
+    idle_rss_max_kib: u64,
     idle_cpu_percent: f64,
 }
 
 struct CohortSamples {
     seats: usize,
-    startup_ms: Vec<f64>,
+    first_usable_frame_ms: Vec<f64>,
+    sqlite_open_ms: Vec<f64>,
     idle_rss_kib: Vec<u64>,
+    idle_rss_window_min_kib: Vec<u64>,
+    idle_rss_window_max_kib: Vec<u64>,
     idle_cpu_percent: Vec<f64>,
 }
 
@@ -91,7 +116,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut raw = File::create(output.join("observations.csv"))?;
     writeln!(
         raw,
-        "app_binary_bytes,seats,sample,startup_ms,idle_seconds,idle_rss_kib,idle_cpu_percent"
+        "app_binary_bytes,seats,sample,first_usable_frame_ms,sqlite_open_ms,settle_seconds,idle_seconds,rss_sample_count,idle_rss_window_min_kib,idle_rss_kib,idle_rss_window_max_kib,idle_cpu_percent"
     )?;
     let measurements = measure_cohorts(&app, app_binary_bytes, &output, &mut raw).await?;
     print_report(app_binary_bytes, &measurements, &output, &thresholds);
@@ -122,8 +147,11 @@ async fn measure_cohorts(
         .iter()
         .map(|seats| CohortSamples {
             seats: *seats,
-            startup_ms: Vec::with_capacity(SAMPLES),
+            first_usable_frame_ms: Vec::with_capacity(SAMPLES),
+            sqlite_open_ms: Vec::with_capacity(SAMPLES),
             idle_rss_kib: Vec::with_capacity(SAMPLES),
+            idle_rss_window_min_kib: Vec::with_capacity(SAMPLES),
+            idle_rss_window_max_kib: Vec::with_capacity(SAMPLES),
             idle_cpu_percent: Vec::with_capacity(SAMPLES),
         })
         .collect::<Vec<_>>();
@@ -133,23 +161,36 @@ async fn measure_cohorts(
             let seats = cohort.seats;
             let data = output.join(format!("seats-{seats}-sample-{sample}"));
             seed(&data, seats).await?;
-            let (startup_ms, rss_kib, cpu_percent) = measure(app, &data, seats, sample, output)?;
+            let run = measure(app, &data, seats, sample, output)?;
             writeln!(
                 raw,
-                "{app_binary_bytes},{seats},{sample},{startup_ms:.3},{IDLE_SECONDS},{rss_kib},{cpu_percent:.3}"
+                "{app_binary_bytes},{seats},{sample},{:.3},{:.3},{SETTLE_SECONDS},{:.3},{RSS_SAMPLE_COUNT},{},{},{},{:.3}",
+                run.first_usable_frame_ms,
+                run.sqlite_open_ms,
+                run.idle_seconds,
+                run.idle_rss_min_kib,
+                run.idle_rss_kib,
+                run.idle_rss_max_kib,
+                run.idle_cpu_percent
             )?;
             raw.flush()?;
-            cohort.startup_ms.push(startup_ms);
-            cohort.idle_rss_kib.push(rss_kib);
-            cohort.idle_cpu_percent.push(cpu_percent);
+            cohort.first_usable_frame_ms.push(run.first_usable_frame_ms);
+            cohort.sqlite_open_ms.push(run.sqlite_open_ms);
+            cohort.idle_rss_kib.push(run.idle_rss_kib);
+            cohort.idle_rss_window_min_kib.push(run.idle_rss_min_kib);
+            cohort.idle_rss_window_max_kib.push(run.idle_rss_max_kib);
+            cohort.idle_cpu_percent.push(run.idle_cpu_percent);
         }
     }
     let mut measurements = Vec::with_capacity(cohorts.len());
     for cohort in cohorts {
         measurements.push(CohortMeasurement {
             seats: cohort.seats,
-            startup_ms: median_f64(cohort.startup_ms)?,
+            first_usable_frame_ms: median_f64(cohort.first_usable_frame_ms)?,
+            sqlite_open_ms: median_f64(cohort.sqlite_open_ms)?,
             idle_rss_kib: median_u64(cohort.idle_rss_kib)?,
+            idle_rss_window_min_kib: median_u64(cohort.idle_rss_window_min_kib)?,
+            idle_rss_window_max_kib: median_u64(cohort.idle_rss_window_max_kib)?,
             idle_cpu_percent: median_f64(cohort.idle_cpu_percent)?,
         });
     }
@@ -166,14 +207,19 @@ fn print_report(
         "app binary: {app_binary_bytes} bytes (limit {})",
         thresholds.app_binary_bytes
     );
-    println!("seats | samples | startup median ms | idle RSS median KiB | idle CPU median %");
+    println!(
+        "seats | samples | first usable frame median ms | SQLite open median ms | idle RSS median [window min..max] KiB | idle CPU median %"
+    );
     for measurement in measurements {
         println!(
-            "{:>5} | {:>7} | {:>17.3} | {:>19} | {:>17.3}",
+            "{:>5} | {:>7} | {:>28.3} | {:>22.3} | {:>8} [{:>8}..{:>8}] | {:>17.3}",
             measurement.seats,
             SAMPLES,
-            measurement.startup_ms,
+            measurement.first_usable_frame_ms,
+            measurement.sqlite_open_ms,
             measurement.idle_rss_kib,
+            measurement.idle_rss_window_min_kib,
+            measurement.idle_rss_window_max_kib,
             measurement.idle_cpu_percent
         );
     }
@@ -278,13 +324,17 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The benchmark waits for the app to settle before sampling RSS."
+)]
 fn measure(
     app: &Path,
     data: &Path,
     seats: usize,
     sample: usize,
     output: &Path,
-) -> Result<(f64, u64, f64), Box<dyn Error>> {
+) -> Result<RunMeasurement, Box<dyn Error>> {
     let label = format!(
         "dev.hull.footprint.{}.{}.{}",
         std::process::id(),
@@ -305,13 +355,16 @@ fn measure(
         .args(["submit", "-l", &label, "-o"])
         .arg(stdout_path)
         .args(["-e"])
-        .arg(stderr_path)
+        .arg(&stderr_path)
         .args(["--", "/usr/bin/env"])
         .arg(format!(
             "HULL_KEYCHAIN_SERVICE_SUFFIX=footprint-{}",
             std::process::id()
         ))
         .arg(format!("HOME={}", std::env::var("HOME")?))
+        .arg(format!("SHELL={}", std::env::var("SHELL")?))
+        .arg(format!("PATH={}", std::env::var("PATH")?))
+        .arg("RUST_LOG=hull_startup=info")
         .arg(tmpdir)
         .arg(app)
         .arg("--data-dir")
@@ -324,16 +377,34 @@ fn measure(
     job.pid = Some(pid);
     let database = data.join("hull.sqlite");
     wait_for_database(pid, &database, START_TIMEOUT)?;
-    let startup_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let sqlite_open_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let (first_usable_frame_ms, runtime_error) =
+        wait_for_first_usable_frame(&stderr_path, pid, FIRST_USABLE_FRAME_TIMEOUT)?;
+    if runtime_error {
+        return Err(
+            "runtime startup ended in a retryable error; RSS sampling requires a ready shell"
+                .into(),
+        );
+    }
+    thread::sleep(Duration::from_secs(SETTLE_SECONDS));
     let cpu_start = process_cpu_seconds(pid)?;
-    thread::sleep(Duration::from_secs(IDLE_SECONDS));
-    let idle_cpu_percent = (process_cpu_seconds(pid)? - cpu_start) * 100.0 / IDLE_SECONDS as f64;
+    let idle_start = Instant::now();
+    let (rss_min_kib, rss_kib, rss_max_kib) = sample_process_rss(pid)?;
+    let idle_seconds = idle_start.elapsed().as_secs_f64();
+    let idle_cpu_percent = (process_cpu_seconds(pid)? - cpu_start) * 100.0 / idle_seconds;
     if idle_cpu_percent < 0.0 {
         return Err("process CPU time moved backwards during idle sample".into());
     }
-    let rss = process_rss(pid)?;
     job.cleanup()?;
-    Ok((startup_ms, rss, idle_cpu_percent))
+    Ok(RunMeasurement {
+        first_usable_frame_ms,
+        sqlite_open_ms,
+        idle_seconds,
+        idle_rss_min_kib: rss_min_kib,
+        idle_rss_kib: rss_kib,
+        idle_rss_max_kib: rss_max_kib,
+        idle_cpu_percent,
+    })
 }
 
 struct Job {
@@ -412,34 +483,6 @@ fn wait_for_database(pid: i32, database: &Path, timeout: Duration) -> Result<(),
         thread::sleep(Duration::from_millis(100));
     }
     Err(format!("desktop host did not open its SQLite database: {database}").into())
-}
-
-fn process_rss(pid: i32) -> Result<u64, Box<dyn Error>> {
-    let output = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid.to_string()])
-        .output()?;
-    Ok(String::from_utf8(output.stdout)?.trim().parse()?)
-}
-
-fn process_cpu_seconds(pid: i32) -> Result<f64, Box<dyn Error>> {
-    let output = Command::new("ps")
-        .args(["-o", "time=", "-p", &pid.to_string()])
-        .output()?;
-    if !output.status.success() {
-        return Err(format!("could not read CPU time for process {pid}").into());
-    }
-    let text = String::from_utf8(output.stdout)?;
-    let fields = text.trim().split(':').collect::<Vec<_>>();
-    let (hours, minutes, seconds) = match fields.as_slice() {
-        [minutes, seconds] => (0.0, minutes.parse::<f64>()?, seconds.parse::<f64>()?),
-        [hours, minutes, seconds] => (
-            hours.parse::<f64>()?,
-            minutes.parse::<f64>()?,
-            seconds.parse::<f64>()?,
-        ),
-        _ => return Err("unexpected process CPU time format".into()),
-    };
-    Ok(hours * 3_600.0 + minutes * 60.0 + seconds)
 }
 
 fn process_is_running(pid: i32) -> Result<bool, Box<dyn Error>> {
