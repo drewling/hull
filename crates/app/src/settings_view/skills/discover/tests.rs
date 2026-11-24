@@ -121,7 +121,9 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         if started {
             break;
         }
-        eprintln!("Discover Remove click {attempt} did not start the removal; redrawing and retrying");
+        eprintln!(
+            "Discover Remove click {attempt} did not start the removal; redrawing and retrying"
+        );
         window.update(|window, cx| window.draw(cx).clear(cx));
         let rendered = crate::notification_test_support::wait_for_rendered_view(
             &mut window,
