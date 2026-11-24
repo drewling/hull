@@ -227,10 +227,14 @@ impl DecisionsView {
                             this.reload_after_answer(cx);
                         }
                     }
-                    Err(AnswerSubmissionError::RetrySameCommand(_)) => {
+                    Err(AnswerSubmissionError::RetrySameCommand(error)) => {
                         this.state
                             .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
-                        if this.take_pending_scope_reload() || !this.inline {
+                        let scope_reload = this.take_pending_scope_reload();
+                        if matches!(error, ProjectLoadError::ExecutorStopped) {
+                            this.notices.disconnected = true;
+                            this.state.status = super::InboxStatus::Disconnected;
+                        } else if scope_reload || !this.inline {
                             this.reload(false, cx);
                         }
                     }
