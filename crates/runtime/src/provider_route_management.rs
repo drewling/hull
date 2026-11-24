@@ -268,8 +268,11 @@ impl Runtime {
                 })
             });
         let prepared = prepare_route_add(document, draft, selected_model_id)?;
-        let credentials =
-            persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?;
+        let credentials = if previously_saved {
+            None
+        } else {
+            persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?
+        };
         let Some((_file, _document, current_revision)) =
             read_host_provider_route_document(data_dir)?
         else {
@@ -334,12 +337,10 @@ fn prepare_route_add(
     else {
         return Err(HostProviderConfigError::Invalid);
     };
-    if let Some(existing) = routes
-        .iter_mut()
-        .find(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(route_id))
+    if !routes
+        .iter()
+        .any(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(route_id))
     {
-        *existing = route_value;
-    } else {
         routes.push(route_value);
     }
     let mut validated: RouteFile =
@@ -756,6 +757,13 @@ mod tests {
         let mut edited: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         edited["external_change"] = true.into();
+        let route = edited["routes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|route| route["id"] == draft.route_id)
+            .unwrap();
+        route["model"] = "externally-edited-model".into();
         std::fs::write(&path, serde_json::to_vec_pretty(&edited).unwrap()).unwrap();
         let retry = runtime
             .add_provider_route(data_dir, &draft, "selected-model")
@@ -766,6 +774,13 @@ mod tests {
         assert_eq!(saved["routes"].as_array().unwrap().len(), 3);
         assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
         assert_eq!(saved["external_change"], true);
+        let route = saved["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|route| route["id"] == draft.route_id)
+            .unwrap();
+        assert_eq!(route["model"], "externally-edited-model");
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
