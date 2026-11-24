@@ -72,7 +72,7 @@ impl Store {
                 return Err(StoreError::ProjectLeadUnavailable);
             };
             if current_lead != expected_current {
-                return Err(StoreError::ProjectLeadChanged);
+                return Err(StoreError::RevisionConflict);
             }
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {

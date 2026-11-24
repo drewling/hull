@@ -28,6 +28,21 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
 }
 
 #[test]
+fn stale_lead_transfer_preserves_current_designation() {
+    let (_directory, store, project, next_lead, _) = live_run_fixture();
+    let lead = SeatId::new();
+    store.ensure_project_lead(project, lead, None).unwrap();
+    assert!(matches!(
+        store.transfer_project_lead(project, SeatId::new(), next_lead),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert_eq!(
+        store.project_lead_designation(project).unwrap().seat,
+        Some(lead)
+    );
+}
+
+#[test]
 fn stopped_run_cannot_provision_after_an_earlier_valid_read() {
     let (_directory, store, project, owner, run) = live_run_fixture();
     store
