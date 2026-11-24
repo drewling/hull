@@ -156,7 +156,9 @@ async fn first_reply_settles_after_a_held_host_descriptor_is_released(
                 .is_none()
         )
     });
-    release.send(()).unwrap();
+    // The held descriptor read can already have been cancelled by a newer refresh (dropping its
+    // receiver), in which case there is nothing left to release.
+    let _release_result = release.send(());
     wait_for_reply(window, &transcript, &server, FIRST_REPLY).await;
 }
 
