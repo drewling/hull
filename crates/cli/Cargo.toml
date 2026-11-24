@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [[example]]
 name = "footprint"
-path = "examples/footprint.rs"
+path = "examples/footprint/main.rs"
 test = true
 
 [features]

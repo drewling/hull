@@ -36,6 +36,7 @@ mod seat_view;
 mod settings_view;
 mod shell;
 mod sidebar;
+mod startup_trace;
 #[cfg(test)]
 mod test_wait;
 mod theme;
@@ -58,7 +59,8 @@ actions!(hull_app, [ShowAbout, Quit]);
 
 const MAIN_WINDOW_MIN_WIDTH: f32 = 760.0;
 const TITLEBAR_LIGHT_POSITION: f32 = 14.0;
-const DEFAULT_LOG_FILTER: &str = "hull_runtime=info,hull_providers=info,hull_mcp=info";
+const DEFAULT_LOG_FILTER: &str =
+    "hull_runtime=info,hull_providers=info,hull_mcp=info,hull_startup=info";
 
 // Diagnostics go to stderr; a valid RUST_LOG wins over the default filter.
 fn init_diagnostics() {
@@ -101,6 +103,7 @@ fn init_startup_diagnostics() {
 }
 
 fn main() {
+    let launch_started_at = std::time::Instant::now();
     init_startup_diagnostics();
     let mut launch = match AppLaunch::parse(std::env::args_os().skip(1)) {
         Ok(launch) => launch,
@@ -146,6 +149,12 @@ fn main() {
             std::process::exit(2);
         }
     };
+    #[cfg(feature = "offscreen-capture")]
+    let mut startup_trace = offscreen
+        .is_none()
+        .then(|| startup_trace::StartupTrace::new(launch_started_at));
+    #[cfg(not(feature = "offscreen-capture"))]
+    let mut startup_trace = Some(startup_trace::StartupTrace::new(launch_started_at));
     #[cfg(debug_assertions)]
     let appearance_overrides = theme::AppearanceOverrides {
         appearance: match std::env::var("HULL_APPEARANCE").as_deref() {
@@ -166,6 +175,9 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            if let Some(startup_trace) = startup_trace.take() {
+                cx.set_global(startup_trace);
+            }
             install_app_commands(cx, launch.data_dir.as_deref());
             cx.set_global(QuitWarningState::default());
             cx.set_global(voice_preferences::VoicePreferences::load(

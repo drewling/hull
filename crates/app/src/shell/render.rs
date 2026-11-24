@@ -14,6 +14,35 @@ const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
 const RUNTIME_STARTUP_NEXT_STEP: &str =
     "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.";
 
+impl AppShell {
+    fn trace_first_usable_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "offscreen-capture")]
+        if cx
+            .try_global::<crate::offscreen_capture::CaptureScenario>()
+            .is_some()
+        {
+            return;
+        }
+        if self.runtime_bootstrap_task.is_some()
+            || (self.runtime_host.is_none() && self.runtime_startup_error.is_none())
+            || !cx
+                .try_global::<crate::startup_trace::StartupTrace>()
+                .is_some_and(crate::startup_trace::StartupTrace::is_pending)
+        {
+            return;
+        }
+        let Some((started_at, span)) = cx.global_mut::<crate::startup_trace::StartupTrace>().take()
+        else {
+            return;
+        };
+        let runtime_error = self.runtime_startup_error.is_some();
+        // GPUI invokes this callback after the frame containing the ready shell is rendered.
+        window.on_next_frame(move |_, _| {
+            crate::startup_trace::record_first_usable_frame(started_at, span, runtime_error);
+        });
+    }
+}
+
 impl Render for AppShell {
     #[expect(
         clippy::too_many_lines,
@@ -44,6 +73,7 @@ impl Render for AppShell {
             self.open_hull_conversation(window, cx);
         }
         let body = self.render_body(layout, window, cx);
+        self.trace_first_usable_frame(window, cx);
         let mut root = div()
             .size_full()
             .flex()
