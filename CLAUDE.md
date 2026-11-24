@@ -15,7 +15,6 @@
 - The owner authorizes use of available accounts, dev certificates and permissions for Hull work. Don't expose credentials, account identifiers or OAuth callback URLs.
 - UI work: check actual behavior, attach signed captures to the PR, and compare with the approved FigCraft design. FigCraft wins on look and layout.
 - After tests or captures, close the Hull instances you launched and remove scratch you no longer need.
-- The live FigCraft guest is unsaved and pathless: don't reload, overwrite or save it.
 
 ## Product decisions
 

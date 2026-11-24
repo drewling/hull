@@ -9,7 +9,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 - Agents manage the team. The only manual team control is a seat's provider/model.
 - Build the simplest thing through existing seams. Machinery needs a GOAL item and observed failure; see `docs/RUST.md#machinery`.
 - No migrations in alpha. Start fresh for schema changes; never silently delete user data. Move the old file aside and tell the user.
-- A crash may lose the in-flight turn only. Never automatically rerun a tool call with an unknown outcome.
+- A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and nothing resumes by itself.
 - UX bar: Claude Code desktop, ChatGPT desktop and t3code for chat/agent surfaces; Zed and gpui-component for chrome/code organisation.
 - References are learn-only. Write our own code; GPL code (openhuman) is look-only. Dependencies are fine. Name sources in the PR.
 
@@ -42,7 +42,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 - No one-use wrappers, traits, builders or helpers; no speculative API; no public item without a production caller. Use full-word names and comments that explain why.
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
 - Never print or commit keys/tokens, or send another product's identity, prompt or headers. The Claude subscription request shape is the exception documented in `DECISIONS.md`.
-- Preserve every invariant in `docs/RUST.md#invariants`; removing one needs the owner.
+- Keep the invariants in `docs/RUST.md#invariants` unless a PR says why one goes.
 
 ## Tests
 
@@ -69,7 +69,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 
 - Open focused PRs against `main`, with a conventional-commit title describing the user-visible change. Follow `.github/pull_request_template.md`, including `## Deleted`.
 - The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`). For UI changes, independently compare the actual changed behavior and proportionate captures with the approved design; report unobserved states instead of assigning scores.
-- If main goes red, the lead announces it and preserves the failure evidence. If the cause is established, the owner either reverts the causally implicated change and its tests or fixes forward, whichever lands a green main sooner: a small fix (a few lines, one extra CI run) goes forward; a large or unclear one is reverted first. If not, the lead decides which open PRs overlap the failure: only those hold, and an unrelated red gets its own fix row. That row is independent and non-blocking: it never holds other integration, and it is worked in parallel. Never bypass required checks. Every pushed branch ends merged or deleted.
+- If main goes red, whoever sees it fixes forward when the fix is small, otherwise reverts the offending change. An unrelated red never holds other merges.
 
 ## Documentation
 
