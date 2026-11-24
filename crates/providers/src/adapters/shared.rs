@@ -190,7 +190,7 @@ pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
             if secret {
                 "[redacted]".to_owned()
             } else if word.contains("://") {
-                word.split(['?', '#']).next().unwrap_or_default().to_owned()
+                scrub_provider_url(word)
             } else {
                 word.to_owned()
             }
@@ -207,6 +207,7 @@ fn credential_assignment(word: &str) -> Option<(&str, &str)> {
     });
     let normalized = label.to_ascii_lowercase();
     let sensitive = [
+        "key",
         "api-key",
         "api_key",
         "x-api-key",
@@ -229,6 +230,27 @@ fn credential_assignment(word: &str) -> Option<(&str, &str)> {
         &word[..=separator],
         word[separator + 1..].trim_matches(['"', '\'']),
     ))
+}
+
+fn scrub_provider_url(word: &str) -> String {
+    let without_query = word.split(['?', '#']).next().unwrap_or_default();
+    let Some(scheme_end) = without_query.find("://") else {
+        return without_query.to_owned();
+    };
+    let authority_start = scheme_end + 3;
+    let authority_end = without_query[authority_start..]
+        .find('/')
+        .map_or(without_query.len(), |offset| authority_start + offset);
+    let authority = &without_query[authority_start..authority_end];
+    let Some(user_info_end) = authority.rfind('@') else {
+        return without_query.to_owned();
+    };
+    format!(
+        "{}[redacted]@{}{}",
+        &without_query[..authority_start],
+        &authority[user_info_end + 1..],
+        &without_query[authority_end..]
+    )
 }
 
 /// Reads a successful JSON response without accepting an unbounded provider body.
@@ -455,7 +477,7 @@ mod tests {
     #[test]
     fn provider_message_scrubs_credential_headers_and_assignments() {
         let body = serde_json::json!({"error": {"message":
-            "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret"
+            "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret API key: exposed-secret More at https://user:password@provider.example/path"
         }})
         .to_string();
 
@@ -464,6 +486,9 @@ mod tests {
         assert!(!message.contains("secret-value"));
         assert!(!message.contains("another-secret"));
         assert!(!message.contains("auth-secret"));
+        assert!(!message.contains("exposed-secret"));
+        assert!(!message.contains("user:password"));
+        assert!(message.contains("provider.example/path"));
         assert!(message.contains("x-api-key: [redacted]"));
         assert!(message.contains("[redacted]"));
     }
