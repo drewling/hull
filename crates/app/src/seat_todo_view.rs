@@ -28,7 +28,7 @@ const WORK_PLAN_ERROR_HEIGHT: f32 = 88.0;
 const WORK_PLAN_RETRY_WIDTH: f32 = 144.0;
 const WORK_PLAN_RETRY_HEIGHT: f32 = 28.0;
 const SEAT_RECOVERY_STEP_TITLE: &str = "Resume work after seat recovery";
-const SEAT_RECOVERY_SUMMARY: &str = "Waiting: this seat needs to be restarted";
+const SEAT_RECOVERY_WAIT: &str = "Waiting for the seat to become available";
 
 pub(crate) struct SeatTodoView {
     data: RuntimeHostData,
@@ -258,10 +258,11 @@ fn is_seat_recovery_wait(item: &TodoItem, needs_restart: bool) -> bool {
 }
 
 fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) {
+    let title = item.title.strip_prefix("Blocked: ").unwrap_or(&item.title);
     if is_seat_recovery_wait(item, needs_restart) {
-        (SEAT_RECOVERY_SUMMARY, None)
+        (title, Some(SEAT_RECOVERY_WAIT))
     } else {
-        (&item.title, item.blocked_reason.as_deref())
+        (title, item.blocked_reason.as_deref())
     }
 }
 
@@ -312,7 +313,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         }
     };
     let status_label = if item.blocked_reason.is_some() {
-        "Waiting"
+        reason.unwrap_or("Waiting")
     } else {
         match item.status {
             TodoStatus::Pending => "Next",
@@ -346,26 +347,16 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
             .id(format!("seat-plan-item-status-{}", item.id))
             .w_full()
             .text_size(px(META_SIZE))
-            .text_color(if item.status == TodoStatus::InProgress {
-                theme.status_running
-            } else if item.blocked_reason.is_some() {
+            .text_color(if item.blocked_reason.is_some() {
                 theme.status_waiting
+            } else if item.status == TodoStatus::InProgress {
+                theme.status_running
             } else {
                 theme.text_muted
             })
-            .child(status_label)
+            .child(status_label.to_owned())
             .test_support(),
     );
-    if let Some(reason) = reason {
-        details = details.child(
-            div()
-                .w_full()
-                .text_size(px(META_SIZE))
-                .text_color(theme.status_waiting)
-                .whitespace_normal()
-                .child(reason.to_owned()),
-        );
-    }
     div()
         .w_full()
         .flex()

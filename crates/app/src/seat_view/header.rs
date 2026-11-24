@@ -148,7 +148,8 @@ impl SeatView {
             .child(
                 gpui::svg()
                     .path("icons/list-todo.svg")
-                    .size(px(HEADER_ICON_SIZE)),
+                    .size(px(HEADER_ICON_SIZE))
+                    .text_color(cx.hull_theme().text_muted),
             );
         Some(
             Popover::new("seat-work-plan-popover")

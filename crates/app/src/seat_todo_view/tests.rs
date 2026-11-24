@@ -2,6 +2,34 @@ use super::*;
 use hull_core::{RunId, RunState};
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
+#[test]
+fn waiting_plan_copy_uses_one_plain_reason() {
+    let item = hull_core::TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Check project dependencies".into(),
+        status: TodoStatus::InProgress,
+        blocked_reason: Some("Waiting for package scan".into()),
+    };
+    assert_eq!(
+        plan_item_copy(&item, false),
+        (
+            "Check project dependencies",
+            Some("Waiting for package scan")
+        )
+    );
+
+    let stale_item = hull_core::TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Blocked: Resume work after seat recovery".into(),
+        status: TodoStatus::InProgress,
+        blocked_reason: Some("The seat has not checked in".into()),
+    };
+    assert_eq!(
+        plan_item_copy(&stale_item, true),
+        ("Resume work after seat recovery", Some(SEAT_RECOVERY_WAIT))
+    );
+}
+
 fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: &str) {
     let run = RunId::new();
     store
