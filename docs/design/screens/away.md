@@ -1,20 +1,19 @@
 # Away briefing
 Job: "What happened while I was gone?" Opens once after a successful return, only when there is recorded activity or something waiting; read it, open anything that needs me, press Done.
-Primary action: Done (ghost button, Esc does the same); nothing here is a commit.
+Primary action: Done (outlined button, Esc does the same); nothing here is a commit.
 
 ## Layout
 ```text
 While you were away                                  [Done]
 Away since {time} · Returned {time}
 (status note if Away status is unknown, waiting colour)
-Only recorded activity is shown.
 -------------------------------------------------------
 Summary or question (one line)            [Open decision]
 Work completed / failure / blocked ... (kind label)
 Why: recorded reason · result or detail
 Project activity · Task activity   3 evidence items
 ```
-Centred column, 720 max. Rows are newest first, one list, one scroll area. Older rows load a page at a time from a ghost Load more at the list end. Reopening is explicit and keeps the user's project, draft and navigation.
+Centred 672px column. Rows are newest first, one list, one scroll area. Older rows load a page at a time from a ghost Load more at the list end. Reopening is explicit and keeps the user's project, draft and navigation.
 
 ## States
 | State | What shows |

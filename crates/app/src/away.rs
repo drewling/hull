@@ -1,4 +1,4 @@
-use gpui::{Context, EventEmitter, Task};
+use gpui::{Context, EventEmitter, FocusHandle, Task};
 use hull_core::ProjectListItem;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
@@ -57,12 +57,18 @@ pub(crate) struct AwayView {
     pub(crate) returned: Returned,
     pub(crate) context: Option<DecisionReadContext>,
     pub(crate) items: Vec<BriefingItem>,
+    pub(crate) next_cursor: Option<String>,
     briefing_loading: bool,
     pub(crate) briefing_failed: bool,
+    pub(crate) briefing_more_loading: bool,
+    pub(crate) briefing_more_failed: bool,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
     open_on_return: Option<AwayIntervalId>,
     pub(crate) focus_done_pending: bool,
+    focus_page_control_pending: bool,
+    focus_page_action: Option<String>,
+    continuation_focus: Option<FocusHandle>,
     task: Option<Task<()>>,
 }
 
@@ -143,8 +149,20 @@ impl AwayView {
 
     fn clear_loaded(&mut self) {
         self.interval = None;
+        self.clear_pages();
+    }
+
+    fn clear_pages(&mut self) {
         self.context = None;
         self.items.clear();
+        self.next_cursor = None;
+        self.briefing_loading = false;
+        self.briefing_failed = false;
+        self.briefing_more_loading = false;
+        self.briefing_more_failed = false;
+        self.focus_page_control_pending = false;
+        self.focus_page_action = None;
+        self.continuation_focus = None;
     }
 
     /// Only the interval the user just returned from may open the briefing by itself.
@@ -155,48 +173,4 @@ impl AwayView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn briefing_project_destination_requires_a_matching_list_entry() {
-        let visible_project = ProjectId::new();
-        let projects = vec![ProjectListItem {
-            id: visible_project,
-            name: "Visible project".to_owned(),
-            root: "/project".into(),
-            created_at: hull_core::Timestamp::now(),
-            order: 0,
-            archived_at: None,
-        }];
-
-        assert_eq!(
-            rendering::project_named(visible_project, &projects)
-                .map(|project| project.name.as_str()),
-            Some("Visible project")
-        );
-        assert!(rendering::project_named(ProjectId::new(), &projects).is_none());
-    }
-
-    #[test]
-    fn return_intent_matches_only_the_exact_ended_interval() {
-        let id = AwayIntervalId::new();
-        let state = AwayView {
-            open_on_return: Some(id),
-            ..AwayView::default()
-        };
-        let interval = |id, ended: bool| AwayInterval {
-            id,
-            policy_revision: hull_core::AwayPolicyRevision::FIRST,
-            started_at: hull_core::Timestamp::now(),
-            ended: ended.then(|| hull_core::AwayIntervalEnd {
-                returned_at: hull_core::Timestamp::now(),
-                policy_revision: hull_core::AwayPolicyRevision::FIRST,
-            }),
-        };
-
-        assert!(state.matches_return(&interval(id, true)));
-        assert!(!state.matches_return(&interval(AwayIntervalId::new(), true)));
-        assert!(!state.matches_return(&interval(id, false)));
-    }
-}
+mod tests;

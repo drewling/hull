@@ -32,6 +32,89 @@ pub(crate) fn scripted_host_runtime(
     .unwrap()
 }
 
+pub(crate) fn runtime_with_test_store(root: &std::path::Path) -> (Runtime, Store) {
+    let store = Store::open(root.join("away.sqlite3")).expect("fresh Away Store");
+    let runtime =
+        Runtime::new(store.clone(), root.join("artifacts"), vec![], vec![]).expect("Away Runtime");
+    (runtime, store)
+}
+
+pub(crate) fn seed_away_decisions(
+    store: &Store,
+    project: ProjectId,
+    seat: hull_core::SeatId,
+    count: usize,
+) {
+    use hull_core::{
+        Actor, BlockedWorkContext, DecisionHopState, DecisionOption, DecisionOptionId,
+        DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+        DecisionRevision, DecisionRouteHop, DecisionScope, DecisionState, DecisionUrgency, Scope,
+        Timestamp,
+    };
+    use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
+
+    for index in 0..count {
+        let now = Timestamp::now();
+        let decision = hull_core::DecisionId::new();
+        let request = DecisionRequest {
+            id: decision,
+            revision: DecisionRevision::FIRST,
+            scope: DecisionScope::Project(Scope::new(project, None, None).expect("project scope")),
+            created_at: now,
+            origin: DecisionOrigin {
+                task: None,
+                requester: seat,
+            },
+            route: vec![
+                DecisionRouteHop {
+                    holder: Actor::Seat(seat),
+                    entered_at: now,
+                    state: DecisionHopState::Current,
+                },
+                DecisionRouteHop {
+                    holder: Actor::User,
+                    entered_at: now,
+                    state: DecisionHopState::Waiting,
+                },
+            ],
+            current_hop: Some(0),
+            state: DecisionState::Open,
+            urgency: DecisionUrgency::Normal,
+            blocked: BlockedWorkContext {
+                items: Vec::new(),
+                summary: String::new(),
+            },
+            question_kind: DecisionQuestionKind::Choose,
+            question: format!("Review release item {index}"),
+            response_options: vec![DecisionOption {
+                id: DecisionOptionId::new(),
+                response: DecisionResponseKind::Choose,
+                label: "Continue".to_owned(),
+                constraints: Vec::new(),
+            }],
+            evidence: Vec::new(),
+            proposal: None,
+            review_links: Vec::new(),
+        };
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(seat),
+                owner: seat,
+                request,
+            })
+            .expect("decision is created");
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(seat),
+                owner: Some(seat),
+                user_override_reason: None,
+            })
+            .expect("decision is routed to the user");
+    }
+}
+
 pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
     let route_settings = HostProviderRouteSettings::default();
     RuntimeHostData {

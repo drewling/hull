@@ -42,6 +42,14 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     assert_eq!(briefing.interval, interval);
     assert_eq!(briefing.items, Vec::new());
 
+    let page = runtime
+        .away_briefing_page(&context, interval, None)
+        .await
+        .unwrap();
+    assert_eq!(page.interval, interval);
+    assert_eq!(page.items, Vec::new());
+    assert_eq!(page.next_cursor, None);
+
     runtime
         .set_presence(SetPresenceInput {
             command_id: CommandId::new(),

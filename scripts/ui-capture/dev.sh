@@ -139,7 +139,7 @@ shot|recording)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
       empty) FIXTURES+=(--away-empty-fixture) ;;
-      rows|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
+      rows|partial|failed|loading|more|more-loading) FIXTURES+=(--away-fixture) ;;
     esac
     if (( ${#FIXTURES[@]} > 1 )); then
       echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
@@ -181,7 +181,7 @@ shot|recording)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) SEED_ARGS=(--away-long-fixture) ;;
       empty) SEED_ARGS=(--away-empty-fixture) ;;
-      rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
+      rows|partial|failed|loading|more|more-loading) SEED_ARGS=(--away-fixture) ;;
     esac
     run_capture_seed "${SEED_ARGS[@]}"
     set -- --data-dir "$DATA"

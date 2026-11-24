@@ -1,5 +1,7 @@
 use super::{ProjectLoadError, RuntimeHostData};
-use hull_core::{AwayBriefing, AwayInterval, AwayPolicy, ProjectId, SetPresenceInput};
+use hull_core::{
+    AwayBriefingPage, AwayInterval, AwayIntervalId, AwayPolicy, ProjectId, SetPresenceInput,
+};
 use hull_runtime::DecisionReadContext;
 use std::{fmt, sync::Arc};
 
@@ -99,11 +101,12 @@ impl RuntimeHostData {
             .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
     }
 
-    pub async fn load_away_briefing(
+    pub async fn load_away_briefing_page(
         &self,
         context: DecisionReadContext,
-        interval: hull_core::AwayIntervalId,
-    ) -> Result<AwayBriefing, AwayDataError> {
+        interval: AwayIntervalId,
+        cursor: Option<String>,
+    ) -> Result<AwayBriefingPage, AwayDataError> {
         let guard = self
             .tracker
             .begin_operation()
@@ -112,7 +115,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.away_briefing(&context, interval).await
+                runtime.away_briefing_page(&context, interval, cursor).await
             })
             .await
             .map_err(|error| {

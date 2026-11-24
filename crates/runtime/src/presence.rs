@@ -1,4 +1,7 @@
-use hull_core::{Actor, AwayBriefing, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
+use hull_core::{
+    Actor, AwayBriefing, AwayBriefingPage, AwayInterval, AwayIntervalId, AwayPolicy,
+    SetPresenceInput,
+};
 
 use crate::{DecisionReadContext, Runtime, RuntimeError};
 
@@ -51,7 +54,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Reads the briefing for the host-authorized local-user project scope.
+    /// Reads the complete briefing for the host-authorized local-user project scope.
     ///
     /// Store remains responsible for interval lookup, project authorization,
     /// and evidence boundaries.
@@ -74,6 +77,32 @@ impl Runtime {
                 authorized_projects: projects,
                 include_host,
             })
+        })
+        .await
+    }
+
+    /// Reads one page of the briefing for the host-authorized local-user project scope.
+    ///
+    /// The caller must derive a fresh `DecisionReadContext` for every page request. Store binds
+    /// the authorized scope and interval to the opaque cursor; cursors must not be logged.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
+    /// if Store rejects the interval, cursor, or authorized scope.
+    pub async fn away_briefing_page(
+        &self,
+        context: &DecisionReadContext,
+        interval: AwayIntervalId,
+        cursor: Option<String>,
+    ) -> Result<AwayBriefingPage, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let briefing = hull_core::AwayBriefingInput {
+            interval,
+            authorized_projects: context.authorized_projects.clone(),
+            include_host: context.include_host,
+        };
+        self.store_call(move |store| {
+            store.away_briefing_page(hull_core::AwayBriefingPageInput { briefing, cursor })
         })
         .await
     }

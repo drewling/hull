@@ -95,6 +95,8 @@ impl OffscreenCapture {
                 Ok("loading") => Some(away::Scenario::Loading),
                 Ok("failed") => Some(away::Scenario::Failed),
                 Ok("partial") => Some(away::Scenario::Partial),
+                Ok("more") => Some(away::Scenario::MoreAvailable),
+                Ok("more-loading") => Some(away::Scenario::MoreLoading),
                 _ => None,
             },
             inbox_stale: std::env::var_os("HULL_INBOX_CAPTURE_STALE")

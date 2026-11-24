@@ -9,14 +9,20 @@ use crate::{
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{
-    IconName, Sizable,
+    Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
 };
 use hull_core::BriefingKind;
 
+const AWAY_DONE_BUTTON_WIDTH: f32 = 64.0;
+const AWAY_PAGE_ACTION_WIDTH: f32 = 100.0;
+const AWAY_LOADING_ACTION_WIDTH: f32 = 144.0;
+
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        self.capture_continuation_focus(window, cx);
+        self.focus_page_action_when_pending(window, cx);
         self.focus_done_when_pending(window, cx);
         let content = self.render_header(cx);
         let content = if self.interval.is_some() {
@@ -60,6 +66,35 @@ impl AwayView {
         }
     }
 
+    fn capture_continuation_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.next_cursor.is_some() {
+            self.continuation_focus = Some(
+                window
+                    .with_id("away-briefing-scroll", |window| {
+                        window.with_id(std::any::type_name::<Button>(), |window| {
+                            window.use_keyed_state("away-briefing-load-more", cx, |_, cx| {
+                                cx.focus_handle()
+                            })
+                        })
+                    })
+                    .read(cx)
+                    .clone(),
+            );
+        }
+    }
+
+    fn focus_page_action_when_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_page_control_pending && self.focus_page_action.is_none() {
+            return;
+        }
+        self.focus_page_control_pending = false;
+        let Some(action_focus) = self.continuation_focus.clone() else {
+            self.focus_done_pending = true;
+            return;
+        };
+        cx.on_next_frame(window, move |_, window, cx| action_focus.focus(window, cx));
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD)).child(
@@ -72,7 +107,8 @@ impl AwayView {
                     Button::new("away-briefing-dismiss")
                         .label("Done")
                         .small()
-                        .ghost()
+                        .w(px(AWAY_DONE_BUTTON_WIDTH))
+                        .outline()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
                 ),
         );
@@ -95,35 +131,36 @@ impl AwayView {
         if let Some(error) = &self.status_error {
             content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
         }
-        content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Only recorded activity is shown."),
-        )
+        content
     }
 
     fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        let view = cx.entity();
-        for item in &self.items {
-            let project = item
-                .project
-                .and_then(|id| project_named(id, &self.projects));
-            content = content.child(briefing_item(item, &view, project, cx));
+        if !self.items.is_empty() {
+            let view = cx.entity();
+            let mut rows = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .mt(px(spacing::MD + spacing::XXS));
+            for item in &self.items {
+                let project = item
+                    .project
+                    .and_then(|id| project_named(id, &self.projects));
+                let receives_page_focus =
+                    self.focus_page_action.as_deref() == Some(item.id.as_str());
+                rows = rows.child(briefing_item(item, &view, project, receives_page_focus, cx));
+            }
+            content = content.child(rows);
         }
         if self.briefing_failed {
-            let message = if self.items.is_empty() {
-                BRIEFING_LOAD_ERROR
-            } else {
-                "Some items could not be loaded."
-            };
-            content = content.child(self.render_retry(message, cx));
+            content = content.child(self.render_retry(BRIEFING_LOAD_ERROR, cx));
         } else if self.briefing_loading {
             content = content.child(loading_state(
                 "Loading what happened while you were away…",
                 cx,
             ));
-        } else if self.items.is_empty() && self.context.is_some() {
+        } else if self.items.is_empty() && self.context.is_some() && self.next_cursor.is_none() {
             content = content.child(empty_state(
                 IconName::Inbox,
                 "Nothing to show from your time away.",
@@ -131,7 +168,76 @@ impl AwayView {
                 cx,
             ));
         }
+        if self.next_cursor.is_some() && !self.briefing_failed {
+            content = content.child(
+                div()
+                    .w_full()
+                    .mt(px(spacing::LG - spacing::XXXS))
+                    .child(self.render_page_control(cx)),
+            );
+        }
         content
+    }
+
+    fn render_page_control(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.briefing_more_failed {
+            let theme = cx.hull_theme();
+            return gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .child(
+                    gpui::div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child("Couldn’t load more items."),
+                )
+                .child(
+                    Button::new("away-briefing-load-more")
+                        .label("Retry")
+                        .w(px(AWAY_PAGE_ACTION_WIDTH))
+                        .small()
+                        .ghost()
+                        .disabled(self.briefing_more_loading)
+                        .on_click(cx.listener(|view, _, _, cx| view.load_more(cx))),
+                )
+                .into_any_element();
+        }
+        if self.briefing_more_loading {
+            return gpui::div()
+                .w_full()
+                .flex()
+                .justify_start()
+                .child(
+                    Button::new("away-briefing-load-more")
+                        .w(px(AWAY_LOADING_ACTION_WIDTH))
+                        .child(
+                            gpui::div()
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(crate::hull_spinner::hull_spinner(16.0, true, cx))
+                                .child("Loading more…"),
+                        )
+                        .small()
+                        .ghost()
+                        .disabled(true),
+                )
+                .into_any_element();
+        }
+        gpui::div()
+            .w_full()
+            .flex()
+            .justify_start()
+            .child(
+                Button::new("away-briefing-load-more")
+                    .label("Load more")
+                    .w(px(AWAY_PAGE_ACTION_WIDTH))
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| view.load_more(cx))),
+            )
+            .into_any_element()
     }
 
     fn render_unloaded(&self, content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
@@ -178,6 +284,7 @@ fn briefing_item(
     item: &BriefingItem,
     view: &Entity<AwayView>,
     project: Option<&ProjectListItem>,
+    receives_page_focus: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -246,7 +353,7 @@ fn briefing_item(
                 )
                 .child(div().min_w_0().flex_1().truncate().child(kind)),
         );
-    if let Some(actions) = briefing_item_actions(item, view, project) {
+    if let Some(actions) = briefing_item_actions(item, view, project, receives_page_focus) {
         heading = heading.child(actions);
     }
     div()
@@ -257,7 +364,7 @@ fn briefing_item(
         .min_h(px(INBOX_DECISION_ROW_HEIGHT))
         .border_b_1()
         .border_color(theme.border)
-        .py(px(spacing::MD))
+        .py(px(spacing::XS))
         .child(heading)
         .child(briefing_facts(item, cx))
         .child(
@@ -284,6 +391,7 @@ fn briefing_item_actions(
     item: &BriefingItem,
     view: &Entity<AwayView>,
     project: Option<&ProjectListItem>,
+    receives_page_focus: bool,
 ) -> Option<gpui::AnyElement> {
     let mut actions = div()
         .flex()
@@ -291,12 +399,19 @@ fn briefing_item_actions(
         .gap(px(spacing::XS))
         .flex_shrink_0();
     let mut has_action = false;
+    let mut focus_action_assigned = false;
     if let Some(decision) = item.decision {
         let view = view.clone();
         let project = item.project;
         let item_id = &item.id;
+        let button_id = if receives_page_focus {
+            focus_action_assigned = true;
+            "away-briefing-load-more".to_owned()
+        } else {
+            format!("away-open-decision-{item_id}")
+        };
         actions = actions.child(
-            Button::new(format!("away-open-decision-{item_id}"))
+            Button::new(button_id)
                 .label("Open decision")
                 .small()
                 .secondary()
@@ -314,8 +429,13 @@ fn briefing_item_actions(
         let project_name = project.name.clone();
         let project_context = format!("Open project {project_name}");
         let item_id = &item.id;
+        let button_id = if receives_page_focus && !focus_action_assigned {
+            "away-briefing-load-more".to_owned()
+        } else {
+            format!("away-open-project-{item_id}")
+        };
         actions = actions.child(
-            Button::new(format!("away-open-project-{item_id}"))
+            Button::new(button_id)
                 .label("Open project")
                 .small()
                 .ghost()
