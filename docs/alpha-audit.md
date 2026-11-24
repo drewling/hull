@@ -471,7 +471,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**
-- [ ] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
+- [x] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
 - [ ] README screenshots are recaptured from the release SHA (P3-13).
 - [ ] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze.
 
