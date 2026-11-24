@@ -13,17 +13,9 @@ pub(super) fn turn_failure_message(
     >,
 ) -> Option<String> {
     match result {
-        Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
-            let source = match error {
-                hull_runtime::ProviderError::HttpResponse { source, .. } => source.as_ref(),
-                other => other,
-            };
-            Some(match source {
-                hull_runtime::ProviderError::Authentication => "Hull couldn't verify the provider connection.",
-                hull_runtime::ProviderError::RateLimited { .. } => "The provider is receiving too many requests. Check the transcript before sending again.",
-                _ => "The provider could not complete the response. Check the transcript before sending again.",
-            }.to_owned())
-        }
+        Ok(Err(hull_runtime::RuntimeError::Provider(error))) => Some(format!(
+            "{error} Check the transcript before sending again."
+        )),
         Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
             "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
         ),

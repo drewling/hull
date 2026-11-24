@@ -42,6 +42,22 @@ fn changed_project_root_failure_explains_how_to_recover() {
     );
 }
 
+#[test]
+fn provider_failure_shows_its_scrubbed_message_and_transcript_guidance() {
+    let error = hull_runtime::ProviderError::HttpResponse {
+        status: 402,
+        message: Some("Insufficient credit balance".to_owned()),
+        source: Box::new(hull_runtime::ProviderError::Transient),
+    };
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(error),
+    )))
+    .expect("provider error notice");
+
+    assert!(notice.contains("Insufficient credit balance"));
+    assert!(notice.contains("Check the transcript before sending again."));
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -176,7 +192,7 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
         assert!(
             !snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
+                .is_some_and(|label| label.contains("The provider returned HTTP 401"))),
             "old error must no longer be shown in the composer"
         );
     });
@@ -311,8 +327,8 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
         assert!(
             snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
-            "sanitized authentication failure must be visible"
+                .is_some_and(|label| label.contains("fixture authentication rejected"))),
+            "sanitized provider message must be visible"
         );
         assert!(
             snapshots

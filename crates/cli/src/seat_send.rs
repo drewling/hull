@@ -555,4 +555,21 @@ mod tests {
 
         assert!(message.contains("The response reached its 19-token limit."));
     }
+
+    #[test]
+    fn scrubbed_provider_http_message_is_preserved_in_cli_error() {
+        let error = hull_runtime::ProviderError::HttpResponse {
+            status: 402,
+            message: Some("Insufficient credit balance".to_owned()),
+            source: Box::new(hull_runtime::ProviderError::Transient),
+        };
+        let message = generation_cli_error(
+            hull_runtime::RuntimeError::Provider(error),
+            TaskId::new(),
+            super::super::SeatId::new(),
+        )
+        .to_string();
+
+        assert!(message.contains("Insufficient credit balance"));
+    }
 }
