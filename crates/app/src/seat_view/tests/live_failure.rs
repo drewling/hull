@@ -56,7 +56,8 @@ fn provider_credential_failures_direct_to_settings_without_transcript_guidance()
             hull_runtime::RuntimeError::Provider(error),
         )))
         .expect("provider error notice");
-        assert!(notice.contains("Check the provider in Settings."));
+        assert!(notice.starts_with("Provider error: "));
+        assert!(notice.contains(". Check the provider in Settings."));
         assert!(!notice.contains("Check the transcript before sending again."));
     }
 }
@@ -73,8 +74,10 @@ fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
     )))
     .expect("provider error notice");
 
-    assert!(notice.contains("Insufficient credit balance"));
-    assert!(notice.contains("Check the provider in Settings."));
+    assert!(notice.starts_with(
+        "Provider error: The provider returned HTTP 402: Insufficient credit balance."
+    ));
+    assert!(notice.ends_with("Check the provider in Settings."));
     assert!(!notice.contains("Check the transcript before sending again."));
 }
 
@@ -116,14 +119,50 @@ fn pre_dispatch_route_errors_keep_actionable_settings_guidance() {
 }
 
 #[test]
-fn other_provider_failure_retains_transcript_guidance() {
+fn transient_provider_failure_warns_that_the_response_may_be_incomplete() {
     let notice = super::super::presentation::turn_failure_message(&Ok(Err(
         hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Transient),
     )))
     .expect("provider error notice");
 
-    assert!(notice.contains("Check the transcript before sending again."));
-    assert!(!notice.contains("Check the provider in Settings."));
+    assert_eq!(
+        notice,
+        "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again."
+    );
+}
+
+#[test]
+fn wrapped_transient_provider_failure_uses_the_ambiguous_copy() {
+    let error = hull_runtime::ProviderError::with_source(
+        hull_runtime::FailureKind::Transient,
+        std::io::Error::other("private transport detail"),
+    );
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(error),
+    )))
+    .expect("provider error notice");
+
+    assert_eq!(
+        notice,
+        "Provider error: The response stream ended unexpectedly before all output was received. Check the transcript before sending again."
+    );
+}
+
+#[test]
+fn ambiguous_http_provider_failure_keeps_its_scrubbed_detail() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::HttpResponse {
+            status: 503,
+            message: Some("provider maintenance".to_owned()),
+            source: Box::new(hull_runtime::ProviderError::Transient),
+        }),
+    )))
+    .expect("provider error notice");
+
+    assert_eq!(
+        notice,
+        "Provider error: The provider returned HTTP 503: provider maintenance. Check the transcript before sending again."
+    );
 }
 
 #[test]
@@ -135,7 +174,8 @@ fn preflight_authentication_failure_directs_to_settings_without_transcript_guida
     )))
     .expect("preflight error notice");
 
-    assert!(notice.contains("Check the provider in Settings."));
+    assert!(notice.starts_with("Provider error: "));
+    assert!(notice.contains(". Check the provider in Settings."));
     assert!(!notice.contains("Check the transcript before sending again."));
 }
 
@@ -152,8 +192,10 @@ fn preflight_credit_failure_directs_to_settings_without_transcript_guidance() {
     )))
     .expect("preflight error notice");
 
-    assert!(notice.contains("Insufficient credit balance"));
-    assert!(notice.contains("Check the provider in Settings."));
+    assert!(notice.starts_with(
+        "Provider error: The provider returned HTTP 402: Insufficient credit balance."
+    ));
+    assert!(notice.ends_with("Check the provider in Settings."));
     assert!(!notice.contains("Check the transcript before sending again."));
 }
 
