@@ -14,7 +14,7 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
+    theme::{BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, META_SIZE, spacing},
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
@@ -416,7 +416,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         .gap(px(spacing::XS))
         .child(
             Icon::new(icon)
-                .size(px(ICON_SIZE_SM))
+                .size(px(INLINE_ICON_SIZE))
                 .flex_none()
                 .text_color(color),
         )
