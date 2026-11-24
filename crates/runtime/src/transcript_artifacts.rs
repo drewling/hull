@@ -2,8 +2,8 @@
 
 use crate::{Runtime, RuntimeError};
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, ProjectId, ProjectRelativePath, Role, RunId,
-    ToolOutcome,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath,
+    Role, RunId, ToolOutcome,
 };
 use hull_store::ChatHistory;
 use std::{
@@ -23,6 +23,35 @@ impl Runtime {
             .store_call(move |store| store.completed_chat_history(project, seat))
             .await?;
         self.chat_history_messages(Some(project), entries).await
+    }
+
+    /// Uses a Store summary projection only when its coverage marker survives Runtime filtering.
+    ///
+    /// If the marker is missing or changed after filtering, the exhaustive history preserves the
+    /// existing behavior rather than silently dropping uncovered messages.
+    pub(super) async fn load_generation_chat_history(
+        &self,
+        project: ProjectId,
+        seat: hull_core::SeatId,
+    ) -> Result<Vec<Message>, RuntimeError> {
+        let candidate = self
+            .store_call(move |store| store.completed_chat_history_projection(project, seat))
+            .await?;
+        let Some(candidate) = candidate else {
+            return self.load_completed_chat_history(project, seat).await;
+        };
+        let summary_id = candidate.summary_id;
+        let covered_up_to = candidate.covered_up_to;
+        let history = self
+            .chat_history_messages(Some(project), candidate.history)
+            .await?;
+        if summary_projection_resolves(&history, summary_id, covered_up_to) {
+            let projected = crate::context_compaction::covered_summary_projection(&history);
+            if projected.iter().any(|message| message.id() == summary_id) {
+                return Ok(projected);
+            }
+        }
+        self.load_completed_chat_history(project, seat).await
     }
 
     /// The Hull lead's earlier completed turns, which form one continuous conversation.
@@ -120,6 +149,20 @@ impl Runtime {
             integrity_commitment: Some(integrity_commitment),
         })
     }
+}
+
+fn summary_projection_resolves(
+    history: &[Message],
+    summary_id: MessageId,
+    covered_up_to: MessageId,
+) -> bool {
+    let target_position = history
+        .iter()
+        .position(|message| message.id() == covered_up_to);
+    let summary_position = history.iter().position(|message| {
+        message.id() == summary_id && message.covered_up_to() == Some(covered_up_to)
+    });
+    matches!((target_position, summary_position), (Some(target), Some(summary)) if target < summary)
 }
 
 pub(super) fn unique_messages_by_id(messages: Vec<Message>) -> Vec<Message> {
