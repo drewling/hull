@@ -205,7 +205,10 @@ impl RuntimeTool for AskUserTool {
             )
             .await
             else {
-                return Ok(unknown_outcome());
+                return Ok(tool_error(
+                    "inbox_unavailable",
+                    "Could not load the references for this Inbox question.",
+                ));
             };
             let Ok(request) =
                 build_decision_request(&context, call.id(), arguments, &run_artifacts)
@@ -226,9 +229,9 @@ impl RuntimeTool for AskUserTool {
             let project = context.run.project();
             let attempt = context.attempt;
             if cancellation.is_cancelled() {
-                return Ok(unknown_outcome());
+                return Ok(ToolOutcome::Cancelled);
             }
-            // Once dispatched, retain the worker until it exits; its commit may still be unknown.
+            // Retain the worker until it exits so shutdown can drain it.
             let worker_cancellation = cancellation.clone();
             let result = crate::store_workers::call(&store_workers, store, move |store: Store| {
                 if worker_cancellation.is_cancelled() {
@@ -256,7 +259,7 @@ impl RuntimeTool for AskUserTool {
             })
             .await;
             if cancellation.is_cancelled() {
-                return Ok(unknown_outcome());
+                return Ok(ToolOutcome::Cancelled);
             }
             match result {
                 Ok(_receipt) => {
@@ -274,7 +277,7 @@ impl RuntimeTool for AskUserTool {
                     "runtime_unavailable",
                     "The Inbox service is no longer available.",
                 )),
-                Err(_) => Ok(unknown_outcome()),
+                Err(_) => Ok(inbox_error()),
             }
         })
     }
@@ -449,14 +452,11 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "The Inbox question is not valid for this project.",
         )
     } else {
-        return unknown_outcome();
+        return inbox_error();
     };
     tool_error(code, message)
 }
 
-fn unknown_outcome() -> ToolOutcome {
-    tool_error(
-        "outcome_unknown",
-        "The Inbox outcome is unknown. Check the Inbox before retrying this ask.",
-    )
+fn inbox_error() -> ToolOutcome {
+    tool_error("inbox_unavailable", "The Inbox question failed.")
 }
