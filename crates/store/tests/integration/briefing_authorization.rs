@@ -1,6 +1,5 @@
 use hull_core::{
-    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, CommandId, PresenceMode,
-    SetPresenceInput,
+    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicyRevision, PresenceMode, SetPresenceInput,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -12,7 +11,6 @@ fn briefing_rejects_empty_authorized_scope_without_changing_policy() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,

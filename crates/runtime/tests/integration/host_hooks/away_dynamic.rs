@@ -181,7 +181,6 @@ async fn question_asked_while_away_is_automatically_answered_and_continued_once(
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,

@@ -7,9 +7,7 @@ use super::*;
 )]
 async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
-    use hull_core::{
-        Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, SetPresenceInput,
-    };
+    use hull_core::{Actor, AnswerOrigin, AwayIntervalId, PresenceMode, SetPresenceInput};
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
 
     cx.executor().allow_parking();
@@ -24,7 +22,6 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
         let policy = runtime.away_policy().await.unwrap();
         runtime
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::System,
                 expected_revision: policy.revision,
                 mode: PresenceMode::Away,
