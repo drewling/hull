@@ -49,6 +49,12 @@ pub(crate) enum InboxCountState {
     Failed,
 }
 
+#[derive(Default)]
+pub(crate) struct HandlingLoadState {
+    pub error: bool,
+    pub loading: bool,
+}
+
 pub(crate) struct InboxState {
     pub filter: InboxTab,
     pub rows: Vec<DecisionSnapshot>,
@@ -56,8 +62,7 @@ pub(crate) struct InboxState {
     pub handling_count: Option<usize>,
     pub handling_next: Option<DecisionId>,
     pub handling_expanded: bool,
-    pub handling_error: bool,
-    pub handling_loading: bool,
+    pub handling_load: HandlingLoadState,
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
     direct_detail: Option<DecisionSnapshot>,
@@ -92,8 +97,7 @@ impl Default for InboxState {
             handling_count: None,
             handling_next: None,
             handling_expanded: false,
-            handling_error: false,
-            handling_loading: false,
+            handling_load: HandlingLoadState::default(),
             selected: None,
             direct_detail_id: None,
             direct_detail: None,
@@ -142,8 +146,7 @@ impl InboxState {
         self.handling_count = None;
         self.handling_next = None;
         self.handling_expanded = false;
-        self.handling_error = false;
-        self.handling_loading = false;
+        self.handling_load = HandlingLoadState::default();
         self.selected = None;
         self.direct_detail_id = None;
         self.direct_detail = None;

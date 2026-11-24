@@ -257,7 +257,9 @@ impl DecisionsView {
         if self.state.filter != InboxTab::NeedsYou {
             return None;
         }
-        if self.state.handling_error && self.state.handling_count.is_none_or(|count| count == 0) {
+        if self.state.handling_load.error
+            && self.state.handling_count.is_none_or(|count| count == 0)
+        {
             return Some(
                 error_state(
                     "retry-handling-inbox",
@@ -292,7 +294,7 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
             ),
         );
-        if self.state.handling_error {
+        if self.state.handling_load.error {
             group = group.child(error_state(
                 "retry-handling-refresh",
                 "Could not refresh team questions.",
@@ -332,13 +334,13 @@ impl DecisionsView {
                 self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
             })
             .collect();
-        if self.state.handling_next.is_some() && !self.state.handling_error {
+        if self.state.handling_next.is_some() && !self.state.handling_load.error {
             rows.push(
                 Button::new("more-handling-inbox")
                     .label("Load more")
                     .small()
                     .ghost()
-                    .disabled(self.state.handling_loading)
+                    .disabled(self.state.handling_load.loading)
                     .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
                     .into_any_element(),
             );
@@ -355,8 +357,10 @@ impl DecisionsView {
         #[cfg(not(feature = "offscreen-capture"))]
         let forced_stale = false;
         let stale = !self.state.rows.is_empty()
-            && (matches!(self.state.status, InboxStatus::Failed | InboxStatus::Disconnected)
-                || forced_stale);
+            && (matches!(
+                self.state.status,
+                InboxStatus::Failed | InboxStatus::Disconnected
+            ) || forced_stale);
         let message = if forced_stale && stale {
             Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
         } else {

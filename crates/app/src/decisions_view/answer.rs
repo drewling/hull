@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
 pub(super) const ANSWER_CHECKING_STATUS: &str = "Checking answer…";
-const ANSWER_FAILURE_STATUS: &str = "Couldn’t send answer.";
+const ANSWER_FAILURE_STATUS: &str = "Something went wrong.";
 
 impl DecisionsView {
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
@@ -228,10 +228,8 @@ impl DecisionsView {
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(_)) => {
-                        this.state.finish_answer_with_status(
-                            command,
-                            ANSWER_FAILURE_STATUS.to_owned(),
-                        );
+                        this.state
+                            .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
                         let scope_reload = this.take_pending_scope_reload();
                         if scope_reload {
                             this.reload(false, cx);
@@ -371,8 +369,7 @@ impl DecisionsView {
             .zip(self.state.pending_answer.as_ref())
             .is_some_and(|(answer, pending)| answer == &pending.answer);
         match current.snapshot.request.state {
-            hull_core::DecisionState::Answered if answer_matches_pending =>
-            {
+            hull_core::DecisionState::Answered if answer_matches_pending => {
                 self.finish_successful_answer(command, cx);
             }
             hull_core::DecisionState::Answered => {
@@ -388,10 +385,8 @@ impl DecisionsView {
                 if let Some(input) = self.state.retry_answer() {
                     self.submit(input, cx);
                 } else {
-                    self.state.finish_answer_with_status(
-                        command,
-                        ANSWER_FAILURE_STATUS.to_owned(),
-                    );
+                    self.state
+                        .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
                 }
             }
             hull_core::DecisionState::Open => {
