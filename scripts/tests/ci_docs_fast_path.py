@@ -113,6 +113,13 @@ class DocsFastPathTests(unittest.TestCase):
         environment = self.environment(candidate, GITHUB_EVENT_BEFORE=earlier_code_push)
         self.assertIsNone(self.classify(environment))
 
+    def test_mixed_code_and_image_push_keeps_compiled_checks(self):
+        self.write("crates/core/src/lib.rs", "pub fn value() -> u8 { 2 }\n")
+        self.write("assets/readme/hero.webp", "synthetic image\n")
+        candidate = self.commit("code and image change")
+
+        self.assertIsNone(self.classify(self.environment(candidate)))
+
     def test_code_configuration_and_scripts_changes_run_full_checks(self):
         for path in (".github/workflows/ci.yml", "scripts/check", "Cargo.lock", "crates/core/src/lib.rs"):
             with self.subTest(path=path):
@@ -194,6 +201,10 @@ class DocsFastPathTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  push:\n(?:    .*\n)+  workflow_dispatch:")
         self.assertIn("    paths-ignore:", workflow)
+        for image_pattern in ('assets/**', '**/*.webp', '**/*.png'):
+            self.assertIn(f'      - "{image_pattern}"', workflow)
+        # GitHub paths-ignore skips only when every changed path matches; a code
+        # path in a mixed code-and-image push still starts the full workflow.
         self.assertNotRegex(workflow, r"(?m)^  pull_request(?:_target)?:")
         self.assertIn("if: github.repository == 'tayoonabule/hull'", workflow)
         self.assertIn("name: fmt, clippy, test", workflow)

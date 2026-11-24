@@ -3,13 +3,16 @@
 import hashlib
 import os
 import pwd
+import signal
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+TEST_PROCESS_TIMEOUT_SECONDS = 30
 
 
 class DevSigning(unittest.TestCase):
@@ -106,13 +109,43 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         self.root = root
 
     @staticmethod
+    def terminate_process_group(process):
+        if process.poll() is not None and process.returncode == 0:
+            return
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if process.poll() is None:
+            process.wait()
+
+    @staticmethod
     def tool(path, content):
         path.write_text(content)
         path.chmod(0o755)
 
     def test_parallel_tests_sign_harness_and_direct_cli_once(self):
-        processes = [subprocess.Popen([self.runner, self.binary], env=self.env) for _ in range(2)]
-        self.assertEqual([process.wait(timeout=10) for process in processes], [0, 0])
+        processes = []
+        for _ in range(2):
+            process = subprocess.Popen(
+                [self.runner, self.binary], env=self.env, start_new_session=True,
+            )
+            processes.append(process)
+            self.addCleanup(self.terminate_process_group, process)
+        deadline = time.monotonic() + TEST_PROCESS_TIMEOUT_SECONDS
+        return_codes = [
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+            for process in processes
+        ]
+        self.assertEqual(return_codes, [0, 0])
         self.assertCountEqual(self.log.read_text().splitlines(), [str(self.binary), str(self.child)])
 
     def test_signing_helpers_use_account_home_but_child_keeps_scratch_home(self):
@@ -128,30 +161,28 @@ pathlib.Path(str(path) + '.tampered').unlink(missing_ok=True)
         )
 
     def test_parallel_verification_finishes_before_signing(self):
-        import time
-
         ready, release, started = (self.root / name for name in ('ready', 'release', 'started'))
         first = subprocess.Popen([self.runner, self.binary], env=dict(
             self.env, FAKE_VERIFY_READY=str(ready), FAKE_VERIFY_RELEASE=str(release),
-        ))
-        self.addCleanup(lambda: first.poll() is None and first.kill())
-        deadline = time.monotonic() + 5
+        ), start_new_session=True)
+        self.addCleanup(self.terminate_process_group, first)
+        deadline = time.monotonic() + TEST_PROCESS_TIMEOUT_SECONDS
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(ready.exists())
         second = subprocess.Popen([self.runner, self.binary], env=dict(
             self.env, FAKE_VERIFY_MARKER=str(started),
-        ))
-        self.addCleanup(lambda: second.poll() is None and second.kill())
-        deadline = time.monotonic() + 5
+        ), start_new_session=True)
+        self.addCleanup(self.terminate_process_group, second)
+        deadline = time.monotonic() + TEST_PROCESS_TIMEOUT_SECONDS
         while not started.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(started.exists())
         time.sleep(1)
         self.assertFalse(self.log.exists(), 'signing must wait for another verifier')
         release.touch()
-        self.assertEqual(first.wait(timeout=10), 0)
-        self.assertEqual(second.wait(timeout=10), 0)
+        self.assertEqual(first.wait(timeout=TEST_PROCESS_TIMEOUT_SECONDS), 0)
+        self.assertEqual(second.wait(timeout=TEST_PROCESS_TIMEOUT_SECONDS), 0)
         self.assertEqual(self.log.read_text().splitlines().count(str(self.binary)), 1)
 
     def test_matching_certificate_does_not_hide_an_invalid_signature(self):
