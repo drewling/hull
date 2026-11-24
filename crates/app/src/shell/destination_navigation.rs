@@ -247,7 +247,9 @@ impl AppShell {
                 _ => None,
             });
         let lead = match designation.map(|designation| designation.state) {
-            Some(hull_core::ProjectLeadState::Uninitialized) => {
+            Some(
+                hull_core::ProjectLeadState::Uninitialized | hull_core::ProjectLeadState::Revoked,
+            ) => {
                 self.request_project_load(cx);
                 self.show_lead_notice(
                     "The project lead is starting. Try again after the project loads.",
