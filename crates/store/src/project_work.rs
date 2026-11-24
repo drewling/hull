@@ -215,11 +215,12 @@ impl Store {
             let (lead_seat, lead_seat_name) = if project.archived_at.is_some() {
                 (None, None)
             } else {
+                let seat_project = row.get::<_, Option<String>>(8)?;
                 project_list_lead(
                     project.id,
                     &row.get::<_, String>(6)?,
                     row.get(7)?,
-                    row.get(8)?,
+                    seat_project.as_deref(),
                     row.get(9)?,
                 )?
             };
@@ -352,7 +353,7 @@ fn project_list_lead(
     project: ProjectId,
     state_text: &str,
     seat_text: Option<String>,
-    seat_project: Option<String>,
+    seat_project: Option<&str>,
     seat_name: Option<String>,
 ) -> Result<(Option<SeatId>, Option<String>), StoreError> {
     let state = match state_text {
@@ -366,7 +367,7 @@ fn project_list_lead(
         (ProjectLeadState::Designated, Some(seat_text)) => {
             let seat =
                 parse_id(&seat_text).map_err(|_| StoreError::InvalidProjectLeadDesignation)?;
-            if seat_project.as_deref() != Some(project.to_string().as_str()) {
+            if seat_project != Some(project.to_string().as_str()) {
                 return Err(StoreError::InvalidProjectLeadDesignation);
             }
             Ok((
