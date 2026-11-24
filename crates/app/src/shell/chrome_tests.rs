@@ -288,15 +288,21 @@ fn revoked_lead_disables_message_action_without_a_restore_prompt(
     let target_before = window.update(|_, cx| shell.read(cx).seat_view_target.clone());
     window.update(|window, cx| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|item| item.label() == Some("This project has no lead.")));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("This project has no lead."))
+        );
         let message_lead = snapshots
             .iter()
             .find(|item| item.label() == Some("Message lead"))
             .expect("Message lead action remains visible");
         assert_eq!(message_lead.disabled(), Some(true));
-        assert!(!snapshots
-            .iter()
-            .any(|item| item.label() == Some("Restore default lead")));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Restore default lead"))
+        );
     });
     window.simulate_keystrokes("cmd-n");
     window.update(|_, cx| {
@@ -315,15 +321,23 @@ fn revoked_lead_disables_message_action_without_a_restore_prompt(
         });
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(!snapshots.iter().any(|item| item.label() == Some("This project has no lead.")));
-        assert!(snapshots
-            .iter()
-            .any(|item| item.label() == Some("Default lead status unavailable")));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("This project has no lead."))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Default lead status unavailable"))
+        );
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
-        assert!(snapshots
-            .iter()
-            .find(|item| item.label() == Some("Message lead"))
-            .is_some_and(|item| item.disabled() != Some(true)));
+        assert!(
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Message lead"))
+                .is_some_and(|item| item.disabled() != Some(true))
+        );
     });
 }
 
