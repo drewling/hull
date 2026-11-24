@@ -1,6 +1,7 @@
 use hull_core::{
-    Actor, AwayBriefingInput, AwayIntervalId, AwayPolicy, AwayPolicyRevision, BriefingKind,
-    CommandId, PresenceMode, ProjectId, SeatId, SetPresenceInput, TaskId,
+    Actor, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId, AwayPolicy,
+    AwayPolicyRevision, BriefingKind, CommandId, PresenceMode, ProjectId, SeatId, SetPresenceInput,
+    TaskId,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -233,13 +234,12 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
             interval: Some(interval),
         })
         .unwrap();
-    let briefing = store
-        .away_briefing(AwayBriefingInput {
-            interval,
-            authorized_projects: vec![project],
-            include_host: false,
-        })
-        .unwrap();
+    let input = AwayBriefingInput {
+        interval,
+        authorized_projects: vec![project],
+        include_host: false,
+    };
+    let briefing = store.away_briefing(input.clone()).unwrap();
     assert_eq!(
         briefing
             .items
@@ -248,6 +248,24 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
             .count(),
         501
     );
+
+    let mut cursor = None;
+    let mut paged_count = 0;
+    loop {
+        let page = store
+            .away_briefing_page(AwayBriefingPageInput {
+                briefing: input.clone(),
+                cursor,
+            })
+            .unwrap();
+        assert!(page.items.len() <= 100);
+        paged_count += page.items.len();
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(paged_count, 501);
 }
 
 mod work_outcome_cancellation;

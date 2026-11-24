@@ -17,6 +17,7 @@ type CursorMac = Hmac<Sha256>;
 
 const TASK_RESULT_CURSOR_DOMAIN: &[u8] = b"hull.task-result.cursor\0v3\0";
 const WORK_EVIDENCE_ARTIFACT_CURSOR_DOMAIN: &[u8] = b"hull.work-evidence-artifact.cursor\0v1\0";
+const AWAY_BRIEFING_CURSOR_DOMAIN: &[u8] = b"hull.away-briefing.cursor\0v1\0";
 const KEY_LENGTH: usize = 32;
 const TEMPORARY_NAME_RANDOM_BYTES: usize = 16;
 const TEMPORARY_NAME_ATTEMPTS: usize = 8;
@@ -49,6 +50,18 @@ impl CursorKeyFile {
         encoded_mac: &str,
     ) -> Result<(), StoreError> {
         self.verify_with_domain(WORK_EVIDENCE_ARTIFACT_CURSOR_DOMAIN, payload, encoded_mac)
+    }
+
+    pub(crate) fn sign_away_briefing(&self, payload: &[u8]) -> Result<String, StoreError> {
+        self.sign_with_domain(AWAY_BRIEFING_CURSOR_DOMAIN, payload)
+    }
+
+    pub(crate) fn verify_away_briefing(
+        &self,
+        payload: &[u8],
+        encoded_mac: &str,
+    ) -> Result<(), StoreError> {
+        self.verify_with_domain(AWAY_BRIEFING_CURSOR_DOMAIN, payload, encoded_mac)
     }
 
     fn sign_with_domain(&self, domain: &[u8], payload: &[u8]) -> Result<String, StoreError> {
