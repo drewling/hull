@@ -21,7 +21,7 @@ impl Render for AppShell {
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let narrow = window.bounds().size.width < px(960.);
+        let narrow = window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT);
         let sidebar_visible = sidebar_is_visible(narrow, self.ui.roster.sidebar_overlay);
         let sidebar_collapsed =
             !narrow && self.ui.roster.wide_sidebar_visibility == WideSidebarVisibility::Hidden;
@@ -176,15 +176,21 @@ impl AppShell {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .font_family(".AppleSystemUIFont")
+            .font_family(if self.destination == AppDestination::Settings {
+                crate::theme::SETTINGS_FONT_FAMILY
+            } else {
+                ".AppleSystemUIFont"
+            })
             .on_drag_move(cx.listener(AppShell::resize_sidebar));
 
         // Wide windows swap the app sidebar for the Settings pages; narrow or collapsed layouts keep
         // the app sidebar or rail and Settings shows its pages as a row above the content.
         let settings_sidebar = self.destination == AppDestination::Settings
             && layout.sidebar_visible
-            && !layout.narrow
-            && !layout.sidebar_collapsed;
+            && !layout.sidebar_collapsed
+            && (!layout.narrow
+                || window.bounds().size.width
+                    >= px(crate::theme::learned_layout::NARROW_SETTINGS_SIDEBAR_MIN_WIDTH));
         if let Some(settings) = self.settings_view.clone() {
             settings.update(cx, |view, cx| {
                 view.set_inline_nav(
@@ -194,7 +200,11 @@ impl AppShell {
             });
         }
         if settings_sidebar && let Some(settings) = self.settings_view.clone() {
-            let width = self.sidebar_width;
+            let width = if layout.narrow {
+                crate::theme::learned_layout::NARROW_SETTINGS_SIDEBAR_WIDTH
+            } else {
+                self.sidebar_width
+            };
             body = body.child(
                 div()
                     .relative()

@@ -14,7 +14,9 @@ use crate::sidebar::{
     SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X,
     SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, settings_layout, spacing,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -91,9 +93,9 @@ impl SettingsView {
         }
     }
 
-    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn settings_back_button(&self, cx: &mut Context<Self>) -> HullRow {
         let theme = cx.hull_theme();
-        let back = HullRow::new("settings-back")
+        HullRow::new("settings-back")
             .track_focus(&self.back_focus)
             .focusable()
             .items_center()
@@ -101,11 +103,23 @@ impl SettingsView {
             .h(px(SIDEBAR_NAV_ROW_HEIGHT))
             .px(px(SIDEBAR_ROW_PAD_X))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_color(theme.text_faint)
+            .relative()
+            .top(px(settings_layout::BACK_BUTTON_TOP_SHIFT))
             .accessibility_label("Back to Hull")
-            .child(Icon::new(IconName::ArrowLeft).size(px(SIDEBAR_NAV_ICON_SIZE)))
+            .child(
+                Icon::new(IconName::ArrowLeft)
+                    .size(px(ICON_SIZE_SM))
+                    .text_color(theme.text_faint),
+            )
             .child("Back to Hull")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)));
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::ReturnToContext)))
+    }
+
+    pub(crate) fn render_sidebar(&mut self, width: f32, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.hull_theme();
+        let back = self.settings_back_button(cx);
         let items = SettingsPage::ALL
             .into_iter()
             .zip(self.nav_focus.clone())
@@ -138,7 +152,14 @@ impl SettingsView {
                     .text_color(theme.text)
                     .child("Settings"),
             )
-            .child(div().w_full().flex().flex_col().children(items))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .pt(px(spacing::XXXS + settings_layout::NAV_ROWS_EXTRA_TOP_INSET))
+                    .children(items),
+            )
             .into_any_element()
     }
 
@@ -174,6 +195,7 @@ impl SettingsView {
             .px(px(SIDEBAR_ROW_PAD_X))
             .rounded(px(CONTROL_RADIUS))
             .text_size(px(BODY_SIZE))
+            .text_color(theme.text_muted)
             .accessibility_label(if self.page == page {
                 // Native accessibility adapters do not expose "selected" on a button, so say it.
                 format!("{}, current page", page.label())
@@ -183,7 +205,7 @@ impl SettingsView {
             .child(
                 page.icon()
                     .size(px(SIDEBAR_NAV_ICON_SIZE))
-                    .text_color(theme.text_muted),
+                    .text_color(theme.text_faint),
             )
             .child(page.label())
             .on_click(cx.listener(move |this, _, window, cx| {
