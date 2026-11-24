@@ -312,10 +312,6 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test compares a page boundary before and after a mutable task-title update."
-)]
 fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
     let (directory, store, project, _requester, _task, _item, owner) = setup();
     let mut tasks = Vec::new();
