@@ -142,7 +142,6 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
     assert_eq!(reopened_project, project);
     let error = runtime
         .compact_context(CompactContextInput {
-            command_id: CommandId::new(),
             project,
             seat,
             route: hull_runtime::RouteId::from("scripted-route"),

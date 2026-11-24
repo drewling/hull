@@ -190,7 +190,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 }
 
 #[test]
-fn compaction_failure_keeps_uncertain_outcome_guidance() {
+fn compaction_failure_reports_the_actual_error() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
@@ -222,13 +222,7 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
         .unwrap();
 
     match result {
-        Err(error) => assert!(
-            error.contains("Compaction failed for")
-                && error.contains("The provider may have received the request")
-                && error.contains("the summary may already be saved")
-                && !error.contains("checkpoint receipt"),
-            "unexpected compaction error: {error}"
-        ),
+        Err(error) => assert_eq!(error, "Compaction failed: run does not exist"),
         Ok(_) => panic!("/compact should reach the local compaction handler"),
     }
 }
