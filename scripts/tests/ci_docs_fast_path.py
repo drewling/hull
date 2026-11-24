@@ -134,6 +134,12 @@ class DocsFastPathTests(unittest.TestCase):
 
         self.assertIsNone(self.classify(self.environment(candidate)))
 
+    def test_non_image_asset_metadata_is_not_documentation_only(self):
+        self.write("assets/icon/Hull.icon/icon.json", '{"version": 1}\n')
+        candidate = self.commit("change icon metadata")
+
+        self.assertIsNone(self.classify(self.environment(candidate)))
+
     def test_shallow_checkout_fetches_exact_trusted_commit(self):
         self.write("README.md", "# Updated\n")
         candidate = self.commit("documentation only")
@@ -201,7 +207,8 @@ class DocsFastPathTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  push:\n(?:    .*\n)+  workflow_dispatch:")
         self.assertIn("    paths-ignore:", workflow)
-        for image_pattern in ('assets/**', '**/*.webp', '**/*.png'):
+        self.assertNotIn('      - "assets/**"', workflow)
+        for image_pattern in ('**/*.webp', '**/*.png'):
             self.assertIn(f'      - "{image_pattern}"', workflow)
         # GitHub paths-ignore skips only when every changed path matches; a code
         # path in a mixed code-and-image push still starts the full workflow.
