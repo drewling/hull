@@ -359,7 +359,6 @@ async fn set_host_presence(runtime: &Runtime, interval: AwayIntervalId, mode: Pr
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,
@@ -2753,7 +2752,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,
@@ -2894,7 +2892,6 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     let policy = runtime.away_policy().await.unwrap();
     let mut changes = runtime.subscribe_changes();
     let transition = runtime.set_presence(SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::User,
         expected_revision: policy.revision,
         mode: PresenceMode::Away,
@@ -3671,7 +3668,6 @@ async fn set_present_after_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: policy.revision,
             mode: hull_core::PresenceMode::Present,
@@ -3761,7 +3757,6 @@ async fn queue_colliding_user_message(
 ) {
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: store.away_policy().unwrap().revision,
             mode: hull_core::PresenceMode::Away,
@@ -3959,7 +3954,6 @@ fn create_ambiguous_pending(
 ) -> (hull_store::PendingMessage, hull_core::DecisionRevision) {
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: store.away_policy().unwrap().revision,
             mode: hull_core::PresenceMode::Away,
@@ -4132,7 +4126,6 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let interval = AwayIntervalId::new();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -4248,7 +4241,6 @@ async fn set_away_for_triage(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: policy.revision,
             mode: hull_core::PresenceMode::Away,
@@ -4505,7 +4497,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,
@@ -4586,7 +4577,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,

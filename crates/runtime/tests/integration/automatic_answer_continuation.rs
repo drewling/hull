@@ -400,7 +400,6 @@ async fn enable_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::System,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -1415,7 +1414,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Present,
@@ -1445,7 +1443,6 @@ async fn set_presence_mode(runtime: &Runtime, mode: PresenceMode) {
     };
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,
