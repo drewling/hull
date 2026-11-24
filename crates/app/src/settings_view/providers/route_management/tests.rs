@@ -1,4 +1,4 @@
-use crate::settings_view::SettingsView;
+use crate::{settings_view::SettingsView, test_wait::RealCondition as _};
 use gpui::{
     AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px,
 };
@@ -10,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[gpui::test]
@@ -457,25 +457,14 @@ fn cancel_provider_setup(window: &mut VisualTestContext) {
 async fn wait_for_route_management_state(
     window: &mut VisualTestContext,
     settings: &gpui::Entity<SettingsView>,
-    expected: &str,
+    expected: &'static str,
     predicate: impl Fn(&SettingsView) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        if window.cx.update(|cx| predicate(settings.read(cx))) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {expected}"
-        );
-        window.run_until_parked();
-        window
-            .cx
-            .background_executor
-            .timer(Duration::from_millis(10))
-            .await;
-    }
+    window
+        .real_condition_for(settings, Duration::from_secs(30), expected, |view, _| {
+            predicate(view)
+        })
+        .await;
 }
 
 async fn reopen_provider_settings(

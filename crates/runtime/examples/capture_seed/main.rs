@@ -35,6 +35,7 @@ enum CaptureFixture {
     AskUserResult,
     SavedSummary,
     Delegation,
+    HostDelegation,
     Away,
     AwayLong,
     AwayEmpty,
@@ -219,6 +220,7 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
+    ("--host-delegation-fixture", CaptureFixture::HostDelegation),
     ("--revoked-lead-fixture", CaptureFixture::RevokedLead),
     ("--ask-user-result-fixture", CaptureFixture::AskUserResult),
     ("--saved-summary-fixture", CaptureFixture::SavedSummary),
@@ -245,7 +247,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--revoked-lead-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -569,6 +571,9 @@ fn seed_transcript(
     task: TaskId,
     fixture: CaptureFixture,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    if fixture == CaptureFixture::HostDelegation {
+        return seed_host_delegation(store);
+    }
     let run = RunId::new();
     store.begin_run(&hull_store::NewRun {
         id: run,
@@ -659,6 +664,20 @@ fn seed_transcript(
         content: TodoPlanContent { items },
     })?;
     Ok(())
+}
+
+/// Seeds the Hull-root chat: a host run that delegates to Reviewer, the same messages the seat fixture shows.
+fn seed_host_delegation(store: &Store) -> Result<(), Box<dyn std::error::Error>> {
+    let run = RunId::new();
+    let seat = SeatId::HULL_LEAD;
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Host,
+        seat,
+        route_id: "route".to_owned(),
+        model: "model".to_owned(),
+    })?;
+    seed_delegation_run(store, run, seat)
 }
 
 /// Seeds one completed Builder-to-Reviewer delegation. Finishing the run keeps the seat out of the interrupted state.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_wait::RealCondition as _;
 use futures_util::FutureExt as _;
 use hull_core::ProjectId;
 use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, Store};
@@ -48,7 +49,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     let mut window = gpui::VisualTestContext::from_window(window_handle, cx);
     eprintln!("Discover phase: initial repository load wait");
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "Discover initial repository load", |view, _| {
             !view.loading
                 && view.repositories.as_ref().is_some_and(|repositories| {
                     repositories
@@ -109,29 +110,33 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     );
     eprintln!("Discover phase: post-remove repository refresh wait");
     let mut last_state = None;
-    let wait_for_refresh = window.condition(&view, |view, _| {
-        let state = (
-            view.loading,
-            view.busy,
-            view.repositories
-                .as_ref()
-                .map(|repositories| repositories.sources.len()),
-            view.error.is_some(),
-            view.task.is_some(),
-        );
-        if last_state != Some(state) {
-            eprintln!(
-                "Discover post-remove state: loading={}, busy={}, sources={:?}, error_present={}, task_present={}",
-                state.0, state.1, state.2, state.3, state.4
+    let wait_for_refresh = window.real_condition(
+        &view,
+        "Discover post-remove repository refresh",
+        |view, _| {
+            let state = (
+                view.loading,
+                view.busy,
+                view.repositories
+                    .as_ref()
+                    .map(|repositories| repositories.sources.len()),
+                view.error.is_some(),
+                view.task.is_some(),
             );
-            last_state = Some(state);
-        }
-        !view.loading
-            && view
-                .repositories
-                .as_ref()
-                .is_some_and(|repositories| repositories.sources.is_empty())
-    });
+            if last_state != Some(state) {
+                eprintln!(
+                    "Discover post-remove state: loading={}, busy={}, sources={:?}, error_present={}, task_present={}",
+                    state.0, state.1, state.2, state.3, state.4
+                );
+                last_state = Some(state);
+            }
+            !view.loading
+                && view
+                    .repositories
+                    .as_ref()
+                    .is_some_and(|repositories| repositories.sources.is_empty())
+        },
+    );
     if let Err(panic) = std::panic::AssertUnwindSafe(wait_for_refresh)
         .catch_unwind()
         .await
@@ -234,7 +239,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
     });
     let view = view_slot.borrow().clone().expect("mounted Discover view");
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "Discover source and destination load", |view, _| {
             !view.loading && view.destinations.iter().any(|item| item.id == source.id)
         })
         .await;
@@ -244,7 +249,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         });
     });
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "Discover initial install preview", |view, _| {
             !view.busy
                 && matches!(
                     view.install.as_ref().map(|install| &install.state),
@@ -278,7 +283,7 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         });
     });
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "Discover conflict preview", |view, _| {
             !view.busy
                 && matches!(
                     view.install.as_ref().map(|install| &install.state),
@@ -294,15 +299,19 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         view.update(cx, |view, cx| view.preview_install(candidate, source, cx));
     });
     window
-        .condition(&view, |view, _| {
-            !view.busy
-                && matches!(
-                    view.install.as_ref().map(|install| &install.state),
-                    Some(CandidateInstallState::PreviewRejected(
-                        hull_runtime::skills::discovery::GitHubSkillInstallIssue::SourceNotAdded
-                    ))
-                )
-        })
+        .real_condition(
+            &view,
+            "Discover preview rejection after repository removal",
+            |view, _| {
+                !view.busy
+                    && matches!(
+                        view.install.as_ref().map(|install| &install.state),
+                        Some(CandidateInstallState::PreviewRejected(
+                            hull_runtime::skills::discovery::GitHubSkillInstallIssue::SourceNotAdded
+                        ))
+                    )
+            },
+        )
         .await;
     assert!(std::fs::read_dir(&target_path).unwrap().next().is_none());
     runtime
@@ -363,16 +372,20 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
     });
     let view = view_slot.borrow().clone().expect("mounted Discover view");
     window
-        .condition(&view, |view, _| {
-            !view.loading
-                && view.repositories.as_ref().is_some_and(|repositories| {
-                    repositories
-                        .sources
-                        .iter()
-                        .any(|item| item.id == repository)
-                })
-                && view.destinations.iter().any(|item| item.id == source.id)
-        })
+        .real_condition(
+            &view,
+            "Discover sources load before destination refresh failure",
+            |view, _| {
+                !view.loading
+                    && view.repositories.as_ref().is_some_and(|repositories| {
+                        repositories
+                            .sources
+                            .iter()
+                            .any(|item| item.id == repository)
+                    })
+                    && view.destinations.iter().any(|item| item.id == source.id)
+            },
+        )
         .await;
 
     std::fs::write(root.path().join("skill-sources.json"), b"{").unwrap();
@@ -382,7 +395,11 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
         });
     });
     window
-        .condition(&view, |view, _| !view.loading && view.error.is_some())
+        .real_condition(
+            &view,
+            "Discover partial destination refresh error",
+            |view, _| !view.loading && view.error.is_some(),
+        )
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);

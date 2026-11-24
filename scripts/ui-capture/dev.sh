@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The one shared dev build for UI screenshots, so seats stop building their own release binaries.
+# Main's dev build is shared; a local build defaults to the current worktree's isolated target.
 #
-#   dev.sh build                       rebuild ~/.hull-target-dev release binaries from the checkout's HEAD (-j4, signed with
+#   dev.sh build                       rebuild the selected target's release binaries from the checkout's HEAD (-j4, signed with
 #                                      scripts/sign-dev, offscreen-capture on) and record its SHA.
 #   dev.sh shot <out-dir> <scenario> [light|dark] [WxH] [-- APP_ARGS ...]
 #                                      play a scenario against the dev binary and write PNGs to <out-dir>.
@@ -11,7 +11,21 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}
+if [[ -n ${HULL_DEV_TARGET:-} ]]; then
+  TARGET=$HULL_DEV_TARGET
+elif [[ -n ${CARGO_TARGET_DIR:-} ]]; then
+  TARGET=$CARGO_TARGET_DIR
+elif [[ ${1:-} == build ]]; then
+  TARGET=$(cd "$ROOT" && "$ROOT/scripts/worktree-cargo-target")
+else
+  TARGET=$HOME/.hull-target-dev
+fi
+# Build and shot may run from different working directories; relative overrides belong to this worktree.
+case "$TARGET" in
+  /*) ;;
+  *) TARGET="$ROOT/$TARGET" ;;
+esac
+printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
 BIN="$TARGET/release/hull-app"
 CLI_BIN="$TARGET/release/hull"
 STAMP="$TARGET/release/hull-app.sha"
@@ -121,6 +135,14 @@ shot|recording)
         exit 2
       fi
       SEED_ARGS=(--code-block-fixture)
+    fi
+    if [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]]; then
+      if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 || ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
+        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
+        echo "Hull-root delegation capture cannot be combined with other fixture switches" >&2
+        exit 2
+      fi
+      SEED_ARGS=(--host-delegation-fixture)
     fi
     if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
