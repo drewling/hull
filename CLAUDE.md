@@ -6,7 +6,7 @@
 - Keep the user's real outcome first: Hull chat, lead, seat, question, answer and continuation. Alpha is done when the audit is exhausted, exact-main CI is green and a clean-install scratch run shows that journey.
 - Prefer working changes and deleting superseded code over new machinery, counters or process. Use queue rows and PRs for ownership and evidence; no status or proof files.
 - The lead merges coherent PRs when CI is green and the independent review is clear. If main goes red, revert the causally implicated change, not unrelated work.
-- Don't lose staged, dirty, untracked or unique work. Coordinate on files that someone else is editing.
+- Clean up freely: delete merged or stale worktrees, branches and scratch without asking. If a worktree has unpushed work you're unsure about, push it to a branch first, then delete it.
 
 ## Builds, accounts and evidence
 
