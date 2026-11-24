@@ -9,7 +9,10 @@ mod provider_recovery;
 mod send;
 mod welcome;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window, prelude::*,
@@ -20,7 +23,7 @@ use hull_core::{RunId, RunState, SeatView as RuntimeSeatView, ViewError};
 use crate::{
     composer_pill::{Composer, ComposerConfig, Listener},
     dictation::Dictation,
-    runtime_data::{RuntimeHostData, RuntimeProjectData},
+    runtime_data::{PendingAttachment, RuntimeHostData, RuntimeProjectData},
 };
 
 const MAX_FAILED_DRAFTS: usize = 8;
@@ -83,7 +86,7 @@ struct PendingSentDraft {
     target: SeatViewTarget,
     run: RunId,
     text: String,
-    attachment: Option<attachment::PendingAttachment>,
+    attachment: Option<Arc<PendingAttachment>>,
     schedule: bool,
     send_generation: u64,
     previous_failures: Vec<RunId>,
@@ -120,7 +123,7 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
-    attachment: Option<attachment::PendingAttachment>,
+    attachment: Option<Arc<PendingAttachment>>,
     attachment_error: Option<String>,
     attachment_error_retry: bool,
     command_task: Option<Task<()>>,
@@ -397,6 +400,7 @@ impl SeatView {
             )
         });
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
+        let initial_attachment = data.composer_attachments().get(target.project, target.seat);
         let mut view = Self {
             show_open_folder: false,
             loaded_project_count: None,
@@ -414,7 +418,7 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
-            attachment: None,
+            attachment: initial_attachment,
             attachment_error: None,
             attachment_error_retry: false,
             command_task: None,
@@ -517,7 +521,7 @@ impl SeatView {
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
-            self.attachment = None;
+            self.attachment = data.composer_attachments().get(target.project, target.seat);
             self.attachment_error = None;
             self.attachment_error_retry = false;
             self.command_task = None;

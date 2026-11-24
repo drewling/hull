@@ -128,6 +128,7 @@ pub struct RuntimeHostData {
     tracker: Arc<ReadTracker>,
     user_root: Option<PathBuf>,
     route_settings: HostProviderRouteSettings,
+    composer_attachments: ComposerAttachments,
 }
 
 /// A project selection layered over the one host Runtime and shutdown tracker.
@@ -146,9 +147,11 @@ impl std::ops::Deref for RuntimeProjectData {
     }
 }
 
+mod composer_attachments;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
+pub(crate) use composer_attachments::{ComposerAttachments, PendingAttachment};
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
@@ -176,6 +179,10 @@ impl RuntimeHostData {
 
     pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
         self.project_contexts.data_dir()
+    }
+
+    pub(crate) fn composer_attachments(&self) -> &ComposerAttachments {
+        &self.composer_attachments
     }
 
     pub(crate) fn executor(&self) -> Handle {

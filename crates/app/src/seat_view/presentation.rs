@@ -173,6 +173,10 @@ impl SeatView {
 
     pub(super) fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_run_unknown = super::unknown_run_blocks_send(&self.current_run);
+        let attachment = self
+            .data
+            .composer_attachments()
+            .get(self.target.project, self.target.seat);
         if let Some(picker) = &self.model_picker {
             let data =
                 crate::runtime_data::RuntimeModelData::new(self.data.clone(), self.target.project);
@@ -208,6 +212,12 @@ impl SeatView {
             show_open_folder: self.showing_open_folder(cx),
             glow: self.transcript.read(cx).composer_glow(),
             open_folder_error: self.open_folder_error.clone(),
+            attachment_name: attachment
+                .as_ref()
+                .map(|attachment| attachment.display_name.clone()),
+            attachment_busy: self.attachment_task.is_some(),
+            attachment_error: self.attachment_error.clone(),
+            attachment_error_retry: self.attachment_error_retry,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: if self.first_run_owns_connect(cx) {
                 ModelChipState::Hidden
@@ -226,7 +236,7 @@ impl SeatView {
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
             error_action: self.failed_sent_drafts.first().map(|_| {
-                if self.editor.read(cx).value().is_empty() {
+                if self.editor.read(cx).value().is_empty() && attachment.is_none() {
                     "Edit and resend"
                 } else {
                     "Copy message"
@@ -270,6 +280,8 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
+            ComposerEvent::AttachFile => self.select_attachment(cx),
+            ComposerEvent::RemoveAttachment => self.remove_attachment(window, cx),
             ComposerEvent::RoutineIntent(selected)
                 if self.project_lead == Some(true)
                     || (!selected
@@ -288,9 +300,24 @@ impl SeatView {
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
             ComposerEvent::Retry => {
                 if let Some((failed, _)) = self.failed_sent_drafts.first() {
-                    if self.editor.read(cx).value().is_empty() {
+                    if self.editor.read(cx).value().is_empty()
+                        && self
+                            .data
+                            .composer_attachments()
+                            .get(self.target.project, self.target.seat)
+                            .is_none()
+                    {
                         let text = failed.text.clone();
+                        let attachment = failed.attachment.clone();
                         self.schedule_selected = failed.schedule;
+                        self.attachment = attachment.clone();
+                        if let Some(attachment) = attachment {
+                            self.data.composer_attachments().set(
+                                self.target.project,
+                                self.target.seat,
+                                attachment,
+                            );
+                        }
                         self.persist_draft(&text, cx);
                         self.failed_sent_drafts.remove(0);
                         let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
