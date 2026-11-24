@@ -26,10 +26,10 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 | P2-57 | Provider settings: one error and Retry | Cleanup |
 | P2-45 | Generation and epoch counters | App |
 | P2-20 | StoreError to about 12 variants, with each table deletion | Store |
-| P3-19 | Remove Auto model selection | App |
-| P1-07 | Test-only seams and ticket names out of production | Cleanup |
+| P3-19 | Mostly done: explicit routes and picker shipped; remaining journeys need verification | App |
+| P1-07 | Mostly done: cited old seams absent; remaining test hooks need removal | Cleanup |
 | P1-09 | Away answers like the user (blocker) | Runtime |
-| P3-03 | Answer in the thread that asked (blocker) | App |
+| P3-03 | Mostly done: inline answers and scripted continuation exist; verify clean install | App |
 
 **Wave 2: simplify the core under the kept features** (Runtime and Store; App follows each)
 P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
