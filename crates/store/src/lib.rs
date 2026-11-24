@@ -325,6 +325,26 @@ impl StoreError {
     }
 }
 
+/// One project and its validated lead label for the Hull lead's project-list tool.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectListEntry {
+    /// Persisted project data and list ordering.
+    pub project: hull_core::ProjectListItem,
+    /// Designated lead seat, absent when the project has no active designation.
+    pub lead_seat: Option<SeatId>,
+    /// Display name of the designated lead seat.
+    pub lead_seat_name: Option<String>,
+}
+
+/// A bounded page of project entries and their lead labels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectListEntryPage {
+    /// Entries in the persisted active-first order.
+    pub entries: Vec<ProjectListEntry>,
+    /// Offset for the next page when more projects remain.
+    pub next_offset: Option<usize>,
+}
+
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<StoreInner>,

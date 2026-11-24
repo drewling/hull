@@ -449,25 +449,20 @@ impl Runtime {
             let mut offset = 0;
             loop {
                 let page = if let Some((run, owner)) = caller {
-                    store.list_projects_for_run_owner(run, owner, offset, 500)?
+                    store.list_project_entries_for_run_owner(run, owner, offset, 500)?
                 } else {
-                    store.list_projects(offset, 500)?
+                    store.list_project_entries(offset, 500)?
                 };
-                for project in page.projects {
-                    if project.archived_at.is_some() {
+                for entry in page.entries {
+                    if entry.project.archived_at.is_some() {
                         continue;
                     }
-                    let lead = store.project_lead_designation(project.id)?.seat;
-                    let lead_seat = match lead {
-                        Some(lead) => store.seat_label(lead)?.map(|(name, _)| name),
-                        None => None,
-                    };
                     entries.push(ProjectEntry {
-                        id: project.id,
-                        name: project.name,
-                        root: project.root,
-                        lead_seat,
-                        lead,
+                        id: entry.project.id,
+                        name: entry.project.name,
+                        root: entry.project.root,
+                        lead_seat: entry.lead_seat_name,
+                        lead: entry.lead_seat,
                     });
                 }
                 let Some(next) = page.next_offset else {
