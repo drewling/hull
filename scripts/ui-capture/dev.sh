@@ -127,57 +127,25 @@ shot|recording)
     begin_capture_scratch
     DATA=$(make_scratch hull-shot.)
     HOME_DIR=$(make_scratch hull-home.)
-    SEED_ARGS=()
-    if [[ ${HULL_CAPTURE_TOOL_ROWS:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
-        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE:-} != none ]]; then
-        echo "tool row capture cannot be combined with Code Block, Empty Hull, or Away fixtures" >&2
-        exit 2
-      fi
-      SEED_ARGS=(--tool-row-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
-        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE:-} != none ]]; then
-        echo "code block capture cannot be combined with Empty Hull or Away fixtures" >&2
-        exit 2
-      fi
-      SEED_ARGS=(--code-block-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 || ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
-        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
-        echo "Hull-root delegation capture cannot be combined with other fixture switches" >&2
-        exit 2
-      fi
-      SEED_ARGS=(--host-delegation-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]]; then
-      if [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 || ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] ||
-        [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
-        echo "delegation capture cannot be combined with code block, Empty Hull or Away fixtures" >&2
-        exit 2
-      fi
-      SEED_ARGS=(--delegation-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]]; then
-      if [[ -n ${HULL_AWAY_CAPTURE:-} && ${HULL_AWAY_CAPTURE} != none ]]; then
-        echo "empty Hull capture cannot use an Away fixture" >&2
-        exit 2
-      fi
-      SEED_ARGS=(--empty-hull-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]]; then
-      SEED_ARGS=(--project-home-fixture)
-    fi
-    if [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]]; then
-      SEED_ARGS=(--inbox-handling-fixture)
-    fi
+    # Each fixture switch selects one seed; two at once would silently override each other.
+    FIXTURES=()
+    [[ ${HULL_CAPTURE_TOOL_ROWS:-} == 1 ]] && FIXTURES+=(--tool-row-fixture)
+    [[ ${HULL_CAPTURE_CODE_BLOCK:-} == 1 ]] && FIXTURES+=(--code-block-fixture)
+    [[ ${HULL_CAPTURE_HOST_DELEGATION:-} == 1 ]] && FIXTURES+=(--host-delegation-fixture)
+    [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
+    [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
+    [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]] && FIXTURES+=(--project-home-fixture)
+    [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     case "${HULL_AWAY_CAPTURE:-}" in
-      long) SEED_ARGS=(--away-long-fixture) ;;
-      empty) SEED_ARGS=(--away-empty-fixture) ;;
-      rows|partial|failed|loading) SEED_ARGS=(--away-fixture) ;;
+      long) FIXTURES+=(--away-long-fixture) ;;
+      empty) FIXTURES+=(--away-empty-fixture) ;;
+      rows|partial|failed|loading) FIXTURES+=(--away-fixture) ;;
     esac
+    if (( ${#FIXTURES[@]} > 1 )); then
+      echo "capture fixtures are mutually exclusive; choose one of: ${FIXTURES[*]}" >&2
+      exit 2
+    fi
+    SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
