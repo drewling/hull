@@ -97,7 +97,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     let mut remove_center = remove_action.bounds().center();
     // The first simulated click can land before the freshly drawn layout has registered the Remove
     // handler (CI log: no task started after the click). Re-draw, re-find the action and click
-    // again until the removal visibly starts; removing a registration twice is harmless.
+    // again until the removal visibly starts (busy, a task, an error or an emptied list: an error is never retried over or cleared, so a genuine failure still fails the test below); removing a registration twice is harmless.
     for attempt in 0..5 {
         window.simulate_click(remove_center, gpui::Modifiers::default());
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -108,6 +108,7 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
                 let view = view.read(cx);
                 view.busy
                     || view.task.is_some()
+                    || view.error.is_some()
                     || view
                         .repositories
                         .as_ref()
