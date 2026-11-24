@@ -101,17 +101,24 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
         .expect("the new wake is pending")
         .attempts;
 
+    runtime.start_routine_scheduler()?;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), started.notified())
+            .await
+            .is_err()
+    );
+    let pending = runtime
+        .pending_wakes_due(project, Timestamp::now(), 10)
+        .await?;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, wake);
+    assert_eq!(pending[0].attempts, attempts);
+
     let unavailable_root = directory.path().join("project-moved");
     fs::rename(&project_root, &unavailable_root)?;
     assert!(
         runtime
             .register_host_project_context(&data_dir, project)
-            .await
-            .is_err()
-    );
-    runtime.start_routine_scheduler()?;
-    assert!(
-        tokio::time::timeout(Duration::from_millis(250), started.notified())
             .await
             .is_err()
     );
