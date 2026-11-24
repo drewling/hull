@@ -1,10 +1,10 @@
 use super::{
-    ProjectId, SeatId, Store, StoreError, Timestamp, parse_id, parse_timestamp, timestamp_text,
-    validate_project_exists,
+    ProjectId, ProjectListEntry, ProjectListEntryPage, SeatId, Store, StoreError, Timestamp,
+    parse_id, parse_timestamp, timestamp_text, validate_project_exists,
 };
 use hull_core::{
-    PodRecord, ProjectCreationOutcome, ProjectListItem, ProjectListPage, ProjectRecord,
-    ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatRecord,
+    PodRecord, ProjectCreationOutcome, ProjectLeadState, ProjectListItem, ProjectListPage,
+    ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatRecord,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
@@ -80,31 +80,45 @@ impl Store {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, StoreError> {
-        self.list_projects_inner(None, offset, limit)
+        self.list_projects_inner(offset, limit)
     }
 
-    /// Reads projects for a live run owner, including a project-free Hull run.
+    /// Reads a bounded project page with each active project's validated lead label.
     ///
-    /// Run ownership and the project page use one SQLite snapshot.
+    /// Archived projects remain in the page order, but their lead details are omitted because
+    /// Runtime does not show them in the Hull lead's project list.
     ///
     /// # Errors
-    /// Returns an error for an invalid run owner, invalid bounds, or a failed query.
-    pub fn list_projects_for_run_owner(
+    /// Returns an error for invalid bounds, malformed lead designation, or a failed query.
+    pub fn list_project_entries(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListEntryPage, StoreError> {
+        self.list_project_entries_inner(None, offset, limit)
+    }
+
+    /// Reads a live run owner's project page and lead labels in one Store connection operation.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid run owner, invalid bounds, malformed lead designation, or a
+    /// failed query.
+    pub fn list_project_entries_for_run_owner(
         &self,
         run: hull_core::RunId,
         owner: SeatId,
         offset: usize,
         limit: usize,
-    ) -> Result<ProjectListPage, StoreError> {
-        self.list_projects_inner(Some((run, owner)), offset, limit)
+    ) -> Result<ProjectListEntryPage, StoreError> {
+        self.list_project_entries_inner(Some((run, owner)), offset, limit)
     }
 
-    fn list_projects_inner(
+    fn list_project_entries_inner(
         &self,
         authority: Option<(hull_core::RunId, SeatId)>,
         offset: usize,
         limit: usize,
-    ) -> Result<ProjectListPage, StoreError> {
+    ) -> Result<ProjectListEntryPage, StoreError> {
         let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
         self.with_connection(|connection| {
             let transaction =
@@ -112,6 +126,27 @@ impl Store {
             if let Some((run, owner)) = authority {
                 super::runs::validate_live_run_owner(&transaction, run, owner)?;
             }
+            let page = Self::read_project_list_entry_page(
+                &transaction,
+                query_limit,
+                query_offset,
+                next_offset,
+                limit,
+            )?;
+            transaction.commit()?;
+            Ok(page)
+        })
+    }
+
+    fn list_projects_inner(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListPage, StoreError> {
+        let (query_limit, query_offset, next_offset) = Self::project_list_bounds(offset, limit)?;
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let page = Self::read_project_list_page(
                 &transaction,
                 query_limit,
@@ -134,6 +169,70 @@ impl Store {
             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
         Ok((query_limit, query_offset, next_offset))
+    }
+
+    fn read_project_list_entry_page(
+        transaction: &rusqlite::Transaction<'_>,
+        query_limit: i64,
+        query_offset: i64,
+        next_offset: usize,
+        limit: usize,
+    ) -> Result<ProjectListEntryPage, StoreError> {
+        let mut statement = transaction.prepare(
+            "SELECT p.id,p.name,p.root,p.created_at,p.sort_order,p.archived_at,
+                    p.lead_state,p.lead_seat_id,s.project_id,s.name
+               FROM projects p
+               LEFT JOIN seats s ON s.id=p.lead_seat_id
+              ORDER BY (p.archived_at IS NOT NULL),p.sort_order,p.id
+              LIMIT ?1 OFFSET ?2",
+        )?;
+        let mut rows = statement.query(params![query_limit, query_offset])?;
+        let mut entries = Vec::with_capacity(limit);
+        let mut has_more = false;
+        while let Some(row) = rows.next()? {
+            if entries.len() == limit {
+                has_more = true;
+                break;
+            }
+            let id = parse_id(&row.get::<_, String>(0)?)?;
+            let root = PathBuf::from(row.get::<_, String>(2)?);
+            let created_at = parse_timestamp(&row.get::<_, String>(3)?)?;
+            let order = u64::try_from(row.get::<_, i64>(4)?)
+                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let archived_at = row
+                .get::<_, Option<String>>(5)?
+                .as_deref()
+                .map(parse_timestamp)
+                .transpose()?;
+            let project = ProjectListItem {
+                id,
+                name: row.get(1)?,
+                root,
+                created_at,
+                order,
+                archived_at,
+            };
+            let (lead_seat, lead_seat_name) = if project.archived_at.is_some() {
+                (None, None)
+            } else {
+                project_list_lead(
+                    project.id,
+                    &row.get::<_, String>(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                )?
+            };
+            entries.push(ProjectListEntry {
+                project,
+                lead_seat,
+                lead_seat_name,
+            });
+        }
+        Ok(ProjectListEntryPage {
+            entries,
+            next_offset: has_more.then_some(next_offset),
+        })
     }
 
     fn read_project_list_page(
@@ -246,5 +345,35 @@ impl Store {
             transaction.commit()?;
             Ok(())
         })
+    }
+}
+
+fn project_list_lead(
+    project: ProjectId,
+    state_text: &str,
+    seat_text: Option<String>,
+    seat_project: Option<String>,
+    seat_name: Option<String>,
+) -> Result<(Option<SeatId>, Option<String>), StoreError> {
+    let state = match state_text {
+        "uninitialized" => ProjectLeadState::Uninitialized,
+        "designated" => ProjectLeadState::Designated,
+        "revoked" => ProjectLeadState::Revoked,
+        _ => return Err(StoreError::InvalidProjectLeadDesignation),
+    };
+    match (state, seat_text) {
+        (ProjectLeadState::Uninitialized | ProjectLeadState::Revoked, None) => Ok((None, None)),
+        (ProjectLeadState::Designated, Some(seat_text)) => {
+            let seat =
+                parse_id(&seat_text).map_err(|_| StoreError::InvalidProjectLeadDesignation)?;
+            if seat_project.as_deref() != Some(project.to_string().as_str()) {
+                return Err(StoreError::InvalidProjectLeadDesignation);
+            }
+            Ok((
+                Some(seat),
+                Some(seat_name.ok_or(StoreError::InvalidProjectLeadDesignation)?),
+            ))
+        }
+        _ => Err(StoreError::InvalidProjectLeadDesignation),
     }
 }

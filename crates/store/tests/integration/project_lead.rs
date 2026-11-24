@@ -31,7 +31,7 @@ fn live_run_fixture() -> (tempfile::TempDir, Store, ProjectId, SeatId, RunId) {
 fn stopped_run_cannot_provision_after_an_earlier_valid_read() {
     let (_directory, store, project, owner, run) = live_run_fixture();
     store
-        .list_projects_for_run_owner(run, owner, 0, 10)
+        .list_project_entries_for_run_owner(run, owner, 0, 10)
         .unwrap();
     store
         .finish_run(run, hull_core::RunState::Completed, owner, None)

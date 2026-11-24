@@ -185,6 +185,137 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn list_projects_tool_returns_active_projects_for_empty_single_and_multiple_cases() {
+    for active_count in [0, 1, 3] {
+        let root = tempfile::tempdir().unwrap();
+        let (store, leads) = seed_project_list(root.path(), active_count);
+        let runtime = project_list_runtime(root.path(), store);
+        let run = RunId::new();
+        run_list_projects_tool(&runtime, run).await;
+        let output = list_projects_output(&runtime, run).await;
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&output).unwrap();
+
+        assert_eq!(entries.len(), active_count);
+        let expected_names = (0..active_count)
+            .map(|index| format!("Project {index}"))
+            .collect::<Vec<_>>();
+        assert_eq!(project_names(&entries), expected_names);
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some((_, lead)) = leads.iter().find(|(lead_index, _)| *lead_index == index) {
+                assert_eq!(entry["lead_id"], lead.to_string());
+                assert_eq!(entry["lead_seat"], "Lead");
+            } else {
+                assert!(entry["lead_id"].is_null());
+                assert!(entry["lead_seat"].is_null());
+            }
+        }
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    }
+}
+
+fn seed_project_list(root: &std::path::Path, active_count: usize) -> (Store, Vec<(usize, SeatId)>) {
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let mut leads = Vec::new();
+    for index in 0..active_count {
+        let name = format!("Project {index}");
+        let project = ProjectId::new();
+        store
+            .create_project(project, &name, &root.join(&name))
+            .unwrap();
+        if index % 2 == 0 {
+            let lead = SeatId::new();
+            store.ensure_project_lead(project, lead, None).unwrap();
+            leads.push((index, lead));
+        }
+    }
+    let archived = ProjectId::new();
+    store
+        .create_project(archived, "Archived", &root.join("archived"))
+        .unwrap();
+    store.set_project_archived(archived, true).unwrap();
+    (store, leads)
+}
+
+fn project_list_runtime(root: &std::path::Path, store: Store) -> Runtime {
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("list", "list_projects", serde_json::json!({})),
+        text_turn("done"),
+    ]));
+    let (route, provider_id) = route("project-list-batched");
+    Runtime::new(
+        store,
+        root.join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap()
+}
+
+async fn run_list_projects_tool(runtime: &Runtime, run: RunId) {
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                command_id: CommandId::new(),
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "List my projects".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("project-list-batched"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+}
+
+fn project_names(entries: &[serde_json::Value]) -> Vec<&str> {
+    entries
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect()
+}
+
+async fn list_projects_output(runtime: &Runtime, run: RunId) -> String {
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    transcript
+        .blocks
+        .iter()
+        .flat_map(|record| record.message.content())
+        .find_map(|block| match block {
+            ContentBlock::ToolResult(result) => match result.outcome() {
+                hull_core::ToolOutcome::Success { content } => {
+                    content.iter().find_map(|block| match block {
+                        ContentBlock::Text { text } => Some(text.clone()),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("list_projects tool result")
+}
+
 use hull_core::{
     Actor, AnswerOrigin, AwayIntervalId, DecisionAnswer, DecisionResponsePayload, DecisionScope,
     DecisionSnapshot, DecisionSource, DecisionValue, PresenceMode, SetPresenceInput, Timestamp,
