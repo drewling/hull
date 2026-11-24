@@ -333,30 +333,44 @@ fn clearing_or_compacting_waits_for_an_active_run() {
     ));
 }
 
+fn text_message(role: Role, text: &str) -> Message {
+    Message::new(
+        MessageId::new(),
+        role,
+        vec![ContentBlock::Text {
+            text: text.to_owned(),
+        }],
+    )
+}
+
 fn complete_transcript_run(
-    store: &Store,
-    project: ProjectId,
-    seat: SeatId,
+    fixture: &SourceFixtureBase,
     task: TaskId,
     run: RunId,
     messages: &[Message],
 ) {
-    store
+    fixture
+        .store
         .begin_run(&crate::NewRun {
             id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
+            target: hull_core::RunTarget::Project {
+                project: fixture.project,
+                task,
+            },
+            seat: fixture.seat,
             route_id: "route".to_owned(),
             model: "model".to_owned(),
         })
         .unwrap();
     for message in messages {
-        store
+        fixture
+            .store
             .append_transcript(run, AttemptId::FIRST, message)
             .unwrap();
     }
-    store
-        .finish_run(run, RunState::Completed, seat, None)
+    fixture
+        .store
+        .finish_run(run, RunState::Completed, fixture.seat, None)
         .unwrap();
 }
 
@@ -364,44 +378,12 @@ fn complete_transcript_run(
 fn completed_chat_history_projection_returns_summary_target_and_uncovered_suffix() {
     let fixture = source_fixture_base();
     let run = RunId::new();
-    let prefix = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "covered older context".to_owned(),
-        }],
-    );
-    let target = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "covered endpoint".to_owned(),
-        }],
-    );
-    let summary = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "durable summary".to_owned(),
-        }],
-    )
-    .with_covered_up_to(target.id());
-    let suffix = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "uncovered latest question".to_owned(),
-        }],
-    );
+    let prefix = text_message(Role::User, "covered older context");
+    let target = text_message(Role::Assistant, "covered endpoint");
+    let summary = text_message(Role::Assistant, "durable summary").with_covered_up_to(target.id());
+    let suffix = text_message(Role::User, "uncovered latest question");
     let messages = [prefix, target.clone(), summary.clone(), suffix.clone()];
-    complete_transcript_run(
-        &fixture.store,
-        fixture.project,
-        fixture.seat,
-        fixture.task,
-        run,
-        &messages,
-    );
+    complete_transcript_run(&fixture, fixture.task, run, &messages);
 
     let projection = fixture
         .store
@@ -435,17 +417,9 @@ fn completed_chat_history_projection_returns_summary_target_and_uncovered_suffix
 fn completed_chat_history_projection_falls_back_for_cross_run_coverage() {
     let fixture = source_fixture_base();
     let target_run = RunId::new();
-    let target = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "older run".to_owned(),
-        }],
-    );
+    let target = text_message(Role::Assistant, "older run");
     complete_transcript_run(
-        &fixture.store,
-        fixture.project,
-        fixture.seat,
+        &fixture,
         fixture.task,
         target_run,
         std::slice::from_ref(&target),
@@ -473,18 +447,10 @@ fn completed_chat_history_projection_falls_back_for_cross_run_coverage() {
         })
         .unwrap();
     let summary_run = RunId::new();
-    let summary = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "summary across runs".to_owned(),
-        }],
-    )
-    .with_covered_up_to(target.id());
+    let summary =
+        text_message(Role::Assistant, "summary across runs").with_covered_up_to(target.id());
     complete_transcript_run(
-        &fixture.store,
-        fixture.project,
-        fixture.seat,
+        &fixture,
         next_task,
         summary_run,
         std::slice::from_ref(&summary),
@@ -521,40 +487,18 @@ fn completed_chat_history_projection_is_absent_without_a_compaction_summary() {
 #[test]
 fn completed_chat_history_projection_falls_back_when_suffix_exceeds_its_bound() {
     let fixture = source_fixture_base();
-    let target = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "covered endpoint".to_owned(),
-        }],
-    );
+    let target = text_message(Role::Assistant, "covered endpoint");
     let mut messages = vec![target.clone()];
     for index in 0..1_023 {
-        messages.push(Message::new(
-            MessageId::new(),
+        messages.push(text_message(
             Role::Assistant,
-            vec![ContentBlock::Text {
-                text: format!("uncovered message {index}"),
-            }],
+            &format!("uncovered message {index}"),
         ));
     }
-    let summary = Message::new(
-        MessageId::new(),
-        Role::Assistant,
-        vec![ContentBlock::Text {
-            text: "summary beyond candidate bound".to_owned(),
-        }],
-    )
-    .with_covered_up_to(target.id());
+    let summary = text_message(Role::Assistant, "summary beyond candidate bound")
+        .with_covered_up_to(target.id());
     messages.push(summary.clone());
-    complete_transcript_run(
-        &fixture.store,
-        fixture.project,
-        fixture.seat,
-        fixture.task,
-        RunId::new(),
-        &messages,
-    );
+    complete_transcript_run(&fixture, fixture.task, RunId::new(), &messages);
 
     assert_eq!(
         fixture
