@@ -35,11 +35,11 @@ fn setup(store: &Store) -> (ProjectId, RunId, SeatId) {
 }
 
 #[test]
-fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
+fn restart_mid_tool_marks_run_interrupted_without_changing_transcript() {
     let directory = TempDir::new().unwrap();
     let database = directory.path().join("hull.sqlite3");
     let store = Store::open(&database).unwrap();
-    let (project, run, _) = setup(&store);
+    let (project, run, seat) = setup(&store);
     let attempt = AttemptId::FIRST;
     let finished_call = ToolCallId::new();
     let interrupted_call = ToolCallId::new();
@@ -60,7 +60,7 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
         .append_transcript(
             run,
             attempt,
-            &Message::new(MessageId::new(), Role::Tool, vec![finished]),
+            &Message::new(MessageId::new(), Role::Tool, vec![finished.clone()]),
         )
         .unwrap();
     drop(store);
@@ -70,16 +70,15 @@ fn restart_mid_tool_appends_interrupted_result_and_never_reruns_tool() {
     assert_eq!(record.state, RunState::Interrupted);
     assert_eq!(record.attempt, attempt);
     let transcript = store.transcripts_for_run(run).unwrap();
-    assert_eq!(transcript.len(), 3, "only the unmatched call gets a result");
-    assert_eq!(transcript[2].message.role(), Role::Tool);
-    let [ContentBlock::ToolResult(result)] = transcript[2].message.content() else {
-        panic!("the last message is the synthetic tool result");
-    };
-    assert_eq!(result.call_id(), interrupted_call);
-    assert!(matches!(
-        result.outcome(),
-        ToolOutcome::Error { message, .. } if message.starts_with("Interrupted by app restart")
-    ));
+    assert_eq!(transcript.len(), 2, "restart does not add a tool result");
+    assert_eq!(transcript[0].message.content(), calls);
+    assert_eq!(transcript[1].message.content(), &[finished]);
+    assert!(
+        store
+            .completed_chat_history(project, seat)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -130,12 +129,7 @@ fn restart_does_not_replay_unconfirmed_rename_over_a_newer_edit() {
             .name,
         "Later"
     );
-    let transcript = store.transcripts_for_run(run).unwrap();
-    let [ContentBlock::ToolResult(result)] = transcript.last().unwrap().message.content() else {
-        panic!("expected interrupted result");
-    };
-    assert_eq!(result.call_id(), call_id);
-    assert!(matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "interrupted"));
+    assert_eq!(store.transcripts_for_run(run).unwrap().len(), 1);
     assert_eq!(
         store.run_record(Some(project), run).unwrap().unwrap().state,
         RunState::Interrupted
