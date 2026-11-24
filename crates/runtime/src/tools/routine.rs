@@ -45,10 +45,7 @@ pub(crate) async fn list_own_routines(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine listing was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) =
         serde_json::from_value::<ListOwnRoutinesArguments>(call.arguments().clone())
@@ -73,8 +70,8 @@ pub(crate) async fn list_own_routines(
             }],
         },
         Err(_) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "could not confirm the saved routines for this seat; do not assume the list is empty".into(),
+            code: "routine_list_failed".into(),
+            message: "Could not load routines for this seat.".into(),
         },
     }
 }
@@ -151,10 +148,7 @@ pub(crate) async fn cancel_own_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine cancellation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) =
         serde_json::from_value::<CancelOwnRoutineArguments>(call.arguments().clone())
@@ -173,8 +167,8 @@ pub(crate) async fn cancel_own_routine(
         Ok(_) => return own_routine_not_found(),
         Err(_) => {
             return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                    message: "routine ownership could not be verified; no cancellation was applied; list your routines before retrying".into(),
+                code: "routine_read_failed".into(),
+                message: "Could not load the routine.".into(),
             };
         }
     };
@@ -182,10 +176,7 @@ pub(crate) async fn cancel_own_routine(
         return cancelled_routine(arguments.routine_id, true);
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine cancellation did not start; no change was applied".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let input = hull_core::DeleteOwnRoutineInput {
         command_id: CommandId::from_uuid(call.id().as_uuid()),
