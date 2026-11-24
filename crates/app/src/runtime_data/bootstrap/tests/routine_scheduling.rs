@@ -75,7 +75,6 @@ impl RoutineProofFixture {
             ),
             project,
             project_name: "Routine proof".into(),
-            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
         };
         Self {
             _directory: directory,

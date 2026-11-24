@@ -1,10 +1,7 @@
 use super::{ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData};
 use hull_core::ProjectId;
 use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
 pub(crate) fn scripted_host_runtime(
@@ -240,7 +237,6 @@ impl RuntimeProjectData {
             ),
             project,
             project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -264,7 +260,6 @@ impl RuntimeProjectData {
             host,
             project,
             project_name: project_name.into(),
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 }
