@@ -379,6 +379,16 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: create a project with a lead, two seats, a pod and a mission; the file appears in the folder with those definitions and no runtime state; delete the app's data folder, reopen the same folder, and the same project, pod, seats and mission are back; editing a seat name in the file shows after reopen; a broken file shows its path and error and the app still opens.
 - Depends on: none. The seat and mission DTOs already exist in hull-core.
 
+**P3-34 Make project results and evidence understandable**, high, simplify, M
+- Evidence: Tayo reports that result screens are confusing (FigCraft thread 81604423873). Project Home shows page counts and ordinal evidence references; the evidence viewer exposes byte ranges and UTF-8 boundaries. Generated evidence is serialized Message JSON but the viewer shows its raw bytes as text. Separate evidence items lack useful human labels.
+- How: follow the live FigCraft result journey. Show readable result and evidence content with meaningful labels and a simple continuation, not transport details. Keep every artifact discoverable, with a plain safe action for unavailable or unsupported content. Remove duplicate App page-shape checks only after public Runtime contract tests guarantee the same properties; retain current-item and stale-request binding.
+- Accept: a completed result with multiple distinct artifacts can be opened, identified, read and continued without exposing JSON, byte offsets or cursors as user-facing machinery; unavailable and non-text evidence have an honest safe path. Tests cover bounded continuation, authorization, revision binding, project and symlink confinement, proof verification and stale responses. Accepting work remains explicit; reading never reruns work.
+
+**P3-35 Simplify Away and return briefing machinery**, high, simplify, M
+- Evidence: Tayo requested an end-to-end cleanup of result, Away and Briefing complexity in FigCraft thread 81604423873. Away answer and continuation and return briefing work are in progress; assess the current paths and live journey rather than adding parallel state or deleting functionality.
+- How: trace user tasks and current App, Runtime and Store paths; remove evidenced duplicate state, validation and transport-facing UI where a simpler existing seam preserves behavior. Follow the live FigCraft briefing. Add pagination only if the trace establishes a required bounded-read contract under GOAL 20. Keep authorization, data integrity, actual decision and basis, continuation and no-replay protections.
+- Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
+
 ## 4. What to keep
 
 **Architecture and runtime**
