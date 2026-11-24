@@ -41,7 +41,6 @@ pub struct DeleteRoutineInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeleteOwnRoutineInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub run: RunId,
