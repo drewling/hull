@@ -1,0 +1,336 @@
+use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
+use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
+use gpui_component::{
+    Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::Input,
+    tooltip::Tooltip,
+};
+use gpui_kit::TestSupportExt;
+
+use super::rows::{self, choice_accessible_label, loading_status, provider_mark};
+use super::{
+    MODEL_ACTION_ICON_SIZE, MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET,
+    MODEL_ICON_SIZE, MODEL_MENU_MAX_WIDTH, MODEL_MENU_PADDING, MODEL_ROW_GAP, MODEL_ROW_HEIGHT,
+    MODEL_ROW_INSET_RIGHT, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed,
+    model_warning,
+};
+
+impl Render for ModelMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_index = self.choices.len();
+        let search_label = if let Some(choice) = self.choices.get(self.selected) {
+            format!(
+                "Search models. Highlighted: {}",
+                choice_accessible_label(choice, self.route_suffix(self.selected).as_deref())
+            )
+        } else if self.selected == settings_index {
+            "Search models. Highlighted: Manage providers…".to_owned()
+        } else {
+            "Search models. No model highlighted".to_owned()
+        };
+        let viewport = window.viewport_size();
+        let keyboard = window.last_input_was_keyboard();
+        let no_provider = self.no_provider_state();
+        let no_search = self.no_search_state();
+        let mut pending_heading = None;
+        let rows: Vec<_> = self
+            .choices
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                if choice.heading.is_some() {
+                    pending_heading = choice.heading.clone();
+                }
+                self.visible(choice, cx)
+                    .then(|| (index, pending_heading.take()))
+            })
+            .collect();
+        let no_models = !no_search
+            && !self.search.read(cx).value().is_empty()
+            && !rows
+                .iter()
+                .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
+        div()
+            .id("model-menu")
+            .when(no_search, |menu| {
+                menu.track_focus(&self.menu_focus).focusable()
+            })
+            .role(gpui::Role::Menu)
+            .aria_label("Choose model")
+            .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
+            .max_h(viewport.height * 0.6)
+            .p(px(MODEL_MENU_PADDING))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .bg(cx.hull_theme().raised)
+            .border_1()
+            .border_color(cx.hull_theme().border)
+            .shadow(vec![crate::theme::menu_shadow()])
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    this.return_focus.focus(window, cx);
+                    cx.emit(DismissEvent);
+                    cx.stop_propagation();
+                }),
+            )
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key == "tab"
+                    && !modifiers.alt
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.function
+                {
+                    cx.emit(DismissEvent);
+                    return;
+                }
+                if modifiers != gpui::Modifiers::default() {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "up" => this.step(false, cx),
+                    "down" => this.step(true, cx),
+                    "enter" => this.activate(this.selected, window, cx),
+                    "space" if this.no_search_state() => this.activate(this.selected, window, cx),
+                    "escape" => {
+                        this.return_focus.focus(window, cx);
+                        cx.emit(DismissEvent);
+                    }
+                    _ => return,
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+            }))
+            .when(!no_search, |menu| {
+                menu.child(
+                    div()
+                        .h(px(MODEL_ROW_HEIGHT))
+                        .flex_shrink_0()
+                        .px(px(spacing::XS))
+                        .border_b_1()
+                        .border_color(cx.hull_theme().border)
+                        .child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .bordered(false)
+                                .focus_bordered(false)
+                                .prefix(
+                                    Icon::new(IconName::Search)
+                                        .size(px(MODEL_ICON_SIZE))
+                                        .text_color(cx.hull_theme().text_muted),
+                                )
+                                .small()
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .aria_label(search_label)
+                                .w_full(),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id("model-menu-results")
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .when(no_provider, |menu| {
+                        menu.child(rows::not_connected_status(cx))
+                    })
+                    .when_some(self.status.clone(), |menu, status| match status {
+                        ModelMenuNotice::SelectionUnavailableWithRoutes => menu,
+                        ModelMenuNotice::Text(status)
+                            if status == crate::model_picker::LOADING_MODEL_STATUS =>
+                        {
+                            menu.child(loading_status(cx))
+                        }
+                        ModelMenuNotice::Text(status)
+                            if status == crate::model_picker::MODEL_DISCOVERY_FAILED
+                                || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT =>
+                        {
+                            menu.child(super::model_warning::discovery_warning(&status, cx))
+                        }
+                        ModelMenuNotice::Text(status) => menu.child(
+                            div()
+                                .id("model-session-status")
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::XS))
+                                .aria_label(status.clone())
+                                .min_w_0()
+                                .whitespace_normal()
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(div().min_w_0().whitespace_normal().child(status.clone()))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(status.clone()).build(window, cx)
+                                }),
+                        ),
+                        ModelMenuNotice::SelectionUnavailableNoRoutes => menu.child(
+                            rows::unavailable_status("Model selection unavailable", None, cx),
+                        ),
+                        ModelMenuNotice::ModelDetailsUnavailable => menu.child(
+                            rows::unavailable_status("Model details unavailable", None, cx),
+                        ),
+                        ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes => {
+                            menu.child(super::model_warning::discovery_warning(
+                                "Model change may have been saved.",
+                                cx,
+                            ))
+                        }
+                        ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes => {
+                            menu.child(rows::unavailable_status(
+                                "Model change unconfirmed",
+                                Some("It may have been saved."),
+                                cx,
+                            ))
+                        }
+                        ModelMenuNotice::ChangeUnconfirmedCurrent => {
+                            menu.child(super::model_warning::discovery_warning(
+                                "Model change unconfirmed. Current selection shown.",
+                                cx,
+                            ))
+                        }
+                        ModelMenuNotice::PendingModelFailed(message) => {
+                            menu.child(super::model_warning::discovery_warning(
+                                message.as_deref().unwrap_or(
+                                    "Couldn’t apply the pending model. Current selection shown.",
+                                ),
+                                cx,
+                            ))
+                        }
+                        ModelMenuNotice::SavedDetailsUnavailable { next_turn } => {
+                            let message = if next_turn {
+                                "Saved for the next turn · details unavailable"
+                            } else {
+                                "Model saved · details unavailable"
+                            };
+                            menu.child(rows::unavailable_status(message, None, cx))
+                        }
+                    })
+                    .when(no_models, |menu| {
+                        // Say what was searched for and offer the one way out, as the approved frame does.
+                        let message = format!("No models match “{}”", self.search.read(cx).value());
+                        menu.child(
+                            div()
+                                .id("model-no-matches")
+                                .role(gpui::Role::Status)
+                                .aria_label(message.clone())
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(spacing::SM))
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(div().min_w_0().truncate().child(message))
+                                .child(
+                                    Button::new("model-search-clear")
+                                        .label("Clear search")
+                                        .xsmall()
+                                        .ghost()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.search.update(cx, |search, cx| {
+                                                search.set_value("", window, cx);
+                                            });
+                                        })),
+                                )
+                                .test_support(),
+                        )
+                    })
+                    .children(rows.into_iter().filter_map(|(index, heading)| {
+                        self.choices.get(index).map(|choice| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_shrink_0()
+                                .when_some(heading, |row, heading| {
+                                    row.child(
+                                        div()
+                                            .h(px(MODEL_HEADING_HEIGHT))
+                                            .flex()
+                                            .items_end()
+                                            .gap(px(MODEL_TAG_PADDING))
+                                            .pb(px(spacing::XXS))
+                                            .pl(px(MODEL_HEADING_INSET))
+                                            .when_some(
+                                                provider_mark(&heading, cx.hull_theme().dark),
+                                                |row, (path, color)| {
+                                                    row.child(
+                                                        gpui::svg()
+                                                            .path(path)
+                                                            .size(px(MODEL_ICON_SIZE))
+                                                            .text_color(gpui::rgb(color))
+                                                            .flex_shrink_0(),
+                                                    )
+                                                },
+                                            )
+                                            .text_size(px(LABEL_SIZE))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(cx.hull_theme().text_faint)
+                                            .child(heading),
+                                    )
+                                })
+                                .pb(px(MODEL_ROW_GAP))
+                                .child(if is_removed(choice) {
+                                    model_warning::removed_notice(choice, cx).into_any_element()
+                                } else {
+                                    self.item(index, choice, cx)
+                                        .child(self.row(index, choice, keyboard, cx))
+                                        .into_any_element()
+                                })
+                        })
+                    }))
+                    .child(
+                        div()
+                            .id("model-menu-divider")
+                            .h(px(MODEL_DIVIDER_HEIGHT))
+                            .w_full()
+                            .mb(px(MODEL_ROW_GAP))
+                            .bg(cx.hull_theme().border),
+                    )
+                    .child(
+                        div()
+                            .id("model-settings")
+                            .role(gpui::Role::MenuItem)
+                            .aria_label("Manage providers…")
+                            .h(px(MODEL_ROW_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .gap(px(spacing::SM))
+                            .pl(px(MODEL_TAG_PADDING))
+                            .pr(px(MODEL_ROW_INSET_RIGHT))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .when(self.selected == settings_index && keyboard, |row| {
+                                row.bg(cx.hull_theme().hover).shadow(vec![
+                                    gpui::BoxShadow::new(
+                                        gpui::Pixels::ZERO,
+                                        gpui::Pixels::ZERO,
+                                        cx.hull_theme().focus.into(),
+                                    )
+                                    .spread_radius(px(spacing::XXXS))
+                                    .inset(),
+                                ])
+                            })
+                            .hover(|row| row.bg(cx.hull_theme().hover))
+                            .cursor_pointer()
+                            .child(
+                                Icon::new(gpui_kit::assets::IconName::SlidersHorizontal)
+                                    .size(px(MODEL_ACTION_ICON_SIZE)),
+                            )
+                            .child("Manage providers…")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.activate(settings_index, window, cx);
+                            }))
+                            .test_support(),
+                    ),
+            )
+    }
+}

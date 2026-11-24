@@ -109,6 +109,13 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
             matches!(view.current_run, Ok(None)) && view.transcript.read(cx).is_empty_hull_chat()
         })
         .await;
+    window
+        .condition(&view, |view, cx| {
+            view.model_picker
+                .as_ref()
+                .is_some_and(|picker| picker.read(cx).label() == "No model selected")
+        })
+        .await;
     assert_eq!(
         data_for_assertion
             .provider_connection_options()

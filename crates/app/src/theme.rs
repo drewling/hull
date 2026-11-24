@@ -7,7 +7,7 @@ pub(crate) fn focus_ring(
     focus: &FocusHandle,
     window: &Window,
     cx: &gpui::App,
-) -> impl IntoElement {
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .track_focus(&focus.clone().tab_stop(true))

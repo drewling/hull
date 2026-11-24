@@ -5,7 +5,7 @@ mod mcp_startup_snapshot;
 mod model_routes;
 mod triage;
 pub(crate) use mcp_startup_snapshot::McpStartupSnapshotState;
-pub(crate) use model_routes::RuntimeModelData;
+pub(crate) use model_routes::{ModelChangeError, RuntimeModelData};
 pub(crate) use triage::TriageRetryError;
 mod portable_project;
 mod project_contexts;

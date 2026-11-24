@@ -56,7 +56,7 @@ prod_lines() {
 }
 metrics() {
   printf 'files_over_600 %s\n' "$(git ls-files 'crates/*.rs' | grep -vE '/tests/|(^|/|_)tests\.rs$|/test_support\.rs$' \
-    | while read -r file; do [ "$(prod_lines "$file")" -le 600 ] || echo x; done | wc -l | tr -d ' ')"
+    | while read -r file; do [ -f "$file" ] || continue; [ "$(prod_lines "$file")" -le 600 ] || echo x; done | wc -l | tr -d ' ')"
   printf 'mod_rs %s\n' "$(git ls-files 'crates/*.rs' | grep -cE '(^|/)mod\.rs$' || true)"
   count path_attr '#\[path' crates
   count for_test_fn 'fn \w+_for_test\b' crates

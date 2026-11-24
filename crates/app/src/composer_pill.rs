@@ -38,9 +38,22 @@ pub(crate) type ModelMenuState = Rc<std::cell::RefCell<Option<Entity<model_menu:
 pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window, &mut App)>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ModelMenuNotice {
+    Text(String),
+    SelectionUnavailableWithRoutes,
+    SelectionUnavailableNoRoutes,
+    ChangeMayHaveBeenSavedWithRoutes,
+    ChangeMayHaveBeenSavedNoRoutes,
+    ChangeUnconfirmedCurrent,
+    PendingModelFailed(Option<String>),
+    ModelDetailsUnavailable,
+    SavedDetailsUnavailable { next_turn: bool },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
-    Retry,
+    RefreshSelection,
     Configured(SeatModelTarget),
     Catalog {
         source_route: hull_runtime::RouteId,
@@ -77,17 +90,27 @@ impl ModelTag {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum ModelPickerChoiceStyle {
+    #[default]
+    Standard,
+    InlineRetry,
+    StandaloneAction,
+}
+
 #[derive(Clone, Default, Eq, PartialEq)]
 pub(crate) struct ModelPickerChoice {
     pub heading: Option<String>,
     pub label: String,
-    pub detail: String,
     /// Safe provider-and-ordinal identity for the configured route, never its route ID.
     pub route_label: Option<String>,
     pub target: Option<ModelChoiceTarget>,
     pub selected: bool,
+    /// Prevents selection when a route is unavailable, without requiring reason copy.
+    pub disabled: bool,
     pub disabled_reason: Option<String>,
     pub tags: Vec<ModelTag>,
+    pub style: ModelPickerChoiceStyle,
 }
 
 #[derive(Clone)]
@@ -189,7 +212,7 @@ pub(crate) struct ComposerStatus {
     pub model_choices: Vec<ModelPickerChoice>,
     pub model_menu_open: bool,
     pub model_menu: ModelMenuState,
-    pub model_menu_status: Option<String>,
+    pub model_menu_status: Option<ModelMenuNotice>,
     pub recovery_notice: Option<ComposerRecoveryNotice>,
     pub error: Option<String>,
     pub error_action: Option<&'static str>,

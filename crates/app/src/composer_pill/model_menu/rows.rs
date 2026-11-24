@@ -2,15 +2,18 @@
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, Context, IntoElement, div, prelude::*, px};
-use gpui_component::{Selectable, list::ListItem, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
 use super::{
-    MODEL_ICON_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
+    MODEL_ACTION_ICON_SIZE, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
+    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
     MODEL_SKELETON_HEIGHT, MODEL_SKELETON_WIDTHS, MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu,
     enabled, is_model,
 };
-use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice};
+use crate::composer_pill::{
+    ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
+};
 use crate::theme::{LABEL_SIZE, META_SIZE, spacing};
 
 impl ModelMenu {
@@ -30,7 +33,10 @@ impl ModelMenu {
             .when(model_choice, |item| {
                 item.aria_toggled(choice.selected.into())
             })
-            .accessibility_label(choice_accessible_label(choice))
+            .accessibility_label(choice_accessible_label(
+                choice,
+                self.route_suffix(index).as_deref(),
+            ))
             .disabled(!enabled(choice))
             .focusable(false)
             .tab_stop(false)
@@ -39,7 +45,7 @@ impl ModelMenu {
     }
 
     /// Shows the safe provider-and-ordinal label when another listed model has the same name.
-    fn route_suffix(&self, index: usize) -> Option<String> {
+    pub(super) fn route_suffix(&self, index: usize) -> Option<String> {
         let choice = self.choices.get(index)?;
         if !is_model(choice) {
             return None;
@@ -61,63 +67,57 @@ impl ModelMenu {
         keyboard: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        if matches!(choice.target, Some(ModelChoiceTarget::Retry)) {
-            return self.retry_row(index, choice, cx).into_any_element();
+        if matches!(choice.target, Some(ModelChoiceTarget::RefreshSelection)) {
+            return self.retry_row(index, choice, keyboard, cx);
         }
         let theme = cx.hull_theme();
-        let highlighted = self.selected == index;
-        let label = choice.label.clone();
-        // The frame shows only the name and its tags; the rest of what is known is in the tooltip.
-        let tooltip = choice_accessible_label(choice);
+        let settings_action = matches!(choice.target, Some(ModelChoiceTarget::OpenSettings));
+        let highlighted = self.selected == index && (!settings_action || keyboard);
+        let left_inset = if settings_action {
+            MODEL_TAG_PADDING
+        } else {
+            MODEL_ROW_INSET_LEFT
+        };
+        let tooltip = choice_accessible_label(choice, self.route_suffix(index).as_deref());
         div()
             .h(px(MODEL_ROW_HEIGHT))
             .w_full()
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .pl(px(MODEL_ROW_INSET_LEFT))
+            .pl(px(left_inset))
             .pr(px(MODEL_ROW_INSET_RIGHT))
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .text_size(px(crate::theme::BODY_SIZE))
             .text_color(theme.text)
-            .when(highlighted, |row| row.bg(theme.hover))
+            .when(highlighted && !(settings_action && keyboard), |row| {
+                row.bg(theme.hover)
+            })
             .hover(|row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
                 row.shadow(vec![
-                    gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
-                        .spread_radius(px(spacing::XXXS))
-                        .inset(),
+                    gpui::BoxShadow::new(
+                        gpui::Pixels::ZERO,
+                        gpui::Pixels::ZERO,
+                        theme.focus.into(),
+                    )
+                    .spread_radius(px(spacing::XXXS))
+                    .inset(),
                 ])
             })
-            .child(
-                div()
-                    .id(("model-choice-label", index))
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(label)
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-            )
-            // Two routes can offer the same model name; the safe provider label stays visible beside it.
+            .child(model_choice_label(index, choice.label.clone(), tooltip))
             .when_some(self.route_suffix(index), |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
-            .children(choice.tags.iter().map(|tag| {
-                div()
-                    .h(px(MODEL_TAG_HEIGHT))
-                    .flex_none()
-                    .px(px(MODEL_TAG_PADDING))
-                    .flex()
-                    .items_center()
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(px(spacing::XXS))
-                    .text_size(px(LABEL_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(tag.label())
-            }))
+            .children(choice.tags.iter().map(|tag| model_tag(tag, cx)))
+            .when(settings_action, |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(MODEL_ACTION_ICON_SIZE))
+                        .text_color(theme.text_muted)
+                        .flex_shrink_0(),
+                )
+            })
             .into_any_element()
     }
 
@@ -125,40 +125,220 @@ impl ModelMenu {
         &self,
         index: usize,
         choice: &ModelPickerChoice,
+        keyboard: bool,
         cx: &Context<Self>,
-    ) -> ListItem {
-        ListItem::new(("model-choice", index))
+    ) -> gpui::AnyElement {
+        match choice.style {
+            ModelPickerChoiceStyle::InlineRetry => {
+                self.inline_retry_row(index, choice, keyboard, cx)
+            }
+            ModelPickerChoiceStyle::StandaloneAction | ModelPickerChoiceStyle::Standard => {
+                self.action_retry_row(index, choice, keyboard, cx)
+            }
+        }
+    }
+
+    fn action_retry_row(
+        &self,
+        index: usize,
+        choice: &ModelPickerChoice,
+        keyboard: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
+        let highlighted = self.selected == index;
+        let row = div()
+            .id(("model-choice", index))
+            .h(px(MODEL_ROW_HEIGHT))
             .w_full()
-            .selected(self.selected == index)
-            .secondary_selected(self.selected == index)
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .px(px(spacing::SM))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
             .text_size(px(META_SIZE))
+            .text_color(theme.text)
+            .when(highlighted && !keyboard, |row| row.bg(theme.hover))
+            .when(highlighted && keyboard, |row| {
+                row.shadow(vec![
+                    gpui::BoxShadow::new(
+                        gpui::Pixels::ZERO,
+                        gpui::Pixels::ZERO,
+                        theme.focus.into(),
+                    )
+                    .spread_radius(px(spacing::XXXS))
+                    .inset(),
+                ])
+            })
+            .hover(|row| row.bg(theme.hover));
+        match choice.style {
+            ModelPickerChoiceStyle::StandaloneAction => row
+                .child(
+                    div()
+                        .id(("model-retry", index))
+                        .debug_selector(|| "model-selection-retry".to_owned())
+                        .child(choice.label.clone()),
+                )
+                .into_any_element(),
+            ModelPickerChoiceStyle::Standard => row.child(choice.label.clone()).into_any_element(),
+            ModelPickerChoiceStyle::InlineRetry => {
+                self.inline_retry_row(index, choice, keyboard, cx)
+            }
+        }
+    }
+
+    fn inline_retry_row(
+        &self,
+        index: usize,
+        choice: &ModelPickerChoice,
+        keyboard: bool,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
+        let highlighted = self.selected == index;
+        div()
+            .min_h(px(MODEL_ROW_HEIGHT))
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(px(spacing::XS))
+            .px(px(spacing::SM))
+            .py(px(spacing::XS))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .text_size(px(META_SIZE))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.status_error)
+            .when(highlighted && !keyboard, |row| row.bg(theme.hover))
+            .when(highlighted && keyboard, |row| {
+                row.shadow(vec![
+                    gpui::BoxShadow::new(
+                        gpui::Pixels::ZERO,
+                        gpui::Pixels::ZERO,
+                        theme.focus.into(),
+                    )
+                    .spread_radius(px(spacing::XXXS))
+                    .inset(),
+                ])
+            })
+            .hover(|row| row.bg(theme.hover))
+            .child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(MODEL_ICON_SIZE))
+                    .text_color(theme.status_error),
+            )
             .child(
                 div()
+                    .min_w_0()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .child(choice.label.clone()),
-                    )
+                    .flex_wrap()
+                    .gap(px(spacing::XXS))
+                    .child(choice.label.clone())
                     .child(
                         div()
                             .id(("model-retry", index))
                             .debug_selector(|| "model-selection-retry".to_owned())
-                            .h(px(crate::theme::CONTROL_HEIGHT_SM))
-                            .px(px(spacing::SM))
-                            .flex()
-                            .items_center()
-                            .border_1()
-                            .border_color(cx.hull_theme().border)
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .underline()
                             .child("Retry"),
                     ),
             )
+            .into_any_element()
     }
+}
+
+fn model_choice_label(index: usize, label: String, tooltip: String) -> impl IntoElement {
+    div()
+        .id(("model-choice-label", index))
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .child(label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+}
+
+fn model_tag(tag: &ModelTag, cx: &Context<ModelMenu>) -> impl IntoElement {
+    let theme = cx.hull_theme();
+    div()
+        .h(px(MODEL_TAG_HEIGHT))
+        .flex_none()
+        .px(px(MODEL_TAG_PADDING))
+        .flex()
+        .items_center()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(px(spacing::XXS))
+        .text_size(px(LABEL_SIZE))
+        .text_color(theme.text_muted)
+        .child(tag.label())
+}
+
+/// The neutral empty-connection heading from the named model-menu frame.
+pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    div()
+        .id("model-not-connected-status")
+        .role(gpui::Role::Status)
+        .aria_label("No provider connected")
+        .h(px(MODEL_NOT_CONNECTED_HEIGHT))
+        .mb(px(super::MODEL_ROW_GAP))
+        .flex()
+        .items_center()
+        .gap(px(MODEL_TAG_PADDING))
+        .pl(px(MODEL_TAG_PADDING))
+        .text_size(px(MODEL_NOT_CONNECTED_LABEL_SIZE))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_faint)
+        .child(
+            Icon::new(gpui_kit::assets::IconName::Plug)
+                .size(px(super::MODEL_ICON_SIZE))
+                .text_color(theme.text_faint),
+        )
+        .child("No provider connected")
+        .test_support()
+}
+
+pub(super) fn unavailable_status(
+    title: &str,
+    detail: Option<&str>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
+    let accessibility =
+        detail.map_or_else(|| title.to_owned(), |detail| format!("{title}. {detail}"));
+    div()
+        .id("model-unavailable-status")
+        .role(gpui::Role::Status)
+        .aria_label(accessibility)
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .px(px(spacing::SM))
+        .py(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .text_color(theme.text_muted)
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(MODEL_ICON_SIZE))
+                        .text_color(theme.status_waiting),
+                )
+                .child(div().min_w_0().child(title.to_owned())),
+        )
+        .when_some(detail, |row, detail| {
+            row.child(
+                div()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_color(theme.text_muted)
+                    .child(detail.to_owned()),
+            )
+        })
+        .test_support()
 }
 
 /// "Checking providers…" with the shared spinner and three placeholder lines while the lists load.
@@ -198,7 +378,10 @@ pub(super) fn loading_status(cx: &App) -> impl IntoElement + use<> {
         .test_support()
 }
 
-pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
+pub(super) fn choice_accessible_label(
+    choice: &ModelPickerChoice,
+    route_suffix: Option<&str>,
+) -> String {
     let mut label = if choice.selected && !enabled(choice) {
         format!("{} · Saved", choice.label)
     } else {
@@ -208,16 +391,18 @@ pub(super) fn choice_accessible_label(choice: &ModelPickerChoice) -> String {
         label.push_str(", ");
         label.push_str(tag.spoken());
     }
-    let detail = choice.route_label.as_ref().map_or_else(
-        || choice.detail.clone(),
-        |route_label| format!("{}, route {route_label}", choice.detail),
-    );
-    if matches!(choice.target, Some(ModelChoiceTarget::Retry)) {
-        "Couldn't load saved selection. Retry".to_owned()
-    } else if let Some(reason) = &choice.disabled_reason {
-        format!("{label}, {detail}, unavailable: {reason}")
+    if let Some(route_suffix) = route_suffix {
+        label.push_str(", ");
+        label.push_str(route_suffix.strip_prefix(" · ").unwrap_or(route_suffix));
+    }
+    if let Some(reason) = &choice.disabled_reason {
+        label.push_str(", ");
+        label.push_str(reason);
+    }
+    if choice.style == ModelPickerChoiceStyle::InlineRetry {
+        format!("{} Retry", choice.label)
     } else {
-        format!("{label}, {detail}")
+        label
     }
 }
 
