@@ -5,10 +5,12 @@ name: Rust CI
 # Docs-only branches skip compiled checks only after matching a fully green main tree.
 on:
   push:
-    # Docs-only changes need no compiled checks and don't wait for the self-hosted runner.
+    # Docs and image-only changes need no compiled checks or self-hosted runner time.
     paths-ignore:
       - "**/*.md"
       - "docs/**"
+      - "**/*.webp"
+      - "**/*.png"
       - "LICENSE"
   workflow_dispatch:
 
