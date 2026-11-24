@@ -165,37 +165,50 @@ pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
     let message = value.pointer("/error/message")?.as_str()?;
     let mut after_bearer = false;
     let mut after_credential_label = false;
-    let words: Vec<String> = message
-        .split_whitespace()
-        .map(|word| {
-            if after_credential_label {
-                after_credential_label = false;
-                after_bearer =
-                    word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic");
-                return "[redacted]".to_owned();
+    let mut source = message.split_whitespace().peekable();
+    let mut words = Vec::new();
+    while let Some(word) = source.next() {
+        if credential_label(word)
+            && source.peek().is_some_and(|separator| {
+                separator
+                    .chars()
+                    .all(|character| matches!(character, ':' | '='))
+            })
+        {
+            source.next();
+            after_credential_label = true;
+            continue;
+        }
+        if after_credential_label {
+            after_credential_label = false;
+            after_bearer =
+                word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic");
+            words.push("[redacted]".to_owned());
+            continue;
+        }
+        if let Some((_label, value)) = credential_assignment(word) {
+            if value.is_empty() {
+                after_credential_label = true;
+                words.push(word.to_owned());
+                continue;
             }
-            if let Some((_label, value)) = credential_assignment(word) {
-                if value.is_empty() {
-                    after_credential_label = true;
-                    return word.to_owned();
-                }
-                after_bearer =
-                    value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic");
-                return "[redacted]".to_owned();
-            }
-            let secret = after_bearer
-                || word.trim_start_matches(['(', '"', '\'']).starts_with("sk-")
-                || word.to_ascii_lowercase().contains("key=");
-            after_bearer = word.eq_ignore_ascii_case("bearer");
-            if secret {
-                "[redacted]".to_owned()
-            } else if word.contains("://") {
-                scrub_provider_url(word)
-            } else {
-                word.to_owned()
-            }
-        })
-        .collect();
+            after_bearer =
+                value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic");
+            words.push("[redacted]".to_owned());
+            continue;
+        }
+        let secret = after_bearer
+            || word.trim_start_matches(['(', '"', '\'']).starts_with("sk-")
+            || word.to_ascii_lowercase().contains("key=");
+        after_bearer = word.eq_ignore_ascii_case("bearer");
+        words.push(if secret {
+            "[redacted]".to_owned()
+        } else if word.contains("://") {
+            scrub_provider_url(word)
+        } else {
+            word.to_owned()
+        });
+    }
     let text: String = words.join(" ").chars().take(300).collect();
     (!text.is_empty()).then_some(text)
 }
@@ -205,8 +218,18 @@ fn credential_assignment(word: &str) -> Option<(&str, &str)> {
     let label = word[..separator].trim_matches(|character: char| {
         !character.is_ascii_alphanumeric() && character != '_' && character != '-'
     });
+    credential_label(label).then_some((
+        &word[..=separator],
+        word[separator + 1..].trim_matches(['"', '\'']),
+    ))
+}
+
+fn credential_label(label: &str) -> bool {
+    let label = label.trim_matches(|character: char| {
+        !character.is_ascii_alphanumeric() && character != '_' && character != '-'
+    });
     let normalized = label.to_ascii_lowercase();
-    let sensitive = [
+    [
         "key",
         "api-key",
         "api_key",
@@ -225,11 +248,7 @@ fn credential_assignment(word: &str) -> Option<(&str, &str)> {
     .any(|marker| normalized == *marker)
         || ["_key", "-key", "_token", "-token", "_secret", "-secret"]
             .iter()
-            .any(|suffix| normalized.ends_with(suffix));
-    sensitive.then_some((
-        &word[..=separator],
-        word[separator + 1..].trim_matches(['"', '\'']),
-    ))
+            .any(|suffix| normalized.ends_with(suffix))
 }
 
 fn scrub_provider_url(word: &str) -> String {
@@ -477,7 +496,7 @@ mod tests {
     #[test]
     fn provider_message_scrubs_credential_headers_and_assignments() {
         let body = serde_json::json!({"error": {"message":
-            "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret API key: exposed-secret More at https://user:password@provider.example/path"
+            "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
         }})
         .to_string();
 
@@ -487,6 +506,9 @@ mod tests {
         assert!(!message.contains("another-secret"));
         assert!(!message.contains("auth-secret"));
         assert!(!message.contains("exposed-secret"));
+        assert!(!message.contains("spaced-secret"));
+        assert!(!message.contains("spaced-password-secret"));
+        assert!(!message.contains("spaced-header-secret"));
         assert!(!message.contains("user:password"));
         assert!(message.contains("provider.example/path"));
         assert!(message.contains("x-api-key: [redacted]"));

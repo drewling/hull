@@ -63,7 +63,7 @@ async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
             "type": "error",
             "error": {
                 "type": wire_error_type,
-                "message": "messages.0.content.0.type: Extra inputs are not permitted; api_key=sk-ant-secret x-api-key: header-secret password=another-secret API key: exposed-secret More at https://user:password@provider.example/path"
+                "message": "messages.0.content.0.type: Extra inputs are not permitted; api_key=sk-ant-secret x-api-key: header-secret password=another-secret API key: exposed-secret api_key = spaced-secret password = spaced-password-secret x-api-key : spaced-header-secret More at https://user:password@provider.example/path"
             }
         })
         .to_string();
@@ -115,6 +115,9 @@ async fn status_errors_are_mapped_and_surface_the_scrubbed_provider_message() {
         assert!(!rendered.contains("header-secret"));
         assert!(!rendered.contains("another-secret"));
         assert!(!rendered.contains("exposed-secret"));
+        assert!(!rendered.contains("spaced-secret"));
+        assert!(!rendered.contains("spaced-password-secret"));
+        assert!(!rendered.contains("spaced-header-secret"));
         assert!(!rendered.contains("user:password"));
         assert!(!rendered.contains("api_key"));
         let mut source = std::error::Error::source(&error);
