@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 mod generation;
 mod manual;
 mod precompact;
+mod projection;
 mod retry;
 
 // Bespoke: its token counts and failures depend on the request and shift between calls.
