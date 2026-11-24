@@ -232,7 +232,6 @@ impl DecisionsView {
                         return false;
                     }
                     if this.state.selected != selected_before_load {
-                        this.invalidate_review_link_activation();
                         this.sync_answer_editor(window, cx);
                     }
                     if let Some(handling) = handling {
@@ -251,7 +250,6 @@ impl DecisionsView {
                         && this.state.selected().is_none()
                     {
                         this.state.select(None);
-                        this.invalidate_review_link_activation();
                         this.sync_answer_editor(window, cx);
                     }
                     this.state.apply_load_metadata(
@@ -367,7 +365,6 @@ impl DecisionsView {
                             this.row_focus_handle.focus(window, cx);
                         }
                         if this.state.selected != selected {
-                            this.invalidate_review_link_activation();
                             this.sync_answer_editor(window, cx);
                         }
                         cx.notify();

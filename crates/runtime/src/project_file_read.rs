@@ -11,10 +11,7 @@ use tokio_util::sync::CancellationToken;
 mod open;
 mod paging;
 pub use open::open as open_project_file;
-pub(crate) use open::{
-    ReviewFileOpenFailure, open_for_review as open_project_file_for_review,
-    open_path as open_project_path,
-};
+pub(crate) use open::open_path as open_project_path;
 
 // JSON can expand a control byte to six bytes. Keep inline text reads small enough for that
 // expansion plus the transcript Message/ToolResult wrapper to fit Store's 1 MiB page budget.

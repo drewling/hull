@@ -2,15 +2,12 @@ use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{
-    CONTROL_HEIGHT, ICON_SIZE, ICON_SIZE_SM, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
-};
+use crate::theme::{CONTROL_HEIGHT, ICON_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::{Icon, IconName};
+use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
 
 mod list;
-mod review_links;
 
 impl DecisionsView {
     pub(super) fn render_inline_answer(
@@ -298,17 +295,9 @@ impl DecisionsView {
                     .text_color(theme.text_muted)
                     .child(format!(
                         "Evidence: {}",
-                        Self::review_file_name(evidence.path.as_str())
+                        review_file_name(evidence.path.as_str())
                     )),
             );
-        }
-        if !request.review_links.is_empty() {
-            content = content.child(self.render_review_links(
-                &request.review_links,
-                request.scope.project(),
-                request.id,
-                cx,
-            ));
         }
         if let Some(banner) = self.notices.banner() {
             content = content.child(
@@ -331,6 +320,12 @@ impl DecisionsView {
         let content = self.render_answers(content, snapshot, window, cx);
         content.children(self.render_correction(cx))
     }
+}
+
+fn review_file_name(path: &str) -> &str {
+    path.rsplit('/')
+        .find(|component| !component.is_empty())
+        .unwrap_or(path)
 }
 
 impl DecisionsView {
