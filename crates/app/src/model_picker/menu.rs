@@ -305,7 +305,11 @@ fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
         .iter()
         .find(|summary| summary.id.as_str() == route_id)?;
     let model = match &selection.pending_route {
-        Some(SeatModelRouteStatus::Configured { model, .. }) if !model.trim().is_empty() => model,
+        Some(SeatModelRouteStatus::Configured {
+            route_id: resolved_route_id,
+            model,
+            ..
+        }) if resolved_route_id.as_str() == route_id && !model.trim().is_empty() => model,
         _ if !summary.model.trim().is_empty() => &summary.model,
         _ => return None,
     };

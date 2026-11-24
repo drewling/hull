@@ -206,6 +206,66 @@ fn failed_pending_notice_disambiguates_duplicate_routes() {
 }
 
 #[test]
+fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
+    let stale_route = RouteId::from("openai:first");
+    let pending_route = RouteId::from("openai:second");
+    let duplicate_route = RouteId::from("openai:third");
+    let settings = HostProviderRouteSettings {
+        route_summaries: vec![
+            ConfiguredRouteSummary {
+                id: stale_route.clone(),
+                provider_id: "first".to_owned(),
+                credential_route: None,
+                model: "stale-model".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                allows_keyless: true,
+                has_credential_metadata: true,
+            },
+            ConfiguredRouteSummary {
+                id: pending_route.clone(),
+                provider_id: "second".to_owned(),
+                credential_route: None,
+                model: "gpt-4.1".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                allows_keyless: true,
+                has_credential_metadata: true,
+            },
+            ConfiguredRouteSummary {
+                id: duplicate_route,
+                provider_id: "third".to_owned(),
+                credential_route: None,
+                model: "gpt-4.1".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                allows_keyless: true,
+                has_credential_metadata: true,
+            },
+        ],
+        ..HostProviderRouteSettings::default()
+    };
+    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+        route_id: pending_route.as_str().to_owned(),
+    });
+    let view = pending_failed_view(
+        pending,
+        Some(settings),
+        Some(hull_runtime::SeatModelRouteStatus::Configured {
+            route_id: stale_route,
+            provider_id: "first".to_owned(),
+            provider_name: "OpenAI".to_owned(),
+            model: "stale-model".to_owned(),
+        }),
+    );
+
+    assert_eq!(
+        pending_failure_message(&view),
+        "Couldn’t apply gpt-4.1 · OpenAI 2. Current selection shown."
+    );
+}
+
+#[test]
 fn failed_pending_notice_uses_generic_copy_for_long_model_names() {
     let long_model = "a-model-name-that-would-overflow-the-status-row";
     let route_id = RouteId::from("anthropic:long");
