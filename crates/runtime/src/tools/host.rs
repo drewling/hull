@@ -372,14 +372,7 @@ async fn execute(
             };
             tool.invoke(context, call.clone(), cancellation)
                 .await
-                .unwrap_or_else(|_| {
-                    let message = if call.name() == "project.ask_user" {
-                        "The question may have been recorded; check the Inbox before retrying."
-                    } else {
-                        "The plan may have been saved; read it before retrying."
-                    };
-                    tool_error("unknown_outcome", message)
-                })
+                .unwrap_or_else(|_| tool_error("tool_failed", "Tool execution failed."))
         }
         "skill" => {
             let Some(crate::ToolBackend::Skill {
