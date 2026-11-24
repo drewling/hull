@@ -846,6 +846,59 @@ fn project_switcher_menu_fits_and_omits_appearance_choices(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        let settings = shell.read(cx).settings_view.clone().unwrap();
+        settings.update(cx, |settings, cx| {
+            settings.select_page(crate::settings_view::SettingsPage::Appearance, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let select = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("System"))
+            .expect("appearance select")
+            .bounds()
+    });
+    window.simulate_click(select.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let dark = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Dark"))
+            .expect("Dark option")
+            .bounds()
+    });
+    window.simulate_click(dark.center(), Modifiers::default());
+    let before = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            shell.read(cx).ui.appearance_override,
+            Some(gpui::WindowAppearance::Dark)
+        );
+        shell.read(cx).ui.increase_contrast
+    });
+    let contrast = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Increase contrast"))
+            .expect("contrast switch")
+            .bounds()
+    });
+    window.simulate_click(contrast.center(), Modifiers::default());
+    window.update(|_, cx| assert_eq!(shell.read(cx).ui.increase_contrast, !before));
+}
+
+#[gpui::test]
 async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {

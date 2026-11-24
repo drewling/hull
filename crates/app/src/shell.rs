@@ -211,6 +211,7 @@ pub struct AppShell {
 #[derive(Default)]
 struct ShellUiState {
     increase_contrast: bool,
+    appearance_override: Option<gpui::WindowAppearance>,
     roster: RosterUiState,
     palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,

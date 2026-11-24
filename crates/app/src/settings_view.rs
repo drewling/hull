@@ -17,6 +17,7 @@ use std::collections::HashMap;
 
 pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
+mod appearance;
 mod mcp;
 mod navigation;
 mod pages;
@@ -38,6 +39,8 @@ pub(crate) enum SettingsEvent {
     RetryRuntime,
     ProviderChanged,
     ReturnToContext,
+    AppearanceChanged(Option<gpui::WindowAppearance>),
+    ContrastChanged(bool),
 }
 
 impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
@@ -64,6 +67,8 @@ pub(crate) struct SettingsView {
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
+    appearance: Option<gpui::WindowAppearance>,
+    increase_contrast: bool,
     inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
@@ -117,10 +122,23 @@ impl SettingsView {
             voice_install: None,
             scroll,
             page: SettingsPage::Providers,
+            appearance: None,
+            increase_contrast: false,
             inline_nav: false,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
         }
+    }
+
+    pub(crate) fn set_appearance(
+        &mut self,
+        appearance: Option<gpui::WindowAppearance>,
+        increase_contrast: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.appearance = appearance;
+        self.increase_contrast = increase_contrast;
+        cx.notify();
     }
 
     pub(crate) fn set_runtime_state(
@@ -273,6 +291,7 @@ impl SettingsView {
                 .provider_profiles
                 .render(self.runtime_starting, cx)
                 .into_any_element(),
+            SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(
                 cx,
                 !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
