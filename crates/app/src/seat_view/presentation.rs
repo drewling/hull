@@ -224,16 +224,10 @@ impl SeatView {
             show_open_folder: self.showing_open_folder(cx),
             glow: self.transcript.read(cx).composer_glow(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
-            model_chip_state: if self.first_run_owns_connect(cx) {
+            model_chip_state: if provider_recovery_primary && self.showing_open_folder(cx) {
                 ModelChipState::Hidden
             } else {
-                picker.map_or(ModelChipState::Quiet, |picker| {
-                    if provider_recovery_primary {
-                        ModelChipState::Quiet
-                    } else {
-                        picker.chip_state()
-                    }
-                })
+                picker.map_or(ModelChipState::Quiet, |picker| picker.chip_state())
             },
             model_choices: picker.map_or_else(Default::default, |picker| picker.choices()),
             model_menu_open: picker.is_some_and(|picker| picker.open),
@@ -389,14 +383,6 @@ impl SeatView {
         }
         self.provider_recovery
             .as_ref()
-            .filter(|recovery| {
-                !(self.showing_first_run(cx)
-                    && matches!(
-                        self.data.provider_recovery_status(),
-                        hull_runtime::ProviderRecoveryStatus::NoRoute
-                    )
-                    && recovery.actions == [super::provider_recovery::Action::OpenSettings])
-            })
             .filter(|_| {
                 self.model_picker.as_ref().is_none_or(|picker| {
                     super::provider_recovery::ready(&self.data, picker.read(cx))
@@ -418,12 +404,10 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
-                inline: (!self.showing_open_folder(cx) || self.first_run_dismissed)
-                    && matches!(
-                        self.data.provider_recovery_status(),
-                        hull_runtime::ProviderRecoveryStatus::NoRoute
-                    )
-                    && recovery.actions == [super::provider_recovery::Action::OpenSettings],
+                inline: matches!(
+                    self.data.provider_recovery_status(),
+                    hull_runtime::ProviderRecoveryStatus::NoRoute
+                ) && recovery.actions == [super::provider_recovery::Action::OpenSettings],
             })
     }
 }

@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement, Keystroke,
-    PathPromptOptions, Render, ScrollHandle, Subscription, Task, WeakFocusHandle, Window,
-    WindowAppearance, div, prelude::*, px,
+    PathPromptOptions, Render, ScrollHandle, Subscription, Task, WeakFocusHandle, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -211,7 +211,6 @@ pub struct AppShell {
 #[derive(Default)]
 struct ShellUiState {
     increase_contrast: bool,
-    appearance_override: Option<WindowAppearance>,
     roster: RosterUiState,
     palette_enter_key_up_pending: bool,
     loading_scroll_handle: ScrollHandle,

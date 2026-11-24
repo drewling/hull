@@ -796,9 +796,7 @@ fn project_switcher_bounds(
 }
 
 #[gpui::test]
-fn project_switcher_menu_fits_at_minimum_window_width_in_light_and_dark(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn project_switcher_menu_fits_and_omits_appearance_choices(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| {
         cx.bind_keys(crate::sidebar::switcher_bindings());
@@ -827,151 +825,24 @@ fn project_switcher_menu_fits_at_minimum_window_width_in_light_and_dark(
         assert!(bounds.origin.x + bounds.size.width <= window_width);
     };
 
-    let (light_bounds, light_window_width) = open_menu(window);
-    assert_fits(light_bounds, light_window_width);
-    window.simulate_keystrokes("escape");
+    let (menu_bounds, window_width) = open_menu(window);
+    assert_fits(menu_bounds, window_width);
     window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            shell
-                .read(cx)
-                .sidebar_switcher_focus
-                .contains_focused(window, cx)
-        );
-    });
-
-    window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.set_appearance_override(Some(gpui::WindowAppearance::Dark), cx);
-            cx.notify();
-        });
-    });
-    let (dark_bounds, dark_window_width) = open_menu(window);
-    assert_fits(dark_bounds, dark_window_width);
-}
-
-#[gpui::test]
-fn project_switcher_escape_closes_appearance_before_parent(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.bind_keys(crate::sidebar::switcher_bindings());
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(crate::MAIN_WINDOW_MIN_WIDTH), px(800.)));
-    let switcher = project_switcher_bounds(window)[0];
-    window.simulate_click(switcher.center(), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    window.simulate_keystrokes("down down right");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let visible = |window: &mut gpui::VisualTestContext, label: &str| {
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some(label))
-        })
-    };
-    assert!(visible(window, "System"));
-    let submenu = window
-        .debug_bounds("project-appearance-menu")
-        .expect("appearance submenu bounds");
-    let window_width = window.update(|window, _| window.bounds().size.width);
-    assert!(submenu.origin.x >= px(0.));
-    assert!(submenu.origin.x + submenu.size.width <= window_width);
-    window.simulate_keystrokes("escape");
-    assert!(!visible(window, "System"));
-    assert!(visible(window, "Appearance"));
-    window.simulate_keystrokes("escape");
-    assert!(!visible(window, "Appearance"));
-    window.update(|window, cx| {
-        assert!(
-            shell
-                .read(cx)
-                .sidebar_switcher_focus
-                .contains_focused(window, cx)
-        );
-    });
-    window.simulate_keystrokes("space");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(visible(window, "Appearance"));
-    window.simulate_keystrokes("down down right down down enter");
-    window.update(|_, cx| {
-        assert_eq!(
-            shell.read(cx).ui.appearance_override,
-            Some(WindowAppearance::Dark)
-        );
-    });
-}
-
-#[gpui::test]
-fn project_switcher_pointer_selects_appearance_and_dismisses_outside(
-    cx: &mut gpui::TestAppContext,
-) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(1280.), px(800.)));
-    let switcher = project_switcher_bounds(window)[0];
-    window.simulate_click(switcher.center(), Modifiers::default());
-    click_switcher_item(window, "Appearance");
-    let dark = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| {
-                item.label() == Some("Dark") && item.role() == Some(gpui::Role::MenuItemCheckBox)
-            })
-            .expect("dark appearance")
-            .bounds()
-    });
-    window.simulate_click(dark.center(), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(
-            shell.read(cx).ui.appearance_override,
-            Some(WindowAppearance::Dark)
-        );
-        assert!(
-            !gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Appearance"))
-        );
-    });
-    window.simulate_click(switcher.center(), Modifiers::default());
-    click_switcher_item(window, "Appearance");
-    window.simulate_click(point(px(1100.), px(700.)), Modifiers::default());
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label() == Some("Appearance"))
-        );
-        assert!(!snapshots.iter().any(|item| item.label() == Some("Dark")));
+        for label in ["Appearance", "System", "Light", "Dark", "Increase contrast"] {
+            assert!(!snapshots.iter().any(|item| item.label() == Some(label)));
+        }
     });
-    window.simulate_click(switcher.center(), Modifiers::default());
-    click_switcher_item(window, "Appearance");
-    click_switcher_item(window, "Add project…");
-    assert!(window.did_prompt_for_paths());
-    window.simulate_path_prompt_response(|_| None);
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            shell
+                .read(cx)
+                .sidebar_switcher_focus
+                .contains_focused(window, cx)
+        );
+    });
 }
 
 #[gpui::test]
@@ -1016,7 +887,7 @@ async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppConte
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots
+            !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Appearance"))
         );
@@ -1217,7 +1088,7 @@ fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
                 && item.checked() == Some(true)
         }));
         assert!(
-            snapshots
+            !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Appearance"))
         );
