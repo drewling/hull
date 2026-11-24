@@ -1,8 +1,9 @@
-//! Non-interactive blocks under the picker search: provider discovery warnings and a removed saved route.
+//! Non-interactive discovery warnings and a removed saved route.
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, IntoElement, div, prelude::*, px};
 use gpui_component::{Icon, IconName};
+use gpui_kit::TestSupportExt;
 
 use super::ModelPickerChoice;
 
@@ -39,7 +40,7 @@ pub(super) fn discovery_warning(message: &str, cx: &App) -> impl IntoElement + u
         )
 }
 
-/// The saved route was removed: subdued text under search, no tag and no action. The stored route
+/// The saved route was removed: subdued text in the menu, no tag and no action. The stored route
 /// stays as it is until the user picks another configured model.
 pub(super) fn removed_notice(choice: &ModelPickerChoice, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -67,13 +68,8 @@ pub(super) fn removed_notice(choice: &ModelPickerChoice, cx: &App) -> impl IntoE
             div()
                 .min_w_0()
                 .whitespace_normal()
-                .child(choice.detail.clone()),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .whitespace_normal()
                 .text_color(theme.text_faint)
                 .child(choice.disabled_reason.clone().unwrap_or_default()),
         )
+        .test_support()
 }

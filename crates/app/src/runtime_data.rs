@@ -4,7 +4,9 @@ pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
     AnswerSubmissionError, HostStartupError, HostStartupIssue, InboxQuery, TriageRetryError,
 };
-pub(crate) use bootstrap::{McpStartupSnapshotState, RuntimeModelData, TranscriptFragmentAssembly};
+pub(crate) use bootstrap::{
+    McpStartupSnapshotState, ModelChangeError, RuntimeModelData, TranscriptFragmentAssembly,
+};
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, RunProvisionalReceiver, SeatMessageResult,
     StartedRun, routines, user_model,

@@ -10,7 +10,7 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{MODEL_DISCOVERY_CHECKING, ModelPicker};
+use super::{LOADING_MODEL_STATUS, ModelMenuNotice, ModelPicker, pending_failure_message};
 use crate::runtime_data::RuntimeModelData;
 
 #[cfg(test)]
@@ -22,7 +22,7 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 struct ReloadRequest {
     data: RuntimeModelData,
     seat: SeatId,
-    inspect_credentials: bool,
+    discover_models: bool,
     discovery_routes: Vec<RouteId>,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
@@ -40,10 +40,12 @@ where
 }
 
 impl ModelPicker {
-    pub(super) fn reload_selection(&mut self, inspect_credentials: bool, cx: &mut Context<Self>) {
+    pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
+        if self.unsettled_write {
+            return;
+        }
         self.cancel_reload();
-        self.credential_notice = None;
-        if inspect_credentials {
+        if discover_models {
             self.discovered_models.clear();
         }
         if !self.open {
@@ -57,14 +59,14 @@ impl ModelPicker {
         };
         self.loading = true;
         self.status = Some(super::LOADING_MODEL_STATUS.to_owned());
-        self.error = None;
+        self.menu_notice = None;
         self.sync_open_menu(cx);
         let settings = self.data.model_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
             .as_ref()
             .ok()
-            .filter(|_| inspect_credentials)
+            .filter(|_| discover_models)
             .map(|settings| {
                 settings
                     .route_summaries
@@ -81,7 +83,7 @@ impl ModelPicker {
         let request = ReloadRequest {
             data: self.data.clone(),
             seat,
-            inspect_credentials,
+            discover_models,
             discovery_routes,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
@@ -110,34 +112,21 @@ async fn run_reload(
     settings: Result<HostProviderRouteSettings, String>,
 ) {
     let selection = load_selection(&request.data, request.seat, cx).await;
-    let observation_target = this
+    let selection_loaded = this
         .update(cx, |this, cx| {
             update_selection(this, &request, selection, settings, cx)
         })
         .ok()
-        .flatten();
-    if !request.discovery_routes.is_empty() && observation_target.is_some() {
+        .is_some_and(|loaded| loaded);
+    if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
         let (models, result) = discover_models(&request, cx).await;
-        if request.discovery_cancellation.is_cancelled() {
-            return;
+        if !request.discovery_cancellation.is_cancelled() {
+            let status = discovery_status(result);
+            this.update(cx, |this, cx| {
+                update_discovered_models(this, &request, models, status, cx);
+            })
+            .ok();
         }
-        let status = discovery_status(result);
-        this.update(cx, |this, cx| {
-            update_discovered_models(this, &request, models, status, cx);
-        })
-        .ok();
-    }
-    if request.discovery_cancellation.is_cancelled() {
-        return;
-    }
-    if let Some((selection, settings)) = observation_target {
-        let notice = observe_credentials(&request, &selection, &settings, cx).await;
-        this.update(cx, |this, cx| {
-            this.credential_notice = Some(notice);
-            this.sync_open_menu(cx);
-            cx.notify();
-        })
-        .ok();
     }
 }
 
@@ -163,45 +152,89 @@ fn update_selection(
     selection: Result<SeatModelSelectionView, String>,
     settings: Result<HostProviderRouteSettings, String>,
     cx: &mut Context<ModelPicker>,
-) -> Option<(SeatModelSelectionView, HostProviderRouteSettings)> {
+) -> bool {
     this.loading = false;
-    let observation_target = match (selection, settings) {
-        (Ok(selection), Ok(settings)) => {
-            if selection.selection.pending_failed {
-                this.saved_notice_pending = false;
-            }
-            this.selection = Some(selection.clone());
-            this.settings = Some(settings.clone());
-            this.status = None;
-            this.error = None;
-            request.inspect_credentials.then_some((selection, settings))
-        }
-        (Err(error), Ok(settings)) => {
-            this.selection = None;
-            this.settings = Some(settings);
-            this.error = Some(error);
-            this.status = None;
-            None
-        }
-        (Err(error), Err(_)) | (Ok(_), Err(error)) => {
+    let selection_loaded = match (selection, settings) {
+        (Ok(selection), settings) => install_selection(this, &selection, settings),
+        (Err(_), Ok(_)) if this.confirmed_write.is_some() => {
             this.selection = None;
             this.settings = None;
-            this.error = Some(error);
+            set_saved_details_unavailable(this);
+            false
+        }
+        (Err(_), Err(_)) if this.confirmed_write.is_some() => {
+            this.selection = None;
+            this.settings = None;
+            set_saved_details_unavailable(this);
+            false
+        }
+        (Err(_), Ok(settings)) => {
+            this.selection = None;
+            this.settings = Some(settings);
+            this.menu_notice = Some(this.selection_unavailable_notice());
             this.status = None;
-            None
+            false
+        }
+        (Err(_), Err(_)) => {
+            this.selection = None;
+            this.settings = None;
+            this.menu_notice = Some(ModelMenuNotice::SelectionUnavailableNoRoutes);
+            this.status = None;
+            false
         }
     };
-    if request.inspect_credentials
+    if request.discover_models
         && this.open
         && !request.discovery_cancellation.is_cancelled()
         && !request.discovery_routes.is_empty()
-        && observation_target.is_some()
+        && selection_loaded
     {
-        this.status = Some(MODEL_DISCOVERY_CHECKING.to_owned());
+        this.status = Some(LOADING_MODEL_STATUS.to_owned());
     }
     this.sync_open_menu(cx);
     cx.notify();
-    observation_target
+    selection_loaded
+}
+
+fn install_selection(
+    this: &mut ModelPicker,
+    selection: &SeatModelSelectionView,
+    settings: Result<HostProviderRouteSettings, String>,
+) -> bool {
+    let route_settings = selection.route_settings.clone().or_else(|| settings.ok());
+    this.selection = Some(selection.clone());
+    this.settings = route_settings.clone();
+    this.confirmed_write = None;
+    this.status = None;
+    this.saved_notice_pending &=
+        selection.selection.pending.is_some() && !selection.selection.pending_failed;
+    if selection.selection.pending_failed {
+        this.saved_notice_pending = false;
+        this.menu_notice = Some(ModelMenuNotice::PendingModelFailed(Some(
+            pending_failure_message(selection),
+        )));
+        false
+    } else if route_settings.is_none() {
+        this.menu_notice = Some(ModelMenuNotice::ModelDetailsUnavailable);
+        false
+    } else {
+        this.menu_notice = None;
+        true
+    }
+}
+
+fn set_saved_details_unavailable(this: &mut ModelPicker) {
+    let next_turn = this.saved_notice_pending
+        && this
+            .confirmed_write
+            .as_ref()
+            .is_some_and(|selection| selection.pending.is_some() && !selection.pending_failed);
+    this.menu_notice = Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn });
+    this.status = Some(if next_turn {
+        "Saved for the next turn · details unavailable".to_owned()
+    } else {
+        "Model saved · details unavailable".to_owned()
+    });
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,23 +323,6 @@ fn update_discovered_models(
     this.status = status.map(str::to_owned);
     this.sync_open_menu(cx);
     cx.notify();
-}
-
-async fn observe_credentials(
-    request: &ReloadRequest,
-    selection: &SeatModelSelectionView,
-    settings: &HostProviderRouteSettings,
-    cx: &mut AsyncApp,
-) -> String {
-    let observation = complete_before_timeout(
-        request.data.observe_seat_model_credentials(request.seat),
-        cx.background_executor().timer(Duration::from_secs(10)),
-    )
-    .await;
-    match observation {
-        Ok(observation) => super::credentials::notice(observation.as_ref(), selection, settings),
-        Err(()) => "Local session: Unknown (lookup timed out)".to_owned(),
-    }
 }
 
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
