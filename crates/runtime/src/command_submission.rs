@@ -1,6 +1,7 @@
 use super::{
     AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
 };
+use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
 
@@ -186,9 +187,13 @@ impl Runtime {
         name: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.store_change(None, None, move |store| {
-            store.rename_project(project, &name)
-        })
+        self.store_change_with_team_definition(
+            project,
+            None,
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| store.rename_project(project, &name),
+        )
         .await?;
         Ok(())
     }
@@ -223,16 +228,22 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let initial_model = self.initial_seat_model()?;
-        self.store_change(Some(project), None, move |store| {
-            store.create_seat_configured(hull_core::CreateSeatInput {
-                project,
-                seat,
-                name,
-                role,
-                actor: hull_core::Actor::User,
-                initial_model,
-            })
-        })
+        self.store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            move |store| {
+                store.create_seat_configured(hull_core::CreateSeatInput {
+                    project,
+                    seat,
+                    name,
+                    role,
+                    actor: hull_core::Actor::User,
+                    initial_model,
+                })
+            },
+        )
         .await?;
         Ok(())
     }

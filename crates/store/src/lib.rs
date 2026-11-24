@@ -41,6 +41,7 @@ mod seat_turn;
 mod seat_view;
 mod seat_working_directory;
 mod team_composition;
+mod team_definition;
 mod todo;
 mod transcript;
 mod usage;
@@ -90,6 +91,10 @@ pub use seat_view::{
 };
 use seat_view::{timestamp_text, validate_project_seat};
 pub use seat_working_directory::SetSeatWorkingDirectoryForRunInput;
+pub use team_definition::{
+    ProjectTeamDefinition, ProjectTeamDefinitionSnapshot, ProjectTeamDefinitionSyncOutcome,
+    ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
+};
 pub use todo::ReplaceSeatTodoPlanInput;
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};

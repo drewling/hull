@@ -32,6 +32,7 @@ mod project_active_work;
 mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_definition;
+mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
@@ -59,6 +60,7 @@ mod routines;
 mod runtime_builder;
 mod runtime_error;
 mod runtime_lifecycle;
+mod team_definition_file;
 use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
@@ -152,6 +154,7 @@ pub use seat_view::{
     SeatMessageExecution, SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
+pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 mod tools;
 mod wake_runtime;
@@ -358,6 +361,7 @@ struct RuntimeInner {
     >,
     project_mutation_lock: Arc<Mutex<()>>,
     project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
+    project_team_definition_issues: Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
     project_file_reads: Mutex<project_edit::ReadLedger>,
     mcp_sessions: Vec<Arc<McpSession>>,
     store_workers: tokio_util::task::TaskTracker,
