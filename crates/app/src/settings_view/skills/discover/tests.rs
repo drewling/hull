@@ -94,7 +94,51 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         remove_action.path(),
         remove_action.label(),
     );
-    window.simulate_click(remove_action.bounds().center(), gpui::Modifiers::default());
+    let mut remove_center = remove_action.bounds().center();
+    // The first simulated click can land before the freshly drawn layout has registered the Remove
+    // handler (CI log: no task started after the click). Re-draw, re-find the action and click
+    // again until the removal visibly starts (busy, a task, an error or an emptied list: an error is never retried over or cleared, so a genuine failure still fails the test below); removing a registration twice is harmless.
+    for attempt in 0..5 {
+        window.simulate_click(remove_center, gpui::Modifiers::default());
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let mut started = false;
+        while std::time::Instant::now() < deadline {
+            window.run_until_parked();
+            started = window.update(|_, cx| {
+                let view = view.read(cx);
+                view.busy
+                    || view.task.is_some()
+                    || view.error.is_some()
+                    || view
+                        .repositories
+                        .as_ref()
+                        .is_some_and(|repositories| repositories.sources.is_empty())
+            });
+            if started {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if started {
+            break;
+        }
+        eprintln!(
+            "Discover Remove click {attempt} did not start the removal; redrawing and retrying"
+        );
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let rendered = crate::notification_test_support::wait_for_rendered_view(
+            &mut window,
+            Duration::from_secs(5),
+            |items| items.iter().any(|item| item.label() == Some("Remove")),
+        )
+        .await;
+        remove_center = rendered
+            .iter()
+            .find(|item| item.label() == Some("Remove"))
+            .unwrap()
+            .bounds()
+            .center();
+    }
     let immediate_state = window.update(|_, cx| {
         let view = view.read(cx);
         (
