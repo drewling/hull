@@ -48,7 +48,7 @@ impl Store {
     ) -> Result<AwayBriefingPage, StoreError> {
         let request = prepare_request(self, input)?;
         let page =
-            self.with_connection(|connection| read_page_transaction(&mut **connection, &request))?;
+            self.with_connection(|connection| read_page_transaction(connection, &request))?;
         let mut items = Vec::with_capacity(page.entries.len());
         for entry in page.entries {
             match entry {
