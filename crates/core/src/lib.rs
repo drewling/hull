@@ -23,8 +23,9 @@ pub mod work;
 pub mod workflows;
 
 pub use away::{
-    AwayBriefing, AwayBriefingInput, AwayInterval, AwayIntervalEnd, AwayPolicy, AwayPolicyEvent,
-    AwayPolicyRevision, BriefingItem, BriefingKind, PresenceMode, SetPresenceInput,
+    AwayBriefing, AwayBriefingInput, AwayBriefingPage, AwayBriefingPageInput, AwayInterval,
+    AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingItem, BriefingKind,
+    PresenceMode, SetPresenceInput,
 };
 pub use context::{RunContext, RunTarget};
 pub use decision_history::{

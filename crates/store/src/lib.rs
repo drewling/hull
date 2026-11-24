@@ -207,6 +207,8 @@ pub enum StoreError {
     WorkNotAuthorized,
     #[error("cursor is invalid for the requested read")]
     InvalidCursor,
+    #[error("Away briefing authorization scope changed; restart from the first page")]
+    AwayBriefingScopeChanged,
     #[error("work execution input is invalid for the requested project")]
     InvalidWorkExecutionInput,
     #[error("work outcome needs bounded nonblank text and valid evidence")]
@@ -221,7 +223,7 @@ pub enum StoreError {
     WorkEvidenceMismatch,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
-    #[error("task-result cursor signing is unavailable")]
+    #[error("cursor signing is unavailable")]
     CursorSigningUnavailable,
     #[error("transcript sequence contains a gap within the requested snapshot")]
     TranscriptGap,
