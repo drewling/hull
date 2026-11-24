@@ -209,6 +209,7 @@ fn rail_tab_stops(
 fn assert_rail_actions(
     shell: &gpui::Entity<AppShell>,
     window: &mut gpui::VisualTestContext,
+    width: f32,
     stops: &[FocusHandle],
     seat_stops: &[FocusHandle],
 ) {
@@ -250,6 +251,20 @@ fn assert_rail_actions(
         "Space must activate the Settings rail item",
     );
 
+    let inbox_focus = if let Some(back) = window.debug_bounds("settings-back") {
+        window.simulate_click(back.center(), gpui::Modifiers::default());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            window.update(|_, cx| shell.read(cx).destination),
+            AppDestination::HullConversation,
+            "Back to Hull must restore the prior context",
+        );
+        prepare_sidebar(shell, window, width >= 960., 0, None);
+        let (current_stops, _) = rail_tab_stops(shell, window, width);
+        current_stops[1].clone()
+    } else {
+        inbox_focus
+    };
     window.update(|window, cx| inbox_focus.focus(window, cx));
     window.simulate_keystrokes("enter");
     assert_eq!(
@@ -264,7 +279,7 @@ fn tab_reaches_rail_at_width(cx: &mut gpui::TestAppContext, width: f32) {
     window.simulate_resize(size(px(width), px(800.)));
     prepare_rail(&shell, window, width);
     let (stops, seat_stops) = rail_tab_stops(&shell, window, width);
-    assert_rail_actions(&shell, window, &stops, &seat_stops);
+    assert_rail_actions(&shell, window, width, &stops, &seat_stops);
 }
 
 fn escape_returns_focus_from_expanded_sidebar_row(
