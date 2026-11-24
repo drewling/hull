@@ -14,13 +14,14 @@ pub(super) fn turn_failure_message(
 ) -> Option<String> {
     match result {
         Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
-            let guidance = if provider_setup_error(error) {
-                "Check the provider in Settings."
-            } else {
-                "Check the transcript before sending again."
-            };
-            Some(format!("{error} {guidance}"))
+            Some(provider_failure_message(error))
         }
+        Ok(Err(
+            error @ (hull_runtime::RuntimeError::ProviderConfigurationUnavailable
+            | hull_runtime::RuntimeError::SeatModelRouteUnavailable
+            | hull_runtime::RuntimeError::UnknownRoute
+            | hull_runtime::RuntimeError::InvalidRouteSet),
+        )) => Some(pre_dispatch_route_failure_message(error)),
         Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => {
             Some(format!("{error} Check the provider in Settings."))
         }
@@ -40,11 +41,40 @@ pub(super) fn turn_failure_message(
         _ => None,
     }
 }
+fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
+    if provider_setup_error(error) {
+        return format!("{error} Check the provider in Settings.");
+    }
+    if matches!(
+        error.failure_kind(),
+        hull_runtime::FailureKind::RateLimited
+            | hull_runtime::FailureKind::InvalidRequest
+            | hull_runtime::FailureKind::ContextWindowExceeded
+            | hull_runtime::FailureKind::UnsupportedCapability
+    ) {
+        return error.to_string();
+    }
+    format!("{error} Check the transcript before sending again.")
+}
+
+fn pre_dispatch_route_failure_message(error: &hull_runtime::RuntimeError) -> String {
+    if matches!(
+        error,
+        hull_runtime::RuntimeError::ProviderConfigurationUnavailable
+    ) {
+        error.to_string()
+    } else {
+        format!("{error} Check the provider in Settings.")
+    }
+}
+
 fn provider_setup_error(error: &hull_runtime::ProviderError) -> bool {
     error.failure_kind() == hull_runtime::FailureKind::Authentication
         || matches!(
             error,
-            hull_runtime::ProviderError::HttpResponse { status: 402, .. }
+            hull_runtime::ProviderError::CredentialStateUnavailable
+                | hull_runtime::ProviderError::KeychainAccessDenied
+                | hull_runtime::ProviderError::HttpResponse { status: 402, .. }
         )
 }
 

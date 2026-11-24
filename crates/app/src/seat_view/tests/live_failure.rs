@@ -43,14 +43,22 @@ fn changed_project_root_failure_explains_how_to_recover() {
 }
 
 #[test]
-fn authentication_provider_failure_directs_to_settings_without_transcript_guidance() {
-    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
-        hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Authentication),
-    )))
-    .expect("provider error notice");
+fn provider_credential_failures_direct_to_settings_without_transcript_guidance() {
+    let errors = [
+        hull_runtime::ProviderError::Authentication,
+        hull_runtime::ProviderError::MissingOAuthProfile,
+        hull_runtime::ProviderError::CredentialStateUnavailable,
+        hull_runtime::ProviderError::KeychainAccessDenied,
+    ];
 
-    assert!(notice.contains("Check the provider in Settings."));
-    assert!(!notice.contains("Check the transcript before sending again."));
+    for error in errors {
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+            hull_runtime::RuntimeError::Provider(error),
+        )))
+        .expect("provider error notice");
+        assert!(notice.contains("Check the provider in Settings."));
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
 }
 
 #[test]
@@ -68,6 +76,43 @@ fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
     assert!(notice.contains("Insufficient credit balance"));
     assert!(notice.contains("Check the provider in Settings."));
     assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn definitive_provider_rejections_do_not_add_transcript_guidance() {
+    let errors = [
+        hull_runtime::ProviderError::RateLimited { retry_after: None },
+        hull_runtime::ProviderError::InvalidRequest,
+        hull_runtime::ProviderError::ContextWindowExceeded,
+        hull_runtime::ProviderError::UnsupportedCapability,
+    ];
+
+    for error in errors {
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+            hull_runtime::RuntimeError::Provider(error),
+        )))
+        .expect("provider error notice");
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
+}
+
+#[test]
+fn pre_dispatch_route_errors_keep_actionable_settings_guidance() {
+    let errors = [
+        hull_runtime::RuntimeError::ProviderConfigurationUnavailable,
+        hull_runtime::RuntimeError::SeatModelRouteUnavailable,
+        hull_runtime::RuntimeError::UnknownRoute,
+        hull_runtime::RuntimeError::InvalidRouteSet,
+    ];
+
+    for error in errors {
+        let expected_error = error.to_string();
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(error)))
+            .expect("pre-dispatch error notice");
+        assert!(notice.contains(&expected_error));
+        assert!(notice.contains("Settings"));
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
 }
 
 #[test]
