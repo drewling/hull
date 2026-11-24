@@ -8,7 +8,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 - Keep one agent loop, tool set, store and transcript for Hull chat, project leads and seats.
 - Agents manage the team. The only manual team control is a seat's provider/model.
 - Build the simplest thing through existing seams. Machinery needs a GOAL item and observed failure; see `docs/RUST.md#machinery`.
-- No migrations in alpha. Start fresh for schema changes; never silently delete user data. Move the old file aside and tell the user.
+- No migrations in alpha. Start fresh for schema changes; move the old file aside and tell the user.
 - A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and nothing resumes by itself.
 - UX bar: Claude Code desktop, ChatGPT desktop and t3code for chat/agent surfaces; Zed and gpui-component for chrome/code organisation.
 - References are learn-only. Write our own code; GPL code (openhuman) is look-only. Dependencies are fine. Name sources in the PR.
@@ -28,7 +28,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 - `cargo nextest run -p <crate>` for each changed crate before pushing.
 - `scripts/check --fast` before pushing; CI runs `scripts/check` in full.
 - Machine-specific target and sccache settings belong in `~/.cargo/config.toml`, never committed.
-- Tests and captures use `--data-dir <scratch>` so they don't overwrite the user's data. Reading or scanning the real data dir is fine whenever it helps (read-only; never print secrets).
+- Tests and captures default to `--data-dir <scratch>`. Using the real data dir is fine when it helps.
 - Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`. Do not commit them to git; attach them to the PR description or a PR comment when taken. Attaching is not required to merge.
 
 ## Code and safety
@@ -41,7 +41,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 - Dependencies flow core <- store/providers/mcp/voice <- runtime <- app/cli. App never names `hull_store` types, including through `hull_runtime` re-exports.
 - No one-use wrappers, traits, builders or helpers; no speculative API; no public item without a production caller. Use full-word names and comments that explain why.
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
-- Never print or commit keys/tokens, or send another product's identity, prompt or headers. The Claude subscription request shape is the exception documented in `DECISIONS.md`.
+- Keep keys and tokens out of commits. The Claude subscription request shape is documented in `DECISIONS.md`.
 - Keep the invariants in `docs/RUST.md#invariants` unless a PR says why one goes.
 
 ## Tests
