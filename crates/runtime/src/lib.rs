@@ -115,8 +115,8 @@ pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
 pub use hull_providers::testing;
 pub use hull_providers::{
-    CredentialRef, Provider, ProviderEffort, ProviderError, ProviderEvent, ProviderFuture,
-    ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
+    CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
+    ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
 };
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,

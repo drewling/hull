@@ -42,6 +42,134 @@ fn changed_project_root_failure_explains_how_to_recover() {
     );
 }
 
+#[test]
+fn provider_credential_failures_direct_to_settings_without_transcript_guidance() {
+    let errors = [
+        hull_runtime::ProviderError::Authentication,
+        hull_runtime::ProviderError::MissingOAuthProfile,
+        hull_runtime::ProviderError::CredentialStateUnavailable,
+        hull_runtime::ProviderError::KeychainAccessDenied,
+    ];
+
+    for error in errors {
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+            hull_runtime::RuntimeError::Provider(error),
+        )))
+        .expect("provider error notice");
+        assert!(notice.contains("Check the provider in Settings."));
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
+}
+
+#[test]
+fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
+    let error = hull_runtime::ProviderError::HttpResponse {
+        status: 402,
+        message: Some("Insufficient credit balance".to_owned()),
+        source: Box::new(hull_runtime::ProviderError::Transient),
+    };
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(error),
+    )))
+    .expect("provider error notice");
+
+    assert!(notice.contains("Insufficient credit balance"));
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn definitive_provider_rejections_do_not_add_transcript_guidance() {
+    let errors = [
+        hull_runtime::ProviderError::RateLimited { retry_after: None },
+        hull_runtime::ProviderError::InvalidRequest,
+        hull_runtime::ProviderError::ContextWindowExceeded,
+        hull_runtime::ProviderError::UnsupportedCapability,
+    ];
+
+    for error in errors {
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+            hull_runtime::RuntimeError::Provider(error),
+        )))
+        .expect("provider error notice");
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
+}
+
+#[test]
+fn pre_dispatch_route_errors_keep_actionable_settings_guidance() {
+    let errors = [
+        hull_runtime::RuntimeError::ProviderConfigurationUnavailable,
+        hull_runtime::RuntimeError::SeatModelRouteUnavailable,
+        hull_runtime::RuntimeError::UnknownRoute,
+        hull_runtime::RuntimeError::InvalidRouteSet,
+    ];
+
+    for error in errors {
+        let expected_error = error.to_string();
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(error)))
+            .expect("pre-dispatch error notice");
+        assert!(notice.contains(&expected_error));
+        assert!(notice.contains("Settings"));
+        assert!(!notice.contains("Check the transcript before sending again."));
+    }
+}
+
+#[test]
+fn other_provider_failure_retains_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Transient),
+    )))
+    .expect("provider error notice");
+
+    assert!(notice.contains("Check the transcript before sending again."));
+    assert!(!notice.contains("Check the provider in Settings."));
+}
+
+#[test]
+fn preflight_authentication_failure_directs_to_settings_without_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::ProviderRoutePreflight(
+            hull_runtime::ProviderError::Authentication,
+        ),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn preflight_credit_failure_directs_to_settings_without_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::ProviderRoutePreflight(
+            hull_runtime::ProviderError::HttpResponse {
+                status: 402,
+                message: Some("Insufficient credit balance".to_owned()),
+                source: Box::new(hull_runtime::ProviderError::Transient),
+            },
+        ),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("Insufficient credit balance"));
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn saved_plan_preflight_failure_does_not_suggest_checking_the_transcript() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::SavedPlanRefreshFailed(Box::new(
+            hull_runtime::RuntimeError::UnknownRoute,
+        )),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("before provider dispatch"));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -176,7 +304,7 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
         assert!(
             !snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
+                .is_some_and(|label| label.contains("The provider returned HTTP 401"))),
             "old error must no longer be shown in the composer"
         );
     });
@@ -311,8 +439,8 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
         assert!(
             snapshots.iter().any(|item| item
                 .label()
-                .is_some_and(|label| label.contains("couldn't verify the provider connection"))),
-            "sanitized authentication failure must be visible"
+                .is_some_and(|label| label.contains("fixture authentication rejected"))),
+            "sanitized provider message must be visible"
         );
         assert!(
             snapshots
