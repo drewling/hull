@@ -174,7 +174,6 @@ async fn approval_survives_triage_only_update_but_not_a_real_answer(
         .unwrap();
     store
         .advance_decision_route(AdvanceDecisionRouteInput {
-            command_id: CommandId::new(),
             decision,
             expected_revision: hull_core::DecisionRevision::FIRST,
             actor: Actor::Seat(seat),
