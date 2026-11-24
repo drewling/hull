@@ -164,24 +164,71 @@ pub(crate) fn provider_message(body: &[u8]) -> Option<String> {
     let value: Value = serde_json::from_slice(body).ok()?;
     let message = value.pointer("/error/message")?.as_str()?;
     let mut after_bearer = false;
-    let words: Vec<&str> = message
+    let mut after_credential_label = false;
+    let words: Vec<String> = message
         .split_whitespace()
         .map(|word| {
+            if after_credential_label {
+                after_credential_label = false;
+                after_bearer =
+                    word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic");
+                return "[redacted]".to_owned();
+            }
+            if let Some((_label, value)) = credential_assignment(word) {
+                if value.is_empty() {
+                    after_credential_label = true;
+                    return word.to_owned();
+                }
+                after_bearer =
+                    value.eq_ignore_ascii_case("bearer") || value.eq_ignore_ascii_case("basic");
+                return "[redacted]".to_owned();
+            }
             let secret = after_bearer
                 || word.trim_start_matches(['(', '"', '\'']).starts_with("sk-")
                 || word.to_ascii_lowercase().contains("key=");
             after_bearer = word.eq_ignore_ascii_case("bearer");
             if secret {
-                "[redacted]"
+                "[redacted]".to_owned()
             } else if word.contains("://") {
-                word.split(['?', '#']).next().unwrap_or_default()
+                word.split(['?', '#']).next().unwrap_or_default().to_owned()
             } else {
-                word
+                word.to_owned()
             }
         })
         .collect();
     let text: String = words.join(" ").chars().take(300).collect();
     (!text.is_empty()).then_some(text)
+}
+
+fn credential_assignment(word: &str) -> Option<(&str, &str)> {
+    let separator = word.find([':', '='])?;
+    let label = word[..separator].trim_matches(|character: char| {
+        !character.is_ascii_alphanumeric() && character != '_' && character != '-'
+    });
+    let normalized = label.to_ascii_lowercase();
+    let sensitive = [
+        "api-key",
+        "api_key",
+        "x-api-key",
+        "x_api_key",
+        "apikey",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "authorization",
+        "cookie",
+        "credential",
+    ]
+    .iter()
+    .any(|marker| normalized == *marker)
+        || ["_key", "-key", "_token", "-token", "_secret", "-secret"]
+            .iter()
+            .any(|suffix| normalized.ends_with(suffix));
+    sensitive.then_some((
+        &word[..=separator],
+        word[separator + 1..].trim_matches(['"', '\'']),
+    ))
 }
 
 /// Reads a successful JSON response without accepting an unbounded provider body.
@@ -403,6 +450,22 @@ mod tests {
             error.to_string(),
             "The provider returned an unexpected response. Try again in a moment."
         );
+    }
+
+    #[test]
+    fn provider_message_scrubs_credential_headers_and_assignments() {
+        let body = serde_json::json!({"error": {"message":
+            "Request failed with x-api-key: secret-value and password=another-secret Authorization: Bearer auth-secret"
+        }})
+        .to_string();
+
+        let message = provider_message(body.as_bytes()).expect("message");
+
+        assert!(!message.contains("secret-value"));
+        assert!(!message.contains("another-secret"));
+        assert!(!message.contains("auth-secret"));
+        assert!(message.contains("x-api-key: [redacted]"));
+        assert!(message.contains("[redacted]"));
     }
 
     #[test]
