@@ -110,8 +110,10 @@ def run_stdio():
                 print(json.dumps(response, separators=(",", ":")), flush=True)
                 mark_stalled_response_attempt_finished(message, "write_returned")
     finally:
-        with open(os.environ["MCP_EXIT_MARKER"], "w", encoding="utf-8"):
-            pass
+        marker = os.environ.get("MCP_EXIT_MARKER")
+        if marker:
+            with open(marker, "w", encoding="utf-8"):
+                pass
         address = os.environ.get("MCP_EXIT_NOTIFY")
         if address:
             host, port = address.rsplit(":", 1)
