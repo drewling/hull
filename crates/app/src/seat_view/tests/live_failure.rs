@@ -43,7 +43,18 @@ fn changed_project_root_failure_explains_how_to_recover() {
 }
 
 #[test]
-fn provider_failure_shows_its_scrubbed_message_and_transcript_guidance() {
+fn authentication_provider_failure_directs_to_settings_without_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Authentication),
+    )))
+    .expect("provider error notice");
+
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
     let error = hull_runtime::ProviderError::HttpResponse {
         status: 402,
         message: Some("Insufficient credit balance".to_owned()),
@@ -55,7 +66,63 @@ fn provider_failure_shows_its_scrubbed_message_and_transcript_guidance() {
     .expect("provider error notice");
 
     assert!(notice.contains("Insufficient credit balance"));
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn other_provider_failure_retains_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::Provider(hull_runtime::ProviderError::Transient),
+    )))
+    .expect("provider error notice");
+
     assert!(notice.contains("Check the transcript before sending again."));
+    assert!(!notice.contains("Check the provider in Settings."));
+}
+
+#[test]
+fn preflight_authentication_failure_directs_to_settings_without_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::ProviderRoutePreflight(
+            hull_runtime::ProviderError::Authentication,
+        ),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn preflight_credit_failure_directs_to_settings_without_transcript_guidance() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::ProviderRoutePreflight(
+            hull_runtime::ProviderError::HttpResponse {
+                status: 402,
+                message: Some("Insufficient credit balance".to_owned()),
+                source: Box::new(hull_runtime::ProviderError::Transient),
+            },
+        ),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("Insufficient credit balance"));
+    assert!(notice.contains("Check the provider in Settings."));
+    assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn saved_plan_preflight_failure_does_not_suggest_checking_the_transcript() {
+    let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+        hull_runtime::RuntimeError::SavedPlanRefreshFailed(Box::new(
+            hull_runtime::RuntimeError::UnknownRoute,
+        )),
+    )))
+    .expect("preflight error notice");
+
+    assert!(notice.contains("before provider dispatch"));
+    assert!(!notice.contains("Check the transcript before sending again."));
 }
 
 #[gpui::test]

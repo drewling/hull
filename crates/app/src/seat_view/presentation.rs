@@ -13,9 +13,21 @@ pub(super) fn turn_failure_message(
     >,
 ) -> Option<String> {
     match result {
-        Ok(Err(hull_runtime::RuntimeError::Provider(error))) => Some(format!(
-            "{error} Check the transcript before sending again."
-        )),
+        Ok(Err(hull_runtime::RuntimeError::Provider(error))) => {
+            let guidance = if provider_setup_error(error) {
+                "Check the provider in Settings."
+            } else {
+                "Check the transcript before sending again."
+            };
+            Some(format!("{error} {guidance}"))
+        }
+        Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => {
+            Some(format!("{error} Check the provider in Settings."))
+        }
+        Ok(Err(hull_runtime::RuntimeError::SavedPlanRefreshFailed(_))) => Some(
+            "The saved work plan could not be read before provider dispatch. Refresh it before trying again."
+                .to_owned(),
+        ),
         Ok(Err(hull_runtime::RuntimeError::ProjectRootChanged)) => Some(
             "Project folder changed or is unavailable. Reopen it before trying again.".to_owned(),
         ),
@@ -28,6 +40,14 @@ pub(super) fn turn_failure_message(
         _ => None,
     }
 }
+fn provider_setup_error(error: &hull_runtime::ProviderError) -> bool {
+    error.failure_kind() == hull_runtime::FailureKind::Authentication
+        || matches!(
+            error,
+            hull_runtime::ProviderError::HttpResponse { status: 402, .. }
+        )
+}
+
 impl SeatView {
     pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor.read(cx).focus_handle(cx).focus(window, cx);
