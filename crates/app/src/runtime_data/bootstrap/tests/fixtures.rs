@@ -146,7 +146,6 @@ impl ComposerStartFixture {
             ),
             project,
             project_name: "Start proof".into(),
-            root_recovery_test_gate: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 

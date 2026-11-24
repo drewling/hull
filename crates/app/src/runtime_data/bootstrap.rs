@@ -120,9 +120,6 @@ pub(crate) enum SeatMessageResult {
     Cleared,
 }
 
-#[cfg(test)]
-type RootRecoveryTestGate = Arc<Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>>;
-
 #[derive(Clone)]
 pub struct RuntimeHostData {
     runtime: Runtime,
@@ -139,8 +136,6 @@ pub struct RuntimeProjectData {
     host: RuntimeHostData,
     project: ProjectId,
     project_name: String,
-    #[cfg(test)]
-    root_recovery_test_gate: RootRecoveryTestGate,
 }
 
 impl std::ops::Deref for RuntimeProjectData {
@@ -508,8 +503,6 @@ impl RuntimeHostData {
             host: self.clone(),
             project,
             project_name: project_name.into(),
-            #[cfg(test)]
-            root_recovery_test_gate: Arc::new(Mutex::new(None)),
         }
     }
 
