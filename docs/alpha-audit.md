@@ -130,7 +130,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P1-09 Away: the app answers ordinary questions as the user would**, blocker, build, M
 - Evidence: Away routing records automatic answers through `ask_user.rs` and `tools/away_decision.rs`; task-backed, project-chat and project-free Host continuation have scripted Runtime coverage. A Host PreToolUse hook that changes answer arguments fails closed because its effective input is not durably bound to the answer transaction. Real-account automatic answering and continuation remain unverified.
 - How: while Away, route waiting questions to the lead that asked (or Hull lead) with bounded, labelled, untrusted profile context; record the answer and basis and ensure every accepted source resumes or reaches an explicit terminal state. Ordinary and low-risk are prompt guidance, not a decision-kind permission gate. The return briefing lists decisions and basis. Reuse existing seams; no new subsystem.
-- Accept: with Away on, questions from task-backed, project-chat/no-task and Host sources are answered and continued exactly once, and the briefing shows decision and basis; Away off still waits in the Inbox.
+- Accept: with Away on, questions from task-backed, project-chat/no-task and Host sources are answered and continued once, with no exactly-once bookkeeping, and the briefing shows decision and basis; Away off still waits in the Inbox.
 - Historical overlap investigation ([#3318](https://github.com/tayoonabule/hull/issues/3318)): prior scratch-gated reports on `5297aac0` remain preserved in the issue. Exact current main commit `7da07ea4addec9484ca344de8fd607855c992d04` passed Rust CI [44628874355](https://github.com/tayoonabule/hull/actions/runs/44628874355); the synthetic test `competing_automatic_claims_for_one_question_produce_one_continuation` races two Store claims for one question, retains one pending winner, then drains/reopens Runtime and verifies one WakeId and one continuation. PR #3633 is test-only; its `OwnerBusy` synchronization does not add production retry. Per the owner decision, #3318 was closed as not reproducible on current code and old history is not an alpha blocker. This test does not replay the original scratch scenario or establish its root cause or possible model-side effects; real-account Away behavior and remaining P1-09 acceptance are unverified.
 
 ### Phase 2: rewrite and collapse
@@ -184,6 +184,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: mint a CommandId once in the app only for user commands held across a pending state (routine create and run-now, decision answer, seat message). Do read-modify-write inside one Store transaction. Keep CAS for drafts, routine edits and the profile, each with a comment naming the race. Use plain keyset paging. About -1.4K LOC.
 - Depends on: the event-journal foundation (old P2-04, shipped via #3177, #3220 and #3261; the compact activity log remains). Its literal performance acceptance, 50k-event loads under 20 ms, is still unverified and stays unchecked.
 - Also (from P2-60): composer clears on accepted send; a failed send restores the text; text typed after the send started is never wiped.
+- Update (24 Nov): with P2-70 (no-replay machinery removed) a CommandId exists only to stop a double-click race on a user edit, never to dedupe replays.
 
 **P2-17 Cancellation and shutdown: one token per run, one TaskTracker**, high, simplify, M
 - Merges: RT-06, RT-16, ARCH-13.
@@ -241,7 +242,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-39 Delete the tests that pin removed machinery, in the same PR as the machinery**, high, delete, L
 - Merges: RT-24, STORE-26, APP-21, TC-15.
 - Evidence: runtime has about 31.5K test LOC across 9 binaries, with 91 names about uncertain, reconcile, replay or admission. Store has 10,661 test LOC and 152 tests, including 10,001-event and 1 MB replay tests and `transaction_replay.rs` (430). App has about 32K test LOC (`routines_view/tests.rs` 889, `wake_consumer/tests.rs` 792, `project_events/tests.rs` 737). In total 83 test names guard admission, cursor or revision behaviour.
-- How: this is a sequencing rule, not a keyword purge. Each Phase 1 and 2 PR deletes its own pinning tests. Keep outcome tests: a run completes, cancel stops work, restart marks the run interrupted and does not re-run the tool, an answered decision resumes work, single-instance, fallback on 429, compaction, read-before-edit, hook veto, routine wake and pipe mode. Move inline test modules over 150 lines into sibling `tests.rs` files. Targets: runtime about 6K, store about 2K, app about 10K test LOC.
+- How: this is a sequencing rule, not a keyword purge. Each Phase 1 and 2 PR deletes its own pinning tests. Keep outcome tests: a run completes, cancel stops work, restart marks the run interrupted (nothing resumes by itself), an answered decision resumes work, single-instance, fallback on 429, compaction, read-before-edit, hook veto, routine wake and pipe mode. Move inline test modules over 150 lines into sibling `tests.rs` files. Targets: runtime about 6K, store about 2K, app about 10K test LOC.
 - Depends on: each machinery item.
 
 #### 2d. App architecture
@@ -264,6 +265,43 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
 - Depends on: P2-14 (AbortOnDrop).
 - Also: delete generation and epoch counters that only re-check a value the same caller just read. Do not delete `destination_generation` (crates/app/src/shell/project_events.rs mission usage) while it suppresses out-of-order results for a superseded destination: P2-17 cancellation does not replace that check. Remove it only with a concrete current-scope or cancellation replacement that preserves the suppression. Keep authorization, no-replay and refusal checks.
+**P2-70 Remove the unknown-outcome and no-replay machinery**, high, delete, M
+- Source: the user's decision (24 Nov): the rule "never rerun an interrupted tool call or sent message" is not wanted. Hull is a harness; it does not track whether an action ran.
+- Evidence: write-ahead effect ledger (three SQLite transactions per tool call), startup reconciliation, interrupted-result bookkeeping, unknown-outcome states in Inbox answers, sends and Away writes, and the tests that pin them (`restart_mid_tool_appends_interrupted_result_and_never_reruns_tool` and similar). Inventory: `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` families A2, A4, C5, E1.
+- How: a run interrupted by quit or crash simply ends as "Interrupted"; on reopen the chat shows that and the user continues or resends. Nothing resumes automatically, so nothing reruns automatically, and nothing records whether a tool "may have run". Delete the ledger, reconciliation, unknown-outcome states and their tests in the same PRs (P2-39 rule). Provider-refused requests are still not retried.
+- Accept: kill the app mid-turn and reopen: the chat shows the turn as interrupted, the message box works, and no tool runs by itself. `grep -ri "unknown.outcome\|reconcil" crates` finds no production code. Net deletion of lines and tests.
+
+**P2-71 Missions, slices and pods: keep, dead simple**, medium, simplify, M
+- Source: the user's decision (24 Nov): missions, slices and pods are how seats are organised; they must not be complicated.
+- Definitions: a pod is a named group of seats. A mission is a name and a goal. A slice is a named piece of a mission with an owner seat and a done/not-done mark. That is all.
+- How: store them in the project's team file (P3-33) and read them from there; delete the extra mission/slice/task state machine, admission/revision/cursor bookkeeping and the mutation-round/snapshot/source-pin machinery around them. The UI shows plain lists (see the FigCraft pages) with add, rename, assign and delete.
+- Accept: create a pod, a mission with two slices, assign a seat to a slice, rename and delete each, all from the UI; the team file shows exactly those names and nothing else; deleting the project folder removes them. Fewer tables, no revision or cursor fields on them.
+- Depends on: P3-33.
+
+**P2-72 Simplify the code under the kept features: Inbox, Away, Learned, Routines**, high, simplify, L
+- Source: the user's decision (24 Nov): Inbox, Away (including "Ask Hull again"), Learned (including the evidence rows and Forget) and Routines all stay; the UI matches FigCraft; the code underneath is simplified wherever it is bigger than the job.
+- Evidence: decisions/Inbox about 10.8k lines, routines about 7.7k, Away/briefing about 2.3k, Learned about 1.3k (master list B2-B5), per-occurrence fingerprints, wake-intent retry ledger, signed briefing cursors, revision cursors.
+- How: implement P2-09 (one mutable row per decision), P2-11 (one routines table, one scheduler loop) and P2-13 (one event stream); plain paging instead of signed cursors; the Away/briefing simplification of P3-35 belongs here; delete what FigCraft no longer shows. Keep every feature the user listed.
+- Accept: each feature still does everything in its FigCraft frames; production lines for these four areas drop by at least a third; no signed cursors, wake-intent ledger or per-occurrence admission remain.
+
+**P2-73 Simplify the code under the kept features: seats, chat, providers, composer, tools**, high, simplify, L
+- Source: the user's decision (24 Nov): seats and chat, model per provider with a default, OAuth sign-in (OpenAI and Claude subscriptions; API keys later), skills, MCP, hooks, web search/fetch, voice and file attach all stay.
+- Evidence: seat view about 14.6k lines (store, runtime, app), provider routing and auth about 3k, two tool systems side by side (`RuntimeTool` and the `ToolBackend` enum plus a 925-line dispatcher), per-operation admission on 88 call sites, per-tool paging/validation/cancel copies.
+- How: follow pi-rust and jcode for auth and tools (P3-27, P3-29, P2-23, P2-24); OAuth sign-in first; delete the plumbing marked C1-C10 in the master list as pages and tools are rebuilt. No new auth tests: one real sign-in per provider by the user is the acceptance.
+- Accept: UI unchanged from FigCraft; one tool system; no per-call admission gate; one run lifecycle module; OpenAI and Claude OAuth sign-in works end to end once when the user signs in.
+
+**P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
+- Source: the user's decision (24 Nov): the command palette and editable shortcuts both stay.
+- Evidence: the palette (about 1.6k lines with the keymap) has no FigCraft frame; shortcut recording and conflict handling run on a custom ActionId system with many raw key handlers (P2-44).
+- How: FigCraft draws the palette frames first; move to GPUI actions and key contexts (P2-44); keep recording, reset and the conflict message; drop everything else.
+- Accept: palette frames exist and the build matches them; a shortcut can be recorded, reset and restored; the custom key-handler count falls to the P2-44 target.
+
+**P2-75 Remove the remaining unrequested pieces**, medium, delete, S-M
+- Source: the user's decisions (24 Nov).
+- Items: project-lead REVOKED state end to end (state, revoke and restore paths, Project Home "no lead" view, disabled Message-lead and Cmd-N, tests, capture seed); the onboarding walkthrough card; the review-link confirmation flows in Inbox; the per-project appearance submenu in the project switcher (light/dark/system is chosen once, in Settings).
+- How: delete code, tests and fixtures together, one small PR per item.
+- Accept: none of those controls or states exists; the matching tests are gone; main stays green.
+
 ### Phase 3: the UX core loop
 
 **Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
@@ -388,6 +426,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: Tayo requested an end-to-end cleanup of result, Away and Briefing complexity in FigCraft thread 81604423873. Away answer and continuation and return briefing work are in progress; assess the current paths and live journey rather than adding parallel state or deleting functionality.
 - How: trace user tasks and current App, Runtime and Store paths; remove evidenced duplicate state, validation and transport-facing UI where a simpler existing seam preserves behavior. Follow the live FigCraft briefing. Add pagination only if the trace establishes a required bounded-read contract under GOAL 20. Keep authorization, data integrity, actual decision and basis, continuation and no-replay protections.
 - Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
+- Update (24 Nov): folded into P2-72 (the user keeps Away and the briefing; the code under them is simplified there).
 
 ## 4. What to keep
 
