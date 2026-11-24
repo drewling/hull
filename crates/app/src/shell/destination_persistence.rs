@@ -70,10 +70,11 @@ impl AppShell {
         host: crate::runtime_data::RuntimeHostData,
         cx: &mut Context<Self>,
     ) {
-        if self.capture_mode
-            || self.destination_restore_task.is_some()
-            || self.destination_restore_finished
-        {
+        #[cfg(test)]
+        if self.capture_mode {
+            return;
+        }
+        if self.destination_restore_task.is_some() || self.destination_restore_finished {
             return;
         }
         let Some(read) = self.destination_read.take() else {

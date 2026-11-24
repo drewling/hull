@@ -142,12 +142,13 @@ impl AppShell {
         let selected_project = self
             .runtime_data
             .as_ref()
-            .map(super::RuntimeProjectData::project)
-            .or_else(|| {
-                self.capture_mode
-                    .then(|| self.sidebar.read(cx).projects().first().map(|item| item.id))
-                    .flatten()
-            });
+            .map(super::RuntimeProjectData::project);
+        #[cfg(test)]
+        let selected_project = selected_project.or_else(|| {
+            self.capture_mode
+                .then(|| self.sidebar.read(cx).projects().first().map(|item| item.id))
+                .flatten()
+        });
         let home = self
             .project_home
             .as_ref()

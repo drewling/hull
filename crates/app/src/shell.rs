@@ -140,6 +140,7 @@ pub struct AppShell {
     settings_return: Option<SettingsReturnState>,
     window_title_is_settings: bool,
     snapshot: SeatRoster,
+    #[cfg(test)]
     capture_mode: bool,
     away: Entity<crate::away::AwayView>,
     sidebar: Entity<Sidebar>,
@@ -333,8 +334,6 @@ impl AppShell {
         let snapshot = SeatRoster::loading("Hull".to_owned());
         #[cfg(test)]
         let capture_mode = launch.fixture.is_some();
-        #[cfg(not(test))]
-        let capture_mode = false;
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
         let appearance_subscription =
@@ -342,29 +341,12 @@ impl AppShell {
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
+        #[cfg(test)]
         if !capture_mode {
-            let shell = cx.entity().downgrade();
-            let window_handle = window.window_handle();
-            cx.on_system_notification_response(move |response, cx| {
-                let Some((project, decision)) =
-                    project_events::parse_decision_notification_tag(&response.tag)
-                else {
-                    return;
-                };
-                // The view or window may already be closed.
-                window_handle
-                    .update(cx, |_, window, cx| {
-                        window.activate_window();
-                        // The view or window may already be closed.
-                        shell
-                            .update(cx, |shell, cx| {
-                                shell.open_notified_decision(project, decision, window, cx);
-                            })
-                            .ok();
-                    })
-                    .ok();
-            });
+            Self::install_decision_notification_response(window, cx);
         }
+        #[cfg(not(test))]
+        Self::install_decision_notification_response(window, cx);
         let increase_contrast = current_increase_contrast(cx);
         let contrast_task = watch_contrast_preference(cx);
         let focus_handle = cx.focus_handle();
@@ -414,6 +396,7 @@ impl AppShell {
             settings_return: None,
             window_title_is_settings: false,
             snapshot,
+            #[cfg(test)]
             capture_mode,
             away,
             away_return_destination: None,
@@ -500,9 +483,12 @@ impl AppShell {
             shell.destination = AppDestination::AwayBriefing;
             shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
+        #[cfg(test)]
         if !shell.capture_mode {
             shell.start_runtime_host(cx);
         }
+        #[cfg(not(test))]
+        shell.start_runtime_host(cx);
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.
             let settings_title = shell.destination == AppDestination::Settings;
@@ -529,9 +515,36 @@ impl AppShell {
         shell
     }
 
+    fn install_decision_notification_response(window: &mut Window, cx: &mut Context<Self>) {
+        let shell = cx.entity().downgrade();
+        let window_handle = window.window_handle();
+        cx.on_system_notification_response(move |response, cx| {
+            let Some((project, decision)) =
+                project_events::parse_decision_notification_tag(&response.tag)
+            else {
+                return;
+            };
+            // The view or window may already be closed.
+            window_handle
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    // The view or window may already be closed.
+                    shell
+                        .update(cx, |shell, cx| {
+                            shell.open_notified_decision(project, decision, window, cx);
+                        })
+                        .ok();
+                })
+                .ok();
+        });
+    }
+
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
-        if self.capture_mode || self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some()
-        {
+        #[cfg(test)]
+        if self.capture_mode {
+            return;
+        }
+        if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
             return;
         }
         self.runtime_startup_details_expanded = false;
