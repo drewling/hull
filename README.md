@@ -48,6 +48,8 @@ When a seat needs you, the question lands in one inbox with who is asking and wh
 
 Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
 
+<img src="assets/readme/root-delegation.webp" width="100%" alt="The light-mode Hull chat after it sent a release-notes check to Reviewer, with a Message to Reviewer row marked Sent and Done and a reply that Reviewer is checking the release notes">
+
 ### A model of how you decide
 
 Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
