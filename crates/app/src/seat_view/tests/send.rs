@@ -656,12 +656,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     window.run_until_parked();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(
-                target,
-                failed_run,
-                "spoken words".to_owned(),
-                None,
-            );
+            view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned(), None);
             view.apply_send_result(Err("temporary send failure".to_owned()), failed_run, cx);
             assert_eq!(view.editor.read(cx).value(), "spoken words");
 
@@ -677,12 +672,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
             assert!(view.composer_notice.is_none());
 
             let completed_run = RunId::new();
-            view.record_pending_sent_draft(
-                target,
-                completed_run,
-                "spoken words".to_owned(),
-                None,
-            );
+            view.record_pending_sent_draft(target, completed_run, "spoken words".to_owned(), None);
             view.apply_run_transition(target, completed_run, RunState::Failed, cx);
             assert_eq!(view.editor.read(cx).value(), "spoken words");
             view.apply_run_transition(target, completed_run, RunState::Completed, cx);
@@ -706,12 +696,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
     let edited_run = RunId::new();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.record_pending_sent_draft(
-                target,
-                edited_run,
-                "submitted text".to_owned(),
-                None,
-            );
+            view.record_pending_sent_draft(target, edited_run, "submitted text".to_owned(), None);
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("newer draft", window, editor_cx);
             });
@@ -1176,6 +1161,116 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
     assert!(admitted.try_recv().is_err());
     send_hull_message(window, &view, "").await;
     fixture.assert_replies_persisted(target, &["Hull replied"]);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn attachment_draft_is_target_scoped_across_seat_view_switches(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+
+    let file_path = fixture.root.path().join("target-draft.txt");
+    std::fs::write(&file_path, "keep this draft").unwrap();
+    select_attachment_path(window, Some(file_path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+
+    let project = hull_core::ProjectId::new();
+    let seat_id = hull_core::SeatId::new();
+    fixture
+        .executor
+        .block_on(fixture.runtime.create_project(
+            project,
+            "Attachment draft project".into(),
+            fixture.root.path().to_owned(),
+        ))
+        .unwrap();
+    fixture
+        .executor
+        .block_on(fixture.runtime.create_seat(
+            project,
+            seat_id,
+            "Builder".into(),
+            "implementer".into(),
+        ))
+        .unwrap();
+    let seat = fixture
+        .executor
+        .block_on(fixture.runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let project_data = RuntimeProjectData::for_test(
+        fixture.runtime.clone(),
+        fixture.executor.handle().clone(),
+        project,
+        "Attachment draft project",
+    );
+    let other_target = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    let host_data = fixture.data.clone();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                host_data.clone(),
+                other_target,
+                Some((project_data, seat)),
+                window,
+                cx,
+            )
+            .expect("the other project seat is valid");
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.target == other_target && view.attachment.is_none()
+        })
+        .await;
+
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(host_data, target, None, window, cx)
+                .expect("the Hull target is valid");
+        });
+    });
+    window
+        .condition(&view, |view, _| {
+            view.target == target
+                && view
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|attachment| attachment.contents == "keep this draft")
+        })
+        .await;
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .is_empty(),
+        "switching views must not persist an unsent attachment"
+    );
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

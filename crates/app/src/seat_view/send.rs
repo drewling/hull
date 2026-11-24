@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use gpui::Context;
 use hull_core::RunId;
+
+use crate::runtime_data::PendingAttachment;
 
 use super::{
     MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send,
@@ -8,9 +12,13 @@ use super::{
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
-        let attachment = self.attachment.clone();
+        let attachment = self
+            .data
+            .composer_attachments()
+            .get(self.target.project, self.target.seat);
+        self.attachment = attachment.clone();
         let message =
-            super::attachment::message_with_attachment(&submitted_draft, attachment.as_ref());
+            super::attachment::message_with_attachment(&submitted_draft, attachment.as_deref());
         if message.trim().is_empty()
             || self.attachment_task.is_some()
             || self.composer_sending
@@ -45,11 +53,12 @@ impl SeatView {
         self.attachment_error = None;
         self.attachment_error_retry = false;
         let run = RunId::new();
-        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment);
+        self.record_pending_sent_draft(self.target, run, submitted_draft, attachment.clone());
         self.composer_sending = true;
         self.composer_error = None;
         self.composer_notice = None;
         let data = self.data.clone();
+        let attachment_drafts = data.composer_attachments().clone();
         let project_seat = self.project_seat.clone();
         let target = self.target;
         let schedule = self.project_lead == Some(true) && self.schedule_selected;
@@ -76,6 +85,11 @@ impl SeatView {
                 data.send_seat_message(target, project_seat, message, submitted_run)
                     .await
             };
+            if result.is_ok()
+                && let Some(attachment) = attachment.as_ref()
+            {
+                attachment_drafts.remove_if_matches(target.project, target.seat, attachment);
+            }
             // The view or window may already be closed.
             window_handle
                 .update(cx, |_, _, cx| {
@@ -98,7 +112,7 @@ impl SeatView {
         target: SeatViewTarget,
         run: RunId,
         text: String,
-        attachment: Option<super::attachment::PendingAttachment>,
+        attachment: Option<Arc<PendingAttachment>>,
     ) {
         self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
         self.pending_sent_drafts.push(PendingSentDraft {
@@ -162,14 +176,7 @@ impl SeatView {
                     pending.run = started.run;
                     let pending = pending.clone();
                     self.clear_submitted_draft(&pending, cx);
-                    if pending.attachment.is_some()
-                        && self.target == pending.target
-                        && self.composer_send_generation == pending.send_generation
-                        && self.attachment == pending.attachment
-                    {
-                        self.attachment = None;
-                        self.attachment_error = None;
-                    }
+                    self.clear_submitted_attachment(&pending);
                 }
                 self.attach_started_run(started, None, cx);
             }
@@ -198,6 +205,27 @@ impl SeatView {
         {
             let pending = self.pending_sent_drafts.remove(index);
             self.clear_submitted_draft(&pending, cx);
+            self.clear_submitted_attachment(&pending);
+        }
+    }
+
+    fn clear_submitted_attachment(&mut self, pending: &PendingSentDraft) {
+        let Some(attachment) = pending.attachment.as_ref() else {
+            return;
+        };
+        self.data.composer_attachments().remove_if_matches(
+            pending.target.project,
+            pending.target.seat,
+            attachment,
+        );
+        if self.target == pending.target
+            && self
+                .attachment
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, attachment))
+        {
+            self.attachment = None;
+            self.attachment_error = None;
         }
     }
 

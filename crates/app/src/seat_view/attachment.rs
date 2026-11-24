@@ -1,16 +1,12 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 use gpui::{Context, PathPromptOptions, Window};
+
+use crate::runtime_data::PendingAttachment;
 
 use super::SeatView;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct PendingAttachment {
-    pub(super) display_name: String,
-    pub(super) contents: String,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AttachmentError {
@@ -168,6 +164,12 @@ impl SeatView {
                 view.attachment_task = None;
                 match result {
                     Ok(attachment) => {
+                        let attachment = Arc::new(attachment);
+                        view.data.composer_attachments().set(
+                            target.project,
+                            target.seat,
+                            attachment.clone(),
+                        );
                         view.attachment = Some(attachment);
                         view.attachment_error = None;
                         view.attachment_error_retry = false;
@@ -188,6 +190,9 @@ impl SeatView {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
+        self.data
+            .composer_attachments()
+            .remove(self.target.project, self.target.seat);
         self.attachment = None;
         self.attachment_error = None;
         self.attachment_error_retry = false;

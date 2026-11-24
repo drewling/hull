@@ -68,6 +68,10 @@ fn dismiss_focused_model_menu(menu: &ModelMenuState, window: &mut Window, cx: &m
 }
 
 impl Composer {
+    pub(crate) fn focus_attachment_button(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.attach_file.focus(window, cx);
+    }
+
     pub(super) fn unavailable_picker_policy(&self) -> UnavailablePickerPolicy {
         if self.status.model_chip_state == ModelChipState::Unavailable
             && self.status.recovery_notice.as_ref().is_some_and(|notice| {
