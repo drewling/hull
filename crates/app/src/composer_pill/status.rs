@@ -4,7 +4,7 @@ use crate::hull_spinner::hull_spinner;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use gpui::AnyElement;
 use gpui_component::{
-    Sizable,
+    Disableable, Sizable,
     button::Button,
     menu::{PopupMenu, PopupMenuItem},
     popover::Popover,
@@ -303,10 +303,11 @@ impl Composer {
             None
         } else if notice.busy {
             Some(
-                div()
-                    .flex_shrink_0()
-                    .text_color(theme.text_muted)
-                    .child(notice.action_label.clone())
+                Button::new(format!("{id_prefix}.recovery-busy"))
+                    .accessibility_label("Refreshing provider settings")
+                    .label(notice.action_label.clone())
+                    .small()
+                    .disabled(true)
                     .into_any_element(),
             )
         } else if let (Some(focus), [_]) = (focus, notice.actions.as_slice()) {
