@@ -233,7 +233,11 @@ fn hydrate_decision(
     candidate: Candidate,
     start: i64,
 ) -> Result<PageEntry, StoreError> {
-    let project = candidate.project_id.as_deref().map(parse_id).transpose()?;
+    let project = candidate
+        .project_id
+        .as_deref()
+        .map(parse_id::<ProjectId>)
+        .transpose()?;
     let reference = candidate.reference.ok_or(StoreError::MalformedRecord)?;
     let row = transaction
         .query_row(
