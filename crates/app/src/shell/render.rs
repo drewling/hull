@@ -65,8 +65,16 @@ impl Render for AppShell {
         {
             notices.push(RUNTIME_STARTUP_SUMMARY.to_owned());
         }
+        #[cfg(test)]
         if !self.capture_mode
             && self.destination_restore_overridden
+            && !self.destination_restore_finished
+            && self.destination_writer.is_none()
+        {
+            notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
+        }
+        #[cfg(not(test))]
+        if self.destination_restore_overridden
             && !self.destination_restore_finished
             && self.destination_writer.is_none()
         {

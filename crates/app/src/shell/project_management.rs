@@ -369,6 +369,7 @@ impl AppShell {
     }
 
     pub(super) fn request_project_load(&mut self, cx: &mut Context<Self>) {
+        #[cfg(test)]
         if self.capture_mode {
             return;
         }
