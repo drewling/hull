@@ -121,7 +121,7 @@ Allowed only when all three hold:
 profile text). Ratchets: `command_id_new`, `source_revision_new`, `const_max`.
 
 ## Invariants
-These are load-bearing. A PR that removes one needs the owner. Each names the behaviour test that
+These are load-bearing. A PR that removes one says why. Each names the behaviour test that
 fails if it breaks (paths under `crates/`):
 1. File edits and patches reject files changed since the authorized read. Test: `project_edit_rejects_a_file_changed_after_the_authorized_read` (runtime/src/tests/project_file_tools.rs). Mutation serialization uses a shared synchronous mutex only inside blocking work; no mutex spans `.await`.
 2. File writes are atomic (temp file + rename).
