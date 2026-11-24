@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn send_message_reports_definite_rejection_before_persistence() {
+async fn send_message_reports_failure_without_resending() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with_tools(
         root.path(),
@@ -27,7 +27,7 @@ async fn send_message_reports_definite_rejection_before_persistence() {
     let outcome = crate::tools::messaging::send_message(&runtime, context.clone(), &call).await;
     assert!(
         matches!(outcome, ToolOutcome::Error { ref code, ref message }
-        if code == "send_failed" && message == "The message was not saved.")
+        if code == "send_failed" && message == "Message sending did not complete. Do not automatically resend.")
     );
     let invalid = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
