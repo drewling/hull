@@ -294,6 +294,7 @@ impl Runtime {
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
                 project_mutation_lock: Arc::new(Mutex::new(())),
                 project_roots: Mutex::new(HashMap::new()),
+                project_team_definition_issues: Mutex::new(HashMap::new()),
                 project_file_reads: Mutex::new(project_edit::ReadLedger::default()),
                 mcp_sessions,
                 store_workers,

@@ -1,6 +1,9 @@
 use hull_core::{ProjectId, ProjectLeadDesignation, RunId, SeatId};
 use hull_store::ProjectLeadProvision;
 
+use crate::team_definition_file::{
+    ProjectTeamDefinitionWritePolicy, ProjectTeamDefinitionWriteStatus,
+};
 use crate::{Runtime, RuntimeError};
 
 impl Runtime {
@@ -39,28 +42,31 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let seat = SeatId::new();
         let initial_model = self.initial_seat_model()?;
-        let inner = self.inner.clone();
-        self.store_call(move |store| {
-            let provision = if let Some(caller) = caller {
-                store.ensure_project_lead_for_run_owner(
-                    project,
-                    seat,
-                    initial_model.as_ref(),
-                    caller,
-                )?
-            } else {
-                store.ensure_project_lead(project, seat, initial_model.as_ref())?
-            };
-            if provision.created {
-                drop(inner.changes.send(crate::RuntimeChange::Data {
-                    project: Some(project),
-                    decision: None,
-                }));
-                inner.routine_scheduler_changed.notify_one();
-            }
-            Ok(provision)
-        })
-        .await
+        let preparation = self.prepare_project_team_definition(project).await?;
+        let provision = self
+            .store_call(move |store| {
+                if let Some(caller) = caller {
+                    store.ensure_project_lead_for_run_owner(
+                        project,
+                        seat,
+                        initial_model.as_ref(),
+                        caller,
+                    )
+                } else {
+                    store.ensure_project_lead(project, seat, initial_model.as_ref())
+                }
+            })
+            .await?;
+        if provision.created {
+            self.write_project_team_definition_after_change(
+                project,
+                preparation,
+                ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+            )
+            .await?;
+            self.notify_project_team_definition_change(Some(project));
+        }
+        Ok(provision)
     }
 
     /// Restores a revoked project with a fresh dedicated lead seat.
@@ -77,19 +83,38 @@ impl Runtime {
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let seat = SeatId::new();
         let initial_model = self.initial_seat_model()?;
-        let inner = self.inner.clone();
-        self.store_call(move |store| {
-            let provision = store.restore_project_lead(project, seat, initial_model.as_ref())?;
-            if provision.created {
-                drop(inner.changes.send(crate::RuntimeChange::Data {
-                    project: Some(project),
-                    decision: None,
-                }));
-                inner.routine_scheduler_changed.notify_one();
+        let preparation = self.prepare_project_team_definition(project).await?;
+        let provision = self
+            .store_call(move |store| {
+                store.restore_project_lead(project, seat, initial_model.as_ref())
+            })
+            .await?;
+        if provision.created {
+            let status = self
+                .write_project_team_definition_after_change(
+                    project,
+                    preparation,
+                    ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+                )
+                .await?;
+            let write_failed_against_valid_file = matches!(
+                status,
+                ProjectTeamDefinitionWriteStatus::Failed {
+                    kind: crate::ProjectTeamDefinitionIssueKind::SyncWriteFailed,
+                    file_valid: true,
+                }
+            );
+            if write_failed_against_valid_file {
+                if let Some(restored_lead) = provision.designation.seat {
+                    self.store_call(move |store| store.revoke_project_lead(project, restored_lead))
+                        .await?;
+                }
+                self.notify_project_team_definition_change(Some(project));
+                return Err(RuntimeError::ProjectTeamDefinitionSyncFailed);
             }
-            Ok(provision)
-        })
-        .await
+            self.notify_project_team_definition_change(Some(project));
+        }
+        Ok(provision)
     }
 
     /// Transfers lead authority through a trusted host lifecycle path.
@@ -104,9 +129,13 @@ impl Runtime {
         expected_current: SeatId,
         next_lead: SeatId,
     ) -> Result<(), RuntimeError> {
-        self.store_change(Some(project), None, move |store| {
-            store.transfer_project_lead(project, expected_current, next_lead)
-        })
+        self.store_change_with_team_definition(
+            project,
+            Some(project),
+            None,
+            ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+            move |store| store.transfer_project_lead(project, expected_current, next_lead),
+        )
         .await
         .map(|_| ())
     }

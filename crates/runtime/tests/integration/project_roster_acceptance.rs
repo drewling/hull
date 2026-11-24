@@ -245,6 +245,92 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     assert!(input.contains("Inspect the issue"));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The regression must exercise the failed write, tool result, and later reconciliation on one Runtime."
+)]
+async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new().unwrap();
+    let (seat, task, pod) = (SeatId::new(), TaskId::new(), hull_core::PodId::new());
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "create-seat",
+            "project.create_seat",
+            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue", "pod":pod}),
+        ),
+        text_turn("Finished"),
+    ]));
+    let (runtime, project, route, store) = drain_fixture_at_with_store(
+        &root,
+        provider.clone(),
+        |project| vec![ToolRegistration::project_create_seat(project)],
+        (seat, task),
+        ProjectId::new(),
+    )
+    .await;
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project,
+            pod,
+            name: "Build".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    runtime.project_roster(project, 100).await.unwrap();
+
+    let team_directory = root.path().join(".hull");
+    let team_file = team_directory.join("team.toml");
+    let original = std::fs::read(&team_file).unwrap();
+    std::fs::set_permissions(&team_directory, std::fs::Permissions::from_mode(0o555)).unwrap();
+    runtime
+        .generate(
+            seat,
+            SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(128),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Create a helper in the Build pod".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    std::fs::set_permissions(&team_directory, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(std::fs::read(&team_file).unwrap(), original);
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(
+            |block| matches!(block, ContentBlock::ToolResult(result)
+            if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, message }
+                if code == "project_team_definition_sync_failed" && message.contains("unassigned")))
+        ))
+    });
+    let roster = runtime.project_roster(project, 100).await.unwrap();
+    assert!(
+        roster
+            .seats
+            .iter()
+            .any(|seat| seat.name == "Helper" && seat.pod.is_none())
+    );
+    assert!(
+        std::fs::read_to_string(team_file)
+            .unwrap()
+            .contains("name = \"Helper\"")
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn task_result_survives_an_unrelated_oversized_user_message() {
     let root = TempDir::new().unwrap();
@@ -831,10 +917,23 @@ async fn drain_fixture_at(
     (seat, task): (SeatId, TaskId),
     project: ProjectId,
 ) -> (Runtime, ProjectId, RouteId) {
+    let (runtime, project, route, _) =
+        drain_fixture_at_with_store(root, provider, tools, (seat, task), project).await;
+    (runtime, project, route)
+}
+
+async fn drain_fixture_at_with_store(
+    root: &TempDir,
+    provider: Arc<ScriptedProvider>,
+    tools: fn(ProjectId) -> Vec<ToolRegistration>,
+    (seat, task): (SeatId, TaskId),
+    project: ProjectId,
+) -> (Runtime, ProjectId, RouteId, Store) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
+        store.clone(),
         root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
@@ -864,7 +963,7 @@ async fn drain_fixture_at(
         .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
-    (runtime, project, route)
+    (runtime, project, route, store)
 }
 
 #[tokio::test]
@@ -1332,7 +1431,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         tool_turn(
             "bounded",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":3}),
+            serde_json::json!({"project_id":target, "max_entries":4}),
         ),
         tool_turn(
             "escape",
@@ -1358,7 +1457,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         tool_turn(
             "hull",
             "project.list_dir",
-            serde_json::json!({"project_id":target, "max_entries":3}),
+            serde_json::json!({"project_id":target, "max_entries":4}),
         ),
         text_turn("hull done"),
         tool_turn(
@@ -1435,7 +1534,7 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
         let outcomes = requests[5].messages.iter().flat_map(Message::content).filter_map(|block| {
             if let ContentBlock::ToolResult(result) = block { Some(result.outcome()) } else { None }
         }).collect::<Vec<_>>();
-        assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))));
+        assert!(matches!(outcomes.first(), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("alpha.txt") && text.contains("entries omitted")))), "first list result: {:?}", outcomes.first());
         assert!(matches!(outcomes.get(1), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
         assert!(matches!(outcomes.get(2), Some(hull_core::ToolOutcome::Success { content }) if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("source.txt")))));
         assert!(matches!(outcomes.get(3), Some(hull_core::ToolOutcome::Error { code, .. }) if code == "project_unavailable"));

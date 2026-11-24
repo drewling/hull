@@ -25,6 +25,7 @@ tracing.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 serde_yaml_ng.workspace = true
 sha1_smol.workspace = true
 sha2.workspace = true

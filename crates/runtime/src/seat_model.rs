@@ -1,3 +1,4 @@
+use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{
     ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, SourceRevision,
@@ -78,11 +79,26 @@ impl Runtime {
     ) -> Result<SeatModelSelection, RuntimeError> {
         let project = project.into();
         let route = initial_model(registry);
-        self.store_call(move |store| match route {
-            Some(route) => store.pin_default_seat_model(project, seat, &route),
-            None => store.seat_model_selection(project, seat),
-        })
-        .await
+        match (project, route) {
+            (Some(project), Some(route)) => {
+                self.store_change_with_team_definition(
+                    project,
+                    Some(project),
+                    None,
+                    ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
+                    move |store| store.pin_default_seat_model(Some(project), seat, &route),
+                )
+                .await
+            }
+            (project, Some(route)) => {
+                self.store_call(move |store| store.pin_default_seat_model(project, seat, &route))
+                    .await
+            }
+            (project, None) => {
+                self.store_call(move |store| store.seat_model_selection(project, seat))
+                    .await
+            }
+        }
     }
 
     /// Lists model identifiers and reports only provider-guaranteed pagination completeness.
@@ -273,11 +289,34 @@ impl Runtime {
         }
         let registry = self.route_registry_snapshot()?;
         resolve_target_route(&registry, &target)?;
-        self.store_change(project, None, {
-            let target = target.clone();
-            move |store| store.request_seat_model_change(project, seat, expected_revision, target)
-        })
-        .await
+        match project {
+            Some(project_id) => {
+                self.store_change_with_team_definition(
+                    project_id,
+                    Some(project_id),
+                    None,
+                    ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
+                    {
+                        let target = target.clone();
+                        move |store| {
+                            store.request_seat_model_change(
+                                Some(project_id),
+                                seat,
+                                expected_revision,
+                                target,
+                            )
+                        }
+                    },
+                )
+                .await
+            }
+            None => {
+                self.store_change(None, None, move |store| {
+                    store.request_seat_model_change(None, seat, expected_revision, target)
+                })
+                .await
+            }
+        }
     }
 }
 

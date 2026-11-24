@@ -131,8 +131,35 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<ProjectRoster, RuntimeError> {
+        self.project_roster_with_team_definition_issue(project, limit)
+            .await
+            .map(|(roster, _)| roster)
+    }
+
+    /// Reads the project roster and any safe team-file issue category for Project Home.
+    ///
+    /// # Errors
+    /// Returns a Store error if the project is absent or the requested limit is invalid, and a
+    /// Runtime error if shutdown or Store worker admission prevents the read.
+    pub async fn project_roster_with_team_definition_issue(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<(ProjectRoster, Option<crate::ProjectTeamDefinitionIssueKind>), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.project_roster_internal(project, limit).await
+        match self.prepare_project_team_definition(project).await {
+            Ok(_) | Err(RuntimeError::ProjectRootChanged) => {}
+            Err(error) => return Err(error),
+        }
+        let roster = self.project_roster_internal(project, limit).await?;
+        let issue = self
+            .inner
+            .project_team_definition_issues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&project)
+            .copied();
+        Ok((roster, issue))
     }
 
     pub(super) async fn project_roster_internal(

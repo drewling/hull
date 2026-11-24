@@ -63,6 +63,7 @@ sha2 = { version = "=0.11.1", default-features = false }
 sherpa-onnx = { version = "=2.0.0", default-features = false }
 tar = "=0.4.46"
 tempfile = "=3.27.0"
+toml = "=0.8.23"
 thiserror = "=2.0.21"
 tracing = "=0.1.44"
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["env-filter", "fmt"] }
