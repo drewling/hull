@@ -452,7 +452,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] No secrets appear in transcripts, logs, error text or headers (grep test over a smoke run's data dir).
 
 **Crash and error handling**
-- [ ] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
+- [x] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
 - [ ] No unlogged `let _ =` on fallible calls. Provider errors show the provider's own scrubbed message.
 - [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
 
