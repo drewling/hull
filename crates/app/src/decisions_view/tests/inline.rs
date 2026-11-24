@@ -39,10 +39,7 @@ fn retry_check_cancels_an_answered_command_without_losing_the_draft() {
     state.draft = "Keep this draft".into();
 
     assert!(state.begin_answer(input.clone()));
-    assert!(state.finish_answer_with_status(
-        input.answer.command,
-        "Couldn’t send answer.".into()
-    ));
+    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
     let request = state.begin_reconciliation(decision).unwrap();
     state.answer_in_flight = true;
     snapshot.request.state = DecisionState::Answered;
@@ -67,10 +64,7 @@ fn unknown_answer_keeps_the_same_retry_after_transient_failure() {
     state.status = crate::decisions::InboxStatus::Ready;
 
     assert!(state.begin_answer(input.clone()));
-    assert!(state.finish_answer_with_status(
-        input.answer.command,
-        "Couldn’t send answer.".into()
-    ));
+    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
     assert!(state.can_retry_answer());
 
     state.status = crate::decisions::InboxStatus::Disconnected;
@@ -242,7 +236,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         assert_eq!(view.state.draft, "Keep this exact draft");
         assert_eq!(
             view.state.answer_status.as_deref(),
-            Some("Couldn’t send answer.")
+            Some("Something went wrong.")
         );
         assert!(!view.state.can_answer());
         view.state.pending_answer.clone().unwrap()

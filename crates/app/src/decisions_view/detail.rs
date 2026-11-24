@@ -5,8 +5,7 @@ use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
     CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, INBOX_ANSWER_INPUT_SIZE,
     INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH,
-    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS,
-    spacing,
+    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::{Icon, IconName};
@@ -575,72 +574,8 @@ impl DecisionsView {
             return content;
         }
         let theme = cx.hull_theme();
-        let decision_id = request.id;
-        let active = self.choice_focus_handle.is_focused(window);
-        let answer_command_pending = self.state.selected_has_pending_answer();
-        let answer_command_busy = answer_command_pending && self.state.answer_in_flight;
-        let focus_index = self
-            .choice_focus
-            .filter(|(id, _)| *id == decision_id)
-            .map_or(0, |(_, index)| index.min(choices.len() - 1));
-        let rows = choices
-            .into_iter()
-            .enumerate()
-            .map(|(index, (_, _, label))| {
-                let checked = self.choice_selection == Some((decision_id, index));
-                let keyboard_focused = active && focus_index == index;
-                let accessibility_label = if answer_command_pending {
-                    format!("{label}, unavailable while the answer is pending")
-                } else {
-                    label.clone()
-                };
-                let mut row = HullRow::new(("answer-choice", index))
-                    .selected(checked)
-                    .rounded(px(SURFACE_RADIUS))
-                    .radio(checked)
-                    .keyboard_focused(keyboard_focused)
-                    .accessibility_label(accessibility_label)
-                    .min_h(px(CONTROL_HEIGHT))
-                    .py(px(spacing::XS))
-                    .flex()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .size(px(ICON_SIZE))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if checked { theme.accent } else { theme.border })
-                            .when(checked, |ring| {
-                                ring.child(
-                                    div()
-                                        .size(px(STATUS_DOT_SIZE))
-                                        .rounded_full()
-                                        .bg(theme.accent),
-                                )
-                            }),
-                    )
-                    .child(div().flex_1().min_w_0().child(label));
-                if self.state.can_answer() {
-                    row = row.on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_answer_choice(decision_id, index, window, cx);
-                    }));
-                }
-                if answer_command_busy {
-                    row = row.opacity(crate::theme::INBOX_PENDING_CHOICE_OPACITY);
-                }
-                if index < 2 {
-                    row.tooltip(format!("Choose · {}", index + 1))
-                        .into_any_element()
-                } else {
-                    row.into_any_element()
-                }
-            })
-            .collect::<Vec<_>>();
+        let pending = self.state.selected_has_pending_answer();
+        let rows = self.render_answer_choice_rows(choices, request.id, window, cx);
         content
             .child(
                 div()
@@ -659,14 +594,84 @@ impl DecisionsView {
                     .role(gpui::Role::RadioGroup)
                     .aria_label("Choose an answer")
                     .track_focus(&self.choice_focus_handle)
-                    .when(!answer_command_pending, |group| {
-                        group.focusable().tab_stop(true)
-                    })
+                    .when(!pending, |group| group.focusable().tab_stop(true))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
                     .children(rows),
             )
+    }
+
+    fn render_answer_choice_rows(
+        &self,
+        choices: Vec<(DecisionOptionId, DecisionResponsePayload, String)>,
+        decision_id: DecisionId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let active = self.choice_focus_handle.is_focused(window);
+        let focus_index = self
+            .choice_focus
+            .filter(|(id, _)| *id == decision_id)
+            .map_or(0, |(_, index)| index.min(choices.len() - 1));
+        choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, _, label))| {
+                self.render_answer_choice_row(
+                    decision_id,
+                    index,
+                    label,
+                    active && focus_index == index,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    fn render_answer_choice_row(
+        &self,
+        decision_id: DecisionId,
+        index: usize,
+        label: String,
+        keyboard_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let pending = self.state.selected_has_pending_answer();
+        let busy = pending && self.state.answer_in_flight;
+        let checked = self.choice_selection == Some((decision_id, index));
+        let accessibility_label = if pending {
+            format!("{label}, unavailable while the answer is pending")
+        } else {
+            label.clone()
+        };
+        let mut row = HullRow::new(("answer-choice", index))
+            .selected(checked)
+            .rounded(px(SURFACE_RADIUS))
+            .radio(checked)
+            .keyboard_focused(keyboard_focused)
+            .accessibility_label(accessibility_label)
+            .min_h(px(CONTROL_HEIGHT))
+            .py(px(spacing::XS))
+            .flex()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(answer_choice_indicator(checked, cx))
+            .child(div().flex_1().min_w_0().child(label));
+        if self.state.can_answer() {
+            row = row.on_click(cx.listener(move |this, _, window, cx| {
+                this.select_answer_choice(decision_id, index, window, cx);
+            }));
+        }
+        if busy {
+            row = row.opacity(crate::theme::INBOX_PENDING_CHOICE_OPACITY);
+        }
+        if index < 2 {
+            row.tooltip(format!("Choose · {}", index + 1))
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     pub(super) fn select_answer_choice(
@@ -698,9 +703,10 @@ impl DecisionsView {
     fn render_answer_footer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
-        let can_answer = self.state.can_answer() && self.state.selected().is_some_and(|snapshot| {
-            super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
-        });
+        let can_answer = self.state.can_answer()
+            && self.state.selected().is_some_and(|snapshot| {
+                super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
+            });
         let answer_disabled = !can_answer || self.state.answer_in_flight;
         let footer_content = div()
             .w_full()
@@ -887,6 +893,27 @@ pub(super) fn handle_choice_key(
         }
         _ => false,
     }
+}
+
+fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gpui::Div {
+    let theme = cx.hull_theme();
+    div()
+        .size(px(ICON_SIZE))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if checked { theme.accent } else { theme.border })
+        .when(checked, |ring| {
+            ring.child(
+                div()
+                    .size(px(STATUS_DOT_SIZE))
+                    .rounded_full()
+                    .bg(theme.accent),
+            )
+        })
 }
 
 pub(super) fn answer_choices(

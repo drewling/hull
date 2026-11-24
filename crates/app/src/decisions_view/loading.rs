@@ -89,7 +89,7 @@ impl DecisionsView {
         let Some(cursor) = self.state.handling_next else {
             return;
         };
-        if self.state.handling_loading {
+        if self.state.handling_load.loading {
             return;
         }
         let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
@@ -99,7 +99,7 @@ impl DecisionsView {
             projects,
             include_host: scope.is_none(),
         };
-        self.state.handling_loading = true;
+        self.state.handling_load.loading = true;
         self.handling_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .load_inbox(
@@ -122,15 +122,15 @@ impl DecisionsView {
                 if this.project_scope != scope || this.state.handling_next != Some(cursor) {
                     return;
                 }
-                this.state.handling_loading = false;
+                this.state.handling_load.loading = false;
                 match result {
                     Ok(page) => {
                         this.state.handling_rows.extend(page.decisions);
                         this.state.seat_names.extend(seat_names);
                         this.state.handling_next = page.next_after_id;
-                        this.state.handling_error = false;
+                        this.state.handling_load.error = false;
                     }
-                    Err(_) => this.state.handling_error = true,
+                    Err(_) => this.state.handling_load.error = true,
                 }
                 cx.notify();
             })
@@ -155,7 +155,7 @@ impl DecisionsView {
             self.reconcile_decision(&snapshot, cx);
         }
         self.handling_task = None;
-        self.state.handling_loading = false;
+        self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
@@ -243,9 +243,9 @@ impl DecisionsView {
                                 this.state.handling_count = Some(count);
                                 this.state.handling_rows = page.decisions;
                                 this.state.handling_next = page.next_after_id;
-                                this.state.handling_error = false;
+                                this.state.handling_load.error = false;
                             }
-                            Err(_) => this.state.handling_error = true,
+                            Err(_) => this.state.handling_load.error = true,
                         }
                     }
                     if this.state.selected.is_some()
