@@ -255,13 +255,6 @@ impl AppShell {
                 );
                 return None;
             }
-            Some(hull_core::ProjectLeadState::Revoked) => {
-                self.show_lead_notice(
-                    "This project has no lead. Restore the default lead from Project Home.",
-                    cx,
-                );
-                return None;
-            }
             Some(hull_core::ProjectLeadState::Designated) => {
                 designation.and_then(|designation| designation.seat)
             }
