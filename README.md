@@ -68,7 +68,7 @@ Hull is an alpha macOS app. [GOAL.md](GOAL.md) lists what it does and the open w
 
 ## Quick start
 
-You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.99.1) is pinned in `rust-toolchain.toml` and installs itself on first build.
+You need macOS and [rustup](https://rustup.rs). The toolchain (Rust 1.100.0) is pinned in `rust-toolchain.toml` and installs itself on first build.
 
 ```sh
 git clone https://github.com/tayoonabule/hull.git
