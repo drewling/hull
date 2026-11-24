@@ -60,3 +60,49 @@ async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
         "a visible row keeps the refusal message inline"
     );
 }
+
+#[gpui::test]
+async fn escape_keeps_the_chord_and_delete_clears_it(test_cx: &mut gpui::TestAppContext) {
+    let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(
+            keymap_dir.path().join("keymap.json"),
+        ));
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(1000.0)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+    });
+
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .expect("Command palette shortcut chip is laid out");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    window.simulate_keystrokes("q");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let chord = cx
+            .global::<KeymapState>()
+            .chord(ActionId::OpenCommandPalette)
+            .map(str::to_owned);
+        assert_eq!(chord.as_deref(), Some("secondary-k"));
+    });
+
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .expect("Command palette shortcut chip remains laid out");
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    window.simulate_keystrokes("delete");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            None,
+        );
+    });
+}
