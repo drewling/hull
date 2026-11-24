@@ -286,6 +286,21 @@ async fn dispatch_due_wake(
     route: Option<crate::RouteId>,
     wake: crate::WakeIntent,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
+    if let Some(project) = project {
+        let context_registered = runtime
+            .inner
+            .project_host_contexts
+            .read()
+            .is_ok_and(|contexts| contexts.contains_key(&project));
+        if !context_registered {
+            tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending until its host context is registered");
+            return Ok(None);
+        }
+        if runtime.bound_project_root(project).await.is_err() {
+            tracing::debug!(project = %project, wake = %wake.id, "scheduled project wake remains pending while its project root is unavailable");
+            return Ok(None);
+        }
+    }
     match runtime
         .dispatch_wake_until_admitted(crate::WakeDispatchInput {
             project,
