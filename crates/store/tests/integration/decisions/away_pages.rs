@@ -1,9 +1,9 @@
 use super::{request, setup};
 use hull_core::{
     Actor, ArtifactRef, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId,
-    AwayPolicyRevision, CommandId, ContentHash, DecisionAnswer, DecisionResponsePayload,
-    DecisionRevision, DecisionValue, PresenceMode, ProjectId, ProjectRelativePath,
-    SetPresenceInput, TaskId,
+    AwayPolicyRevision, CommandId, ContentHash, CreateWorkInput, DecisionAnswer,
+    DecisionResponsePayload, DecisionRevision, DecisionValue, PresenceMode, ProjectId,
+    ProjectRelativePath, Scope, SetPresenceInput, TaskId,
 };
 use hull_store::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store, StoreError,
@@ -195,6 +195,52 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
             .iter()
             .any(|entry| entry.decision == Some(answered_id))
     );
+}
+
+#[test]
+fn cancellation_activity_after_away_start_preserves_the_carry_in_blocker() {
+    let (directory, store, project, _requester, _task, _item, owner) = setup();
+    let task = TaskId::new();
+    store
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Blocked work".into(),
+            outcome: "Complete the work".into(),
+            done_condition: "The work is no longer needed".into(),
+            owner,
+            source_revision: None,
+        })
+        .unwrap();
+    store
+        .set_task_blocked(task, owner, Some("waiting at Away start".into()))
+        .unwrap();
+    let interval = AwayIntervalId::new();
+    set_presence(&store, interval, 1, PresenceMode::Away);
+
+    // The public cancellation command rejects blocked work, so seed the persisted history event
+    // directly to cover a carry-in blocker followed by a work-cancelled activity.
+    let connection = rusqlite::Connection::open(directory.path().join("decision.sqlite3")).unwrap();
+    connection
+        .execute(
+            "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json)
+             VALUES (strftime('%Y-%m-%dT%H:%M:%fZ','now'),?1,?2,'work_cancelled',?3,'{}')",
+            rusqlite::params![project.to_string(), owner.to_string(), task.to_string()],
+        )
+        .unwrap();
+
+    let briefing = AwayBriefingInput {
+        interval,
+        authorized_projects: vec![project],
+        include_host: false,
+    };
+    let items = collect_pages(&store, &briefing);
+    let carry = items
+        .iter()
+        .find(|item| item.id.starts_with("blocked/") && item.task == Some(task))
+        .expect("cancellation must not remove the Away-start blocker snapshot");
+    assert_eq!(carry.kind, hull_core::BriefingKind::Waiting);
+    assert_eq!(carry.reason.as_deref(), Some("waiting at Away start"));
 }
 
 #[test]

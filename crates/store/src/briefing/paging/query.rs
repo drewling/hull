@@ -94,7 +94,7 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
           WHERE changed.project_id=project.value
             AND changed.ref_id=task.value
             AND changed.id>?4 AND changed.id<=?5
-            AND changed.kind IN ('work_blocked','work_unblocked','work_completed','work_cancelled')
+            AND changed.kind IN ('work_blocked','work_unblocked','work_completed')
       )
 )
 SELECT item_id,occurred_at,source,activity_id,project_id,reference,kind,
