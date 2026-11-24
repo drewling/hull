@@ -13,7 +13,7 @@ fn page_input(briefing: AwayBriefingInput, cursor: Option<String>) -> AwayBriefi
     AwayBriefingPageInput { briefing, cursor }
 }
 
-fn collect_pages(store: &Store, briefing: AwayBriefingInput) -> Vec<hull_core::BriefingItem> {
+fn collect_pages(store: &Store, briefing: &AwayBriefingInput) -> Vec<hull_core::BriefingItem> {
     let mut cursor = None;
     let mut items = Vec::new();
     loop {
@@ -176,7 +176,7 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
         include_host: false,
     };
     let expected = store.away_briefing(briefing.clone()).unwrap().items;
-    let paged = collect_pages(&store, briefing);
+    let paged = collect_pages(&store, &briefing);
     assert_eq!(paged, expected);
     assert!(
         paged.windows(2).all(|pair| {
@@ -355,7 +355,7 @@ fn continuation_rehydrates_mutable_task_values_without_changing_order_keys() {
     let before = store.away_briefing(briefing.clone()).unwrap();
     let target = before.items.get(100).unwrap().clone();
     let target_task = target.task.unwrap();
-    let database = directory.path().join("decision.sqlite");
+    let database = directory.path().join("decision.sqlite3");
     rusqlite::Connection::open(database)
         .unwrap()
         .execute(

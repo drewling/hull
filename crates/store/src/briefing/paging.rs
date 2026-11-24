@@ -54,7 +54,7 @@ impl Store {
             match entry {
                 PageEntry::Item(item) => items.push(item),
                 PageEntry::Decision(activity) => {
-                    if let Some(item) = super::decision_activity_item(activity)? {
+                    if let Some(item) = super::decision_activity_item(&activity)? {
                         items.push(item);
                     }
                 }
@@ -135,7 +135,7 @@ fn read_page_transaction(
     )?;
     let candidates = load_candidates(
         &transaction,
-        CandidateQuery {
+        &CandidateQuery {
             interval: request.input.briefing.interval,
             projects_json: &request.projects_json,
             include_host: request.input.briefing.include_host,

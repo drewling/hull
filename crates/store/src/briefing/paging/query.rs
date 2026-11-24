@@ -52,16 +52,18 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
       AND a.kind IN ('run_failed','run_interrupted')
     UNION ALL
     SELECT 'activity/'||a.id,a.at,'work',a.id,a.project_id,a.ref_id,a.kind,
-           NULL,NULL,NULL,json_extract(a.summary_json,'$.reason'),
-           COALESCE(json_extract(a.summary_json,'$.truncated'),0)
+           NULL,NULL,NULL,reason.value,COALESCE(truncated.value,0)
     FROM activity a INDEXED BY activity_by_project_id
+    LEFT JOIN json_each(a.summary_json) AS reason ON reason.key='reason'
+    LEFT JOIN json_each(a.summary_json) AS truncated ON truncated.key='truncated'
     WHERE a.project_id IN (SELECT value FROM json_each(?1))
       AND a.id>?4 AND a.id<=?5 AND a.kind='work_completed'
     UNION ALL
     SELECT 'activity/'||a.id,a.at,'work',a.id,a.project_id,a.ref_id,a.kind,
-           NULL,NULL,NULL,json_extract(a.summary_json,'$.reason'),
-           COALESCE(json_extract(a.summary_json,'$.truncated'),0)
+           NULL,NULL,NULL,reason.value,COALESCE(truncated.value,0)
     FROM activity a INDEXED BY activity_by_project_id
+    LEFT JOIN json_each(a.summary_json) AS reason ON reason.key='reason'
+    LEFT JOIN json_each(a.summary_json) AS truncated ON truncated.key='truncated'
     WHERE a.project_id IN (SELECT value FROM json_each(?1))
       AND a.id>?4 AND a.id<=?5 AND a.kind='work_blocked'
       AND NOT EXISTS (
@@ -78,17 +80,19 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
     WHERE a.kind IN ('decision_opened','decision_routed')
        OR (a.kind='decision_answered' AND a.id>?4)
     UNION ALL
-    SELECT 'blocked/'||i.id||'/'||json_extract(j.value,'$.task_id'),
-           i.started_at,'carry',NULL,json_extract(j.value,'$.project_id'),
-           json_extract(j.value,'$.task_id'),'carry',j.value,NULL,NULL,NULL,NULL
-    FROM away_intervals i,
-         json_each(CASE WHEN json_array_length(?1)>0 THEN i.blockers_json ELSE '[]' END) j
+    SELECT 'blocked/'||i.id||'/'||task.value,
+           i.started_at,'carry',NULL,project.value,
+           task.value,'carry',j.value,NULL,NULL,NULL,NULL
+    FROM away_intervals i
+    JOIN json_each(CASE WHEN json_array_length(?1)>0 THEN i.blockers_json ELSE '[]' END) j
+    JOIN json_each(j.value) AS project ON project.key='project_id'
+    JOIN json_each(j.value) AS task ON task.key='task_id'
     WHERE i.id=?3
-      AND json_extract(j.value,'$.project_id') IN (SELECT value FROM json_each(?1))
+      AND project.value IN (SELECT value FROM json_each(?1))
       AND NOT EXISTS (
           SELECT 1 FROM activity changed INDEXED BY activity_by_project_reference
-          WHERE changed.project_id=json_extract(j.value,'$.project_id')
-            AND changed.ref_id=json_extract(j.value,'$.task_id')
+          WHERE changed.project_id=project.value
+            AND changed.ref_id=task.value
             AND changed.id>?4 AND changed.id<=?5
             AND changed.kind IN ('work_blocked','work_unblocked','work_completed','work_cancelled')
       )
@@ -101,7 +105,7 @@ ORDER BY occurred_at DESC,item_id DESC LIMIT ?8";
 
 pub(super) fn load_candidates(
     transaction: &Transaction<'_>,
-    query: CandidateQuery<'_>,
+    query: &CandidateQuery<'_>,
 ) -> Result<Vec<Candidate>, StoreError> {
     let mut statement = transaction.prepare(CANDIDATE_QUERY)?;
     let last_at = query.cursor.map(|value| value.last_occurred_at.as_str());
