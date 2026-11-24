@@ -5,7 +5,7 @@ use super::*;
     clippy::too_many_lines,
     reason = "One persisted transcript exercises all three outcomes and verifies unchanged history."
 )]
-async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
+async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -57,6 +57,34 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
             .append_transcript(run, AttemptId::FIRST, &result)
             .unwrap();
     }
+    for outcome in [
+        ToolOutcome::Error {
+            code: "fixture_error".into(),
+            message: "safe error".into(),
+        },
+        ToolOutcome::Denied {
+            reason: "safe denial".into(),
+        },
+    ] {
+        let id = ToolCallId::new();
+        let call = ToolCall::new(id, "run_checks", serde_json::json!({})).unwrap();
+        let message = Message::new(
+            MessageId::new(),
+            Role::Assistant,
+            vec![ContentBlock::ToolCall(call)],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &message)
+            .unwrap();
+        let result = Message::new(
+            MessageId::new(),
+            Role::Tool,
+            vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
+        );
+        store
+            .append_transcript(run, AttemptId::FIRST, &result)
+            .unwrap();
+    }
     store
         .finish_run(
             run,
@@ -73,7 +101,7 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
         TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
     });
     window
-        .condition(&view, |view, _| view.rows.len() >= 6)
+        .condition(&view, |view, _| view.rows.len() >= 10)
         .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -84,9 +112,47 @@ async fn file_tool_titles_mask_recognized_credentials_in_each_outcome(
             .filter(|label| label.contains("details for") && label.contains("notes"))
             .collect();
         assert_eq!(cards.len(), 3);
+        assert!(
+            cards.iter().any(|label| label.contains("Failed")),
+            "{cards:?}"
+        );
+        assert!(
+            cards.iter().any(|label| label.contains("Denied")),
+            "{cards:?}"
+        );
         for label in cards {
             assert!(!label.contains("sk-fixture-path-token"));
             assert!(label.contains("[credential redacted]"));
+            if label.contains("Failed") {
+                assert_eq!(label.matches("Failed").count(), 1);
+            }
+            if label.contains("Denied") {
+                assert_eq!(label.matches("Denied").count(), 1);
+            }
+        }
+        let run_check_labels: Vec<_> = snapshots
+            .iter()
+            .filter_map(|item| item.label())
+            .filter(|label| label.contains("details for Run checks"))
+            .collect();
+        assert_eq!(run_check_labels.len(), 2, "{run_check_labels:?}");
+        assert!(
+            run_check_labels
+                .iter()
+                .any(|label| label.contains("Failed"))
+        );
+        assert!(
+            run_check_labels
+                .iter()
+                .any(|label| label.contains("Denied"))
+        );
+        for label in run_check_labels {
+            assert_eq!(
+                label.matches("Failed").count() + label.matches("Denied").count(),
+                1
+            );
+            assert!(!label.contains(", status Failed"));
+            assert!(!label.contains(", status Denied"));
         }
     });
     let history = store.transcripts_for_run(run).unwrap();
@@ -106,7 +172,7 @@ fn file_tool_card_masks_credential_path_components_and_keeps_safe_parts() {
 }
 
 #[test]
-fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
+fn successful_file_tool_cards_do_not_show_line_counts() {
     let read_id = ToolCallId::new();
     let read = ToolCall::new(
         read_id,
@@ -125,14 +191,7 @@ fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     let details = tool_file_card_details(&read, Some(&read_result))
         .expect("read_file is an allowlisted file tool");
     assert_eq!(details.title, "Read notes/todo.txt");
-    assert_eq!(details.preview.as_deref(), Some("3 lines"));
-    assert!(
-        !details
-            .preview
-            .as_deref()
-            .unwrap_or_default()
-            .contains("PRIVATE_CONTENT_MARKER")
-    );
+    assert_eq!(details.preview, None);
 
     let write_id = ToolCallId::new();
     let write = ToolCall::new(
@@ -156,14 +215,7 @@ fn file_tool_card_preview_omits_repeated_path_and_shows_line_count() {
     let details = tool_file_card_details(&write, Some(&write_result))
         .expect("write_file is an allowlisted file tool");
     assert_eq!(details.title, "Wrote todo.txt");
-    assert_eq!(details.preview.as_deref(), Some("2 lines"));
-    assert!(
-        !details
-            .preview
-            .as_deref()
-            .unwrap_or_default()
-            .contains("WRITE_SECRET_MARKER")
-    );
+    assert_eq!(details.preview, None);
 }
 
 #[test]
@@ -196,57 +248,7 @@ fn denied_file_tool_card_names_the_blocked_action_and_shows_the_plain_reason() {
 }
 
 #[test]
-fn file_tool_card_preview_counts_complete_page_text_and_hides_partial_page_count() {
-    let call_id = ToolCallId::new();
-    let call = ToolCall::new(
-        call_id,
-        "project.read_file",
-        serde_json::json!({"path":"large.txt"}),
-    )
-    .expect("valid file tool call");
-    let result_for_page = |text: String| {
-        ToolResult::new(
-            call_id,
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text { text }],
-            },
-        )
-    };
-    let page = |page_text: &str, offset: usize, complete: bool, has_more: bool| {
-        let end_offset = offset + page_text.len();
-        let total_bytes = if has_more { 1_048_577 } else { end_offset };
-        serde_json::json!({
-            "text": page_text,
-            "version": "observed-version",
-            "offset": offset,
-            "end_offset": end_offset,
-            "total_bytes": total_bytes,
-            "next_offset": if has_more { Some(end_offset) } else { None },
-            "has_more": has_more,
-            "complete": complete,
-            "consistency": "observed_content_not_atomic_snapshot"
-        })
-        .to_string()
-    };
-
-    let complete = result_for_page(page("first\nsecond\nthird", 0, true, false));
-    let complete_details = tool_file_card_details(&call, Some(&complete))
-        .expect("read_file is an allowlisted file tool");
-    assert_eq!(complete_details.preview.as_deref(), Some("3 lines"));
-
-    let partial = result_for_page(page("first\nsecond", 0, false, true));
-    let partial_details = tool_file_card_details(&call, Some(&partial))
-        .expect("read_file is an allowlisted file tool");
-    assert_eq!(partial_details.preview, None);
-
-    let last_partial = result_for_page(page("second\nthird", 65_536, false, false));
-    let last_partial_details = tool_file_card_details(&call, Some(&last_partial))
-        .expect("read_file is an allowlisted file tool");
-    assert_eq!(last_partial_details.preview, None);
-}
-
-#[test]
-fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
+fn file_tool_cards_omit_empty_and_failed_previews_and_reject_parent_paths() {
     let empty_id = ToolCallId::new();
     let empty_read = ToolCall::new(
         empty_id,
@@ -300,7 +302,7 @@ fn file_tool_card_preview_suppresses_empty_failed_invalid_and_hook_results() {
 }
 
 #[test]
-fn file_tool_card_path_and_preview_stay_bounded() {
+fn file_tool_card_path_stays_bounded_without_a_result_preview() {
     let call_id = ToolCallId::new();
     let path = format!("{}.txt", "nested/".repeat(40));
     let call = ToolCall::new(
@@ -322,8 +324,7 @@ fn file_tool_card_path_and_preview_stay_bounded() {
         .expect("read_file is an allowlisted file tool");
     assert!(details.title.ends_with('…'));
     assert!(details.title.chars().count() <= MAX_TOOL_CARD_PATH_CHARS + "Read ".len() + 1);
-    let preview = details.preview.expect("non-empty file has a line preview");
-    assert!(preview.chars().count() <= MAX_TOOL_CARD_PREVIEW_CHARS);
+    assert_eq!(details.preview, None);
 }
 
 #[test]

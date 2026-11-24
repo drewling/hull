@@ -1,0 +1,154 @@
+use super::{
+    ToolFileCardDetails, ToolResult, div, is_failure_or_denied, px, tool_call_status,
+    visible_tool_call_title,
+};
+use crate::theme::ActiveHullTheme as _;
+use gpui::prelude::*;
+
+pub(super) fn render_collapsed_success_tool_row(
+    name: &str,
+    count: Option<&str>,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let theme = cx.hull_theme();
+    let title = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::ICON_GAP))
+        .child(
+            div().flex_none().child(
+                gpui_component::Icon::new(gpui_component::IconName::Check)
+                    .size(px(crate::theme::ICON_SIZE))
+                    .text_color(theme.text_muted),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_left()
+                .text_size(px(crate::theme::BODY_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .text_ellipsis()
+                .child(title),
+        )
+        .child(
+            div().flex_none().child(
+                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
+                    .size(px(crate::theme::ICON_SIZE))
+                    .text_color(theme.text_muted),
+            ),
+        )
+}
+
+fn render_tool_card_title(
+    name: &str,
+    preview: Option<&str>,
+    title_color: gpui::Rgba,
+    failed_or_denied: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let theme = cx.hull_theme();
+    let mut title = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap(px(crate::theme::spacing::XXS))
+        .text_left()
+        .text_size(px(if failed_or_denied {
+            crate::theme::BODY_SIZE
+        } else {
+            crate::theme::META_SIZE
+        }))
+        .font_weight(if failed_or_denied {
+            gpui::FontWeight::MEDIUM
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(title_color)
+        .child(div().min_w_0().text_ellipsis().child(name.to_owned()));
+
+    if let Some(preview) = preview {
+        title = title.child(
+            div()
+                .min_w_0()
+                .text_size(px(crate::theme::META_SIZE))
+                .font_weight(gpui::FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .text_ellipsis()
+                .child(preview.to_owned()),
+        );
+    }
+    title
+}
+
+pub(super) fn render_tool_call_row(
+    name: &str,
+    file_details: Option<&ToolFileCardDetails>,
+    result: Option<&ToolResult>,
+    expanded: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let (_, status_color) = tool_call_status(result, cx);
+    let failed_or_denied = is_failure_or_denied(result);
+    let status_icon_size = if failed_or_denied {
+        crate::theme::ICON_SIZE_SM
+    } else {
+        crate::theme::ICON_SIZE
+    };
+    let row_gap = if failed_or_denied {
+        crate::theme::spacing::XS
+    } else {
+        crate::theme::spacing::SM
+    };
+    let title_color = if failed_or_denied {
+        status_color
+    } else {
+        cx.hull_theme().text_muted
+    };
+    let status_icon = match result {
+        Some(result) => gpui_component::Icon::new(tool_call_status_icon(result))
+            .size(px(status_icon_size))
+            .text_color(status_color)
+            .into_any_element(),
+        None => crate::hull_spinner::hull_spinner(crate::theme::ICON_SIZE, true, cx),
+    };
+    let disclosure_icon = gpui_component::Icon::new(if expanded {
+        gpui_component::IconName::ChevronDown
+    } else {
+        gpui_component::IconName::ChevronRight
+    })
+    .size(px(crate::theme::ICON_SIZE))
+    .text_color(cx.hull_theme().text_muted);
+    let title = visible_tool_call_title(name, result);
+    div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(px(row_gap))
+        .child(div().flex_none().child(status_icon))
+        .child(render_tool_card_title(
+            &title,
+            file_details.and_then(|details| details.preview.as_deref()),
+            title_color,
+            failed_or_denied,
+            cx,
+        ))
+        .child(div().flex_none().child(disclosure_icon))
+}
+
+pub(super) fn tool_call_status_icon(result: &ToolResult) -> gpui_kit::assets::IconName {
+    match result.outcome() {
+        hull_core::ToolOutcome::Success { .. } => gpui_kit::assets::IconName::Check,
+        hull_core::ToolOutcome::Denied { .. } => gpui_kit::assets::IconName::X,
+        hull_core::ToolOutcome::Cancelled => gpui_kit::assets::IconName::CircleX,
+        hull_core::ToolOutcome::Error { code, .. } if code != "tool_unavailable" => {
+            gpui_kit::assets::IconName::X
+        }
+        hull_core::ToolOutcome::Error { .. } => gpui_kit::assets::IconName::TriangleAlert,
+    }
+}
