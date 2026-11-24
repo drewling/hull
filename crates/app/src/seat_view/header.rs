@@ -95,13 +95,12 @@ impl SeatView {
             .w_full()
             .h(px(HEADER_HEIGHT))
             .flex()
-            .justify_center()
+            .items_center()
             .border_b_1()
             .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                    .max_w_full()
+                    .w_full()
                     .min_w_0()
                     .px(px(spacing::MD))
                     .flex()
@@ -155,7 +154,7 @@ impl SeatView {
             Popover::new("seat-work-plan-popover")
                 .appearance(false)
                 .trigger(button)
-                .anchor(Anchor::BottomRight)
+                .anchor(Anchor::TopRight)
                 .open(open)
                 .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();

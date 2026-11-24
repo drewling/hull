@@ -226,7 +226,7 @@ impl Render for SeatTodoView {
             }
             TodoPlanLoadState::Ready(plan) if plan.items.is_empty() => panel,
             TodoPlanLoadState::Ready(plan) => {
-                let (summary, _) = plan_summary(plan, seat_needs_restart(self.attention));
+                let summary = plan_summary(plan);
                 panel
                     .child(
                         div()
@@ -265,15 +265,12 @@ fn plan_item_copy(item: &TodoItem, needs_restart: bool) -> (&str, Option<&str>) 
     }
 }
 
-fn plan_summary(plan: &TodoPlanPages, needs_restart: bool) -> (String, bool) {
+fn plan_summary(plan: &TodoPlanPages) -> String {
     if plan.next_cursor.is_some() {
-        return (
-            format!(
-                "Showing {} of {} saved steps",
-                plan.items.len(),
-                plan.total_items
-            ),
-            false,
+        return format!(
+            "Showing {} of {} saved steps",
+            plan.items.len(),
+            plan.total_items
         );
     }
     let completed = plan
@@ -281,42 +278,7 @@ fn plan_summary(plan: &TodoPlanPages, needs_restart: bool) -> (String, bool) {
         .iter()
         .filter(|item| item.status == TodoStatus::Completed)
         .count();
-    let mut summary = format!("{completed} of {} done", plan.total_items);
-    let Some(item) = selected_plan_step(&plan.items) else {
-        return (summary, false);
-    };
-    let restart_block_selected = needs_restart
-        && item.blocked_reason.as_deref().is_some_and(|reason| {
-            reason.eq_ignore_ascii_case("The seat has not checked in")
-                || reason.eq_ignore_ascii_case("Waiting for the seat to become available")
-        });
-    if is_seat_recovery_wait(item, needs_restart) || restart_block_selected {
-        summary.push_str(" · ");
-        summary.push_str(SEAT_RECOVERY_SUMMARY);
-        return (summary, true);
-    }
-    if item.blocked_reason.as_deref().is_some_and(|reason| {
-        reason.eq_ignore_ascii_case("The seat has not checked in")
-            && item.title == SEAT_RECOVERY_STEP_TITLE
-    }) {
-        summary.push_str(" · Blocked: ");
-    } else {
-        summary.push_str(" · ");
-    }
-    summary.push_str(&item.title);
-    (summary, false)
-}
-
-fn selected_plan_step(items: &[TodoItem]) -> Option<&TodoItem> {
-    items
-        .iter()
-        .find(|item| item.blocked_reason.is_some())
-        .or_else(|| {
-            items
-                .iter()
-                .find(|item| item.status == TodoStatus::InProgress)
-        })
-        .or_else(|| items.iter().find(|item| item.status == TodoStatus::Pending))
+    format!("{completed} of {} done", plan.total_items)
 }
 
 fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl IntoElement + use<> {
