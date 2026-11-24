@@ -285,8 +285,8 @@ fn revoked_lead_disables_message_action_without_a_restore_prompt(
         });
         window.draw(cx).clear(cx);
     });
-    let target_before = window.update(|_, cx| shell.read(cx).seat_view_target.clone());
-    window.update(|window, cx| {
+    let target_before = window.update(|_, cx| shell.read(cx).seat_view_target);
+    window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
             snapshots

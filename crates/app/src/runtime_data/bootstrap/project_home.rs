@@ -237,26 +237,6 @@ impl RuntimeProjectData {
             .unwrap_or(ProjectRootRecoveryOutcome::CouldNotCheck)
     }
 
-    pub async fn restore_default_project_lead(
-        &self,
-    ) -> Result<hull_runtime::ProjectLeadProvision, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let runtime = self.runtime.clone();
-        let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .restore_default_project_lead(project)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(super::map_join_error)?
-    }
 }
 
 async fn observed_project_root_issue(
@@ -675,18 +655,6 @@ mod tests {
             hull_core::ProjectLeadState::Revoked
         );
 
-        let provision = block_on_without_tokio(data.restore_default_project_lead())
-            .expect("revoked lead is restored");
-        let restored_lead = provision
-            .designation
-            .seat
-            .expect("restoration designates a fresh lead");
-        assert_ne!(restored_lead, original_lead);
-        let restored = block_on_without_tokio(data.load_project_home(selection));
-        assert_eq!(restored.lead_designation.unwrap().seat, Some(restored_lead));
-        let retained_seats = restored.seat_view.unwrap().seats;
-        assert!(retained_seats.iter().any(|seat| seat.seat == original_lead));
-        assert!(retained_seats.iter().any(|seat| seat.seat == restored_lead));
         host.shutdown_and_join();
         let _test_result = fs::remove_dir_all(root);
     }
