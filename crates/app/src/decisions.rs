@@ -215,6 +215,11 @@ impl InboxState {
         }
         self.preserve_selected_load = None;
         self.reconciling = None;
+        // Leaving a failed answer abandons its retry, never resending it automatically.
+        if self.pending_answer.is_some() {
+            self.pending_answer = None;
+            self.pending_answer_receipt = None;
+        }
         if let Some(id) = self.selected {
             self.drafts.insert(id, std::mem::take(&mut self.draft));
             if let Some(status) = self.answer_status.take() {
@@ -269,6 +274,15 @@ impl InboxState {
                         .any(|row| row.request.id == retained.request.id)
                 {
                     self.rows.push(retained);
+                }
+                if !self.answer_in_flight
+                    && self.selected_has_pending_answer()
+                    && self
+                        .selected()
+                        .is_some_and(|snapshot| snapshot.request.state != DecisionState::Open)
+                {
+                    self.pending_answer = None;
+                    self.pending_answer_receipt = None;
                 }
                 if !self
                     .rows
@@ -458,6 +472,16 @@ impl InboxState {
             return false;
         }
         self.direct_detail = snapshot.filter(|snapshot| snapshot.request.id == decision);
+        if !self.answer_in_flight
+            && self.selected_has_pending_answer()
+            && self
+                .direct_detail
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.request.state != DecisionState::Open)
+        {
+            self.pending_answer = None;
+            self.pending_answer_receipt = None;
+        }
         true
     }
 

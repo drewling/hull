@@ -230,8 +230,7 @@ impl DecisionsView {
                     Err(AnswerSubmissionError::RetrySameCommand(_)) => {
                         this.state
                             .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
-                        let scope_reload = this.take_pending_scope_reload();
-                        if scope_reload {
+                        if this.take_pending_scope_reload() || !this.inline {
                             this.reload(false, cx);
                         }
                     }

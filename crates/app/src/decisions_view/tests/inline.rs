@@ -55,6 +55,71 @@ fn retry_check_cancels_an_answered_command_without_losing_the_draft() {
 }
 
 #[test]
+fn leaving_failed_answer_unblocks_other_question_and_keeps_draft() {
+    let (snapshot, input) = crate::decisions::test_support::fixture();
+    let (other, _) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let other_id = other.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.rows = vec![snapshot, other];
+    state.selected = Some(decision);
+    state.status = crate::decisions::InboxStatus::Ready;
+    state.draft = "Keep this draft".into();
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
+    assert!(state.select(Some(other_id)));
+    assert!(state.pending_answer.is_none());
+    assert!(state.can_answer());
+    assert!(state.select(Some(decision)));
+    assert_eq!(state.draft, "Keep this draft");
+}
+
+#[test]
+fn refresh_removing_failed_answer_unblocks_next_question() {
+    let (snapshot, input) = crate::decisions::test_support::fixture();
+    let (other, _) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let other_id = other.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.rows = vec![snapshot, other.clone()];
+    state.selected = Some(decision);
+    state.status = crate::decisions::InboxStatus::Ready;
+    state.draft = "Keep this draft".into();
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
+    let request = state.begin_load(crate::decisions::InboxTab::NeedsYou);
+    assert!(state.finish_load(
+        request,
+        Ok(hull_core::DecisionInboxPage {
+            decisions: vec![other],
+            next_after_id: None,
+        }),
+        false
+    ));
+    assert_eq!(state.selected, Some(other_id));
+    assert!(state.pending_answer.is_none());
+    assert!(state.can_answer());
+}
+
+#[test]
+fn answered_direct_detail_clears_failed_pending_answer() {
+    let (mut snapshot, input) = crate::decisions::test_support::fixture();
+    let decision = snapshot.request.id;
+    let mut state = crate::decisions::InboxState::default();
+    state.status = crate::decisions::InboxStatus::Ready;
+    assert!(state.begin_direct_detail(decision));
+    assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
+    state.draft = "Keep this draft".into();
+    assert!(state.begin_answer(input.clone()));
+    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
+    snapshot.request.state = DecisionState::Answered;
+    assert!(state.finish_direct_detail(decision, Some(snapshot)));
+    assert!(state.pending_answer.is_none());
+    assert_eq!(state.draft, "Keep this draft");
+    assert!(!state.can_retry_answer());
+}
+
+#[test]
 fn unknown_answer_keeps_the_same_retry_after_transient_failure() {
     let (mut snapshot, input) = crate::decisions::test_support::fixture();
     let decision = snapshot.request.id;
