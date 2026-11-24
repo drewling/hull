@@ -179,8 +179,6 @@ pub enum StoreError {
     ProjectLeadUnavailable,
     #[error("project lead designation changed before the command was applied")]
     ProjectLeadChanged,
-    #[error("project lead can only be restored after revocation")]
-    ProjectLeadNotRevoked,
     #[error("pod does not belong to the requested project")]
     PodNotFound,
     #[error("pod ID already exists")]

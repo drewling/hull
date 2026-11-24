@@ -259,59 +259,6 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn lead_chat_shortcut_explains_a_revoked_lead(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
-    test_cx.update(crate::theme::init_test_app);
-    test_cx.update(|cx| cx.set_global(KeymapState::default()));
-    let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let clock = test_cx.executor();
-    let (shell, window) = test_cx.add_window_view(fixture);
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx);
-            shell.project_home.as_mut().unwrap().lead_designation =
-                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
-                    state: hull_core::ProjectLeadState::Revoked,
-                    seat: None,
-                });
-            shell.set_destination(AppDestination::ProjectHome, cx);
-            shell.focus_handle.focus(window, cx);
-        });
-        window.draw(cx).clear(cx);
-    });
-    window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| {
-        assert_eq!(
-            shell.read(cx).new_work_notice.as_deref(),
-            Some("This project has no lead. Restore the default lead from Project Home.")
-        )
-    });
-    window.run_until_parked();
-    clock.advance_clock(std::time::Duration::from_secs(6));
-    window.run_until_parked();
-    window.update(|_, cx| {
-        assert!(
-            shell.read(cx).new_work_notice.is_none(),
-            "notice: {:?}",
-            shell.read(cx).new_work_notice
-        )
-    });
-    window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_some()));
-    window.update(|_, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.set_destination(AppDestination::Seats, cx)
-        })
-    });
-    window.update(|_, cx| assert!(shell.read(cx).new_work_notice.is_none()));
-}
-
-#[gpui::test]
 async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

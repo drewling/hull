@@ -69,7 +69,6 @@ mod project_completed_work_rendering;
 mod project_events;
 mod project_home_metadata;
 mod project_home_rendering;
-mod project_lead_recovery;
 mod project_management;
 mod project_root_recovery;
 mod project_scope_slices;

@@ -712,9 +712,7 @@ impl SeatView {
         }
         match self.project_lead {
             Some(true) => None,
-            Some(false) => Some(
-                "This was a scheduled message for the project lead. Choose Run now or restore the lead.",
-            ),
+            Some(false) => Some("This scheduled message needs a project lead. Choose Run now."),
             None => Some(
                 "Can't confirm the project lead. Keep this scheduled draft and try again after the project loads.",
             ),
