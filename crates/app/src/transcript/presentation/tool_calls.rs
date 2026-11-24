@@ -171,7 +171,7 @@ fn render_tool_call_card(
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, denied, failed_or_denied, cx);
+            let result_block = render_tool_result_block(&details, result, cx);
             let result_card = if denied {
                 div()
                     .w_full()
@@ -239,12 +239,9 @@ fn sentence_case_tool_name(name: &str) -> String {
         .join(" ")
 }
 
-fn render_tool_result_block(
-    text: &str,
-    denied: bool,
-    failed_or_denied: bool,
-    cx: &gpui::App,
-) -> gpui::Div {
+fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::App) -> gpui::Div {
+    let denied = is_denied_result(result);
+    let failed_or_denied = is_failure_or_denied(result);
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
