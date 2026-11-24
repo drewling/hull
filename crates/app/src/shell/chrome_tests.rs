@@ -827,7 +827,7 @@ fn project_switcher_menu_fits_and_omits_appearance_choices(test_cx: &mut gpui::T
 
     let (menu_bounds, window_width) = open_menu(window);
     assert_fits(menu_bounds, window_width);
-    window.update(|window, cx| {
+    window.update(|window, _cx| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         for label in ["Appearance", "System", "Light", "Dark", "Increase contrast"] {
             assert!(!snapshots.iter().any(|item| item.label() == Some(label)));
