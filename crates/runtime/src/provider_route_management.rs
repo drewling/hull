@@ -77,7 +77,7 @@ pub struct ProviderRouteDraftHandle {
     endpoint: String,
     api_key: Option<Arc<Secret>>,
     model_ids: HashSet<String>,
-    source_revision: Option<SourceRevision>,
+    route_id: String,
 }
 
 impl fmt::Debug for ProviderRouteDraftHandle {
@@ -157,7 +157,7 @@ impl Runtime {
     }
 
     /// Explicitly checks models for an unsaved provider draft without persisting its endpoint or key.
-    /// The returned handle binds Add to this exact file revision and returned model list.
+    /// The returned handle binds Add to the returned model list.
     ///
     /// # Errors
     /// Returns an error when Runtime cannot admit the request or route settings cannot be read.
@@ -207,7 +207,7 @@ impl Runtime {
                             endpoint,
                             api_key,
                             model_ids: model_ids.iter().cloned().collect(),
-                            source_revision: current_revision,
+                            route_id: uuid::Uuid::now_v7().to_string(),
                         },
                         model_ids,
                     },
@@ -229,7 +229,7 @@ impl Runtime {
     pub fn add_provider_route(
         &self,
         data_dir: &Path,
-        draft: ProviderRouteDraftHandle,
+        draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
     ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
         let _operation = self
@@ -248,12 +248,7 @@ impl Runtime {
                 current_revision: None,
             });
         };
-        if draft.source_revision.as_ref() != Some(&revision) {
-            return Ok(ProviderRouteAddOutcome::Stale {
-                current_revision: Some(revision),
-            });
-        }
-        self.apply_provider_route_add(data_dir, &draft, selected_model_id, document)
+        self.apply_provider_route_add(data_dir, draft, selected_model_id, (document, revision))
     }
 
     fn apply_provider_route_add(
@@ -261,21 +256,34 @@ impl Runtime {
         data_dir: &Path,
         draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
-        document: serde_json::Value,
+        document_and_revision: (serde_json::Value, SourceRevision),
     ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
+        let (document, revision) = document_and_revision;
+        let previously_saved = document
+            .get("routes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|routes| {
+                routes.iter().any(|route| {
+                    route.get("id").and_then(serde_json::Value::as_str) == Some(&draft.route_id)
+                })
+            });
         let prepared = prepare_route_add(document, draft, selected_model_id)?;
         let credentials =
             persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?;
         let Some((_file, _document, current_revision)) =
             read_host_provider_route_document(data_dir)?
         else {
-            clear_route_add_credential(credentials);
+            if !previously_saved {
+                clear_route_add_credential(credentials);
+            }
             return Ok(ProviderRouteAddOutcome::Stale {
                 current_revision: None,
             });
         };
-        if draft.source_revision.as_ref() != Some(&current_revision) {
-            clear_route_add_credential(credentials);
+        if revision != current_revision {
+            if !previously_saved {
+                clear_route_add_credential(credentials);
+            }
             return Ok(ProviderRouteAddOutcome::Stale {
                 current_revision: Some(current_revision),
             });
@@ -284,7 +292,7 @@ impl Runtime {
         if let Err(error) =
             crate::host_config::write_route_config_atomically(&path, &prepared.bytes)
         {
-            if !clear_route_add_credential(credentials) {
+            if !previously_saved && !clear_route_add_credential(credentials) {
                 tracing::warn!("provider credential could not be cleared after config save failed");
             }
             return Err(HostProviderConfigError::Read(error));
@@ -307,12 +315,9 @@ fn prepare_route_add(
     draft: &ProviderRouteDraftHandle,
     selected_model_id: &str,
 ) -> Result<PreparedRouteAdd, HostProviderConfigError> {
-    let route_id = uuid::Uuid::now_v7().to_string();
-    let provider_id = uuid::Uuid::now_v7().to_string();
-    let credential_ref = draft
-        .api_key
-        .as_ref()
-        .map(|_| uuid::Uuid::now_v7().to_string());
+    let route_id = &draft.route_id;
+    let provider_id = &draft.route_id;
+    let credential_ref = draft.api_key.as_ref().map(|_| draft.route_id.clone());
     let route_value = serde_json::json!({
         "id": route_id.clone(),
         "provider_id": provider_id.clone(),
@@ -329,7 +334,14 @@ fn prepare_route_add(
     else {
         return Err(HostProviderConfigError::Invalid);
     };
-    routes.push(route_value);
+    if let Some(existing) = routes
+        .iter_mut()
+        .find(|route| route.get("id").and_then(serde_json::Value::as_str) == Some(route_id))
+    {
+        *existing = route_value;
+    } else {
+        routes.push(route_value);
+    }
     let mut validated: RouteFile =
         serde_json::from_value(document.clone()).map_err(HostProviderConfigError::InvalidJson)?;
     validated
@@ -605,7 +617,7 @@ mod tests {
         let draft = preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision).await;
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
         let outcome = runtime
-            .add_provider_route(data_dir, draft, &selected_model)
+            .add_provider_route(data_dir, &draft, &selected_model)
             .unwrap();
 
         assert!(matches!(
@@ -632,7 +644,7 @@ mod tests {
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, &selected_model)
+            .add_provider_route(data_dir, &draft, &selected_model)
             .unwrap();
 
         assert!(matches!(
@@ -658,16 +670,11 @@ mod tests {
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, &selected_model)
+            .add_provider_route(data_dir, &draft, &selected_model)
             .unwrap();
 
-        assert!(matches!(
-            outcome,
-            ProviderRouteAddOutcome::Stale {
-                current_revision: Some(_)
-            }
-        ));
-        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(matches!(outcome, ProviderRouteAddOutcome::Added { .. }));
+        assert_ne!(std::fs::read(&path).unwrap(), before);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
@@ -682,17 +689,16 @@ mod tests {
         document["future_root"] = serde_json::json!({"kept": true});
         std::fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
         let runtime = new_runtime(data_dir);
-        let before = runtime.provider_route_snapshot(data_dir).unwrap();
         let draft = ProviderRouteDraftHandle {
             provider: ProviderRouteSetupKind::OpenAiCompatible,
             endpoint: "https://compatible.example/v1".to_owned(),
             api_key: None,
             model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: before.revision.clone(),
+            route_id: uuid::Uuid::now_v7().to_string(),
         };
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, "selected-model")
+            .add_provider_route(data_dir, &draft, "selected-model")
             .unwrap();
         let ProviderRouteAddOutcome::Added { snapshot } = outcome else {
             panic!("valid draft should add the selected route");
@@ -725,13 +731,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_provider_route_refuses_a_stale_preview_without_writing() {
+    async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_routes() {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path();
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let path = crate::host_provider_routes_path(data_dir);
         let runtime = new_runtime(data_dir);
-        let before = runtime.provider_route_snapshot(data_dir).unwrap();
         let mut document: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         document["default_route"] = "anthropic_subscription_oauth".into();
@@ -741,17 +746,26 @@ mod tests {
             endpoint: "https://compatible.example/v1".to_owned(),
             api_key: None,
             model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: before.revision,
+            route_id: uuid::Uuid::now_v7().to_string(),
         };
 
         let outcome = runtime
-            .add_provider_route(data_dir, draft, "selected-model")
+            .add_provider_route(data_dir, &draft, "selected-model")
             .unwrap();
-        assert!(matches!(outcome, ProviderRouteAddOutcome::Stale { .. }));
+        assert!(matches!(outcome, ProviderRouteAddOutcome::Added { .. }));
+        let mut edited: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edited["external_change"] = true.into();
+        std::fs::write(&path, serde_json::to_vec_pretty(&edited).unwrap()).unwrap();
+        let retry = runtime
+            .add_provider_route(data_dir, &draft, "selected-model")
+            .unwrap();
+        assert!(matches!(retry, ProviderRouteAddOutcome::Added { .. }));
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(saved["routes"].as_array().unwrap().len(), 2);
+        assert_eq!(saved["routes"].as_array().unwrap().len(), 3);
         assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
+        assert_eq!(saved["external_change"], true);
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
@@ -762,7 +776,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path();
         crate::initialize_host_provider_routes(data_dir).unwrap();
-        let (_file, document, source_revision) = read_host_provider_route_document(data_dir)
+        let (_file, document, _source_revision) = read_host_provider_route_document(data_dir)
             .unwrap()
             .unwrap();
         let draft = ProviderRouteDraftHandle {
@@ -770,7 +784,7 @@ mod tests {
             endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
             api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
             model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: Some(source_revision.clone()),
+            route_id: uuid::Uuid::now_v7().to_string(),
         };
         let prepared = prepare_route_add(document, &draft, "selected-model").unwrap();
         let reference = prepared.credential_ref.as_ref().unwrap();
@@ -812,15 +826,14 @@ mod tests {
         std::fs::write(&path, &before).unwrap();
 
         let runtime = new_runtime(data_dir);
-        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
         let draft = ProviderRouteDraftHandle {
             provider: ProviderRouteSetupKind::OpenAiApiKey,
             endpoint: DEFAULT_OPENAI_API_ENDPOINT.to_owned(),
             api_key: Some(Arc::new(Secret::new("synthetic-api-key"))),
             model_ids: HashSet::from(["selected-model".to_owned()]),
-            source_revision: snapshot.revision,
+            route_id: uuid::Uuid::now_v7().to_string(),
         };
-        let outcome = runtime.add_provider_route(data_dir, draft, "selected-model");
+        let outcome = runtime.add_provider_route(data_dir, &draft, "selected-model");
 
         assert!(matches!(outcome, Err(HostProviderConfigError::Invalid)));
         assert_eq!(std::fs::read(&path).unwrap(), before);
