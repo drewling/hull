@@ -22,7 +22,6 @@ fn model_trigger(
     label: &str,
     stable_width: bool,
     quiet: bool,
-    open: bool,
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
@@ -50,9 +49,6 @@ fn model_trigger(
             theme.border.opacity(0.)
         } else {
             theme.border
-        })
-        .when(!open, |button| {
-            button.focus_visible(|style| style.border_color(theme.focus))
         })
         .dropdown_caret(true)
         .tab_stop(false)
@@ -283,7 +279,7 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _theme = cx.hull_theme();
+        let theme = cx.hull_theme();
         let choices = self.status.model_choices.clone();
         let status = self.status.model_menu_status.clone();
         let open = self.status.model_menu_open;
@@ -298,9 +294,11 @@ impl Composer {
             label,
             self.config.reserve_model_status_line,
             quiet,
-            open,
             cx,
-        );
+        )
+        .when(!open, |button| {
+            button.focus_visible(|style| style.border_color(theme.focus))
+        });
         let return_focus = focus.clone();
         let provider_focus = self.focus.provider_settings.clone();
         let focus_state = self.focus.model_chip_state.clone();
