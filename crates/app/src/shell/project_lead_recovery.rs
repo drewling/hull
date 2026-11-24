@@ -4,6 +4,10 @@ use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 use hull_core::ProjectLeadState;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The revoked and unavailable states share one exhaustive recovery mapping."
+)]
 pub(super) fn project_lead_recovery(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,

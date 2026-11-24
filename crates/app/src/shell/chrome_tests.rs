@@ -311,25 +311,43 @@ fn revoked_lead_disables_message_action_without_a_restore_prompt(
         assert_eq!(shell.destination, AppDestination::ProjectHome);
         assert_eq!(shell.seat_view_target, target_before);
     });
+}
+
+#[gpui::test]
+fn failed_lead_status_keeps_message_action_available_and_offers_retry(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window) = test_cx.add_window_view(fixture);
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
             shell.project_home.as_mut().unwrap().lead_designation =
                 crate::project_home::ProjectHomeSection::Failed(
                     crate::runtime_data::ProjectLoadError::Busy,
                 );
-            cx.notify();
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
             !snapshots
                 .iter()
-                .any(|item| item.label() == Some("This project has no lead."))
+                .any(|item| { item.label() == Some("This project has no lead.") })
         );
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Default lead status unavailable"))
+                .any(|item| { item.label() == Some("Default lead status unavailable") })
         );
         assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
         assert!(
