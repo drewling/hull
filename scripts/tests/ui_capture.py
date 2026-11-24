@@ -248,7 +248,7 @@ elif sys.argv[1] in ("kill", "remove"):
     ]:
         result = run("dev.sh", ["shot", root / f"tool-rows-conflict-{name}", scenario],
                      {"TMPDIR": str(scratch), "HULL_CAPTURE_TOOL_ROWS": "1", **overrides})
-        assert result.returncode == 2 and "cannot be combined" in result.stderr
+        assert result.returncode == 2 and "mutually exclusive" in result.stderr, result.stderr
     for name, overrides in [
         ("empty-hull", {"HULL_CAPTURE_EMPTY_HULL": "1"}),
         ("away", {"HULL_AWAY_CAPTURE": "rows"}),
