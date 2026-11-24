@@ -79,7 +79,6 @@ const INBOX_FILTER_ORDER: [&str; 2] = ["Needs you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 350.0;
 const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
-const INBOX_REVIEW_LINK_KIND_WIDTH: f32 = 88.0;
 const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 56.0;
@@ -166,10 +165,6 @@ pub(crate) struct DecisionsView {
     history_for: Option<DecisionId>,
     history_task: Option<Task<()>>,
     notices: Notices,
-    review_link_activation_pending: Option<(DecisionId, hull_core::ReviewLink)>,
-    review_link_activation_request_id: u64,
-    pending_review_url_confirmation: Option<PendingReviewUrlConfirmation>,
-    review_link_notice: Option<ReviewLinkNotice>,
     confirmation: Option<AnswerDecisionInput>,
     detail_open: bool,
     detail_visible: bool,
@@ -184,43 +179,6 @@ pub(crate) struct DecisionsView {
     handling_task: Option<Task<()>>,
     answer_task: Option<Task<()>>,
     _clock: Option<Task<()>>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PendingReviewUrlConfirmation {
-    project: Option<ProjectId>,
-    decision: DecisionId,
-    link: hull_core::ReviewLink,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ReviewLinkNoticeKind {
-    FileNotFound,
-    OutsideProject,
-    CouldNotOpen,
-    Retry,
-}
-
-impl ReviewLinkNoticeKind {
-    const fn message(self) -> &'static str {
-        match self {
-            Self::FileNotFound => "File not found.",
-            Self::OutsideProject => "Outside this project.",
-            Self::CouldNotOpen => "Could not open this link.",
-            Self::Retry => "Could not verify this link. Try again.",
-        }
-    }
-
-    const fn can_retry(self) -> bool {
-        matches!(self, Self::Retry)
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ReviewLinkNotice {
-    decision: DecisionId,
-    link: hull_core::ReviewLink,
-    kind: ReviewLinkNoticeKind,
 }
 
 impl gpui::EventEmitter<InboxCountInvalidated> for DecisionsView {}
@@ -424,10 +382,6 @@ impl DecisionsView {
             history_for: None,
             history_task: None,
             notices: Notices::default(),
-            review_link_activation_pending: None,
-            review_link_activation_request_id: 0,
-            pending_review_url_confirmation: None,
-            review_link_notice: None,
             confirmation: None,
             detail_open: false,
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
@@ -601,7 +555,6 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         if self.state.select(Some(id)) {
-            self.invalidate_review_link_activation();
             self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
             self.direct_decision_target = None;
             self.direct_decision_projects.clear();
@@ -650,9 +603,6 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.state.selected != Some(id) {
-            self.invalidate_review_link_activation();
-        }
         if self.state.rows.iter().any(|row| row.request.id == id) {
             self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
             self.direct_decision_target = None;
@@ -691,14 +641,6 @@ impl DecisionsView {
         cx.notify();
     }
 
-    pub(crate) fn invalidate_review_link_activation(&mut self) {
-        self.review_link_activation_request_id =
-            self.review_link_activation_request_id.wrapping_add(1);
-        self.review_link_activation_pending = None;
-        self.pending_review_url_confirmation = None;
-        self.review_link_notice = None;
-    }
-
     fn focus_visible_row(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .state
@@ -715,17 +657,16 @@ impl DecisionsView {
     fn close_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_answer_recording(cx);
         self.detail_open = false;
-        self.invalidate_review_link_activation();
         self.sync_detail_visibility(window, cx);
     }
 
     fn sync_detail_visibility(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let detail_visible = self.inbox_detail_is_visible(window);
-        if self.detail_visible && !detail_visible {
-            self.invalidate_review_link_activation();
-            if self.detail_focus_handle.contains_focused(window, cx) {
-                self.focus_visible_row(window, cx);
-            }
+        if self.detail_visible
+            && !detail_visible
+            && self.detail_focus_handle.contains_focused(window, cx)
+        {
+            self.focus_visible_row(window, cx);
         }
         if self.detail_visible != detail_visible {
             self.detail_visible = detail_visible;
@@ -737,42 +678,9 @@ impl DecisionsView {
         if self.inline {
             if self.detail_visible && !visible {
                 self.cancel_answer_recording(cx);
-                self.invalidate_review_link_activation();
             }
             self.detail_visible = visible;
         }
-    }
-
-    fn review_link_activation_is_current(
-        &self,
-        request_id: u64,
-        decision: DecisionId,
-        link: &hull_core::ReviewLink,
-    ) -> bool {
-        self.review_link_activation_request_id == request_id
-            && self.detail_visible
-            && self.state.selected == Some(decision)
-            && self.review_link_activation_pending.as_ref().is_some_and(
-                |(pending_decision, pending_link)| {
-                    *pending_decision == decision && pending_link == link
-                },
-            )
-            && self.selected_review_link_is_current(decision, link)
-    }
-
-    fn selected_review_link_is_current(
-        &self,
-        decision: DecisionId,
-        link: &hull_core::ReviewLink,
-    ) -> bool {
-        self.state.selected().is_some_and(|snapshot| {
-            snapshot.request.id == decision
-                && snapshot
-                    .request
-                    .review_links
-                    .iter()
-                    .any(|current| current == link)
-        })
     }
 }
 

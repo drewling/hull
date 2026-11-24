@@ -4,7 +4,7 @@ use super::RuntimeProjectData;
 use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use hull_core::{CommandId, DecisionHistoryPage, DecisionId, ProjectId};
 use hull_runtime::{AnswerDecisionInput, AnswerRejection, DecisionInboxFilter, DecisionInboxPage};
-use hull_runtime::{DecisionReadContext, ReviewLinkActivation, RuntimeError};
+use hull_runtime::{DecisionReadContext, RuntimeError};
 
 #[derive(Debug)]
 pub enum AnswerSubmissionError {
@@ -192,37 +192,6 @@ impl RuntimeHostData {
                 DecisionReadContext::for_local_user(projects)?
             };
             runtime.get_decision(&context, project, decision).await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
-    }
-
-    pub async fn authorized_review_link_activation(
-        &self,
-        projects: Vec<ProjectId>,
-        project: impl Into<Option<ProjectId>>,
-        decision: DecisionId,
-        selected: hull_core::ReviewLink,
-    ) -> Result<Option<ReviewLinkActivation>, ProjectLoadError> {
-        let project = project.into();
-        let guard = self
-            .tracker
-            .begin_when_available()
-            .await
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let context = if project.is_none() {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
-            runtime
-                .authorized_review_link_activation(&context, project, decision, &selected)
-                .await
         });
         tokio_util::task::AbortOnDropHandle::new(task)
             .await
