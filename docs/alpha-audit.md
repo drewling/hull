@@ -8,15 +8,13 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 
 This is the order the remaining alpha work is done in, about 11 hours with parallel seats. An item that is not on this list does not start; it goes under "Later" at the end of this section. Deletions come first because they shrink the code, the tests and the builds that everything after them pays for. The lead keeps the status of each item on its row and marks it here in the PR that finishes it.
 
-**Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
-1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
-2. Claim an item with a comment on its row before writing code; if you stop, say so there.
-3. Two different fixes for the same failing check have not worked: leave the PR as a draft, write what fails and what was tried in its description, tell the lead, and take the next item. A failure that also happens on main is the lead's to assign.
-4. About 90 minutes from claim to first PR. If an item is bigger, split it into PRs that each delete or finish something visible.
-5. Deletion first. A simplification PR removes more lines than it adds. Do not add a layer, a type, a flag or a test file the item does not name. If a fix seems to need a new abstraction, stop and ask the lead.
-6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
-7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
-8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
+**Rules** (kept short; none of them is a stop)
+1. One item, one PR. Anything else found on the way is one line under "Later".
+2. Deletion first: do not add a layer, a type, a flag or a test file the item does not name.
+3. Keep going until the item works. If you are stuck, try a different approach; ask the lead for ideas, never park the item.
+4. Delete the tests that pin removed machinery in the same PR (P2-39). Add none for sign-in.
+5. Run package clippy and targeted tests before pushing, wait for CI once, do not poll.
+6. Every open PR says in its description what is done, what is left and the next action.
 
 **Wave 1: deletions and the blockers (start now, in parallel)**
 | Item | What | Owner |
