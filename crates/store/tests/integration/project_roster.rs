@@ -217,6 +217,76 @@ fn project_list_persists_roots_and_mutations() {
 }
 
 #[test]
+fn project_list_entries_include_leads_and_preserve_archived_page_order() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let alpha = ProjectId::new();
+    let beta = ProjectId::new();
+    let archived = ProjectId::new();
+    for (project, name) in [(alpha, "Alpha"), (beta, "Beta"), (archived, "Archived")] {
+        store
+            .create_project(project, name, &directory.path().join(name))
+            .unwrap();
+    }
+    let lead = SeatId::new();
+    store.ensure_project_lead(alpha, lead, None).unwrap();
+    store.set_project_archived(archived, true).unwrap();
+
+    let first = store.list_project_entries(0, 2).unwrap();
+    assert_eq!(
+        first
+            .entries
+            .iter()
+            .map(|entry| entry.project.id)
+            .collect::<Vec<_>>(),
+        [alpha, beta]
+    );
+    assert_eq!(first.entries[0].lead_seat, Some(lead));
+    assert_eq!(first.entries[0].lead_seat_name.as_deref(), Some("Lead"));
+    assert_eq!(first.entries[1].lead_seat, None);
+    assert_eq!(first.next_offset, Some(2));
+
+    let second = store.list_project_entries(2, 2).unwrap();
+    assert_eq!(second.entries[0].project.id, archived);
+    assert!(second.entries[0].project.archived_at.is_some());
+    assert_eq!(second.entries[0].lead_seat, None);
+    assert_eq!(second.next_offset, None);
+}
+
+#[test]
+fn project_list_entries_reject_a_lead_from_another_project() {
+    let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
+    let target = ProjectId::new();
+    let owner = ProjectId::new();
+    store
+        .create_project(target, "Target", &directory.path().join("target"))
+        .unwrap();
+    store
+        .create_project(owner, "Owner", &directory.path().join("owner"))
+        .unwrap();
+    let lead = SeatId::new();
+    store.ensure_project_lead(owner, lead, None).unwrap();
+    drop(store);
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE projects SET lead_state='designated',lead_seat_id=?1 WHERE id=?2",
+            rusqlite::params![lead.to_string(), target.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+
+    let reopened = Store::open(&database).unwrap();
+    assert!(matches!(
+        reopened.list_project_entries(0, 10),
+        Err(StoreError::InvalidProjectLeadDesignation)
+    ));
+}
+
+#[test]
 fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     let (directory, store, _connection, _source_project, owner) =
         super::project_free_lead_fixture();
@@ -240,9 +310,18 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
         .unwrap();
 
     let projects = store
-        .list_projects_for_run_owner(run, owner, 0, 10)
+        .list_project_entries_for_run_owner(run, owner, 0, 10)
         .unwrap();
-    assert!(projects.projects.iter().any(|record| record.id == project));
+    assert!(
+        projects
+            .entries
+            .iter()
+            .any(|entry| entry.project.id == project)
+    );
+    assert!(matches!(
+        store.list_project_entries_for_run_owner(run, SeatId::new(), 0, 10),
+        Err(StoreError::WrongOwner)
+    ));
     let seats = store
         .active_project_seat_page_for_run_owner((run, owner), project, None, 10)
         .unwrap();
