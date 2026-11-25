@@ -39,6 +39,7 @@ pub(super) struct ProviderProfiles {
     default_saving: bool,
     default_task: Option<Task<()>>,
     model_page: Option<model_page::ModelPage>,
+    model_save_retry: Option<(hull_runtime::RouteId, Vec<String>)>,
 }
 
 struct ProviderProfileRow {
@@ -421,6 +422,21 @@ impl ProviderProfiles {
                 );
             }
             content = content.child(self.render_default_model(cx));
+            if self.model_save_retry.is_some() {
+                content = content.child(crate::components::error_state(
+                    "provider-model-save-retry",
+                    "Couldn’t save model selection.",
+                    false,
+                    cx.listener(|view, _, _, cx| {
+                        if let Some((route, models)) =
+                            view.provider_profiles.model_save_retry.clone()
+                        {
+                            view.provider_profiles.submit_model_save(route, models, cx);
+                        }
+                    }),
+                    cx,
+                ));
+            }
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(&self.rows, routes, cx));
             } else if self.route_management.is_loaded() {
