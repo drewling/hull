@@ -76,7 +76,7 @@ impl SeatView {
                     ),
                 }
             } else {
-                data.send_seat_message(target, project_seat, message, submitted_run)
+                data.send_seat_message(target, project_seat, message, submitted_run, None)
                     .await
             };
             if result.is_ok()

@@ -17,6 +17,7 @@ fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
             None,
             "saved draft".to_owned(),
             hull_core::RunId::new(),
+            None,
         ));
     assert!(
         matches!(result, Err(error) if error == "Couldn't confirm the message. Check the transcript before sending again.")
@@ -53,7 +54,12 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
 
         fixture
             .data
-            .send_seat_message(seat, "  /review 'unclosed".into(), hull_core::RunId::new())
+            .send_seat_message(
+                seat,
+                "  /review 'unclosed".into(),
+                hull_core::RunId::new(),
+                None,
+            )
             .await
     });
 
@@ -75,7 +81,7 @@ fn malformed_arguments_and_invalid_template_do_not_reach_the_provider() {
             .unwrap();
         fixture
             .data
-            .send_seat_message(seat, "/review file".into(), hull_core::RunId::new())
+            .send_seat_message(seat, "/review file".into(), hull_core::RunId::new(), None)
             .await
     });
     assert!(
@@ -125,6 +131,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
                 seat,
                 "Add a banana to the grocery list".into(),
                 hull_core::RunId::new(),
+                None,
             )
             .await
             .expect("an ordinary follow-up can start on the idle seat");
@@ -152,9 +159,10 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
             .find(|seat| seat.seat == fixture.owner)
             .expect("the followed-up seat remains available");
 
-        let send = fixture
-            .data
-            .send_seat_message(seat, "/compact".into(), hull_core::RunId::new());
+        let send =
+            fixture
+                .data
+                .send_seat_message(seat, "/compact".into(), hull_core::RunId::new(), None);
         tokio::pin!(send);
         let provider_started =
             tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified());
@@ -215,6 +223,7 @@ fn compaction_failure_reports_the_actual_error() {
         seat,
         "/compact".into(),
         hull_core::RunId::new(),
+        None,
     ));
     fixture
         .executor
@@ -360,7 +369,7 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         let run = RunId::new();
         let data = fixture.data.clone();
         let send = tokio::spawn(async move {
-            data.send_seat_message(seat, "Continue the same task".into(), run)
+            data.send_seat_message(seat, "Continue the same task".into(), run, None)
                 .await
         });
         let tracker = fixture.data.host_data().tracker;
@@ -460,7 +469,12 @@ fn seat_message_run_id_matches_its_completed_runtime_event() {
         let submitted_run = RunId::new();
         let result = fixture
             .data
-            .send_seat_message(seat, "Say only: Started reply".to_owned(), submitted_run)
+            .send_seat_message(
+                seat,
+                "Say only: Started reply".to_owned(),
+                submitted_run,
+                None,
+            )
             .await
             .unwrap();
         let super::super::super::SeatMessageResult::Started(started) = result else {

@@ -88,8 +88,13 @@ impl Runtime {
             Ok(messages) => messages,
             Err(error) => return Err((error, Box::new(empty_turn()))),
         };
-        let request =
-            ProviderRequest::new(route, messages, tools, max_output_tokens).with_effort(effort);
+        let images = match self.load_image_attachments(&messages).await {
+            Ok(images) => images,
+            Err(error) => return Err((error, Box::new(empty_turn()))),
+        };
+        let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
+            .with_effort(effort)
+            .with_images(images);
         let provisional_events = self
             .inner
             .active
