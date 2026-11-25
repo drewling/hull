@@ -287,7 +287,6 @@ impl Runtime {
                 | ToolBackend::ProjectFileWrite { root, .. }
                 | ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectGrep { root, .. }
-                | ToolBackend::ProjectGlob { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
                 ToolBackend::Skill {
                     project_root: root, ..
@@ -356,7 +355,9 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } | ToolBackend::ProjectGrep { project: registered, .. } | ToolBackend::ProjectGlob { project: registered, .. } if *registered == project)
+                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } | ToolBackend::ProjectGrep { project: registered, .. } if *registered == project)
+                    || (call.name() == "project.glob"
+                        && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
                     || matches!(&registration.backend, ToolBackend::ProjectShell)))
         {
             return not_dispatched(
@@ -410,12 +411,13 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
-            let description = if matches!(
-                &registration.backend,
-                ToolBackend::Host(_)
-                    | ToolBackend::BuiltinWeb(_)
-                    | ToolBackend::BoundedProcess { .. }
-            ) {
+            let description = if call.name() != "project.glob"
+                && matches!(
+                    &registration.backend,
+                    ToolBackend::Host(_)
+                        | ToolBackend::BuiltinWeb(_)
+                        | ToolBackend::BoundedProcess { .. }
+                ) {
                 None
             } else {
                 crate::tool_activity::description(call.name())
@@ -485,18 +487,6 @@ impl Runtime {
                 targeted_project,
             );
             project_search::grep(search_context, &call, cancellation).await
-        } else if let ToolBackend::ProjectGlob { project, .. } = &registration.backend {
-            let root = bound_project_root
-                .as_ref()
-                .ok_or(RuntimeError::ProjectRootChanged)?
-                .clone();
-            let search_context = project_search::ProjectSearchContext::from_dispatch(
-                *project,
-                root,
-                context.project(),
-                targeted_project,
-            );
-            project_search::glob(search_context, &call, cancellation).await
         } else if let ToolBackend::Skill {
             project_root: registered_project_root,
             user_root,
