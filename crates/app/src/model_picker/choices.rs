@@ -54,7 +54,7 @@ pub(super) fn choices(
         .collect();
     let mut choices = provider_choices(
         settings,
-        selected,
+        (selected, selection.map(|view| &view.selection.current)),
         include_catalog,
         &discovered_identities,
         &route_display_names,
@@ -279,7 +279,7 @@ fn is_disconnected_route(route: &ConfiguredRouteSummary) -> bool {
 
 fn provider_choices(
     settings: &HostProviderRouteSettings,
-    selected: Option<&SeatModelTarget>,
+    (selected, current): (Option<&SeatModelTarget>, Option<&SeatModelTarget>),
     include_catalog: bool,
     discovered: &HashSet<ModelIdentity>,
     route_display_names: &HashMap<String, String>,
@@ -304,6 +304,10 @@ fn provider_choices(
         let mut group_index = 0;
         for route in routes {
             let saved = selected_route_id(settings, selected) == Some(route.id.as_str());
+            let current = selected_route_id(settings, current) == Some(route.id.as_str());
+            if !route.enabled && !saved && !current {
+                continue;
+            }
             if disconnected && !saved {
                 continue;
             }
@@ -327,7 +331,8 @@ fn provider_choices(
                     selected.is_some_and(|selected| selected == &target)
                 },
                 target: Some(ModelChoiceTarget::Configured(target)),
-                disabled: route.oauth_provider.is_some() && !route.has_credential_metadata,
+                disabled: !route.enabled
+                    || (route.oauth_provider.is_some() && !route.has_credential_metadata),
                 ..Default::default()
             });
             group_index += 1;
@@ -357,7 +362,10 @@ fn discovered_choices(
             continue;
         }
         let identity = model_identity(route, model);
-        if !seen.insert(identity.clone()) {
+        if settings.route_summaries.iter().any(|configured| {
+            !configured.enabled && model_identity(configured, &configured.model) == identity
+        }) || !seen.insert(identity.clone())
+        {
             continue;
         }
         let source_route = route
@@ -388,6 +396,47 @@ mod tests {
     use super::*;
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SeatId, SourceRevision};
     use hull_runtime::RouteId;
+
+    #[test]
+    fn disabled_models_are_hidden_unless_saved() {
+        let base = RouteId::from("base");
+        let disabled = RouteId::from("disabled");
+        let mut old = configured_summary(
+            disabled.clone(),
+            "Provider",
+            Some(base.clone()),
+            "model-old",
+        );
+        old.enabled = false;
+        let settings = HostProviderRouteSettings {
+            default_route: Some(base.clone()),
+            route_summaries: vec![
+                configured_summary(base.clone(), "Provider", None, "model-new"),
+                old,
+            ],
+            ..HostProviderRouteSettings::default()
+        };
+        let mut selection = selected_catalog_fixture().1;
+        selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: base.as_str().to_owned(),
+        });
+        selection.selection.pending = None;
+        let discovered = vec![
+            (base.clone(), "model-old".to_owned()),
+            (base, "model-new".to_owned()),
+        ];
+        let shown = choices(&settings, Some(&selection), true, &discovered);
+        assert!(!shown.iter().any(|choice| choice.label == "Model Old"));
+        selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: disabled.as_str().to_owned(),
+        });
+        let shown = choices(&settings, Some(&selection), true, &discovered);
+        assert!(
+            shown
+                .iter()
+                .any(|choice| choice.label == "Model Old" && choice.selected && choice.disabled)
+        );
+    }
 
     #[test]
     fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
@@ -436,6 +485,7 @@ mod tests {
         let route_id = RouteId::from("openai-primary");
         let settings = HostProviderRouteSettings {
             route_summaries: vec![ConfiguredRouteSummary {
+                enabled: true,
                 id: route_id.clone(),
                 provider_id: "openai-primary".into(),
                 credential_route: None,
@@ -519,6 +569,7 @@ mod tests {
         model: &str,
     ) -> ConfiguredRouteSummary {
         ConfiguredRouteSummary {
+            enabled: true,
             id,
             provider_id: provider_id.to_owned(),
             credential_route,
@@ -572,6 +623,7 @@ mod tests {
         auth: hull_runtime::auth::AuthProvider,
     ) -> ConfiguredRouteSummary {
         ConfiguredRouteSummary {
+            enabled: true,
             id: RouteId::from(id),
             provider_id: id.to_owned(),
             credential_route: None,
@@ -813,6 +865,7 @@ mod tests {
         );
         let route_id = RouteId::from("openai:standard");
         let current = ConfiguredRouteSummary {
+            enabled: true,
             id: RouteId::from("openai:current"),
             provider_id: "openai".to_owned(),
             credential_route: None,

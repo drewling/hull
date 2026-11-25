@@ -38,6 +38,7 @@ fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
         default_route: Some(route_id.clone()),
         route_source: Some(source.clone()),
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route_id.clone(),
             provider_id: "openai".to_owned(),
             credential_route: None,
@@ -125,6 +126,7 @@ fn failed_pending_notice_names_a_resolved_target() {
     let route_id = RouteId::from("anthropic:sonnet");
     let settings = HostProviderRouteSettings {
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route_id.clone(),
             provider_id: "anthropic".to_owned(),
             credential_route: None,
@@ -163,6 +165,7 @@ fn failed_pending_notice_disambiguates_duplicate_routes() {
     let settings = HostProviderRouteSettings {
         route_summaries: vec![
             ConfiguredRouteSummary {
+                enabled: true,
                 id: first,
                 provider_id: "openai".to_owned(),
                 credential_route: None,
@@ -173,6 +176,7 @@ fn failed_pending_notice_disambiguates_duplicate_routes() {
                 has_credential_metadata: true,
             },
             ConfiguredRouteSummary {
+                enabled: true,
                 id: second.clone(),
                 provider_id: "openai".to_owned(),
                 credential_route: None,
@@ -213,6 +217,7 @@ fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
     let settings = HostProviderRouteSettings {
         route_summaries: vec![
             ConfiguredRouteSummary {
+                enabled: true,
                 id: stale_route.clone(),
                 provider_id: "first".to_owned(),
                 credential_route: None,
@@ -223,6 +228,7 @@ fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
                 has_credential_metadata: true,
             },
             ConfiguredRouteSummary {
+                enabled: true,
                 id: pending_route.clone(),
                 provider_id: "second".to_owned(),
                 credential_route: None,
@@ -233,6 +239,7 @@ fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
                 has_credential_metadata: true,
             },
             ConfiguredRouteSummary {
+                enabled: true,
                 id: duplicate_route,
                 provider_id: "third".to_owned(),
                 credential_route: None,
@@ -271,6 +278,7 @@ fn failed_pending_notice_uses_generic_copy_for_long_model_names() {
     let route_id = RouteId::from("anthropic:long");
     let settings = HostProviderRouteSettings {
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route_id.clone(),
             provider_id: "anthropic".to_owned(),
             credential_route: None,

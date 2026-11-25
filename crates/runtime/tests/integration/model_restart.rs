@@ -820,6 +820,7 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
     let route_id = RouteId::from("connected-openai");
     let settings = HostProviderRouteSettings {
         route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+            enabled: true,
             id: route_id.clone(),
             provider_id: "scripted".to_owned(),
             credential_route: None,

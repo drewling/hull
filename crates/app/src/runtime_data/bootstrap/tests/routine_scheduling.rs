@@ -168,6 +168,7 @@ fn route_settings(route: RouteId) -> HostProviderRouteSettings {
         request_defaults: Vec::new(),
         configured_routes: vec![route.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route,
             provider_id: "routine-proof-provider".into(),
             credential_route: None,

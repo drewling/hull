@@ -18,7 +18,7 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::Button;
+use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_runtime::auth::{
@@ -177,7 +177,24 @@ pub(super) fn render_profile_row(
                         .child(feedback.message)
                 })),
         )
-        .child(actions);
+        .child(actions)
+        .when(is_saved, |content| {
+            let route = row.option.route_id.clone();
+            content.child(
+                Button::new(format!("{row_id}-models"))
+                    .icon(gpui_component::IconName::ChevronRight)
+                    .ghost()
+                    .small()
+                    .accessibility_label(format!(
+                        "Manage {} models",
+                        provider_label(row.option.provider)
+                    ))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.provider_profiles
+                            .open_models(route.clone(), window, cx)
+                    })),
+            )
+        });
 
     theme.list_row(content.id(row_id), false).into_any_element()
 }
@@ -235,7 +252,19 @@ fn render_saved_route_row(
                         .child(mode)
                         .when(route.is_default, |row| row.child("· Default")),
                 ),
-        );
+        )
+        .child({
+            let route_id = route.route_id.clone();
+            Button::new(format!("{row_id}-models"))
+                .icon(gpui_component::IconName::ChevronRight)
+                .ghost()
+                .small()
+                .accessibility_label(format!("Manage {} models", route.display_name))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.provider_profiles
+                        .open_models(route_id.clone(), window, cx)
+                }))
+        });
     let label = if route.is_default {
         format!(
             "{}; {}; {}; default route",

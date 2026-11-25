@@ -130,6 +130,7 @@ pub struct ConfiguredRouteSummary {
     /// Base route whose OAuth profile is shared, if this route is an alias.
     pub credential_route: Option<RouteId>,
     pub model: String,
+    pub enabled: bool,
     pub provider_name: &'static str,
     pub oauth_provider: Option<AuthProvider>,
     /// Whether the configured adapter explicitly accepts requests without a credential.
@@ -370,6 +371,7 @@ fn load_host_provider_routes_with_sources(
             provider_id: entry.provider_id.clone(),
             credential_route: entry.credential_route.as_deref().map(RouteId::from),
             model: entry.model.clone(),
+            enabled: entry.enabled,
             provider_name: match entry.provider {
                 ProviderKind::Openai => "OpenAI",
                 ProviderKind::Anthropic => "Anthropic",
