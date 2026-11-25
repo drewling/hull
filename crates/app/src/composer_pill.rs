@@ -39,6 +39,7 @@ pub(crate) type ModelChoiceListener = Rc<dyn Fn(&ModelChoiceTarget, &mut Window,
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelMenuNotice {
     Text(String),
+    Refreshing,
     SelectionUnavailableWithRoutes,
     SelectionUnavailableNoRoutes,
     PendingModelFailed(Option<String>),
