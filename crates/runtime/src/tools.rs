@@ -650,6 +650,54 @@ impl RuntimeTool for SetWorkingDirectoryTool {
     }
 }
 
+struct ListActiveWorkTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for ListActiveWorkTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let outcome = if call.arguments().get("project_id").is_none() {
+                crate::team_composition::list_project_active_work(
+                    &context.runtime,
+                    self.project,
+                    (context.run.run, context.run.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
+            } else {
+                crate::team_composition::list_active_work_of_project(
+                    &context.runtime,
+                    (context.run.run, context.attempt, context.run.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
+            };
+            Ok(outcome)
+        })
+    }
+}
+
 struct RoutineListTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -817,9 +865,6 @@ pub(crate) enum ToolBackend {
     ProjectRenameSeat {
         project: ProjectId,
     },
-    ProjectListActiveWork {
-        project: ProjectId,
-    },
     ProjectCreateMission {
         project: ProjectId,
     },
@@ -876,7 +921,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
-            | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::BoundedProcess { project, .. }
