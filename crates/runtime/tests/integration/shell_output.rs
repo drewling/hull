@@ -592,7 +592,7 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
         hull_core::ToolOutcome::Error { code, message }
             if code == "shell_output_unavailable"
                 && message.contains("output is incomplete")
-                && message.contains("do not retry")
+                && message.contains("do not rerun the command")
     ));
     assert_eq!(provider.request_count(), 2);
     assert_eq!(
