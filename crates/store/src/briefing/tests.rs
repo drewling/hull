@@ -1,6 +1,6 @@
 use super::*;
 use hull_core::{
-    Actor, AwayIntervalId, AwayPolicyRevision, CommandId, ContentHash, PresenceMode, ProjectId,
+    Actor, AwayIntervalId, AwayPolicyRevision, ContentHash, PresenceMode, ProjectId,
     ProjectRelativePath, Scope, SeatId, TaskId,
 };
 
@@ -25,7 +25,6 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -143,7 +142,6 @@ fn evidence_above_prior_count_limit_reaches_snapshot_and_briefing() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -230,7 +228,6 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -295,7 +292,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -463,7 +459,6 @@ fn set_interval_presence(
 ) {
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: revision,
             mode,

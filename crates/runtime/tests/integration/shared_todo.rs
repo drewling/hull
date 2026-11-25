@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    TodoItem, TodoItemId, TodoStatus, ToolOutcome,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, TodoItem,
+    TodoItemId, TodoStatus, ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -277,7 +277,6 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: message().remove(0),
                 execution: SeatMessageExecution {

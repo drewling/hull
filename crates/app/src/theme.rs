@@ -1,5 +1,7 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
+pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
+
 use crate::view_model::AppSeatStatus;
 
 pub(crate) fn focus_ring(
@@ -249,6 +251,9 @@ impl Theme {
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
+            kit.notification.width = px(320.);
+            kit.notification.placement = gpui::Anchor::BottomRight;
+            kit.notification.margins.bottom = px(spacing::LG);
         });
     }
 
@@ -315,6 +320,8 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 /// The single-file chip shown in a composer draft.
 pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
+pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
+pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;

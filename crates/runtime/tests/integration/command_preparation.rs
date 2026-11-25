@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
@@ -43,7 +43,6 @@ async fn host_sends_path_like_and_malformed_builtin_text_literally() {
     .unwrap();
     for text in ["/Users/x/file look", "/compact 'free form"] {
         let input = DeliverSeatMessageInput {
-            command_id: CommandId::new(),
             seat: runtime.hull_seat_id(),
             message: Message::new(
                 MessageId::new(),

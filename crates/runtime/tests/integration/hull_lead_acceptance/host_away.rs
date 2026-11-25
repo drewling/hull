@@ -46,7 +46,6 @@ async fn send_host_message(runtime: &Runtime, run: RunId, text: &str) {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -202,7 +201,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let interval = AwayIntervalId::new();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -279,7 +277,6 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Present,
@@ -414,7 +411,6 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
     let policy = store.away_policy().unwrap();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -599,7 +595,6 @@ async fn set_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -671,7 +666,6 @@ async fn host_question_while_away_routes_into_triage_without_a_project() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -683,7 +677,6 @@ async fn host_question_while_away_routes_into_triage_without_a_project() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),

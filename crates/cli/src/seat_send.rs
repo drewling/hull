@@ -1,9 +1,9 @@
 //! Seat-send requests and slash-command message expansion for the CLI.
 
 use super::{
-    CliError, CommandId, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId,
-    ProviderEffort, ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId, parse_id,
+    CliError, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId, ProviderEffort,
+    ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId, SeatModelRoute,
+    SeatModelTarget, TaskId, parse_id,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -185,7 +185,6 @@ pub(super) async fn send(
         return super::compact::dispatch(
             runtime,
             hull_runtime::CompactContextInput {
-                command_id: CommandId::new(),
                 project,
                 seat: seat_id,
                 route,

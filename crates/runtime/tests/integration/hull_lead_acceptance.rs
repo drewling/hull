@@ -57,7 +57,6 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     let result = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: previous,
                 message: Message::new(
                     MessageId::new(),
@@ -113,7 +112,6 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: runtime.hull_seat_id(),
                     message: Message::new(
                         MessageId::new(),
@@ -260,7 +258,6 @@ async fn run_list_projects_tool(runtime: &Runtime, run: RunId) {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -359,7 +356,6 @@ async fn set_host_presence(runtime: &Runtime, interval: AwayIntervalId, mode: Pr
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,
@@ -391,10 +387,6 @@ fn host_question_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This shared fixture creates and verifies the exact durable host-question context used by acceptance tests."
-)]
 async fn host_question_fixture() -> HostQuestionFixture {
     let root = tempfile::tempdir().unwrap();
     let provider = host_question_provider();
@@ -406,7 +398,6 @@ async fn host_question_fixture() -> HostQuestionFixture {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: SeatId::HULL_LEAD,
                 message: Message::new(
                     MessageId::new(),
@@ -686,7 +677,6 @@ async fn project_free_question_rejects_project_file_references() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: SeatId::HULL_LEAD,
                 message: Message::new(
                     MessageId::new(),
@@ -992,7 +982,6 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -1388,7 +1377,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -1438,7 +1426,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
     let reply = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: lead,
                 message: Message::new(
                     MessageId::new(),
@@ -1552,7 +1539,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -1809,7 +1795,6 @@ async fn send_rename_request(garden: &Garden) {
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: garden.lead,
                 message: Message::new(
                     MessageId::new(),
@@ -2345,7 +2330,6 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: lead,
                 message: Message::new(
                     MessageId::new(),
@@ -2753,7 +2737,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,
@@ -2894,7 +2877,6 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     let policy = runtime.away_policy().await.unwrap();
     let mut changes = runtime.subscribe_changes();
     let transition = runtime.set_presence(SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::User,
         expected_revision: policy.revision,
         mode: PresenceMode::Away,
@@ -2936,7 +2918,6 @@ async fn tell_hull(runtime: &Runtime, text: &str) {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -3177,7 +3158,6 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: runtime.hull_seat_id(),
                     message: Message::new(
                         MessageId::new(),
@@ -3244,7 +3224,6 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     let host_delivery = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -3503,7 +3482,6 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
     )
     .unwrap();
     let input = |run| DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat: runtime.hull_seat_id(),
         message: Message::new(
             MessageId::new(),
@@ -3592,7 +3570,6 @@ fn spawn_busy_hull(
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: runtime.hull_seat_id(),
                     message: Message::new(
                         MessageId::new(),
@@ -3671,7 +3648,6 @@ async fn set_present_after_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: policy.revision,
             mode: hull_core::PresenceMode::Present,
@@ -3761,7 +3737,6 @@ async fn queue_colliding_user_message(
 ) {
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: store.away_policy().unwrap().revision,
             mode: hull_core::PresenceMode::Away,
@@ -3799,7 +3774,6 @@ async fn queue_colliding_user_message(
     let collision = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     pending.id,
@@ -3959,7 +3933,6 @@ fn create_ambiguous_pending(
 ) -> (hull_store::PendingMessage, hull_core::DecisionRevision) {
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: store.away_policy().unwrap().revision,
             mode: hull_core::PresenceMode::Away,
@@ -4132,7 +4105,6 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let interval = AwayIntervalId::new();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -4248,7 +4220,6 @@ async fn set_away_for_triage(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: policy.revision,
             mode: hull_core::PresenceMode::Away,
@@ -4505,7 +4476,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,
@@ -4586,7 +4556,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             let policy = runtime.away_policy().await.unwrap();
             runtime
                 .set_presence(SetPresenceInput {
-                    command_id: CommandId::new(),
                     actor: Actor::User,
                     expected_revision: policy.revision,
                     mode: PresenceMode::Away,
@@ -4658,7 +4627,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             responder_runtime
                 .send_to_seat_with_cancellation(
                     DeliverSeatMessageInput {
-                        command_id: CommandId::new(),
                         seat: responder_runtime.hull_seat_id(),
                         message: Message::new(
                             MessageId::new(),

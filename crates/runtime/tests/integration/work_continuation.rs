@@ -1,7 +1,7 @@
 use hull_core::{
-    ArtifactRef, CommandId, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId,
-    ProjectId, ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId,
-    TodoStatus, ToolOutcome,
+    ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId, ProjectId,
+    ProjectRelativePath, Role, RunId, Scope, SeatId, TaskId, TodoItem, TodoItemId, TodoStatus,
+    ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -68,7 +68,6 @@ async fn send(runtime: &Runtime, project: ProjectId, seat: SeatId, task: TaskId,
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat,
                 execution: SeatMessageExecution {
                     run: RunId::new(),

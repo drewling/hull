@@ -1,7 +1,6 @@
 use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 use hull_core::{
-    Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, ProjectId, SeatId,
-    SetPresenceInput,
+    Actor, AnswerOrigin, AwayIntervalId, PresenceMode, ProjectId, SeatId, SetPresenceInput,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -56,7 +55,6 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::System,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,

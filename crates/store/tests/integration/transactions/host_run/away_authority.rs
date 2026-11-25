@@ -210,7 +210,6 @@ fn begin_triage(
 fn enable_away(store: &Store) {
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,

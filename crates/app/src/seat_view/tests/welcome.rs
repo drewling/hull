@@ -43,7 +43,7 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     );
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.set_open_folder_prompt(true, Some(0), None, cx)
+            view.set_open_folder_prompt(true, Some(0), cx)
         });
         window.draw(cx).clear(cx);
     });
@@ -72,7 +72,7 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     });
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.set_open_folder_prompt(false, Some(1), None, cx)
+            view.set_open_folder_prompt(false, Some(1), cx)
         });
         window.draw(cx).clear(cx);
     });

@@ -110,7 +110,6 @@ fn snapshot(
 fn away(store: &Store) {
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: store.away_policy().unwrap().revision,
             mode: PresenceMode::Away,

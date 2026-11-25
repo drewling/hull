@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute,
+    SeatModelTarget, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -405,7 +405,6 @@ async fn send_oversized_worker_message(
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: worker,
                 message: Message::new(
                     MessageId::new(),
@@ -1277,7 +1276,6 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: helper,
                 message: Message::new(
                     MessageId::new(),
@@ -1504,7 +1502,6 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
