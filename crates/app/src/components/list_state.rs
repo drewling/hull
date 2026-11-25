@@ -83,24 +83,6 @@ pub(crate) fn error_state(
     error_state_inner(id, message, retry_disabled, on_retry, None, cx)
 }
 
-pub(crate) fn error_state_with_debug_selector(
-    id: impl Into<ElementId>,
-    message: &'static str,
-    retry_disabled: bool,
-    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    debug_selector: &'static str,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    error_state_inner(
-        id,
-        message,
-        retry_disabled,
-        on_retry,
-        Some(debug_selector),
-        cx,
-    )
-}
-
 fn error_state_inner(
     id: impl Into<ElementId>,
     message: &'static str,

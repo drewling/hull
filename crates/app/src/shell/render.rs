@@ -5,14 +5,12 @@ use super::widgets::{
     sidebar_overlay,
 };
 use super::*;
-use crate::components::{error_state_with_debug_selector, loading_state, page_title};
+use crate::components::{loading_state, page_title};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
 const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
-const RUNTIME_STARTUP_NEXT_STEP: &str =
-    "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.";
 
 impl AppShell {
     fn trace_first_usable_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -629,12 +627,6 @@ impl AppShell {
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
-        // Collapsed, say what to do if Retry keeps failing; expanded, the reason replaces that line.
-        let shown = if details_expanded {
-            error
-        } else {
-            RUNTIME_STARTUP_NEXT_STEP.to_owned()
-        };
         let retry_shell = cx.entity().downgrade();
         let details_shell = cx.entity().downgrade();
         div()
@@ -645,25 +637,35 @@ impl AppShell {
             .flex_col()
             .items_start()
             .gap(px(spacing::SM))
-            .child(error_state_with_debug_selector(
-                "runtime-bootstrap-retry",
-                RUNTIME_STARTUP_SUMMARY,
-                self.runtime_bootstrap_task.is_some(),
-                move |_, _, app| {
-                    // The view or window may already be closed.
-                    retry_shell
-                        .update(app, super::AppShell::retry_runtime_host)
-                        .ok();
-                },
-                "runtime-bootstrap-retry",
-                cx,
-            ))
+            .child(
+                div()
+                    .id("runtime-bootstrap-error-summary")
+                    .role(gpui::Role::Label)
+                    .aria_label(RUNTIME_STARTUP_SUMMARY)
+                    .child(RUNTIME_STARTUP_SUMMARY)
+                    .test_support(),
+            )
+            .child(
+                Button::new("runtime-bootstrap-retry")
+                    .label("Retry")
+                    .small()
+                    .outline()
+                    .disabled(self.runtime_bootstrap_task.is_some())
+                    .debug_selector(|| "runtime-bootstrap-retry".into())
+                    .on_click(move |_, _, app| {
+                        // The view or window may already be closed.
+                        retry_shell
+                            .update(app, super::AppShell::retry_runtime_host)
+                            .ok();
+                    }),
+            )
             .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
-                    .label(if details_expanded {
-                        "Hide details"
+                    .label("Details")
+                    .icon(if details_expanded {
+                        IconName::ChevronDown
                     } else {
-                        "Show details"
+                        IconName::ChevronRight
                     })
                     .small()
                     .ghost()
@@ -678,17 +680,19 @@ impl AppShell {
                             .ok();
                     }),
             )
-            .child(
-                div()
-                    .id("runtime-bootstrap-error-detail")
-                    .role(gpui::Role::Label)
-                    .max_w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .aria_label(shown.clone())
-                    .child(shown)
-                    .test_support(),
-            )
+            .when(details_expanded, |this| {
+                this.child(
+                    div()
+                        .id("runtime-bootstrap-error-detail")
+                        .role(gpui::Role::Label)
+                        .max_w_full()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .aria_label(error.clone())
+                        .child(error)
+                        .test_support(),
+                )
+            })
             .into_any_element()
     }
 
