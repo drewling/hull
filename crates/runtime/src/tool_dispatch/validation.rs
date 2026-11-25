@@ -91,7 +91,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectListActiveWork { project }
         | ToolBackend::ProjectReadTaskResult { project }
         | ToolBackend::ProjectReadWorkOutcome { project }
-        | ToolBackend::ProjectListMissions { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project }
         | ToolBackend::ProjectCreateRoutine { project }

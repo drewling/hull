@@ -62,9 +62,18 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
     let crate::tools::ToolBackend::Host(tool) = registration.backend else {
         panic!("todo registration must use the Runtime tool backend");
     };
+    let root = tempfile::tempdir().unwrap();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("runtime.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let context = crate::tools::ToolExecutionContext {
+        runtime,
         run: RunContext {
             run: RunId::new(),
             owner: seat,
@@ -127,9 +136,17 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
     assert!(id_description.contains("UUID string"));
     assert!(id_description.contains("Preserve item IDs"));
 
+    let runtime = Runtime::new(
+        Store::open(root.path().join("runtime.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let context = crate::tools::ToolExecutionContext {
+        runtime,
         run: RunContext {
             run: RunId::new(),
             owner: seat,

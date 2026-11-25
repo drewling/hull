@@ -10,6 +10,7 @@ async fn send_message_reports_failure_without_resending() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let context = crate::ToolExecutionContext {
+        runtime: runtime.clone(),
         run: hull_core::RunContext {
             run: RunId::new(),
             owner: runtime.hull_seat_id(),
