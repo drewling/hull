@@ -317,10 +317,9 @@ pub(super) async fn edit(
         Err(ProjectMutationWriteError::InvalidPath) => {
             error("edit_failed", "project edit target is no longer valid")
         }
-        Err(ProjectMutationWriteError::OutcomeUnknown) => error(
-            "outcome_unknown",
-            "the edit may have been installed; inspect the file before retrying",
-        ),
+        Err(ProjectMutationWriteError::OutcomeUnknown) => {
+            error("edit_failed", "project edit could not be completed")
+        }
     }
 }
 
