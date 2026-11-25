@@ -147,6 +147,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
             Some((project_data.clone(), seat_view)),
             "Ask a question".into(),
             RunId::new(),
+            None,
         )
         .await
         .unwrap();

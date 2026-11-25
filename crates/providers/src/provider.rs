@@ -111,6 +111,7 @@ pub struct ProviderRequest {
     tools: Vec<ToolSchema>,
     max_output_tokens: Option<u32>,
     effort: Option<ProviderEffort>,
+    images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
 }
 
 impl ProviderRequest {
@@ -128,6 +129,7 @@ impl ProviderRequest {
             tools,
             max_output_tokens,
             effort: None,
+            images: Vec::new(),
         }
     }
 
@@ -136,6 +138,30 @@ impl ProviderRequest {
     pub const fn with_effort(mut self, effort: Option<ProviderEffort>) -> Self {
         self.effort = effort;
         self
+    }
+
+    #[must_use]
+    pub fn with_images(mut self, images: Vec<(hull_core::ArtifactRef, Vec<u8>)>) -> Self {
+        self.images = images;
+        self
+    }
+
+    pub(crate) fn image(
+        &self,
+        artifact: &hull_core::ArtifactRef,
+    ) -> Result<(&str, &[u8]), ProviderError> {
+        let media_type = match artifact.media_type.as_deref() {
+            Some("image/png") => "image/png",
+            Some("image/jpeg") => "image/jpeg",
+            _ => return Err(ProviderError::UnsupportedCapability),
+        };
+        let bytes = self
+            .images
+            .iter()
+            .find(|(candidate, _)| candidate == artifact)
+            .map(|(_, bytes)| bytes.as_slice())
+            .ok_or(ProviderError::InvalidRequest)?;
+        Ok((media_type, bytes))
     }
 
     #[must_use]

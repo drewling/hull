@@ -16,7 +16,7 @@ impl DecisionsView {
             .as_ref()
             .is_some_and(|state| state.editor.read(cx).focus_handle(cx).is_focused(window))
         {
-            return Self::handle_inbox_tab_key(event, window, cx);
+            return false;
         }
         let key = event.keystroke.key.to_ascii_lowercase();
         if key == "escape"
@@ -50,9 +50,6 @@ impl DecisionsView {
             && event.keystroke.modifiers == gpui::Modifiers::default()
         {
             return false;
-        }
-        if Self::handle_inbox_tab_key(event, window, cx) {
-            return true;
         }
         // Native controls own plain activation keys. Keep Inbox commands on its
         // root, rows, choices and editor, without stealing a focused button click.
@@ -190,31 +187,6 @@ impl DecisionsView {
         self.inbox_detail_is_visible(window)
             && self.state.can_answer()
             && self.editor_decision == self.state.selected
-    }
-
-    // Use the rendered order, including header, voice, footer and toast controls.
-    // The editor captures its indentation actions for the same native traversal.
-    pub(super) fn handle_inbox_tab_key(
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if event.is_held
-            || !event.keystroke.key.eq_ignore_ascii_case("tab")
-            || event.keystroke.modifiers.platform
-            || event.keystroke.modifiers.control
-            || event.keystroke.modifiers.alt
-        {
-            return false;
-        }
-        if event.keystroke.modifiers.shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
-        window.prevent_default();
-        cx.notify();
-        true
     }
 }
 
