@@ -74,7 +74,7 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
         .unwrap();
     assert!(matches!(
         store.create_seat(other_project, seat, "Wrong project", "implementer"),
-        Err(StoreError::SeatAlreadyExists)
+        Err(StoreError::Conflict("seat already exists"))
     ));
     assert!(
         store

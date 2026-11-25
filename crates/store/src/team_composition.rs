@@ -127,7 +127,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if pod_exists {
-                return Err(StoreError::PodAlreadyExists);
+                return Err(StoreError::Conflict("pod ID already exists"));
             }
             let same_name: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pods WHERE project_id=?1 AND name=?2)",
