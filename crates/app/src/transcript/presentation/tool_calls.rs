@@ -618,9 +618,13 @@ mod collapsed_success_display_tests {
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
-        let text = clean_tool_output("First line\nsk-proj-fixture-token");
+        let text = clean_tool_output(
+            "First line\nsk-proj-fixture-token\n-----BEGIN PRIVATE KEY-----\nfixture-key-material\n-----END PRIVATE KEY-----\nLast line",
+        );
         assert!(text.contains("First line\n"));
+        assert!(text.contains("Last line"));
         assert!(!text.contains("sk-proj-fixture-token"));
+        assert!(!text.contains("fixture-key-material"));
     }
 
     #[test]
