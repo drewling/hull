@@ -5,6 +5,7 @@ use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
 mod message_content;
+pub(crate) use message_content::code_scroll_bindings;
 mod research;
 mod tool_calls;
 

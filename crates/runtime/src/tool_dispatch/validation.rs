@@ -1,6 +1,4 @@
-use super::{
-    ContentHash, Path, RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments,
-};
+use super::{RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
 use hull_core::RunContext;
 
 #[expect(
@@ -24,39 +22,6 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
-        ToolBackend::ProjectGrep { project, .. } => {
-            let arguments = call.arguments();
-            let path_is_valid = arguments
-                .get("path")
-                .is_none_or(|path| path.as_str().is_some());
-            let safe_pattern = |field: &str| {
-                arguments
-                    .get(field)
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|pattern| {
-                        !pattern.is_empty()
-                            && !Path::new(pattern).is_absolute()
-                            && !pattern.split('/').any(|component| component == "..")
-                            && pattern.len() <= 1024
-                    })
-            };
-            let integer_in = |field: &str, minimum: u64, maximum: u64| {
-                arguments.get(field).is_none_or(|value| {
-                    value
-                        .as_u64()
-                        .is_some_and(|number| (minimum..=maximum).contains(&number))
-                })
-            };
-            let valid = safe_pattern("pattern")
-                && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
-                && integer_in("context", 0, 10)
-                && integer_in("head_limit", 1, 250);
-            if scoped(*project) && path_is_valid && valid {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
-        }
         ToolBackend::BoundedProcess {
             project,
             max_input_bytes,
@@ -106,8 +71,7 @@ pub(super) fn validate_tool_backend(
             }
             Ok(())
         }
-        ToolBackend::ProjectFileWrite { project, .. }
-        | ToolBackend::ProjectEdit { project, .. } => {
+        ToolBackend::ProjectEdit { project, .. } => {
             if !scoped(*project)
                 || call
                     .arguments()
@@ -117,29 +81,14 @@ pub(super) fn validate_tool_backend(
             {
                 return Err(RuntimeError::InvalidToolArguments);
             }
-            if matches!(backend, ToolBackend::ProjectFileWrite { .. }) {
-                if call.arguments()["content"].as_str().is_none() {
-                    return Err(RuntimeError::InvalidToolArguments);
-                }
-                let expected_hash = &call.arguments()["expected_hash"];
-                if !expected_hash.is_null()
-                    && expected_hash
-                        .as_str()
-                        .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                        .is_none()
-                {
-                    return Err(RuntimeError::InvalidToolArguments);
-                }
-            }
-            if matches!(backend, ToolBackend::ProjectEdit { .. })
-                && (call.arguments()["old_string"]
-                    .as_str()
-                    .is_none_or(str::is_empty)
-                    || call.arguments()["new_string"].as_str().is_none()
-                    || call
-                        .arguments()
-                        .get("replace_all")
-                        .is_some_and(|value| !value.is_boolean()))
+            if call.arguments()["old_string"]
+                .as_str()
+                .is_none_or(str::is_empty)
+                || call.arguments()["new_string"].as_str().is_none()
+                || call
+                    .arguments()
+                    .get("replace_all")
+                    .is_some_and(|value| !value.is_boolean())
             {
                 return Err(RuntimeError::InvalidToolArguments);
             }

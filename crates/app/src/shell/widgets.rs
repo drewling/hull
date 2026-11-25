@@ -6,6 +6,24 @@ use gpui::StatefulInteractiveElement;
 use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
+gpui::actions!(hull_data_reset, [DismissNotice]);
+gpui::actions!(hull_sidebar_overlay, [CloseOverlay]);
+
+pub(crate) fn overlay_bindings() -> [gpui::KeyBinding; 1] {
+    [gpui::KeyBinding::new(
+        "escape",
+        CloseOverlay,
+        Some("SidebarOverlay"),
+    )]
+}
+
+pub(crate) fn reset_notice_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", DismissNotice, Some("DataResetNotice")),
+        gpui::KeyBinding::new("space", DismissNotice, Some("DataResetNotice")),
+    ]
+}
+
 pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 
@@ -70,23 +88,18 @@ pub(super) fn data_reset_strip(
         )
         .child(
             Button::new("data-reset-dismiss")
+                .key_context("DataResetNotice")
                 .label("Dismiss")
                 .ghost()
                 .small()
-                .on_key_down(move |event, _, cx| {
-                    if !event.is_held
-                        && event.keystroke.modifiers == gpui::Modifiers::default()
-                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    {
-                        // The window may close before the key is delivered.
-                        keyboard_shell
-                            .update(cx, |shell, cx| {
-                                shell.data_reset_notice = None;
-                                cx.notify();
-                            })
-                            .ok();
-                        cx.stop_propagation();
-                    }
+                .on_action(move |_: &DismissNotice, _, cx| {
+                    // The window may close before the action is delivered.
+                    keyboard_shell
+                        .update(cx, |shell, cx| {
+                            shell.data_reset_notice = None;
+                            cx.notify();
+                        })
+                        .ok();
                 })
                 .on_click(move |_, _, cx| {
                     // The window may close before the click is delivered.
@@ -116,25 +129,18 @@ pub(super) fn sidebar_overlay(
         .border_color(theme.border_strong);
     let escape_shell = shell.clone();
     overlay = overlay
+        .key_context("SidebarOverlay")
         .track_focus(focus_handle)
         .tab_stop(true)
-        .capture_key_down(move |event, window, cx| {
-            if event.keystroke.key.eq_ignore_ascii_case("escape") && !event.is_held {
-                let handled = escape_shell
-                    .update(cx, |shell, cx| {
-                        if shell.ui.roster.sidebar_overlay {
-                            shell.handle_roster_key_down(event, window, cx);
-                            true
-                        } else {
-                            false
-                        }
-                    })
-                    .unwrap_or(false);
-                if handled {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }
+        .on_action(move |_: &CloseOverlay, window, cx| {
+            escape_shell
+                .update(cx, |shell, cx| {
+                    shell.ui.roster.sidebar_overlay = false;
+                    shell.sidebar_toggle_focus.focus(window, cx);
+                    cx.notify();
+                })
+                .ok();
+            window.prevent_default();
         });
     overlay.child(sidebar)
 }
