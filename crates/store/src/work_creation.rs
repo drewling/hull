@@ -262,25 +262,17 @@ impl Store {
         task: TaskId,
     ) -> Result<Option<ArtifactRef>, StoreError> {
         self.with_connection(|connection| {
-            let task_project: Option<String> = connection
+            let (task_project, artifact): (String, Option<String>) = connection
                 .query_row(
-                    "SELECT project_id FROM tasks WHERE id=?1",
+                    "SELECT project_id,execution_input_json FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-                .optional()?;
-            let task_project = task_project.ok_or(StoreError::TaskNotFound)?;
+                .optional()?
+                .ok_or(StoreError::TaskNotFound)?;
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let artifact: Option<String> = connection
-                .query_row(
-                    "SELECT execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
-                    params![task.to_string(), project.to_string()],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten();
             artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
                 .transpose()
@@ -298,26 +290,20 @@ impl Store {
         task: TaskId,
     ) -> Result<Option<hull_core::WorkExecutionInputPin>, StoreError> {
         self.with_connection(|connection| {
-            let task_project: Option<String> = connection
+            let (task_project, revision, artifact): (String, Option<i64>, Option<String>) = connection
                 .query_row(
-                    "SELECT project_id FROM tasks WHERE id=?1",
+                    "SELECT project_id,execution_input_revision,execution_input_json FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
-                .optional()?;
-            let task_project = task_project.ok_or(StoreError::TaskNotFound)?;
+                .optional()?
+                .ok_or(StoreError::TaskNotFound)?;
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let input: Option<(i64, String)> = connection
-                .query_row(
-                    "SELECT execution_input_revision,execution_input_json FROM tasks WHERE id=?1 AND project_id=?2 AND execution_input_json IS NOT NULL",
-                    params![task.to_string(), project.to_string()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            input
-                .map(|(revision, artifact)| {
+            artifact
+                .map(|artifact| {
+                    let revision = revision.ok_or(StoreError::MalformedRecord)?;
                     Ok(hull_core::WorkExecutionInputPin {
                         revision: u64::try_from(revision)
                             .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
