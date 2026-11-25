@@ -465,6 +465,27 @@ fn has_tool_result(request: &RecordedRequest) -> bool {
         .any(|block| matches!(block, ContentBlock::ToolResult(_)))
 }
 
+#[tokio::test]
+async fn built_in_tool_catalog_includes_host_and_project_tools_without_duplicates() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    let names = runtime.builtin_tool_names().await.unwrap();
+    for name in [
+        "list_projects",
+        "project.read_file",
+        "project.create_routine",
+        "todo",
+        "project.ask_user",
+    ] {
+        assert!(
+            names.iter().any(|candidate| candidate == name),
+            "missing {name}"
+        );
+    }
+    assert!(!names.iter().any(|name| name == "github_skill_install"));
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,

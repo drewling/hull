@@ -27,15 +27,17 @@ pub(crate) enum SettingsPage {
     Shortcuts,
     Voice,
     Mcp,
+    Tools,
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Providers,
         Self::Learned,
         Self::Shortcuts,
         Self::Voice,
         Self::Skills,
+        Self::Tools,
         Self::Mcp,
         Self::Appearance,
     ];
@@ -49,6 +51,7 @@ impl SettingsPage {
             Self::Shortcuts => "Shortcuts",
             Self::Voice => "Voice",
             Self::Mcp => "MCP",
+            Self::Tools => "Tools",
         }
     }
 
@@ -61,6 +64,7 @@ impl SettingsPage {
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),
             Self::Voice => Icon::new(IconName::Mic),
             Self::Mcp => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Tools => Icon::new(gpui_kit::assets::IconName::Hammer),
         }
     }
 }
@@ -206,11 +210,21 @@ impl SettingsView {
             } else {
                 page.label().to_owned()
             })
-            .child(
-                page.icon()
-                    .size(px(SIDEBAR_NAV_ICON_SIZE))
-                    .text_color(theme.text_faint),
-            )
+            .when(page == SettingsPage::Tools, |row| {
+                row.child(
+                    gpui::svg()
+                        .path("seat/hammer.svg")
+                        .size(px(SIDEBAR_NAV_ICON_SIZE))
+                        .text_color(theme.text_faint),
+                )
+            })
+            .when(page != SettingsPage::Tools, |row| {
+                row.child(
+                    page.icon()
+                        .size(px(SIDEBAR_NAV_ICON_SIZE))
+                        .text_color(theme.text_faint),
+                )
+            })
             .child(page.label())
             .on_click(cx.listener(move |this, _, window, cx| {
                 if page == SettingsPage::Learned {
