@@ -92,10 +92,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCancelWork { project },
+        Self::new(std::sync::Arc::new(super::CancelWorkTool {
+            project,
             schema,
-        }
+        }))
     }
 }
 
