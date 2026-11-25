@@ -289,17 +289,6 @@ impl Store {
     }
 }
 
-pub(crate) fn validate_run_project(
-    transaction: &Transaction<'_>,
-    run: RunId,
-    project: ProjectId,
-) -> Result<(), StoreError> {
-    match load_run(transaction, run)?.context.project() {
-        Some(run_project) if run_project == project => Ok(()),
-        _ => Err(StoreError::ProjectNotFound),
-    }
-}
-
 /// State, owner and task lineage checks shared by every live-run authority check.
 pub(crate) fn validate_live_run(
     transaction: &Transaction<'_>,
