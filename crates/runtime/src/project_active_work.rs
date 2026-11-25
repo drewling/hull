@@ -120,7 +120,7 @@ impl Runtime {
             .await;
         let source = match &seat_snapshot {
             Ok(snapshot) => SeatSnapshotSource::WorkOnly(snapshot),
-            Err(_) => SeatSnapshotSource::Unavailable,
+            Err(_) => SeatSnapshotSource::Error(ViewError::Unavailable),
         };
         Ok(LocalActiveWorkPage {
             snapshot: project_active_work_snapshot_from_seat_source(
@@ -157,9 +157,7 @@ fn project_active_work_snapshot(
 ) -> ProjectActiveWorkSnapshot {
     let seat_snapshot = match seat_snapshot {
         Ok(snapshot) => SeatSnapshotSource::Available(snapshot),
-        Err(ViewError::Unknown) => SeatSnapshotSource::Unknown,
-        Err(ViewError::Unavailable) => SeatSnapshotSource::Unavailable,
-        Err(ViewError::Unsupported) => SeatSnapshotSource::Unsupported,
+        Err(error) => SeatSnapshotSource::Error(*error),
     };
     project_active_work_snapshot_from_seat_source(work, seat_snapshot, observed_runs)
 }
@@ -172,7 +170,7 @@ pub(super) fn project_active_work_snapshot_with_seat_view(
     let seat_snapshot = if seat_snapshot.project == work.project {
         SeatSnapshotSource::Available(seat_snapshot)
     } else {
-        SeatSnapshotSource::Unknown
+        SeatSnapshotSource::Error(ViewError::Unknown)
     };
     project_active_work_snapshot_from_seat_source(work, seat_snapshot, observed_runs)
 }
@@ -181,9 +179,7 @@ pub(super) fn project_active_work_snapshot_with_seat_view(
 enum SeatSnapshotSource<'a> {
     Available(&'a SeatViewSnapshot),
     WorkOnly(&'a hull_store::ActiveWorkSeatSnapshot),
-    Unknown,
-    Unavailable,
-    Unsupported,
+    Error(ViewError),
 }
 
 struct WorkSeat {
@@ -238,9 +234,8 @@ impl SeatSnapshotSource<'_> {
                     })
                     .collect(),
             }),
-            Self::Available(_) | Self::WorkOnly(_) | Self::Unknown => Err(ViewError::Unknown),
-            Self::Unavailable => Err(ViewError::Unavailable),
-            Self::Unsupported => Err(ViewError::Unsupported),
+            Self::Available(_) | Self::WorkOnly(_) => Err(ViewError::Unknown),
+            Self::Error(error) => Err(error),
         }
     }
 }
