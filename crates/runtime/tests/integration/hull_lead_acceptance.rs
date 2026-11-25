@@ -2424,7 +2424,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         assert!(schema.contains("delegated work"));
         assert!(schema.contains("before ending or completing"));
         assert!(schema.contains("Casual messages do not always need a reply"));
-        assert!(schema.contains("outcome is unknown"));
+        assert!(schema.contains("Do not automatically resend a failed call"));
     });
     lead_provider.requests(|requests| {
         let reports = requests.iter().flat_map(|request| request.messages.iter())
