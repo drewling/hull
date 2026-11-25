@@ -348,20 +348,20 @@ fn load_text_page(
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let sql = match kind {
         WorkOutcomeKind::Completion => {
-            "SELECT substr(CAST(outcome_result AS BLOB),?2,?3),substr(CAST(outcome_result AS BLOB),?2,1) FROM tasks WHERE id=?1"
+            "SELECT substr(CAST(outcome_result AS BLOB),?2,?3) FROM tasks WHERE id=?1"
         }
         WorkOutcomeKind::Cancellation => {
-            "SELECT substr(CAST(cancellation_reason AS BLOB),?2,?3),substr(CAST(cancellation_reason AS BLOB),?2,1) FROM tasks WHERE id=?1"
+            "SELECT substr(CAST(cancellation_reason AS BLOB),?2,?3) FROM tasks WHERE id=?1"
         }
     };
-    let (bytes, first_byte): (Vec<u8>, Vec<u8>) =
+    let bytes: Vec<u8> =
         transaction.query_row(sql, params![task.to_string(), start, limit], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            row.get(0)
         })?;
     if bytes.is_empty() {
         return Err(StoreError::MalformedRecord);
     }
-    if first_byte
+    if bytes
         .first()
         .is_some_and(|byte| byte & 0b1100_0000 == 0b1000_0000)
     {
@@ -370,7 +370,7 @@ fn load_text_page(
     decode_text_page(&bytes, offset, total_bytes)
 }
 
-fn decode_text_page(
+pub(crate) fn decode_text_page(
     bytes: &[u8],
     offset: u64,
     total_bytes: u64,
