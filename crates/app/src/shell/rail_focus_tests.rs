@@ -429,6 +429,7 @@ fn narrow_arrow_roving_moves_focus_from_seat_detail_to_inline_rail(cx: &mut gpui
 fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.bind_keys(super::overlay_bindings());
         cx.set_global(KeymapState::default());
     });
 
