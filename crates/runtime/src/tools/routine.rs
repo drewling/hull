@@ -377,12 +377,6 @@ pub(crate) async fn create_own_routine(
             scheduled_at: Timestamp::now(),
             definition,
         };
-        if submit_cancellation.is_cancelled() {
-            return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                    message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
-            };
-        }
         match runtime
             .create_routine_for_seat(
                 input,
@@ -409,13 +403,11 @@ pub(crate) async fn create_own_routine(
                     }],
                 }
             }
-            Ok(None) => ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                    message: "routine creation stopped during payload verification, before Store submission; check your routine list before retrying".into(),
-            },
+            Ok(None) => ToolOutcome::Cancelled,
             Err(_) => ToolOutcome::Error {
                 code: "outcome_unknown".into(),
-                    message: "routine creation was not confirmed; list your routines before retrying".into(),
+                message: "routine creation was not confirmed; list your routines before retrying"
+                    .into(),
             },
         }
     })
@@ -439,10 +431,7 @@ where
         };
     };
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "routine creation stopped after input pinning and before this submission; check your routine list before retrying".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     submit(authored).await
 }
@@ -624,11 +613,7 @@ mod tests {
         resume_pin_tx.send(()).unwrap();
 
         let outcome = outcome.await;
-        assert!(matches!(
-            outcome,
-            ToolOutcome::Error { message, .. }
-                if message.contains("stopped after input pinning")
-        ));
+        assert!(matches!(outcome, ToolOutcome::Cancelled));
         assert_eq!(submissions.load(Ordering::SeqCst), 0);
     }
 
