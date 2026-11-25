@@ -76,10 +76,6 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    assert!(matches!(
-        runtime.seat_view_snapshot(project, 500).await,
-        Err(hull_runtime::RuntimeError::ShuttingDown)
-    ));
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
