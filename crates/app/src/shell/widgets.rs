@@ -8,6 +8,7 @@ use hull_core::SeatView;
 
 gpui::actions!(hull_data_reset, [DismissNotice]);
 gpui::actions!(hull_sidebar_overlay, [CloseOverlay]);
+gpui::actions!(hull_open_folder, [OpenFolder]);
 
 pub(crate) fn overlay_bindings() -> [gpui::KeyBinding; 1] {
     [gpui::KeyBinding::new(
@@ -21,6 +22,13 @@ pub(crate) fn reset_notice_bindings() -> [gpui::KeyBinding; 2] {
     [
         gpui::KeyBinding::new("enter", DismissNotice, Some("DataResetNotice")),
         gpui::KeyBinding::new("space", DismissNotice, Some("DataResetNotice")),
+    ]
+}
+
+pub(crate) fn open_folder_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", OpenFolder, Some("OpenFolderButton")),
+        gpui::KeyBinding::new("space", OpenFolder, Some("OpenFolderButton")),
     ]
 }
 
@@ -380,6 +388,7 @@ pub(super) fn no_project_empty_state(
                 .justify_center()
                 .child(
                     Button::new(NO_PROJECT_OPEN_FOLDER_BUTTON_ID)
+                        .key_context("OpenFolderButton")
                         .label("Open folder")
                         .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
                             button.child(Kbd::new(shortcut))
@@ -388,17 +397,10 @@ pub(super) fn no_project_empty_state(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.create_project_from_picker(cx);
                         }))
-                        .on_key_down(cx.listener(
-                            |this, event: &gpui::KeyDownEvent, window, cx| {
-                                if !event.is_held
-                                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                                {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    this.create_project_from_picker(cx);
-                                }
-                            },
-                        )),
+                        .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
+                            window.prevent_default();
+                            this.create_project_from_picker(cx);
+                        })),
                 ),
         )
         .when_some(project_notice, |state, notice| {
