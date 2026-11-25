@@ -40,7 +40,7 @@ async fn stop_during_routine_payload_verification_prevents_store_submission() {
 }
 
 #[test]
-fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
+fn missed_ticks_keep_paused_ticks_explicit_without_recording_coalesced_ticks() {
     let routine = RoutineId::new();
     let revision = RoutineRevision::FIRST;
     let now = Timestamp::now();
@@ -64,37 +64,26 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
         }
     };
     let missed = vec![due(4), due(3), due(2), due(1)];
-    let anchor = OccurrenceId::new();
     let mut history = Vec::new();
 
     append_catch_up_history(
         &missed,
-        anchor,
         Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(24)),
         now,
         &mut history,
     );
 
-    assert_eq!(history.len(), 3);
+    assert_eq!(history.len(), 1);
     assert!(matches!(
         &history[0].disposition,
-        OccurrenceDisposition::Coalesced { into, count: 2, .. } if *into == anchor
-    ));
-    assert!(matches!(
-        &history[1].disposition,
         OccurrenceDisposition::Skipped {
             reason: SkipReason::RoutinePaused
         }
     ));
-    assert!(matches!(
-        &history[2].disposition,
-        OccurrenceDisposition::Coalesced { into, count: 1, .. } if *into == anchor
-    ));
-    let OccurrenceDisposition::Coalesced { covered, .. } = &history[0].disposition else {
-        unreachable!("the first resolved range is coalesced");
-    };
-    assert_eq!(covered.first, missed[0].due.nominal);
-    assert_eq!(covered.last, missed[1].due.nominal);
+    assert_eq!(
+        history[0].key,
+        OccurrenceKey::Scheduled(missed[2].due.nominal.clone())
+    );
 }
 
 #[test]
