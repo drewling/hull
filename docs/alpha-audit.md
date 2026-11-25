@@ -502,7 +502,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Crash and error handling**
 - [x] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
 - [x] No unlogged `let _ =` on fallible calls. Provider errors show the provider's own scrubbed message.
-- [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
+- [x] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10). Signed main `ea1c6d4ff`, scratch data path was a regular file: one plain summary and expandable, specific details; collapsed and expanded captures at `/Users/light/.openrig/evidence/hull/p3-10-startfail-current-main-20261125/`.
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
 - [x] Cold launch to first usable frame: five scratch launches of `e2e3b042` had a tracing-span median of 882.671ms, all under 2s; Welcome was observed without resizing. No startup stall was observed in this batch; the earlier intermittent stall's cause remains unknown.
