@@ -410,6 +410,8 @@ pub(crate) mod settings_layout {
     pub const NAV_ROWS_EXTRA_TOP_INSET: f32 = 5.0;
 }
 
+pub(crate) const SETTINGS_PROVIDER_COLUMN_SHIFT: f32 = 14.0;
+
 pub(crate) mod learned_layout {
     pub const COLUMN_SHIFT: f32 = 13.0;
     pub const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
