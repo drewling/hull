@@ -191,14 +191,6 @@ impl RuntimeHostData {
 }
 
 impl RuntimeHostData {
-    pub(crate) async fn wait_for_project_event_retry(&self) -> Result<(), ProjectLoadError> {
-        self.run_on_executor(async {
-            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            Ok(())
-        })
-        .await
-    }
-
     async fn run_tracked_read<T, F>(&self, future: F) -> Result<T, ProjectLoadError>
     where
         T: Send + 'static,
