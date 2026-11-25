@@ -444,6 +444,17 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         text_success("Message accepted for delivery to Greeting Helper (seat s, task t)."),
     );
     assert_eq!(named_by_result.title, "Message to Greeting Helper");
+    let delimiter_in_name = team_card(
+        "send_message",
+        serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
+        text_success(
+            "Message accepted for delivery to Helper (seat captain); reviewer (seat s, task t).",
+        ),
+    );
+    assert_eq!(
+        delimiter_in_name.title,
+        "Message to Helper (seat captain); reviewer"
+    );
     let sent = team_card(
         "send_message",
         args.clone(),
