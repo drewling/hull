@@ -6,6 +6,21 @@ use hull_core::{
 use hull_store::{GenerateAdmissionOptions, NewRun, PendingMessage, StoreError};
 
 #[test]
+fn hull_sender_is_named_hull_in_project_and_host_messages() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let hull = store.hull_seat_id();
+    let expected = ("Hull".to_owned(), "Hull".to_owned());
+    assert_eq!(store.message_sender_label(None, hull).unwrap(), expected);
+    assert_eq!(
+        store
+            .message_sender_label(Some(ProjectId::new()), hull)
+            .unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn sender_frames_escape_legacy_project_controls_without_changing_labels() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
