@@ -553,17 +553,6 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 
 pub(crate) const SESSION_START_CONTEXT_LABEL: &str = "Context from SessionStart hooks:\n";
 
-/// Returns the transcript-safe display copy of a `SessionStart` context message.
-/// Hook context is also redacted before it reaches provider input or persistence.
-#[must_use]
-pub fn session_start_context_display_copy(text: &str) -> Option<String> {
-    let context = text.strip_prefix(SESSION_START_CONTEXT_LABEL)?;
-    Some(format!(
-        "{SESSION_START_CONTEXT_LABEL}{}",
-        redact_sensitive_text(context)
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -596,13 +585,6 @@ mod tests {
         );
         let framed_output = "stdout:\n{}\nstderr:\n";
         assert_eq!(redact_sensitive_text(framed_output), framed_output);
-        assert_eq!(
-            super::session_start_context_display_copy(
-                "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line"
-            )
-            .as_deref(),
-            Some("Context from SessionStart hooks:\n[redacted sensitive hook output]")
-        );
     }
 
     #[test]
