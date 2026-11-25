@@ -276,6 +276,44 @@ pub trait RuntimeTool: Send + Sync {
     }
 }
 
+struct ReadTaskResultTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for ReadTaskResultTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            Ok(crate::team_composition::read_project_task_result(
+                &context.runtime,
+                self.project,
+                context.run.owner,
+                context.run.run,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct ReadWorkOutcomeTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -666,9 +704,6 @@ pub(crate) enum ToolBackend {
     ProjectListActiveWork {
         project: ProjectId,
     },
-    ProjectReadTaskResult {
-        project: ProjectId,
-    },
     ProjectCreateMission {
         project: ProjectId,
     },
@@ -729,7 +764,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
             | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListActiveWork { project }
-            | ToolBackend::ProjectReadTaskResult { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::BoundedProcess { project, .. }
