@@ -262,6 +262,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.project_command_task.is_some() {
+            return;
+        }
         let name = self.project_name(project, cx);
         self.rename_input.update(cx, |input, cx| {
             input.set_value(name, window, cx);
