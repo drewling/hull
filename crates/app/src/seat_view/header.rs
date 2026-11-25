@@ -8,7 +8,7 @@ use gpui_component::{
 use gpui_kit::TestSupportExt;
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
+use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
@@ -204,8 +204,8 @@ impl SeatView {
             .flex()
             .items_center()
             .overflow_hidden()
-            .text_size(px(TITLE_SIZE))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_size(px(BODY_SIZE))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(cx.hull_theme().text);
         let mut has_segment = false;
         if let Some(project_name) = project_name {
@@ -221,7 +221,12 @@ impl SeatView {
         }
         if let Some(pod_name) = pod_name {
             if has_segment {
-                title = title.child(div().flex_shrink_0().child(" / "));
+                title = title.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(" / "),
+                );
             }
             title = title.child(
                 div()
@@ -236,16 +241,36 @@ impl SeatView {
         }
         if let Some(seat_name) = seat_name {
             if has_segment {
-                title = title.child(div().flex_shrink_0().child(" / "));
+                title = title.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(" / "),
+                );
             }
+            let (path, _) = crate::seat_symbol::seat_symbol(seat.seat);
             title = title.child(
                 div()
                     .flex_shrink_0()
                     .min_w_0()
                     .max_w(relative(0.4))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(seat_name),
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::ICON_GAP))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(
+                        gpui::svg()
+                            .path(path)
+                            .size(px(HEADER_ICON_SIZE))
+                            .text_color(cx.hull_theme().text_muted),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(seat_name),
+                    ),
             );
         }
         title
