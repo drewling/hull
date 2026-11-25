@@ -6,13 +6,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::RuntimeHostData;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ModelChangeError {
-    NotStarted,
-    OutcomeUnknown,
-    RuntimeReturnedError,
-}
-
 #[derive(Clone)]
 pub(crate) struct RuntimeModelData {
     host: RuntimeHostData,
@@ -108,16 +101,16 @@ impl RuntimeModelData {
     pub(crate) async fn request_catalog_model_change(
         &self,
         request: hull_runtime::CatalogModelRequest,
-    ) -> Result<SeatModelSelection, ModelChangeError> {
+    ) -> Result<SeatModelSelection, String> {
         let data_dir = self
             .project_contexts
             .data_dir()
-            .ok_or(ModelChangeError::NotStarted)?
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?
             .to_path_buf();
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or(ModelChangeError::NotStarted)?;
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
         let runtime = self.runtime.clone();
         let result = self
             .executor
@@ -128,8 +121,8 @@ impl RuntimeModelData {
                     .await
             })
             .await
-            .map_err(|_| ModelChangeError::OutcomeUnknown)?;
-        result.map_err(|_| ModelChangeError::RuntimeReturnedError)
+            .map_err(|error| error.to_string())?;
+        result.map_err(|error| error.to_string())
     }
 
     pub(crate) fn model_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
@@ -164,11 +157,11 @@ impl RuntimeModelData {
         seat: SeatId,
         expected_revision: u64,
         target: SeatModelTarget,
-    ) -> Result<SeatModelSelection, ModelChangeError> {
+    ) -> Result<SeatModelSelection, String> {
         let guard = self
             .tracker
             .begin_operation()
-            .ok_or(ModelChangeError::NotStarted)?;
+            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let result = self
@@ -180,7 +173,7 @@ impl RuntimeModelData {
                     .await
             })
             .await
-            .map_err(|_| ModelChangeError::OutcomeUnknown)?;
-        result.map_err(|_| ModelChangeError::RuntimeReturnedError)
+            .map_err(|error| error.to_string())?;
+        result.map_err(|error| error.to_string())
     }
 }

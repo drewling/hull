@@ -16,9 +16,6 @@ impl ModelPicker {
             Some(
                 ModelMenuNotice::SelectionUnavailableWithRoutes
                     | ModelMenuNotice::SelectionUnavailableNoRoutes
-                    | ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes
-                    | ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes
-                    | ModelMenuNotice::SavedDetailsUnavailable { .. }
             )
         ) || (self.selection.is_none()
             && matches!(
@@ -42,16 +39,13 @@ impl ModelPicker {
     pub fn label(&self) -> String {
         if matches!(
             self.menu_notice.as_ref(),
-            Some(ModelMenuNotice::SavedDetailsUnavailable { .. })
-        ) || (matches!(
-            self.menu_notice.as_ref(),
             Some(ModelMenuNotice::ModelDetailsUnavailable)
         ) && self.selection.as_ref().is_none_or(|selection| {
             matches!(
                 &selection.current_route,
                 SeatModelRouteStatus::Unavailable { .. }
             )
-        })) {
+        }) {
             return "Model details unavailable".to_owned();
         }
         if matches!(
@@ -59,8 +53,6 @@ impl ModelPicker {
             Some(
                 ModelMenuNotice::SelectionUnavailableWithRoutes
                     | ModelMenuNotice::SelectionUnavailableNoRoutes
-                    | ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes
-                    | ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes
             )
         ) {
             return "Model unavailable".to_owned();
@@ -91,21 +83,11 @@ impl ModelPicker {
     }
 
     pub fn notice(&self, _seat_name: Option<&str>) -> Option<String> {
+        if self.retry_choice.is_some() {
+            return self.status.clone();
+        }
         if self.saved_notice_pending {
             return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
-        }
-        if let Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn }) =
-            self.menu_notice.as_ref()
-        {
-            let next_turn = *next_turn
-                && self.confirmed_write.as_ref().is_some_and(|selection| {
-                    selection.pending.is_some() && !selection.pending_failed
-                });
-            return Some(if next_turn {
-                "Saved for the next turn · details unavailable".to_owned()
-            } else {
-                "Model saved · details unavailable".to_owned()
-            });
         }
         self.selection
             .as_ref()
@@ -125,16 +107,12 @@ impl ModelPicker {
                     style: ModelPickerChoiceStyle::StandaloneAction,
                     ..Default::default()
                 }],
-                Some(
-                    ModelMenuNotice::ModelDetailsUnavailable
-                    | ModelMenuNotice::SavedDetailsUnavailable { .. },
-                ) => vec![ModelPickerChoice {
+                Some(ModelMenuNotice::ModelDetailsUnavailable) => vec![ModelPickerChoice {
                     label: "Refresh model details".to_owned(),
                     target: Some(ModelChoiceTarget::RefreshSelection),
                     style: ModelPickerChoiceStyle::StandaloneAction,
                     ..Default::default()
                 }],
-                Some(ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes) => Vec::new(),
                 _ => self.settings.as_ref().map_or_else(Vec::new, |settings| {
                     let selection = self.selection.as_ref();
                     let include_catalog = self.include_catalog
@@ -142,8 +120,6 @@ impl ModelPicker {
                             self.menu_notice.as_ref(),
                             Some(
                                 ModelMenuNotice::SelectionUnavailableWithRoutes
-                                    | ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes
-                                    | ModelMenuNotice::ChangeUnconfirmedCurrent
                                     | ModelMenuNotice::PendingModelFailed(_)
                             )
                         );
@@ -159,18 +135,12 @@ impl ModelPicker {
                     );
                     let saved_only = matches!(
                         self.menu_notice.as_ref(),
-                        Some(
-                            ModelMenuNotice::SelectionUnavailableWithRoutes
-                                | ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes
-                        )
+                        Some(ModelMenuNotice::SelectionUnavailableWithRoutes)
                     );
                     let label_saved_groups = saved_only
                         || matches!(
                             self.menu_notice.as_ref(),
-                            Some(
-                                ModelMenuNotice::ChangeUnconfirmedCurrent
-                                    | ModelMenuNotice::PendingModelFailed(_)
-                            )
+                            Some(ModelMenuNotice::PendingModelFailed(_))
                         );
                     let current_provider = self.selection.as_ref().and_then(|selection| {
                         match &selection.current_route {
@@ -213,6 +183,17 @@ impl ModelPicker {
                     choices
                 }),
             };
+        if self.retry_choice.is_some() {
+            choices.insert(
+                0,
+                ModelPickerChoice {
+                    label: "Retry".to_owned(),
+                    target: Some(ModelChoiceTarget::RetrySave),
+                    style: ModelPickerChoiceStyle::InlineRetry,
+                    ..Default::default()
+                },
+            );
+        }
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
                 if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {
@@ -221,7 +202,6 @@ impl ModelPicker {
                 if matches!(choice.target, Some(ModelChoiceTarget::RefreshSelection))
                     && !self.loading
                     && !self.saving
-                    && !self.unsettled_write
                 {
                     continue;
                 }
@@ -248,14 +228,6 @@ impl ModelPicker {
             ModelMenuNotice::SelectionUnavailableWithRoutes
         } else {
             ModelMenuNotice::SelectionUnavailableNoRoutes
-        }
-    }
-
-    pub(super) fn unknown_write_notice(&self) -> ModelMenuNotice {
-        if self.has_saved_routes() {
-            ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes
-        } else {
-            ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes
         }
     }
 

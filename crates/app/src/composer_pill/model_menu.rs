@@ -148,9 +148,7 @@ impl ModelMenu {
                 self.status.as_ref(),
                 Some(
                     ModelMenuNotice::SelectionUnavailableNoRoutes
-                        | ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes
                         | ModelMenuNotice::ModelDetailsUnavailable
-                        | ModelMenuNotice::SavedDetailsUnavailable { .. }
                 )
             )
     }
