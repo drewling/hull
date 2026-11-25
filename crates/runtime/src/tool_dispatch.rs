@@ -7,7 +7,6 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
-use crate::team_composition;
 use crate::{
     project_edit, project_mutation, project_search, skill_tool, tool_schema, tools::ToolBackend,
 };
@@ -545,25 +544,6 @@ impl Runtime {
                 }),
             )
             .await
-        } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
-            if call.arguments().get("project_id").is_none() {
-                team_composition::list_project_active_work(
-                    self,
-                    *project,
-                    (context.run, context.owner),
-                    &call,
-                    cancellation,
-                )
-                .await
-            } else {
-                team_composition::list_active_work_of_project(
-                    self,
-                    (context.run, attempt, context.owner),
-                    &call,
-                    cancellation,
-                )
-                .await
-            }
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             let authority = if targeted_project.is_some() {
                 super::bounded_process::ProcessAuthority::TargetedProject {
