@@ -165,6 +165,7 @@ fn dialog_state(
 fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.bind_keys(super::reset_notice_bindings()));
     let (shell, window) = test_cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
