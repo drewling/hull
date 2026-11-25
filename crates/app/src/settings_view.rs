@@ -68,7 +68,6 @@ pub(crate) struct SettingsView {
     scroll: gpui::ScrollHandle,
     page: SettingsPage,
     appearance: Option<gpui::WindowAppearance>,
-    increase_contrast: bool,
     inline_nav: bool,
     nav_focus: Vec<FocusHandle>,
     back_focus: FocusHandle,
@@ -123,7 +122,6 @@ impl SettingsView {
             scroll,
             page: SettingsPage::Providers,
             appearance: None,
-            increase_contrast: false,
             inline_nav: false,
             nav_focus,
             back_focus: cx.focus_handle().tab_stop(true),
@@ -133,11 +131,9 @@ impl SettingsView {
     pub(crate) fn set_appearance(
         &mut self,
         appearance: Option<gpui::WindowAppearance>,
-        increase_contrast: bool,
         cx: &mut Context<Self>,
     ) {
         self.appearance = appearance;
-        self.increase_contrast = increase_contrast;
         cx.notify();
     }
 

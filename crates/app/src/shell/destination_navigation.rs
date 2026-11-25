@@ -290,31 +290,8 @@ impl AppShell {
             let view = cx.new(|cx| crate::settings_view::SettingsView::new(window, cx));
             self.settings_subscription =
                 Some(
-                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| match event {
-                        crate::settings_view::SettingsEvent::RetryRuntime => {
-                            shell.retry_runtime_host(cx)
-                        }
-                        crate::settings_view::SettingsEvent::ProviderChanged => {
-                            for view in [shell.hull_conversation.as_ref(), shell.seat_view.as_ref()]
-                                .into_iter()
-                                .flatten()
-                            {
-                                view.update(cx, |view, cx| view.provider_settings_changed(cx));
-                            }
-                        }
-                        crate::settings_view::SettingsEvent::ReturnToContext => {
-                            shell.return_from_settings(window, cx);
-                        }
-                        crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
-                            shell.ui.appearance_override = *appearance;
-                            shell.apply_theme(cx);
-                            cx.notify();
-                        }
-                        crate::settings_view::SettingsEvent::ContrastChanged(increase) => {
-                            shell.ui.increase_contrast = *increase;
-                            shell.apply_theme(cx);
-                            cx.notify();
-                        }
+                    cx.subscribe_in(&view, window, |shell, _, event, window, cx| {
+                        shell.handle_settings_event(event, window, cx);
                     }),
                 );
             self.settings_view = Some(view);
@@ -326,7 +303,7 @@ impl AppShell {
             let selected_project = self.runtime_data.as_ref().map(|data| data.project());
             view.update(cx, |view, cx| {
                 view.set_project_context(selected_project, cx);
-                view.set_appearance(self.ui.appearance_override, self.ui.increase_contrast, cx);
+                view.set_appearance(self.ui.appearance_override, cx);
                 view.set_runtime_state(provider_data, self.runtime_bootstrap_task.is_some(), cx);
                 if opening {
                     view.focus_page_entry(window, cx);
@@ -334,6 +311,38 @@ impl AppShell {
             });
         }
         cx.notify();
+    }
+
+    fn handle_settings_event(
+        &mut self,
+        event: &crate::settings_view::SettingsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            crate::settings_view::SettingsEvent::RetryRuntime => self.retry_runtime_host(cx),
+            crate::settings_view::SettingsEvent::ProviderChanged => {
+                for view in [self.hull_conversation.as_ref(), self.seat_view.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    view.update(cx, |view, cx| view.provider_settings_changed(cx));
+                }
+            }
+            crate::settings_view::SettingsEvent::ReturnToContext => {
+                self.return_from_settings(window, cx);
+            }
+            crate::settings_view::SettingsEvent::AppearanceChanged(appearance) => {
+                self.ui.appearance_override = *appearance;
+                self.apply_theme(cx);
+                cx.notify();
+            }
+            crate::settings_view::SettingsEvent::ContrastChanged(increase) => {
+                self.ui.increase_contrast = *increase;
+                self.apply_theme(cx);
+                cx.notify();
+            }
+        }
     }
 
     pub(crate) fn return_from_settings(
