@@ -22,10 +22,9 @@ pub(super) fn turn_failure_message(
             | hull_runtime::RuntimeError::UnknownRoute
             | hull_runtime::RuntimeError::InvalidRouteSet),
         )) => Some(pre_dispatch_route_failure_message(error)),
-        Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => Some(format!(
-            "{} Check the provider in Settings.",
-            provider_error_message(error)
-        )),
+        Ok(Err(hull_runtime::RuntimeError::ProviderRoutePreflight(error))) => {
+            Some(provider_settings_failure_message(error))
+        }
         Ok(Err(hull_runtime::RuntimeError::SavedPlanRefreshFailed(_))) => Some(
             "The saved work plan could not be read before provider dispatch. Refresh it before trying again."
                 .to_owned(),
@@ -44,10 +43,7 @@ pub(super) fn turn_failure_message(
 }
 fn provider_failure_message(error: &hull_runtime::ProviderError) -> String {
     if provider_setup_error(error) {
-        return format!(
-            "{} Check the provider in Settings.",
-            provider_error_message(error)
-        );
+        return provider_settings_failure_message(error);
     }
     if matches!(
         error,
@@ -83,6 +79,26 @@ fn provider_error_message(error: &hull_runtime::ProviderError) -> String {
         "."
     };
     format!("Provider error: {message}{punctuation}")
+}
+
+fn provider_settings_failure_message(error: &hull_runtime::ProviderError) -> String {
+    let message = provider_error_message(error);
+    if matches!(
+        error,
+        hull_runtime::ProviderError::Authentication
+            | hull_runtime::ProviderError::MissingOAuthProfile
+            | hull_runtime::ProviderError::CredentialStateUnavailable
+            | hull_runtime::ProviderError::InvalidRequest
+            | hull_runtime::ProviderError::Caused {
+                kind: hull_runtime::FailureKind::Authentication
+                    | hull_runtime::FailureKind::InvalidRequest,
+                ..
+            }
+    ) {
+        message
+    } else {
+        format!("{message} Check the provider in Settings.")
+    }
 }
 
 fn pre_dispatch_route_failure_message(error: &hull_runtime::RuntimeError) -> String {
