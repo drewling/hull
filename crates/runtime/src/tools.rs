@@ -611,6 +611,58 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+struct FileWriteTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for FileWriteTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let args = call.arguments();
+        let target = args
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let hash = &args["expected_hash"];
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && args
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+            && args
+                .get("content")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+            && (hash.is_null()
+                || hash
+                    .as_str()
+                    .and_then(|value| ContentHash::new(value.to_owned()).ok())
+                    .is_some())
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            Ok(context
+                .runtime
+                .project_file_write(self.project, root, &context.run, &call, cancellation)
+                .await)
+        })
+    }
+}
+
 struct SearchTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -912,10 +964,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectFileWrite {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectEdit {
         project: ProjectId,
         root: PathBuf,
@@ -979,7 +1027,6 @@ impl ToolRegistration {
                 project_root.as_ref().map(|(project, _)| *project)
             }
             ToolBackend::ProjectFileRead { project, .. }
-            | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::ProjectEdit { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }

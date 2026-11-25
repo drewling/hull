@@ -1,4 +1,4 @@
-use super::{ContentHash, RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
+use super::{RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
 use hull_core::RunContext;
 
 #[expect(
@@ -71,8 +71,7 @@ pub(super) fn validate_tool_backend(
             }
             Ok(())
         }
-        ToolBackend::ProjectFileWrite { project, .. }
-        | ToolBackend::ProjectEdit { project, .. } => {
+        ToolBackend::ProjectEdit { project, .. } => {
             if !scoped(*project)
                 || call
                     .arguments()
@@ -82,29 +81,14 @@ pub(super) fn validate_tool_backend(
             {
                 return Err(RuntimeError::InvalidToolArguments);
             }
-            if matches!(backend, ToolBackend::ProjectFileWrite { .. }) {
-                if call.arguments()["content"].as_str().is_none() {
-                    return Err(RuntimeError::InvalidToolArguments);
-                }
-                let expected_hash = &call.arguments()["expected_hash"];
-                if !expected_hash.is_null()
-                    && expected_hash
-                        .as_str()
-                        .and_then(|value| ContentHash::new(value.to_owned()).ok())
-                        .is_none()
-                {
-                    return Err(RuntimeError::InvalidToolArguments);
-                }
-            }
-            if matches!(backend, ToolBackend::ProjectEdit { .. })
-                && (call.arguments()["old_string"]
-                    .as_str()
-                    .is_none_or(str::is_empty)
-                    || call.arguments()["new_string"].as_str().is_none()
-                    || call
-                        .arguments()
-                        .get("replace_all")
-                        .is_some_and(|value| !value.is_boolean()))
+            if call.arguments()["old_string"]
+                .as_str()
+                .is_none_or(str::is_empty)
+                || call.arguments()["new_string"].as_str().is_none()
+                || call
+                    .arguments()
+                    .get("replace_all")
+                    .is_some_and(|value| !value.is_boolean())
             {
                 return Err(RuntimeError::InvalidToolArguments);
             }
