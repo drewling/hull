@@ -80,13 +80,27 @@ impl Runtime {
     /// read fails, the Store work remains available and seat-derived facts are marked unavailable.
     ///
     /// # Errors
-    /// Returns an error if Runtime is shutting down before the read starts or the Store work
-    /// projection cannot be read. Seat snapshot failures are represented as unavailable facts.
+    /// Returns an error if the Store work projection cannot be read. Seat snapshot failures are
+    /// represented as unavailable facts.
     pub async fn project_active_work_snapshot(
         &self,
         project: ProjectId,
     ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
-        self.project_active_work_snapshot_admitted(project).await
+        let work = self
+            .store_call(move |store| store.project_active_work(project))
+            .await?;
+        let seat_snapshot = match self
+            .store_call(move |store| store.seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT))
+            .await
+        {
+            Ok(snapshot) => Ok(snapshot),
+            Err(_) => Err(ViewError::Unavailable),
+        };
+        Ok(project_active_work_snapshot(
+            work,
+            &seat_snapshot,
+            &self.observed_project_runs(project),
+        ))
     }
 
     pub(crate) async fn project_active_work_page_admitted(
@@ -117,29 +131,6 @@ impl Runtime {
             item_metadata: page.item_metadata,
             next_after: page.next_after,
         })
-    }
-
-    pub(crate) async fn project_active_work_snapshot_admitted(
-        &self,
-        project: ProjectId,
-    ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
-        let work = self
-            .store_call(move |store| store.project_active_work(project))
-            .await?;
-        // The outer operation owns both reads; re-entering public admission would reject the
-        // second read if shutdown began after the first one was admitted.
-        let seat_snapshot = match self
-            .store_call(move |store| store.seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT))
-            .await
-        {
-            Ok(snapshot) => Ok(snapshot),
-            Err(_) => Err(ViewError::Unavailable),
-        };
-        Ok(project_active_work_snapshot(
-            work,
-            &seat_snapshot,
-            &self.observed_project_runs(project),
-        ))
     }
 
     pub(super) fn observed_project_runs(
