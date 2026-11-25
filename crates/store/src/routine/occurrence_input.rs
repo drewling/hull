@@ -20,10 +20,6 @@ pub(super) fn validate_run_now_occurrence(
     };
     if occurrence.routine != input.routine
         || occurrence.routine_revision != input.expected_revision
-        || occurrence.timing
-            != (OccurrenceTiming::RunNow {
-                requested_at: input.requested_at,
-            })
         || occurrence.disposition != OccurrenceDisposition::Pending
         || occurrence.task.is_none()
         || occurrence.wake.is_none()
