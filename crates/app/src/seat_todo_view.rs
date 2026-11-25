@@ -340,12 +340,12 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         div()
             .id(format!("seat-plan-item-title-{}", item.id))
             .w_full()
-            .h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
+            .min_h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
             .flex()
             .items_center()
             .text_size(px(BODY_SIZE))
             .text_color(title_color)
-            .truncate()
+            .whitespace_normal()
             .child(title.to_owned())
             .test_support(),
     );
