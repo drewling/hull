@@ -1434,7 +1434,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         assert_eq!(
             view.attachment_error.as_deref(),
-            Some("Choose a UTF-8 text file or a PNG image.")
+            Some("Choose a UTF-8 text file or a PNG or JPEG image.")
         );
         assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");

@@ -152,6 +152,7 @@ impl ProviderRequest {
     ) -> Result<(&str, &[u8]), ProviderError> {
         let media_type = match artifact.media_type.as_deref() {
             Some("image/png") => "image/png",
+            Some("image/jpeg") => "image/jpeg",
             _ => return Err(ProviderError::UnsupportedCapability),
         };
         let bytes = self
