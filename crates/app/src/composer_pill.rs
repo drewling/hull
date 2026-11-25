@@ -41,18 +41,15 @@ pub(crate) enum ModelMenuNotice {
     Text(String),
     SelectionUnavailableWithRoutes,
     SelectionUnavailableNoRoutes,
-    ChangeMayHaveBeenSavedWithRoutes,
-    ChangeMayHaveBeenSavedNoRoutes,
-    ChangeUnconfirmedCurrent,
     PendingModelFailed(Option<String>),
     ModelDetailsUnavailable,
-    SavedDetailsUnavailable { next_turn: bool },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
     RefreshSelection,
+    RetrySave,
     Configured(SeatModelTarget),
     Catalog {
         source_route: hull_runtime::RouteId,
