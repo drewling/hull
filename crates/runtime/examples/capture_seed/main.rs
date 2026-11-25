@@ -702,6 +702,8 @@ fn seed_delegation_run(
             Role::Assistant,
             "Reviewer is checking the release notes now.",
         ),
+        text_message(Role::User, "The release notes are ready for review.")
+            .with_sender_label("Reviewer".to_owned()),
     ];
     for message in &messages {
         store.append_transcript(run, attempt, message)?;
