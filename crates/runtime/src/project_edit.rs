@@ -110,19 +110,6 @@ pub(super) fn take_read_receipt(
         .take_for_edit(project, seat, run, edit_round, path)
 }
 
-pub(super) fn take_read_hash(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    edit_round: u64,
-    path: &str,
-) -> Option<ContentHash> {
-    take_read_receipt(runtime, project, seat, run, edit_round, path)
-        .filter(|receipt| receipt.page_range.is_none())
-        .map(|receipt| receipt.hash)
-}
-
 pub(super) fn invalidate_read(
     runtime: &Runtime,
     project: ProjectId,
