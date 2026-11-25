@@ -9,14 +9,26 @@ use hull_core::{ProjectId, SeatId};
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) struct PendingAttachment {
     pub(crate) display_name: String,
-    pub(crate) contents: String,
+    pub(crate) contents: AttachmentContent,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub(crate) enum AttachmentContent {
+    Text(String),
+    Image { media_type: String, bytes: Vec<u8> },
 }
 
 impl fmt::Debug for PendingAttachment {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("PendingAttachment")
-            .field("content_bytes", &self.contents.len())
+            .field(
+                "content_bytes",
+                &match &self.contents {
+                    AttachmentContent::Text(text) => text.len(),
+                    AttachmentContent::Image { bytes, .. } => bytes.len(),
+                },
+            )
             .finish()
     }
 }
@@ -82,7 +94,7 @@ impl ComposerAttachments {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComposerAttachments, PendingAttachment};
+    use super::{AttachmentContent, ComposerAttachments, PendingAttachment};
     use hull_core::{ProjectId, SeatId};
     use std::sync::Arc;
 
@@ -93,15 +105,15 @@ mod tests {
         let other_target = (Some(ProjectId::new()), SeatId::new());
         let first = Arc::new(PendingAttachment {
             display_name: "first.txt".to_owned(),
-            contents: "first".to_owned(),
+            contents: AttachmentContent::Text("first".to_owned()),
         });
         let replacement = Arc::new(PendingAttachment {
             display_name: "replacement.txt".to_owned(),
-            contents: "replacement".to_owned(),
+            contents: AttachmentContent::Text("replacement".to_owned()),
         });
         let other = Arc::new(PendingAttachment {
             display_name: "other.txt".to_owned(),
-            contents: "other".to_owned(),
+            contents: AttachmentContent::Text("other".to_owned()),
         });
 
         drafts.set(first_target.0, first_target.1, first.clone());
