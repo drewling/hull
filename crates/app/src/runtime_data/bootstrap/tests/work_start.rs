@@ -140,7 +140,6 @@ fn admitted_work_keeps_its_receipt_when_the_global_stream_lags() {
         fixture
             .runtime
             .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-                request_id: seed.seat_request_id,
                 project: fixture.project,
                 candidate_seat: seed.create.owner,
                 explicitly_selected_seat: None,
@@ -307,7 +306,6 @@ fn dispatch_without_admission_receipt_reports_prestart_failure() {
         let seat = fixture
             .runtime
             .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-                request_id: plan.seat_request_id,
                 project: fixture.project,
                 candidate_seat: plan.create.owner,
                 explicitly_selected_seat: None,

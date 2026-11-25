@@ -1,9 +1,9 @@
 use super::super::{RuntimeProjectData, WorkStartPlan};
 use hull_core::CreateWorkInput;
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall,
-    ToolOutcome, ToolSchema,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
+    Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome,
+    ToolSchema,
 };
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
@@ -239,7 +239,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
                     owner: candidate_seat,
                     source_revision: None,
                 },
-                seat_request_id: CommandId::new(),
                 explicit_seat: None,
                 authored_message: Message::new(
                     MessageId::new(),
@@ -506,7 +505,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 owner: seat,
                 source_revision: None,
             },
-            seat_request_id: CommandId::new(),
             explicit_seat: Some(seat),
             authored_message: Message::new(
                 MessageId::new(),
@@ -708,7 +706,6 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             owner: SeatId::new(),
             source_revision: None,
         },
-        seat_request_id: CommandId::new(),
         explicit_seat: None,
         authored_message: Message::new(
             MessageId::new(),
