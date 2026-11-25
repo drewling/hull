@@ -1310,8 +1310,8 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         })
         .await;
 
-    let file_path = fixture.root.path().join("notes.md");
-    let file_content = "x".repeat(64 * 1024);
+    let file_path = fixture.root.path().join("notes.rs");
+    let file_content = "x".repeat(64 * 1024 + 1);
     let file_text = file_content.as_str();
     std::fs::write(&file_path, file_text).unwrap();
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
@@ -1348,7 +1348,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     window.update(|_, cx| {
         let view = view.read(cx);
         let attachment = view.attachment.as_ref().expect("selected file");
-        assert_eq!(attachment.display_name, "notes.md");
+        assert_eq!(attachment.display_name, "notes.rs");
         assert_eq!(attachment.contents, file_text);
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
@@ -1424,48 +1424,6 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             .is_empty(),
         "picker Retry must reopen the chooser without resending"
     );
-
-    let unsupported_path = fixture.root.path().join("image.png");
-    std::fs::write(&unsupported_path, b"not a text file").unwrap();
-    select_attachment_path(window, Some(unsupported_path));
-    window
-        .condition(&view, |view, _| {
-            view.attachment_error.is_some() && view.attachment_task.is_none()
-        })
-        .await;
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert_eq!(
-            view.attachment_error.as_deref(),
-            Some("Choose a .txt or .md file.")
-        );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
-        assert_eq!(view.editor.read(cx).value(), "Review this file");
-    });
-
-    let too_large_path = fixture.root.path().join("large.txt");
-    std::fs::write(&too_large_path, vec![b'x'; 64 * 1024 + 1]).unwrap();
-    select_attachment_path(window, Some(too_large_path));
-    window
-        .condition(&view, |view, _| {
-            view.attachment_error.is_some() && view.attachment_task.is_none()
-        })
-        .await;
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert_eq!(
-            view.attachment_error.as_deref(),
-            Some("File exceeds 64 KiB. Choose a smaller file.")
-        );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
-        assert_eq!(view.editor.read(cx).value(), "Review this file");
-    });
 
     let invalid_path = fixture.root.path().join("invalid.txt");
     std::fs::write(&invalid_path, [0xff, 0xfe]).unwrap();
@@ -1581,7 +1539,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         })
         .collect::<Vec<_>>();
     let expected_message =
-        format!("Attached text file: notes.md\n\n{file_text}\n\nUser message:\nReview this file");
+        format!("Attached text file: notes.rs\n\n{file_text}\n\nUser message:\nReview this file");
     assert_eq!(user_messages, [expected_message.as_str()]);
     assert!(!user_messages[0].contains(file_path.to_string_lossy().as_ref()));
     fixture.assert_provider_received_attachment(&file_path, user_messages[0]);

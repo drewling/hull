@@ -1,7 +1,7 @@
 use super::{AttachmentError, PendingAttachment, message_with_attachment, read_text_file};
 
 #[test]
-fn text_attachments_accept_utf8_txt_and_md_up_to_the_limit() {
+fn text_attachments_accept_full_utf8_content_without_extension_restrictions() {
     let directory = tempfile::tempdir().unwrap();
     let markdown = directory.path().join("notes.MD");
     std::fs::write(&markdown, "# notes\nhello").unwrap();
@@ -10,25 +10,17 @@ fn text_attachments_accept_utf8_txt_and_md_up_to_the_limit() {
     assert_eq!(attachment.display_name, "notes.MD");
     assert_eq!(attachment.contents, "# notes\nhello");
 
-    let text = directory.path().join("limit.txt");
-    std::fs::write(&text, vec![b'a'; 64 * 1024]).unwrap();
-    assert_eq!(read_text_file(&text).unwrap().contents.len(), 64 * 1024);
+    let text = directory.path().join("source.rs");
+    std::fs::write(&text, vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    assert_eq!(
+        read_text_file(&text).unwrap().contents.len(),
+        1024 * 1024 + 1
+    );
 }
 
 #[test]
-fn text_attachments_reject_unsupported_large_non_utf8_and_non_files() {
+fn text_attachments_reject_non_utf8_and_non_files() {
     let directory = tempfile::tempdir().unwrap();
-    let unsupported = directory.path().join("image.png");
-    std::fs::write(&unsupported, b"not an image").unwrap();
-    assert_eq!(
-        read_text_file(&unsupported),
-        Err(AttachmentError::UnsupportedExtension)
-    );
-
-    let oversized = directory.path().join("large.txt");
-    std::fs::write(&oversized, vec![b'a'; 64 * 1024 + 1]).unwrap();
-    assert_eq!(read_text_file(&oversized), Err(AttachmentError::TooLarge));
-
     let invalid = directory.path().join("invalid.md");
     std::fs::write(&invalid, [0xff, 0xfe]).unwrap();
     assert_eq!(
@@ -73,8 +65,8 @@ fn sending_an_attachment_keeps_its_full_text_and_safe_name() {
 }
 
 #[test]
-fn sending_a_maximum_size_attachment_does_not_truncate_its_text() {
-    let contents = "x".repeat(64 * 1024);
+fn sending_a_large_attachment_does_not_truncate_its_text() {
+    let contents = "x".repeat(1024 * 1024 + 1);
     let attachment = PendingAttachment {
         display_name: "full.txt".to_owned(),
         contents: contents.clone(),
