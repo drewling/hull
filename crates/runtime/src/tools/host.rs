@@ -1,9 +1,7 @@
 //! Cross-project listing, messaging and Away-decision tools.
 
 use super::{schema, tool_error};
-use crate::{
-    ContentBlock, NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext,
-};
+use crate::{NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -434,9 +432,7 @@ async fn execute(
 async fn list_projects(runtime: &Runtime, caller: (RunId, SeatId)) -> ToolOutcome {
     match runtime.project_entries(Some(caller)).await {
         Ok(entries) => match serde_json::to_string(&entries) {
-            Ok(text) => ToolOutcome::Success {
-                content: vec![ContentBlock::Text { text }],
-            },
+            Ok(text) => crate::tools::tool_success(text),
             Err(_) => tool_error("list_failed", "The project list could not be encoded."),
         },
         Err(_) => tool_error("list_failed", "The project list could not be read."),

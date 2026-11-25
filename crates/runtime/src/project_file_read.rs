@@ -1,7 +1,5 @@
 use crate::{MAX_PROJECT_FILE_BYTES, Runtime, RuntimeError};
-use hull_core::{
-    ContentBlock, ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome,
-};
+use hull_core::{ContentHash, ProjectId, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
 use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
@@ -142,9 +140,7 @@ impl Runtime {
                 },
             );
         }
-        Ok(ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        })
+        Ok(crate::tools::tool_success(text))
     }
 }
 
@@ -213,7 +209,7 @@ fn project_read_cause(error: impl std::error::Error + Send + Sync + 'static) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::{Message, MessageId, Role, ToolCallId, ToolResult};
+    use hull_core::{ContentBlock, Message, MessageId, Role, ToolCallId, ToolResult};
     use std::{error::Error, fs};
 
     #[test]
