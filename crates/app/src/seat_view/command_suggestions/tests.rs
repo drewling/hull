@@ -349,6 +349,31 @@ async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    assert_selected_command_visible(window, &view, None);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team ");
+        assert!(view.transcript.read(cx).is_empty_hull_chat());
+        assert!(!view.composer_sending);
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    host.shutdown();
+}
+
+#[gpui::test]
 async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
