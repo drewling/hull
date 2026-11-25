@@ -10,7 +10,6 @@ impl AppShell {
         outcome: crate::runtime_data::ProjectRootRecoveryOutcome,
         project: ProjectId,
         selection: ProjectSelection,
-        destination_generation: u64,
         retry_still_owns_focus: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::FocusHandle> {
@@ -34,9 +33,8 @@ impl AppShell {
             outcome,
             crate::runtime_data::ProjectRootRecoveryOutcome::Recovered
         ) {
-            let should_restore_focus = retry_still_owns_focus
-                && self.destination == AppDestination::ProjectHome
-                && self.destination_generation == destination_generation;
+            let should_restore_focus =
+                retry_still_owns_focus && self.destination == AppDestination::ProjectHome;
             let title_focus = self.project_home_title_focus.clone();
             self.request_project_home_load(cx);
             should_restore_focus.then_some(title_focus)
@@ -63,7 +61,6 @@ impl AppShell {
 
         let selection = home.selection;
         let project = data.project();
-        let destination_generation = self.destination_generation;
         let window_handle = self.window_handle;
         cx.notify();
         let task = cx.spawn(async move |this, cx| {
@@ -78,7 +75,6 @@ impl AppShell {
                             outcome,
                             project,
                             selection,
-                            destination_generation,
                             retry_still_owns_focus,
                             cx,
                         )
