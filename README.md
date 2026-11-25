@@ -13,7 +13,7 @@
   <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with active work and seeded questions in the Inbox.">
 </p>
 
-<p align="center"><sub>Screenshots use demo or seeded data. They show app UI, not live model output or real project data.</sub></p>
+<p align="center"><sub>Screenshots use seeded data from build 2dc48d0af. They show app UI, not live model output or real project data.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -34,27 +34,27 @@ Hull is for people who already hand real work to AI agents and want to run sever
 
 Every agent in a project is a seat. Open its chat to follow the conversation and status. After connecting a provider, use the composer to message the seat.
 
-<img src="assets/readme/seat.webp" width="100%" alt="The dark-mode Designer seat at rest, with no current task and a prompt to configure a provider before starting work">
-
-<img src="assets/readme/delegation.webp" width="100%" alt="The light-mode Builder seat after it sent work to Reviewer, with a completed Message to Reviewer row and a note that Reviewer is checking the release notes">
-
 ### One inbox for every question
 
 When a seat needs you, the question lands in one inbox with who is asking and whether it blocks other work. Move with J and K and answer from the keyboard.
 
-<img src="assets/readme/inbox.webp" width="100%" alt="The light-mode Inbox list with seeded example questions, their asker and age, and the Needs you and Answered tabs">
+<img src="assets/readme/inbox.webp" width="100%" alt="The Inbox with seeded example questions and the selected question's answer choices">
 
 ### Start work in a sentence
 
 Press ⌘N to open Hull chat, or the project's lead chat when a project is open. Describe the task and send it. In a project's lead chat the composer also offers Run now and Schedule. Small jobs need no mission.
 
-<img src="assets/readme/root-delegation.webp" width="100%" alt="The light-mode Hull chat after it sent a release-notes check to Reviewer, with a Message to Reviewer row marked Sent and Done and a reply that Reviewer is checking the release notes">
+<img src="assets/readme/root-delegation.webp" width="100%" alt="Hull chat after delegating a release-notes check to Reviewer">
 
 ### A model of how you decide
 
 Hull learns from the choices you make and the times you correct it, and keeps a short picture of your preferences instead of a growing pile of rules. You can read it, correct any line, or make it forget where a belief came from.
 
-<img src="assets/readme/learned.webp" width="100%" alt="The What Hull has learned page in light mode, with learning controls and no saved beliefs yet">
+### Away and return
+
+Turn on Away so Hull can handle ordinary decisions. When you return, a briefing shows what happened and what still needs you.
+
+<img src="assets/readme/away.webp" width="100%" alt="The return briefing showing seeded questions waiting for a response">
 
 ### Keyboard first
 
