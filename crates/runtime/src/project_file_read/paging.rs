@@ -1,6 +1,6 @@
 //! Bounded observed-version reads. These do not promise an atomic filesystem snapshot.
 use super::open::open_path;
-use hull_core::{ContentBlock, ContentHash, ToolOutcome};
+use hull_core::{ContentHash, ToolOutcome};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{io::Read, path::Path};
@@ -177,9 +177,7 @@ pub(super) fn read_file(
         return Err(PageError::Cancelled);
     }
     Ok(PageRead {
-        outcome: ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
+        outcome: crate::tools::tool_success(text),
         version: hash,
         offset: request.offset,
         end_offset,
