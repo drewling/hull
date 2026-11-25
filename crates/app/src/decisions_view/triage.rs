@@ -1,4 +1,4 @@
-//! Explicit, warned retries of the selected question's Away triage.
+//! Ask Hull to review a question again.
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
@@ -6,24 +6,13 @@ mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
 use crate::{
     runtime_data::TriageRetryError,
-    theme::{ActiveHullTheme as _, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, spacing},
 };
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
 
-pub(super) struct RetryState {
-    retry: AwayTriageRetry,
-    phase: RetryPhase,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum RetryPhase {
-    InFlight,
-    Unknown,
-    NeedsRefresh,
-    Refreshing,
-}
+const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
 
 impl DecisionsView {
     pub(super) fn render_triage_retry(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -34,40 +23,37 @@ impl DecisionsView {
         {
             return None;
         }
-        let pending = self.triage_retries.get(&snapshot.request.id);
-        let label = match pending.map(|state| state.phase) {
-            Some(RetryPhase::InFlight) => "Asking Hull…",
-            Some(RetryPhase::Unknown) => "Retry same request",
-            Some(RetryPhase::NeedsRefresh) => "Refresh question",
-            Some(RetryPhase::Refreshing) => "Refreshing…",
-            None => "Ask Hull again",
-        };
         let theme = cx.hull_theme();
-        Some(div().w_full().px(px(spacing::LG)).pb(px(spacing::LG)).child(
-            div().w_full().flex().flex_col().items_start().gap(px(spacing::SM)).p(px(spacing::SM))
-                .rounded(px(crate::theme::SURFACE_RADIUS)).border_1().border_color(theme.border).bg(theme.raised)
-                .child(div().w_full().text_size(px(META_SIZE)).text_color(theme.text_muted)
-                    .child("An earlier attempt may still be running or may already have acted. Asking again starts a new attempt."))
-                .when(pending.is_some_and(|state| state.phase == RetryPhase::Unknown), |panel| panel.child(
-                    div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("Couldn’t confirm the request. Retry sends the same command.")))
-                .when(pending.is_some_and(|state| state.phase == RetryPhase::NeedsRefresh), |panel| panel.child(
-                    div().text_size(px(META_SIZE)).text_color(theme.text_muted).child("This question changed. Refresh it before asking again.")))
-                .child(Button::new("ask-hull-again").label(label).small().outline()
-                    .disabled(self.triage_retry_task.is_some() || pending.is_some_and(|state| state.phase == RetryPhase::Refreshing) || self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_selected_triage(cx)))),
-        ).into_any_element())
-    }
-
-    pub(super) fn finish_triage_refresh(&mut self, decision: DecisionId, success: bool) {
-        if let Some(state) = self.triage_retries.get_mut(&decision)
-            && state.phase == RetryPhase::Refreshing
-        {
-            if success {
-                self.triage_retries.remove(&decision);
-            } else {
-                state.phase = RetryPhase::NeedsRefresh;
-            }
-        }
+        let failed = self.triage_error == Some(snapshot.request.id);
+        let label = if self.triage_retry_task.is_some() {
+            "Asking Hull…"
+        } else if failed {
+            "Retry"
+        } else {
+            "Ask Hull again"
+        };
+        Some(
+            div()
+                .w_full()
+                .px(px(spacing::LG))
+                .pb(px(spacing::LG))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(spacing::SM))
+                .when(failed, |panel| {
+                    panel.child(div().text_color(theme.status_error).child(TRIAGE_ERROR))
+                })
+                .child(
+                    Button::new("ask-hull-again")
+                        .label(label)
+                        .small()
+                        .outline()
+                        .disabled(self.triage_retry_task.is_some() || self.state.answer_in_flight)
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_selected_triage(cx))),
+                )
+                .into_any_element(),
+        )
     }
 
     fn retry_selected_triage(&mut self, cx: &mut Context<Self>) {
@@ -89,40 +75,22 @@ impl DecisionsView {
             Some(AwayTriage::Ready) => return,
         };
         let decision = snapshot.request.id;
-        if let Some(state) = self.triage_retries.get_mut(&decision) {
-            if state.phase == RetryPhase::Refreshing {
-                return;
-            }
-            if state.phase == RetryPhase::NeedsRefresh {
-                state.phase = RetryPhase::Refreshing;
-                self.reconcile_decision(&snapshot, cx);
-                cx.notify();
-                return;
-            }
-        }
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
-        let entry = self
-            .triage_retries
-            .entry(decision)
-            .or_insert_with(|| RetryState {
-                retry: AwayTriageRetry {
-                    command: CommandId::new(),
-                    expected_revision: snapshot.request.revision,
-                    expected,
-                },
-                phase: RetryPhase::InFlight,
-            });
-        entry.phase = RetryPhase::InFlight;
-        let retry = entry.retry;
+        let retry = AwayTriageRetry {
+            command: CommandId::new(),
+            expected_revision: snapshot.request.revision,
+            expected,
+        };
         let data = self.data.clone();
+        self.triage_error = None;
         self.triage_retry_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .retry_away_triage(projects, project, decision, retry)
                 .await;
             // The Runtime write continues independently if the view is closed.
             this.update(cx, |this, cx| {
-                this.finish_triage_retry(decision, result, cx);
+                this.finish_triage_retry(decision, result, cx)
             })
             .ok();
         }));
@@ -136,26 +104,17 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         self.triage_retry_task = None;
-        match result {
-            Ok(_) => {
-                self.triage_retries.remove(&decision);
-                if let Some(snapshot) = self
-                    .state
-                    .selected()
-                    .filter(|snapshot| snapshot.request.id == decision)
-                    .cloned()
-                {
-                    self.reconcile_decision(&snapshot, cx);
-                }
-            }
-            Err(error) => {
-                if let Some(state) = self.triage_retries.get_mut(&decision) {
-                    state.phase = match error {
-                        TriageRetryError::Unknown => RetryPhase::Unknown,
-                        TriageRetryError::RefreshRequired => RetryPhase::NeedsRefresh,
-                    };
-                }
-            }
+        if let Err(error) = result {
+            tracing::warn!(?error, "could not ask Hull again");
+            self.triage_error = Some(decision);
+        }
+        if let Some(snapshot) = self
+            .state
+            .selected()
+            .filter(|snapshot| snapshot.request.id == decision)
+            .cloned()
+        {
+            self.reconcile_decision(&snapshot, cx);
         }
         cx.notify();
     }
