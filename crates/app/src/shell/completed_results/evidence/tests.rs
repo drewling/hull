@@ -206,7 +206,7 @@ fn current_page(
     })
 }
 
-fn assert_utf8_boundary_notice(window: &mut gpui::VisualTestContext) {
+fn assert_evidence_hides_transport_details(window: &mut gpui::VisualTestContext) {
     let labels: Vec<_> = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -217,21 +217,14 @@ fn assert_utf8_boundary_notice(window: &mut gpui::VisualTestContext) {
     assert!(
         labels
             .iter()
-            .any(|label| { label == "A UTF-8 character continues on the next evidence page." })
+            .all(|label| !label.contains("UTF-8") && !label.contains("bytes"))
     );
-    assert!(labels.iter().all(|label| !label.contains("invalid UTF-8")));
 }
 
 fn assert_evidence_page_visible_without_path(
     window: &mut gpui::VisualTestContext,
     artifact: &hull_core::ArtifactRef,
-    offset: u64,
-    page_length: u64,
-    total: u64,
 ) {
-    let start = offset.saturating_add(1);
-    let end = offset.saturating_add(page_length);
-    let expected = format!("Evidence bytes {start}–{end} of {total}.");
     let snapshots = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -239,7 +232,7 @@ fn assert_evidence_page_visible_without_path(
     assert!(
         snapshots
             .iter()
-            .any(|snapshot| snapshot.label() == Some(expected.as_str()))
+            .any(|snapshot| snapshot.label() == Some("Evidence"))
     );
     assert!(snapshots.iter().any(|snapshot| {
         snapshot
@@ -312,13 +305,7 @@ async fn assert_next_page_completes_split_utf8_without_previous_bytes(
         String::from_utf8(last_page_text).expect("bounded carry completes the multibyte character");
     assert!(last_text.contains("éTAIL-EVIDENCE-END"));
     assert!(!last_text.contains("HEAD-EVIDENCE-START"));
-    assert_evidence_page_visible_without_path(
-        window,
-        &fixture.artifact,
-        last_offset,
-        last_page_length,
-        total,
-    );
+    assert_evidence_page_visible_without_path(window, &fixture.artifact);
 }
 
 #[gpui::test]
@@ -361,7 +348,7 @@ async fn evidence_reference_reads_bounded_pages_without_accumulating_prior_bytes
         std::str::from_utf8(&first_bytes).expect_err("first page ends inside a UTF-8 character");
     assert_eq!(boundary_error.valid_up_to(), first_bytes.len() - 1);
     assert_eq!(boundary_error.error_len(), None);
-    assert_utf8_boundary_notice(window);
+    assert_evidence_hides_transport_details(window);
 
     assert_next_page_completes_split_utf8_without_previous_bytes(
         window,

@@ -339,48 +339,19 @@ fn render_evidence_bytes(
     let Some(bytes) = state.bytes.as_deref() else {
         return div().into_any_element();
     };
-    let Ok(page_len) = u64::try_from(bytes.len()) else {
-        return evidence_message(
-            "completed-result-evidence-size-error",
-            "Evidence page size is unavailable.",
-            theme.status_error,
-        );
-    };
-    let Some(total_bytes) = state.total_bytes else {
-        return evidence_message(
-            "completed-result-evidence-metadata-error",
-            "Evidence page metadata is unavailable.",
-            theme.status_error,
-        );
-    };
-    let end = state.offset.saturating_add(page_len);
-    let range = if bytes.is_empty() {
-        "Evidence is empty (0 bytes).".to_owned()
-    } else {
-        format!(
-            "Evidence bytes {}–{} of {total_bytes}.",
-            state.offset.saturating_add(1),
-            end
-        )
-    };
     let decoded = decode_evidence_text(&state.utf8_carry, bytes, state.next.is_some());
-    render_decoded_evidence_page(range, decoded, theme)
+    render_decoded_evidence_page(decoded, theme)
 }
 
 fn render_decoded_evidence_page(
-    range: String,
     decoded: DecodedEvidenceText,
     theme: crate::theme::Theme,
 ) -> gpui::AnyElement {
-    let DecodedEvidenceText {
-        text,
-        carry_out,
-        invalid,
-    } = decoded;
+    let DecodedEvidenceText { text, invalid, .. } = decoded;
     let mut page = div()
         .id("completed-result-evidence-page")
         .role(gpui::Role::Group)
-        .aria_label(range)
+        .aria_label("Evidence")
         .flex()
         .flex_col()
         .gap(px(crate::shell::spacing::XXXS))
@@ -393,27 +364,14 @@ fn render_decoded_evidence_page(
                 .child(text)
                 .test_support(),
         );
-    if !carry_out.is_empty() {
-        page = page.child(evidence_message(
-            "completed-result-evidence-carry",
-            "A UTF-8 character continues on the next evidence page.",
-            theme.text_muted,
-        ));
-    }
     if invalid {
         page = page.child(evidence_message(
             "completed-result-evidence-invalid",
-            "This authenticated evidence contains invalid UTF-8; only valid text is shown.",
+            "Some evidence could not be displayed as text.",
             theme.status_error,
         ));
     }
-    page.child(evidence_message(
-        "completed-result-evidence-boundary",
-        "Current bounded page only; up to 3 boundary bytes may complete split UTF-8 text.",
-        theme.text_muted,
-    ))
-    .test_support()
-    .into_any_element()
+    page.test_support().into_any_element()
 }
 
 fn evidence_message(id: &'static str, message: &str, color: gpui::Rgba) -> gpui::AnyElement {
