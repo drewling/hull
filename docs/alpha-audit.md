@@ -17,6 +17,7 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
 7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
 8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
+9. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
 
 **Wave 1: deletions and the blockers (start now, in parallel)**
 | Item | What | Owner |
