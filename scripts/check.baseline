@@ -12,7 +12,7 @@ const_max 83
 dead_pub_fn 1
 docs_unlisted_md 0
 fake_provider 14
-files_over_600 27
+files_over_600 28
 footprint_app_binary_bytes 99839456
 footprint_idle_rss_per_seat_kib 267
 for_test_fn 0
