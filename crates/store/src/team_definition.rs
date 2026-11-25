@@ -241,7 +241,6 @@ fn upsert_seats(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for seat in &definition.seats {
-        ensure_entity_project(transaction, "seats", seat.id.to_string().as_str(), &project)?;
         let current_json = serde_json::to_string(&seat.model)?;
         let changed = transaction.execute(
             "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json)
