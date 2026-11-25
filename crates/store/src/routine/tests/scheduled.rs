@@ -13,7 +13,6 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
         .next_due
         .unwrap();
     let scheduled_at = Timestamp::now();
-    let command_id = CommandId::new();
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
         key: OccurrenceKey::Scheduled(due.nominal.clone()),
@@ -36,7 +35,6 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
         result: None,
     };
     let input = AdmitScheduledOccurrenceInput {
-        command_id,
         routine: fixture.input.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due,
@@ -64,7 +62,6 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
     assert_eq!(same_nominal_key, committed);
 
     let mut competing = input.clone();
-    competing.command_id = CommandId::new();
     competing.occurrence.id = OccurrenceId::new();
     competing.occurrence.task = Some(TaskId::new());
     competing.occurrence.wake = Some(WakeId::new());
@@ -96,7 +93,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         .unwrap();
     let scheduled_at = Timestamp::now();
     let input = AdmitScheduledOccurrenceInput {
-        command_id: CommandId::new(),
         routine: fixture.input.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
