@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ContentBlock, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem,
-    TodoPlanContent, TodoPlanCursor, TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
+    Actor, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem, TodoPlanContent,
+    TodoPlanCursor, TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -364,9 +364,7 @@ fn todo_store_outcome(result: TodoStoreCall<TodoToolResult>) -> Result<ToolOutco
         TodoStoreCall::Completed(Err(_)) => Err(ToolFailure),
         TodoStoreCall::Completed(Ok(result)) => {
             let text = todo_result_text(&result)?;
-            Ok(ToolOutcome::Success {
-                content: vec![ContentBlock::Text { text }],
-            })
+            Ok(crate::tools::tool_success(text))
         }
     }
 }
