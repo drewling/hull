@@ -150,7 +150,7 @@ mod composer_attachments;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
-pub(crate) use composer_attachments::{ComposerAttachments, PendingAttachment};
+pub(crate) use composer_attachments::{AttachmentContent, ComposerAttachments, PendingAttachment};
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,

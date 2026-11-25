@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui::Context;
 use hull_core::RunId;
 
-use crate::runtime_data::PendingAttachment;
+use crate::runtime_data::{AttachmentContent, PendingAttachment};
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
@@ -17,12 +17,20 @@ impl SeatView {
         self.attachment = attachment.clone();
         let message =
             super::attachment::message_with_attachment(&submitted_draft, attachment.as_deref());
-        if message.trim().is_empty()
+        let image_attached = attachment.as_ref().is_some_and(|attachment| {
+            matches!(&attachment.contents, AttachmentContent::Image { .. })
+        });
+        if (message.trim().is_empty() && !image_attached)
             || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
             || self.transcript.read(cx).is_hull_history_unresolved()
         {
+            return;
+        }
+        if image_attached && self.project_lead == Some(true) && self.schedule_selected {
+            self.composer_error = Some("Images cannot be attached to scheduled work.".to_owned());
+            cx.notify();
             return;
         }
         if let Some(reason) = self.schedule_block_reason() {
@@ -76,8 +84,20 @@ impl SeatView {
                     ),
                 }
             } else {
-                data.send_seat_message(target, project_seat, message, submitted_run)
-                    .await
+                let image = match attachment.as_deref().map(|attachment| &attachment.contents) {
+                    Some(AttachmentContent::Image { media_type, bytes }) => data
+                        .write_image_attachment(bytes.clone(), media_type.clone())
+                        .await
+                        .map(Some),
+                    _ => Ok(None),
+                };
+                match image {
+                    Ok(image) => {
+                        data.send_seat_message(target, project_seat, message, submitted_run, image)
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
             };
             if result.is_ok()
                 && let Some(attachment) = attachment.as_ref()

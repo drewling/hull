@@ -1271,7 +1271,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
                 && view
                     .attachment
                     .as_ref()
-                    .is_some_and(|attachment| attachment.contents == "keep this draft")
+                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == "keep this draft"))
         })
         .await;
     assert!(
@@ -1349,7 +1349,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         let attachment = view.attachment.as_ref().expect("selected file");
         assert_eq!(attachment.display_name, "notes.rs");
-        assert_eq!(attachment.contents, file_text);
+        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1410,10 +1410,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(!view.attachment_error_retry);
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1437,12 +1434,9 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         assert_eq!(
             view.attachment_error.as_deref(),
-            Some("File must be UTF-8 text.")
+            Some("Choose a UTF-8 text file or a PNG or JPEG image.")
         );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1460,10 +1454,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             view.attachment_error.as_deref(),
             Some("Couldn't read file. Try again.")
         );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1475,10 +1466,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 

@@ -2,8 +2,8 @@ mod bootstrap;
 #[cfg(test)]
 pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
-    AnswerSubmissionError, HostStartupError, HostStartupIssue, InboxQuery, PendingAttachment,
-    TriageRetryError,
+    AnswerSubmissionError, AttachmentContent, HostStartupError, HostStartupIssue, InboxQuery,
+    PendingAttachment, TriageRetryError,
 };
 pub(crate) use bootstrap::{McpStartupSnapshotState, RuntimeModelData, TranscriptFragmentAssembly};
 pub(crate) use bootstrap::{

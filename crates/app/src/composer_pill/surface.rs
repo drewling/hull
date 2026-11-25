@@ -64,7 +64,9 @@ impl Composer {
             .id(format!("{}.attachment-disclosure", self.config.id_prefix))
             .text_size(px(LABEL_SIZE))
             .text_color(theme.text_muted)
-            .child("The full text is sent to your provider and saved in this chat when you send.")
+            .child(self.status.attachment_disclosure.unwrap_or(
+                "The full text is sent to your provider and saved in this chat when you send.",
+            ))
             .test_support();
         Some(
             div()
