@@ -53,10 +53,7 @@ pub(super) async fn update(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if cancellation.is_cancelled() {
-                return Ok(ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: "seat instruction update was admitted but did not start".into(),
-                });
+                return Ok(ToolOutcome::Cancelled);
             }
             Ok(match store.replace_lead_seat_instruction(input) {
                 Ok(after_hash) => ToolOutcome::Success {
@@ -103,10 +100,7 @@ async fn validate_update(
         ));
     }
     if cancellation.is_cancelled() {
-        return Err(ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat instruction update was admitted but did not start".into(),
-        });
+        return Err(ToolOutcome::Cancelled);
     }
 
     let Some(instructions) = call
