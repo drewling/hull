@@ -149,11 +149,6 @@ impl DecisionsView {
         completion: Option<oneshot::Sender<bool>>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(snapshot) = self.state.selected().cloned()
-            && self.state.needs_reconciliation(snapshot.request.id)
-        {
-            self.reconcile_decision(&snapshot, cx);
-        }
         self.handling_task = None;
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
@@ -316,50 +311,6 @@ impl DecisionsView {
         {
             tracing::debug!("Completion receiver was dropped");
         }
-    }
-
-    pub(super) fn reconcile_decision(
-        &mut self,
-        snapshot: &hull_core::DecisionSnapshot,
-        cx: &mut Context<Self>,
-    ) {
-        let decision = snapshot.request.id;
-        let project = snapshot.request.scope.project();
-        let projects = self.state.authorized_projects.clone();
-        let data = self.data.clone();
-        let window_handle = self.window_handle;
-        let Some(request) = self.state.begin_reconciliation(decision) else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = data
-                .load_decision_snapshot(projects, project, decision)
-                .await
-                .map_err(|error| read_error(&error).to_owned());
-            // The view or window may already be closed.
-            cx.update_window(window_handle, |_, window, app| {
-                this.update(app, |this, cx| {
-                    let selected = this.state.selected;
-                    if result.as_ref().is_ok_and(|record| {
-                        record.as_ref().is_some_and(|record| {
-                            record.continuation_stop
-                                == Some(hull_core::WakeStopReason::SourceInterrupted)
-                        })
-                    }) {
-                        this.interrupted_decisions.insert(decision);
-                    }
-                    let result = result.map(|record| record.map(|record| record.snapshot));
-                    if this.state.finish_reconciliation(decision, request, result) {
-                        if this.state.selected != selected {
-                            this.sync_answer_editor(window, cx);
-                        }
-                        cx.notify();
-                    }
-                })
-            })
-            .ok();
-        })
-        .detach();
     }
 
     pub(super) fn load_direct_decision(
