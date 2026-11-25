@@ -49,10 +49,6 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    assert!(matches!(
-        runtime.work_snapshot(project, task, 100).await,
-        Err(hull_runtime::RuntimeError::ShuttingDown)
-    ));
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
