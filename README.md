@@ -13,7 +13,7 @@
   <img src="assets/readme/hero.webp" width="100%" alt="The Hull project home in light mode, with active work and seeded questions in the Inbox.">
 </p>
 
-<p align="center"><sub>Screenshots use seeded data from build c28663c8e. They show app UI, not live model output or real project data.</sub></p>
+<p align="center"><sub>Screenshots use seeded data from build 2dc48d0af. They show app UI, not live model output or real project data.</sub></p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
