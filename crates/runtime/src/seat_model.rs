@@ -294,16 +294,13 @@ impl Runtime {
                     Some(project_id),
                     None,
                     ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-                    {
-                        let target = target.clone();
-                        move |store| {
-                            store.request_seat_model_change(
-                                Some(project_id),
-                                seat,
-                                expected_revision,
-                                target,
-                            )
-                        }
+                    move |store| {
+                        store.request_seat_model_change(
+                            Some(project_id),
+                            seat,
+                            expected_revision,
+                            target,
+                        )
                     },
                 )
                 .await
