@@ -118,13 +118,10 @@ impl Store {
         &self,
         input: ReplaceSeatTodoPlanInput,
     ) -> Result<TodoPlan, StoreError> {
-        input
-            .content
-            .validate_serialized_size()
-            .map_err(|source| match source {
-                TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
-                source => StoreError::caused(StoreError::InvalidTodoPlan, source),
-            })?;
+        input.content.validate().map_err(|source| match source {
+            TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
+            source => StoreError::caused(StoreError::InvalidTodoPlan, source),
+        })?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -135,10 +132,6 @@ impl Store {
                 input.owner,
                 input.seat,
             )?;
-            input.content.validate().map_err(|source| match source {
-                TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
-                source => StoreError::caused(StoreError::InvalidTodoPlan, source),
-            })?;
             let current = load_plan(&transaction, project, input.seat)?;
             if current.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -151,7 +144,7 @@ impl Store {
                 project,
                 seat: input.seat,
                 revision,
-                items: input.content.items.clone(),
+                items: input.content.items,
             };
             transaction.execute(
                 "UPDATE seats SET todo_revision=?2,todo_items_json=?3 WHERE id=?1",
