@@ -3,7 +3,7 @@ use crate::{ProvisionalOutput, RunAdmitted, Runtime, RuntimeError};
 use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// Execution settings used by a user-initiated seat message.
@@ -43,7 +43,6 @@ struct SeatMessageRun {
 
 struct SeatMessageCancellation {
     cancellation: CancellationToken,
-    admitted: broadcast::Receiver<RunAdmitted>,
     finished: CancellationToken,
 }
 
@@ -92,7 +91,6 @@ impl Runtime {
         }
         let watch = SeatMessageCancellation {
             cancellation,
-            admitted: self.subscribe_run_admitted(),
             finished: CancellationToken::new(),
         };
         self.send_to_seat_with_pending_and_cancellation(input, None, Some(watch))
@@ -531,16 +529,15 @@ impl Runtime {
         });
     }
 
-    async fn watch_seat_message_cancellation(
-        &self,
-        run: RunId,
-        mut watch: SeatMessageCancellation,
-    ) {
+    async fn watch_seat_message_cancellation(&self, run: RunId, watch: SeatMessageCancellation) {
         tokio::select! {
             () = watch.finished.cancelled() => return,
             () = watch.cancellation.cancelled() => {},
         }
         loop {
+            let registered = self.inner.run_registered.notified();
+            tokio::pin!(registered);
+            registered.as_mut().enable();
             if watch.finished.is_cancelled() {
                 return;
             }
@@ -554,12 +551,7 @@ impl Runtime {
             }
             tokio::select! {
                 () = watch.finished.cancelled() => return,
-                event = watch.admitted.recv() => match event {
-                    Ok(event) if event.run == run => {},
-                    Ok(_) => continue,
-                    Err(broadcast::error::RecvError::Lagged(_)) => {},
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
+                () = &mut registered => {}
             }
         }
     }
