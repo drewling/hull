@@ -43,7 +43,7 @@ fn changed_project_root_failure_explains_how_to_recover() {
 }
 
 #[test]
-fn provider_credential_failures_direct_to_settings_without_transcript_guidance() {
+fn provider_credential_failures_keep_their_actionable_detail_once() {
     let errors = [
         hull_runtime::ProviderError::Authentication,
         hull_runtime::ProviderError::MissingOAuthProfile,
@@ -62,14 +62,13 @@ fn provider_credential_failures_direct_to_settings_without_transcript_guidance()
         )))
         .expect("provider error notice");
         assert!(notice.starts_with("Provider error: "));
-        assert!(notice.contains(&detail));
-        assert_eq!(notice.to_ascii_lowercase().matches("settings").count(), 1);
+        assert_eq!(notice.matches(&detail).count(), 1);
         assert!(!notice.contains("Check the transcript before sending again."));
     }
 }
 
 #[test]
-fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
+fn credit_provider_failure_keeps_the_provider_detail_without_extra_guidance() {
     let error = hull_runtime::ProviderError::HttpResponse {
         status: 402,
         message: Some("Insufficient credit balance".to_owned()),
@@ -80,11 +79,10 @@ fn credit_provider_failure_directs_to_settings_without_transcript_guidance() {
     )))
     .expect("provider error notice");
 
-    assert!(notice.starts_with(
+    assert_eq!(
+        notice,
         "Provider error: The provider returned HTTP 402: Insufficient credit balance."
-    ));
-    assert!(notice.ends_with("Check the provider in Settings."));
-    assert!(!notice.contains("Check the transcript before sending again."));
+    );
 }
 
 #[test]
@@ -205,7 +203,7 @@ fn preflight_invalid_request_does_not_repeat_settings_guidance() {
 }
 
 #[test]
-fn preflight_credit_failure_directs_to_settings_without_transcript_guidance() {
+fn preflight_credit_failure_keeps_the_provider_detail_without_extra_guidance() {
     let notice = super::super::presentation::turn_failure_message(&Ok(Err(
         hull_runtime::RuntimeError::ProviderRoutePreflight(
             hull_runtime::ProviderError::HttpResponse {
@@ -217,11 +215,10 @@ fn preflight_credit_failure_directs_to_settings_without_transcript_guidance() {
     )))
     .expect("preflight error notice");
 
-    assert!(notice.starts_with(
+    assert_eq!(
+        notice,
         "Provider error: The provider returned HTTP 402: Insufficient credit balance."
-    ));
-    assert!(notice.ends_with("Check the provider in Settings."));
-    assert!(!notice.contains("Check the transcript before sending again."));
+    );
 }
 
 #[test]
