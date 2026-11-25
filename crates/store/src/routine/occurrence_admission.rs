@@ -57,7 +57,7 @@ impl Store {
         input: RunRoutineNowInput,
         project_scope: super::ProjectId,
     ) -> Result<hull_core::Occurrence, StoreError> {
-        validate_run_now_occurrence(&input)?;
+        let command = validate_run_now_occurrence(&input)?;
         if input.title.trim().is_empty() || input.title.chars().count() > 256 {
             return Err(StoreError::InvalidRoutine);
         }
@@ -107,7 +107,7 @@ impl Store {
                     input.routine.to_string(),
                     i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.occurrence.key)?,
-                    input.command_id.to_string(),
+                    command.to_string(),
                     occurrence_json,
                     timestamp_text(now),
                 ],
