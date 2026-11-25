@@ -67,7 +67,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if let Some(pending) = pending_message {
-                if let Some((project, task)) = pending.work {
+                let has_pin = if let Some((project, task)) = pending.work {
                     let pin: Option<(Option<i64>, Option<String>)> = transaction.query_row(
                         "SELECT execution_input_revision, execution_input_json FROM tasks WHERE id=?1 AND project_id=?2",
                         params![task.to_string(), project.to_string()],
@@ -84,12 +84,15 @@ impl Store {
                             if revision != 1 || artifact.content_hash != hull_core::ContentHash::sha256(&bytes) {
                                 return Err(StoreError::RevisionConflict);
                             }
+                            true
                         }
-                        Some((None, None)) => {}
+                        Some((None, None)) => false,
                         _ => return Err(StoreError::InvalidTransition),
                     }
-                }
-                consume_pending_message(&transaction, run, pending, initial_user_turn)?;
+                } else {
+                    false
+                };
+                consume_pending_message(&transaction, run, pending, initial_user_turn, has_pin)?;
             }
             if let Some(wake) = wake {
                 match (&wake.target, project_task) {
@@ -147,6 +150,7 @@ fn consume_pending_message(
     run: &NewRun,
     pending: &crate::PendingMessage,
     initial_user_turn: Option<&Message>,
+    has_pin: bool,
 ) -> Result<(), StoreError> {
     let project_task = match run.target {
         RunTarget::Project { project, task } => Some((project, task)),
@@ -166,16 +170,6 @@ fn consume_pending_message(
     if !crate::pending_messages::pending_matches_triage_claim(transaction, pending)? {
         return Err(StoreError::InvalidTransition);
     }
-    let has_pin =
-        if let Some((project, task)) = pending.work {
-            transaction.query_row(
-            "SELECT execution_input_json IS NOT NULL FROM tasks WHERE id=?1 AND project_id=?2",
-            params![task.to_string(), project.to_string()],
-            |row| row.get::<_, bool>(0),
-        ).optional()?.unwrap_or(false)
-        } else {
-            false
-        };
     if !has_pin {
         let (expected, sender) =
             super::pending_messages::framed_pending_text(transaction, pending)?;
