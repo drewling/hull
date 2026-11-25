@@ -8,6 +8,7 @@ use gpui::prelude::*;
 pub(super) fn render_collapsed_success_tool_row(
     name: &str,
     count: Option<&str>,
+    expanded: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
@@ -37,9 +38,13 @@ pub(super) fn render_collapsed_success_tool_row(
         )
         .child(
             div().flex_none().child(
-                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(theme.text_muted),
+                gpui_component::Icon::new(if expanded {
+                    gpui_component::IconName::ChevronDown
+                } else {
+                    gpui_component::IconName::ChevronRight
+                })
+                .size(px(crate::theme::ICON_SIZE))
+                .text_color(theme.text_muted),
             ),
         )
 }

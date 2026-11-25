@@ -85,19 +85,25 @@ fn render_tool_call_card(
             result.map(ToolResult::outcome),
             Some(hull_core::ToolOutcome::Success { .. })
         );
+    let message_success = call.name() == "send_message"
+        && matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
+        );
     let preview = file_details
         .as_ref()
         .and_then(|details| details.preview.as_deref());
-    let collapsed_title = if collapsed_success {
+    let collapsed_title = if collapsed_success || message_success {
         collapsed_success_title(call.name(), &name)
     } else {
         None
     };
     let display_name = collapsed_title.as_deref().unwrap_or(&name);
-    let row = if collapsed_success {
+    let row = if collapsed_success || message_success {
         row::render_collapsed_success_tool_row(
             display_name,
             collapsed_success_preview(call.name(), preview),
+            expanded,
             cx,
         )
     } else {
@@ -131,7 +137,7 @@ fn render_tool_call_card(
                 cx.notify();
             });
         });
-    let button = if collapsed_success {
+    let button = if collapsed_success || message_success {
         button
             .w_full()
             .min_w_0()
@@ -169,9 +175,29 @@ fn render_tool_call_card(
     }
     card = card.child(button);
     if expanded {
-        let details = tool_result_details_text(result);
+        let mut details = tool_result_details_text(result);
+        if message_success
+            && let Some(text) = call
+                .arguments()
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+        {
+            let text = bounded_text(text, MAX_HOOK_TOOL_RESULT_CHARS);
+            let text = text
+                .lines()
+                .map(|line| clean_tool_text(line, MAX_HOOK_TOOL_RESULT_CHARS))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.is_empty() {
+                details = if details.is_empty() {
+                    text
+                } else {
+                    format!("{text}\n\n{details}")
+                };
+            }
+        }
         if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, result, cx);
+            let result_block = render_tool_result_block(&details, result, message_success, cx);
             let result_card = if denied {
                 div()
                     .w_full()
@@ -239,7 +265,12 @@ fn sentence_case_tool_name(name: &str) -> String {
         .join(" ")
 }
 
-fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::App) -> gpui::Div {
+fn render_tool_result_block(
+    text: &str,
+    result: Option<&ToolResult>,
+    message: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
     let denied = is_denied_result(result);
     let failed_or_denied = is_failure_or_denied(result);
     let theme = cx.hull_theme();
@@ -248,7 +279,7 @@ fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::
         .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
-        .px(px(if denied {
+        .px(px(if denied || message {
             crate::theme::spacing::MD
         } else {
             crate::theme::spacing::SM
@@ -257,7 +288,7 @@ fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
-    if failed_or_denied {
+    if failed_or_denied || message {
         content = content.font_family(".AppleSystemUIFont");
     } else {
         content = content.font_family("Menlo");
