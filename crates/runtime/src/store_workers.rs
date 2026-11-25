@@ -37,14 +37,15 @@ where
     T: Send + 'static,
     F: FnOnce(Store) -> Result<T, RuntimeError> + Send + 'static,
 {
-    let store = store_handle
-        .lock()
-        .map_err(|_| RuntimeError::StoreWorkerAdmissionFailed)?
-        .as_ref()
-        .cloned()
-        .ok_or(RuntimeError::ShuttingDown)?;
-    tracker
-        .spawn_blocking(move || operation(store))
-        .await
-        .map_err(|_| RuntimeError::StoreWorkerFailed)?
+    // Register before releasing the Store lock so shutdown cannot miss this worker.
+    let worker = {
+        let guard = store_handle
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerAdmissionFailed)?;
+        let store = guard.as_ref().cloned().ok_or(RuntimeError::ShuttingDown)?;
+        let worker = tracker.spawn_blocking(move || operation(store));
+        drop(guard);
+        worker
+    };
+    worker.await.map_err(|_| RuntimeError::StoreWorkerFailed)?
 }
