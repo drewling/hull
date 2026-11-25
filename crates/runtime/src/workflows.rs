@@ -53,7 +53,6 @@ impl Runtime {
         after: Option<TaskId>,
         limit: usize,
     ) -> Result<hull_core::ProjectWorkPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_work_page(project, after, limit))
             .await
     }
@@ -70,7 +69,6 @@ impl Runtime {
         task: TaskId,
         limit: usize,
     ) -> Result<WorkSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.work_snapshot(project, task, limit))
             .await
     }
@@ -149,7 +147,6 @@ impl Runtime {
         project: ProjectId,
         task: TaskId,
     ) -> Result<WorkExecutionInputV1, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let artifact = self
             .store_call(move |store| store.task_execution_input(project, task))
             .await?
