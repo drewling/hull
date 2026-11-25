@@ -102,8 +102,13 @@ pub(crate) fn host_tool_registrations_with_user_root(
 impl crate::Runtime {
     /// Built-in tool names across host and project scopes. Some require a project or settings.
     pub async fn builtin_tool_names(&self) -> Result<Vec<String>, crate::RuntimeError> {
-        let skill_install_enabled = self.github_skill_agent_install_enabled().await?
-            && self.github_skill_install_consumer_attached();
+        let skill_install_enabled = match self.github_skill_agent_install_enabled().await {
+            Ok(enabled) => enabled && self.github_skill_install_consumer_attached(),
+            Err(error) => {
+                tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
+                false
+            }
+        };
         let runtime = self.clone();
         self.blocking_call(move || Ok(runtime.collect_builtin_tool_names(skill_install_enabled)))
             .await
