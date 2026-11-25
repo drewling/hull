@@ -267,12 +267,10 @@ pub enum StoreError {
     InvalidDecision,
     #[error("routine definition or occurrence is invalid")]
     InvalidRoutine,
-    #[error("routine ID already exists")]
-    RoutineAlreadyExists,
+    #[error("{0}")]
+    Conflict(&'static str),
     #[error("routine does not exist in the requested project")]
     RoutineNotFound,
-    #[error("a caller-supplied routine run identifier is already in use")]
-    RoutineRunIdentifierConflict,
     #[error("away policy transition conflicts with the current state")]
     AwayPolicyConflict,
     #[error("presence changes require the user actor")]
