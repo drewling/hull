@@ -717,10 +717,8 @@ impl Runtime {
             }
             Err(_) => {
                 return ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message:
-                        "file path resolution did not complete; inspect the target before retrying"
-                            .into(),
+                    code: "path_resolution_failed".into(),
+                    message: "file path resolution worker failed before writing".into(),
                 };
             }
         };
