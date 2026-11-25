@@ -242,21 +242,14 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn set_appearance_override(
-        &mut self,
-        appearance: Option<WindowAppearance>,
-        cx: &mut Context<Self>,
-    ) {
-        self.ui.appearance_override = appearance;
-        self.apply_theme(cx);
-    }
-
     pub(super) fn apply_theme(&self, cx: &mut Context<Self>) {
-        let appearance = self
-            .ui
-            .appearance_override
-            .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance(), cx));
-        crate::theme::Theme::set_active(appearance, self.ui.increase_contrast, cx);
+        crate::theme::Theme::set_active(
+            self.ui
+                .appearance_override
+                .unwrap_or_else(|| crate::theme::effective_appearance(cx.window_appearance(), cx)),
+            self.ui.increase_contrast,
+            cx,
+        );
     }
 
     pub(super) fn reset_project_event_consumer(&mut self) {

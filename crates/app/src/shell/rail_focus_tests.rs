@@ -94,8 +94,6 @@ fn sidebar_props(
         },
         command_busy: false,
         notice: None,
-        appearance: None,
-        increase_contrast: false,
         switcher_active: false,
     }
 }

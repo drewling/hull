@@ -86,17 +86,18 @@ fn configured_first_run(items: &[gpui_kit::base::test_support::ElementSnapshot])
         && !items
             .iter()
             .any(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
-        && items.iter().any(|item| item.label() == Some("Not now"))
+        && items.iter().any(|item| {
+            item.label() == Some("Welcome to Hull") && item.role() == Some(gpui::Role::Heading)
+        })
+        && !items
+            .iter()
+            .any(|item| item.label() == Some("Getting started guide"))
         && items.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label.starts_with("Model:"))
         })
         && items.iter().any(|item| {
-            item.label() == Some("01: Provider configured")
-                && item.role() == Some(gpui::Role::Label)
-        })
-        && items.iter().any(|item| {
-            item.label() == Some("Send a message to check the connection.")
+            item.label() == Some("Your AI team, led through one conversation.")
                 && item.role() == Some(gpui::Role::Label)
         })
         && items.iter().any(|item| {
@@ -117,8 +118,8 @@ async fn wait_for_connect(window: &mut gpui::VisualTestContext) {
     .await;
 }
 
-/// The first-run guide is up only once Connect shows and the composer reports its NoRoute Send state.
-async fn wait_for_first_run_guide(window: &mut gpui::VisualTestContext) {
+/// The first-run welcome keeps the composer and provider connection action available.
+async fn wait_for_first_run_connect(window: &mut gpui::VisualTestContext) {
     wait_for_connect(window).await;
     crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -406,7 +407,9 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
 }
 
 #[gpui::test]
-async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui::TestAppContext) {
+async fn first_run_welcome_keeps_draft_and_provider_recovery_available(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -423,12 +426,10 @@ async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
-    wait_for_first_run_guide(window).await;
+    wait_for_first_run_connect(window).await;
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
-    let dismiss = assert_first_run_guide(window);
-    window.simulate_click(dismiss.center(), Modifiers::default());
-    let connect = assert_first_run_dismissed(window);
+    let connect = assert_first_run_welcome(window);
     window.simulate_click(connect.center(), Modifiers::default());
     window
         .condition(&shell, |shell, _| {
@@ -447,111 +448,58 @@ async fn first_run_not_now_keeps_draft_and_recovery_available(test_cx: &mut gpui
             chat.entity_id()
         );
     });
-    assert_first_run_dismissed(window);
+    assert_first_run_welcome(window);
 }
 
-fn assert_first_run_guide(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for heading in ["Welcome to Hull", "Getting started"] {
-            assert!(
-                snapshots.iter().any(|item| item.label() == Some(heading)
-                    && item.role() == Some(gpui::Role::Heading))
-            );
-        }
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Getting started guide")
-                    && item.role() == Some(gpui::Role::Group))
-        );
-        assert_first_run_labels(&snapshots);
-        assert_eq!(
-            snapshots
-                .iter()
-                .filter(|item| item.label() == Some("Connect a provider"))
-                .count(),
-            1
-        );
-        assert!(!snapshots.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label.starts_with("Model:"))
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Welcome to Hull") && item.role() == Some(gpui::Role::Heading)
         }));
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Your AI team, led through one conversation.")
+                && item.role() == Some(gpui::Role::Label)
+        }));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| { matches!(item.label(), Some("Getting started guide" | "Not now")) })
+        );
         assert!(snapshots.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label.starts_with("Dictate"))
         }));
-        assert!(
-            snapshots.iter().any(|item| item.label()
-                == Some("Send message unavailable: Connect a provider to start work.")
-                && item.disabled() == Some(true)),
-            "Send snapshots: {:?}",
-            snapshots
-                .iter()
-                .filter_map(|item| item
-                    .label()
-                    .filter(|label| label.starts_with("Send message"))
-                    .map(|label| (label.to_owned(), item.disabled())))
-                .collect::<Vec<_>>()
-        );
-        snapshots
-            .iter()
-            .find(|item| item.label() == Some("Not now"))
-            .unwrap()
-            .bounds()
-    })
-}
-
-fn assert_first_run_labels(items: &[gpui_kit::base::test_support::ElementSnapshot]) {
-    for label in [
-        "01: Connect a provider",
-        "02: Talk to Hull",
-        "03: Open a project when you need one",
-        "Your AI team, led through one conversation.",
-        "A quick guide — you can explore without a project.",
-        "Configure a provider to power conversations.",
-        "Tell your lead what you need; Hull coordinates the team.",
-        "Add a folder when your work needs one.",
-    ] {
-        assert!(
-            items
-                .iter()
-                .any(|item| item.label() == Some(label) && item.role() == Some(gpui::Role::Label))
-        );
-    }
-}
-
-fn assert_first_run_dismissed(window: &mut gpui::VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Send message unavailable: Connect a provider to start work.")
+                && item.disabled() == Some(true)
+        }));
+        assert!(!snapshots.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.starts_with("Model:"))
+        }));
         assert!(
             snapshots
                 .iter()
                 .any(|item| item.label() == Some("Open folder"))
         );
         assert!(snapshots.iter().any(|item| {
-            item.label()
-                .is_some_and(|label| label.starts_with("Model:"))
+            item.label() == Some("Add a project folder so Hull has somewhere to work.")
         }));
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Message Hull")
-                    && item.value() == Some("Keep this draft"))
-        );
+        assert!(snapshots.iter().any(|item| {
+            item.label() == Some("Message Hull") && item.value() == Some("Keep this draft")
+        }));
         snapshots
             .iter()
             .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
-            .unwrap()
+            .expect("provider recovery remains available on first run")
             .bounds()
     })
 }
 
 #[gpui::test]
-async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppContext) {
+async fn first_run_welcome_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -568,8 +516,7 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
     window
         .condition(&chat, |chat, cx| chat.showing_open_folder(cx))
         .await;
-    wait_for_first_run_guide(window).await;
-    assert_first_run_guide(window);
+    wait_for_first_run_connect(window).await;
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
         r#"{"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":"http://127.0.0.1:9/v1","model":"fixture"}]}"#,
@@ -602,7 +549,7 @@ async fn first_run_shows_provider_refresh_as_busy(test_cx: &mut gpui::TestAppCon
         |items| {
             items
                 .iter()
-                .any(|item| item.label() == Some("Getting started guide"))
+                .any(|item| item.label() == Some("Welcome to Hull"))
                 && !items
                     .iter()
                     .any(|item| item.label() == Some("Refreshing provider settings"))
@@ -758,7 +705,11 @@ fn assert_first_project_in_hull(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(!snapshots.iter().any(|item| item.label() == Some("Not now")));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| { matches!(item.label(), Some("Not now" | "Getting started guide")) })
+        );
         assert!(snapshots.iter().any(|item| {
             item.label()
                 .is_some_and(|label| label.starts_with("Model:"))
@@ -837,7 +788,24 @@ async fn verify_provider_keyboard(
             Some(true)
         );
     });
-    window.simulate_keystrokes("shift-tab shift-tab");
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    let mut provider_focused = false;
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        provider_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    matches!(item.label(), Some("Connect" | "Connect a provider"))
+                        && item.focused() == Some(true)
+                })
+        });
+        if provider_focused {
+            break;
+        }
+    }
+    assert!(provider_focused, "Connect action is reachable by keyboard");
     window.simulate_keystrokes("enter");
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
@@ -964,8 +932,11 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         }),
         "Hull chat visibly reports that provider settings are unavailable"
     );
+    assert!(snapshots.iter().any(|item| {
+        item.label() == Some("Welcome to Hull") && item.role() == Some(gpui::Role::Heading)
+    }));
     assert!(
-        snapshots
+        !snapshots
             .iter()
             .any(|item| item.label() == Some("Getting started guide"))
     );

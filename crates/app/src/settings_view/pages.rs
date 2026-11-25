@@ -21,6 +21,7 @@ use crate::theme::{
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
     Providers,
+    Appearance,
     Learned,
     Skills,
     Shortcuts,
@@ -29,18 +30,20 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Providers,
         Self::Learned,
         Self::Shortcuts,
         Self::Voice,
         Self::Skills,
         Self::Mcp,
+        Self::Appearance,
     ];
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Providers => "Providers",
+            Self::Appearance => "Appearance",
             Self::Learned => "Learned",
             Self::Skills => "Skills",
             Self::Shortcuts => "Shortcuts",
@@ -52,6 +55,7 @@ impl SettingsPage {
     fn icon(self) -> Icon {
         match self {
             Self::Providers => Icon::new(gpui_kit::assets::IconName::Plug),
+            Self::Appearance => Icon::new(gpui_kit::assets::IconName::Moon),
             Self::Learned => Icon::new(gpui_kit::assets::IconName::Brain),
             Self::Skills => Icon::new(gpui_kit::assets::IconName::Sparkles),
             Self::Shortcuts => Icon::new(gpui_kit::assets::IconName::Keyboard),

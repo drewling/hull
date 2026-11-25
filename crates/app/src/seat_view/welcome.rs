@@ -39,6 +39,12 @@ impl SeatView {
 
     fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        let first_run = self.showing_open_folder(cx);
+        let title = if first_run {
+            "Welcome to Hull"
+        } else {
+            WELCOME_TITLE
+        };
         let show_examples = self.loaded_project_count.is_some_and(|count| count > 0)
             && self.editor.read(cx).value().is_empty();
         div()
@@ -70,13 +76,26 @@ impl SeatView {
                         div()
                             .id("hull-welcome-title")
                             .role(gpui::Role::Heading)
-                            .aria_label(WELCOME_TITLE)
+                            .aria_label(title)
                             .text_size(px(PAGE_TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_center()
-                            .child(WELCOME_TITLE)
+                            .child(title)
                             .test_support(),
                     )
+                    .when(first_run, |column| {
+                        column.child(
+                            div()
+                                .id("hull-first-run-subtitle")
+                                .role(gpui::Role::Label)
+                                .aria_label("Your AI team, led through one conversation.")
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .text_center()
+                                .child("Your AI team, led through one conversation.")
+                                .test_support(),
+                        )
+                    })
                     .when(self.away, |column| {
                         column.child(
                             div()
@@ -196,12 +215,8 @@ impl SeatView {
 impl Render for SeatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_composer(window, cx);
-        let first_run = self.first_run_guide(cx);
-        let showing_first_run = first_run.is_some();
         let transcript = self.transcript.read(cx);
-        // The first-run guide has its own welcome, so the plain welcome is for chats with projects.
-        let welcome =
-            transcript.is_empty_hull_chat() && !transcript.is_find_open() && !showing_first_run;
+        let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
         div()
             .key_context("SeatChat")
@@ -265,10 +280,7 @@ impl Render for SeatView {
             .when(welcome, |view| view.child(self.render_welcome(cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
-                    .children(first_run)
-                    .when(!showing_first_run, |view| {
-                        view.child(self.transcript.clone())
-                    })
+                    .child(self.transcript.clone())
                     .child(self.render_composer_area(initial_history_pending, cx))
             })
     }
