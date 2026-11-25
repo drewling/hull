@@ -118,8 +118,10 @@ impl Runtime {
         if project.is_none() != (input.seat == self.hull_seat_id())
             || input.message.role() != Role::User
             || input.message.content().is_empty()
-            || input.message.content().iter().any(|block| {
-                !matches!(block, hull_core::ContentBlock::Text { text } if !text.trim().is_empty())
+            || input.message.content().iter().any(|block| match block {
+                hull_core::ContentBlock::Text { text } => text.trim().is_empty(),
+                hull_core::ContentBlock::Image { .. } => false,
+                _ => true,
             })
         {
             return Err(RuntimeError::InvalidSeatMessage);

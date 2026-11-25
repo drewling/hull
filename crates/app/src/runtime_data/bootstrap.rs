@@ -28,8 +28,8 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView,
-    TaskId,
+    AttemptId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    SeatView as RuntimeSeatView, TaskId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
@@ -150,7 +150,7 @@ mod composer_attachments;
 mod project_load;
 mod prompt_commands;
 mod provider_routes;
-pub(crate) use composer_attachments::{ComposerAttachments, PendingAttachment};
+pub(crate) use composer_attachments::{AttachmentContent, ComposerAttachments, PendingAttachment};
 pub(crate) use project_load::ProjectCommandError;
 pub use project_load::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch,
@@ -251,8 +251,9 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         run: RunId,
+        image: Option<hull_core::ArtifactRef>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if text.trim_start().starts_with('/') {
+        let instruction = if image.is_none() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let (result, invalid_invocation) = self
@@ -291,7 +292,15 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let message = user_message(instruction, text.trim().to_owned(), None);
+        let mut blocks = if text.trim().is_empty() && image.is_some() {
+            Vec::new()
+        } else {
+            message_blocks(instruction, text.trim().to_owned())
+        };
+        if let Some(artifact) = image {
+            blocks.push(hull_core::ContentBlock::Image { artifact });
+        }
+        let message = Message::new(MessageId::new(), Role::User, blocks);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
             .await
     }
@@ -413,6 +422,11 @@ impl RuntimeProjectData {
         authored_message: Message,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
+        let text = if text.is_empty() {
+            "Image attachment".to_owned()
+        } else {
+            text
+        };
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
             .map_err(|_| "The project scope could not be prepared for this seat.".to_owned())?;

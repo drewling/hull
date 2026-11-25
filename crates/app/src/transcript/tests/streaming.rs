@@ -70,7 +70,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     let result = data
-        .send_seat_message(target, None, "hello".to_owned(), RunId::new())
+        .send_seat_message(target, None, "hello".to_owned(), RunId::new(), None)
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
