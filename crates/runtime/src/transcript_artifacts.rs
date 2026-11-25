@@ -14,7 +14,7 @@ use std::{
 };
 
 impl Runtime {
-    /// Stores a PNG or JPEG attachment for a user message.
+    /// Stores a PNG attachment for a user message.
     ///
     /// # Errors
     /// Returns an error if the image is invalid, exceeds 5 MiB, or cannot be stored.
@@ -23,11 +23,7 @@ impl Runtime {
         bytes: Vec<u8>,
         media_type: String,
     ) -> Result<ArtifactRef, RuntimeError> {
-        let valid = match media_type.as_str() {
-            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
-            _ => false,
-        };
+        let valid = media_type == "image/png" && bytes.starts_with(b"\x89PNG\r\n\x1a\n");
         if !valid || bytes.len() > 5 * 1024 * 1024 {
             return Err(RuntimeError::ArtifactWrite);
         }
@@ -58,6 +54,9 @@ impl Runtime {
             artifacts
                 .into_iter()
                 .map(|artifact| {
+                    if artifact.media_type.as_deref() != Some("image/png") {
+                        return Err(RuntimeError::ArtifactWrite);
+                    }
                     let file = crate::workflows::open_artifact_file(&root, &artifact)?;
                     let mut bytes = Vec::new();
                     file.take((5 * 1024 * 1024 + 1) as u64)
