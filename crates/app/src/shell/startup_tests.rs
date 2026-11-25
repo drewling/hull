@@ -1089,7 +1089,7 @@ async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label() == Some("Hull couldn't start its agents."))
+                .any(|item| item.label() == Some("Hull couldn’t start its agents."))
         );
         assert!(
             !snapshots
@@ -1159,7 +1159,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for expected in ["Hull couldn't start its agents.", "Retry", "Details"] {
+        for expected in ["Hull couldn’t start its agents.", "Retry", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
                 "the collapsed page shows: {expected}"
@@ -1183,7 +1183,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| {
             item.label()
-                .is_some_and(|label| label == "Hull couldn't prepare your environment. Check your account settings, then retry.")
+                .is_some_and(|label| label == "Hull couldn’t prepare your environment. Check your account settings, then retry.")
         }));
         assert!(
             snapshots

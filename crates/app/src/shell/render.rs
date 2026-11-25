@@ -9,7 +9,7 @@ use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
-const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn't start its agents.";
+const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn’t start its agents.";
 
 impl AppShell {
     fn trace_first_usable_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
