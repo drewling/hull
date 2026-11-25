@@ -1,8 +1,8 @@
 use std::{fs, path::Path, sync::Arc};
 
 use hull_core::{
-    CommandId, ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, RoutineId,
-    Scope, SeatId, SourceRevision, Timestamp, WakeId,
+    ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, RoutineId, Scope,
+    SeatId, SourceRevision, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
@@ -104,7 +104,6 @@ async fn create_routine(
     let routine = RoutineId::new();
     runtime
         .create_routine(hull_core::CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
                 id: routine,

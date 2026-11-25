@@ -433,7 +433,6 @@ async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hu
     let routine = hull_core::RoutineId::new();
     runtime
         .create_routine(hull_core::CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at,
             definition: RoutineDefinition {
                 id: routine,

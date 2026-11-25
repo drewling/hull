@@ -18,10 +18,9 @@ pub(crate) struct RoutineListLoadOutcome {
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
-/// A completed routine command, correlated to both the project selection and immutable command ID.
+/// A completed routine command for the project selection.
 pub(crate) struct RoutineCommandOutcome<T> {
     pub selection: ProjectSelection,
-    pub command_id: CommandId,
     pub result: Result<T, ProjectCommandError>,
 }
 
@@ -67,7 +66,7 @@ impl RuntimeProjectData {
         }
     }
 
-    /// Creates a routine using the exact frozen input and command ID supplied by the view model.
+    /// Creates a routine using the input supplied by the view model.
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the command.
@@ -76,7 +75,6 @@ impl RuntimeProjectData {
         selection: ProjectSelection,
         input: CreateRoutineInput,
     ) -> RoutineCommandOutcome<()> {
-        let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
         {
@@ -89,14 +87,10 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         };
-        RoutineCommandOutcome {
-            selection,
-            command_id,
-            result,
-        }
+        RoutineCommandOutcome { selection, result }
     }
 
-    /// Creates a new immutable routine revision using the exact frozen input and command ID.
+    /// Creates a new immutable routine revision.
     ///
     /// # Errors
     /// Returns an error if the project scope is wrong, Runtime is stopped, or Store rejects the revision.
@@ -105,7 +99,6 @@ impl RuntimeProjectData {
         selection: ProjectSelection,
         input: EditRoutineInput,
     ) -> RoutineCommandOutcome<()> {
-        let command_id = input.command_id;
         let result = if selection.project() == self.project
             && input.definition.scope.project() == self.project
         {
@@ -118,11 +111,7 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         };
-        RoutineCommandOutcome {
-            selection,
-            command_id,
-            result,
-        }
+        RoutineCommandOutcome { selection, result }
     }
 
     /// Pauses or resumes one routine, requiring that it belongs to the selected project.
@@ -135,7 +124,6 @@ impl RuntimeProjectData {
         selection: ProjectSelection,
         input: SetRoutinePausedInput,
     ) -> RoutineCommandOutcome<()> {
-        let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
@@ -153,11 +141,7 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         };
-        RoutineCommandOutcome {
-            selection,
-            command_id,
-            result,
-        }
+        RoutineCommandOutcome { selection, result }
     }
 
     /// Soft-deletes one routine, requiring that it belongs to the selected project.
@@ -170,7 +154,6 @@ impl RuntimeProjectData {
         selection: ProjectSelection,
         input: DeleteRoutineInput,
     ) -> RoutineCommandOutcome<()> {
-        let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
@@ -188,11 +171,7 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         };
-        RoutineCommandOutcome {
-            selection,
-            command_id,
-            result,
-        }
+        RoutineCommandOutcome { selection, result }
     }
 
     /// Queues one explicit Run now command without changing the routine's recurring enabled state.
@@ -205,7 +184,6 @@ impl RuntimeProjectData {
         selection: ProjectSelection,
         input: RunRoutineNowInput,
     ) -> RoutineCommandOutcome<Occurrence> {
-        let command_id = input.command_id;
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
@@ -223,11 +201,7 @@ impl RuntimeProjectData {
         } else {
             Err(invalid_routine_project())
         };
-        RoutineCommandOutcome {
-            selection,
-            command_id,
-            result,
-        }
+        RoutineCommandOutcome { selection, result }
     }
 
     /// Loads one routine page through Runtime, never through Store on the UI thread.

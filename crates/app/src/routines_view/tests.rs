@@ -108,8 +108,8 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
 
     use hull_core::CreateRoutineInput;
     use hull_core::{
-        CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition,
-        RoutineId, RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
+        MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
+        RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
     use hull_runtime::{Runtime, Store};
 
@@ -167,7 +167,6 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         };
         executor
             .block_on(runtime.create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
                 definition,
             }))
@@ -362,7 +361,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     };
     executor
         .block_on(runtime.create_routine(CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at: now,
             definition: definition.clone(),
         }))
@@ -739,27 +737,8 @@ fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
 
 #[test]
 fn pending_command_cannot_be_replaced_but_can_be_retried() {
-    use hull_core::CommandId;
-
-    let active = CommandId::new();
-    let other = CommandId::new();
-    assert!(!command_submission_allowed(
-        false,
-        false,
-        Some(active),
-        other
-    ));
-    assert!(command_submission_allowed(
-        false,
-        false,
-        Some(active),
-        active
-    ));
-    assert!(!command_submission_allowed(
-        true,
-        false,
-        Some(active),
-        active
-    ));
-    assert!(!command_submission_allowed(false, true, None, other));
+    assert!(!command_submission_allowed(false, false, false));
+    assert!(command_submission_allowed(false, false, true));
+    assert!(!command_submission_allowed(true, false, true));
+    assert!(!command_submission_allowed(false, true, true));
 }
