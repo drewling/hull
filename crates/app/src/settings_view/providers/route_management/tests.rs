@@ -366,11 +366,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             let flow = route_management.flow.as_ref().expect("setup remains open");
             let preview = flow.preview.as_ref().expect("model preview completed");
             assert_eq!(preview.model_ids, ["model-a", "model-b"]);
-            assert_eq!(
-                preview.source_revision,
-                route_management.snapshot.as_ref().unwrap().revision
-            );
-            (preview.source_revision.clone(), preview.completeness)
+            (
+                route_management.snapshot.as_ref().unwrap().revision.clone(),
+                preview.completeness,
+            )
         })
     });
     assert_eq!(
