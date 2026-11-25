@@ -6,7 +6,7 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 
 ## 0. Work order (read this first)
 
-This is the order the remaining alpha work is done in, about 11 hours with parallel seats. An item that is not on this list does not start; it goes under "Later" at the end of this section. Deletions come first because they shrink the code, the tests and the builds that everything after them pays for. The lead keeps the status of each item on its row and marks it here in the PR that finishes it.
+Finish the exit boxes first, then reduce machinery under the kept features in parallel. The lead keeps status on queue rows. Recheck current main before each item; delete completed section 3 entries.
 
 **Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
 1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
@@ -18,30 +18,17 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
 8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
 9. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
+10. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
 
-**Wave 1: deletions and the blockers (start now, in parallel)**
-| Item | What | Owner |
-|---|---|---|
-| P2-75 | Revoked lead state, onboarding card, review-link confirmations, appearance submenu | Runtime, App, Cleanup, QA |
-| P2-70 | Unknown-outcome and no-replay machinery | Runtime, Store |
-| P2-57 | Provider settings: one error and Retry | Cleanup |
-| P2-45 | Generation and epoch counters | App |
-| P2-20 | StoreError to about 12 variants, with each table deletion | Store |
-| P3-19 | Mostly done: explicit routes and picker shipped; remaining journeys need verification | App |
-| P1-07 | Mostly done: cited old seams absent; remaining test hooks need removal | Cleanup |
-| P1-09 | Away answers like the user (blocker) | Runtime |
-| P3-03 | Mostly done: inline answers and scripted continuation exist; verify clean install | App |
+**First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
-**Wave 2: simplify the core under the kept features** (Runtime and Store; App follows each)
-P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
+**Next: machinery reduction, in parallel.** Use families B and C in `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` as the work list. Runtime owns C1-C5 (admission, run lifecycle, dual tool systems, single-flight and effect/reconciliation machinery); Store owns C6-C9 (CommandId/CAS, cursors, outbox/wake ledger and StoreError); App owns B-side code under seat, decisions, routines and provider views; Cleanup removes tests pinning deleted machinery and lowers ratchets. Check current main first, preserve every kept feature and its FigCraft appearance, remove code rather than adding gates, and report lines removed and ratchet impact in each PR.
 
-**Wave 3: UI matches FigCraft** (App, Cleanup, FigCraft, Design)
-Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-36 (transcript polish with shared animation timing, P3-30), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
+**Current-main premise check (25 Nov, 708cc3694):** `rg -o` across crates found 88 `begin_public_operation`, 208 `ToolBackend`, 398 `CommandId`, 318 `expected_revision`, 29 `snapshot_json`, 124 `wake_intents|occurrence_`, 7 `generation: u64|epoch: u64`, and 74 `unknown.outcome|reconcil` matches. These are occurrences, including tests, not proof that every match is unwanted. Away briefing cursor signing was removed in #3875; recheck each family before deletion.
 
-**Wave 4: prove it and ship** (QA, Design, lead)
-Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
+**Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding states or review gates.
 
-**Later (not for alpha unless the lead moves it up):** P2-43 shell split beyond what P3-36 needs (an XL refactor that conflicts with every UI PR in flight), P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+**Later:** P2-43 shell split beyond P3-36 needs, P2-53 work-size limits and per-seat footprint tuning beyond the budget.
 
 ## 1. Verdict
 
@@ -359,12 +346,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: verify the existing inline answer and continuation path on a clean install with a real model. Preserve the shared decision command and Inbox aggregate.
 - Depends on: P2-09.
 
-**P3-13 Recapture README screenshots from the pinned build**, medium, fix, S
-- Merges: UX-22.
-- Evidence: screenshots show a sidebar "Needs you" list that no code renders and grey dots on idle seats (the code draws Running only). There is no Hull chat shot. They were last changed at `41630279a`.
-- How: recapture with `scripts/ui-capture/dev.sh` in the order Hull chat with delegation, seat with tool rows, Inbox, palette. Put the build SHA in the caption.
-- Depends on: P3-01 to P3-03 and P3-05.
-
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Evidence: from the first user trial of main 1185ea7a (designer native review of the trial bundle, light). (a) Rail: the first item (Hull chat) sits 2-6px under the title-row hairline, so the rail looks jammed against the top; #3166 changed shape and size, not the top inset. (b) Expanded sidebar: seat rows are plain text indented about 56px with no icon while the collapsed rail shows letter avatars and the project row has a folder icon; the Hull/Inbox, projects and seats groups have no gap between them. (c) Chat: the page title is left-aligned at the pane edge while messages, composer and notices share a centred column (max 720px in code), and the composer pill can stack up to three status lines (notice, chip row, error or Next). (d) Model picker: the popup is sound after #3134; the rough part is its placement and the stacked notices. Seat symbols: the owner adopted the 64-symbol catalog (FigCraft 60129542206, thread 55834574909) and #3278 derives symbol and hue from the seat id, so collisions are possible; reconcile the assignment rule, collision handling and agent-managed identity before claiming parity (no manual team control beyond a seat's model). The 760px overlay shadow is requested but not built, and its numbers in FigCraft are not owner-approved.
 - Boundary (rechecked on main 3dfdd9ddf with signed offscreen stills of a seat chat, light and dark, 1280 and 760): the rail's first icon sits one gap below the title row, expanded seat rows carry their avatar, the groups have gaps, and one prioritized status line shows inside the composer, above the editor. The seat header's left and right edges equal the message column at 1280 (title and message text share one left edge; chips and copy icons share the work plan's right edge). The Hull chat has no header since #3559. At 760 the turn navigator's 52px gutter indents the message text relative to the header, work plan and composer; no approved frame shows that narrow layout, so the gutter is kept as a practical accepted tradeoff (indenting the whole column would cost usable width and hiding the rail would remove the navigator; not an owner-approval gate). Not observed: native light and dark, a running-seat dot fixture, picker placement beyond #3589.
@@ -403,10 +384,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Credential exposure follow-up: preserve useful tool output while applying proportionate best-effort redaction to recognized credentials in detail, standalone display and copy paths. Trace persistence/provider-history semantics separately before changing canonical tool results; do not claim complete detection. The heuristic does not reliably detect credentials in unstructured prose, encoded or obfuscated values, or provider-specific forms without a recognized name or prefix. Ambiguous plain-text assignments may suppress the rest of their line rather than risk exposing value fragments. Accept: tests cover recognized credential patterns across success, error and denied outputs and copy, preserve benign text, and document remaining unsupported patterns without silently hiding all output.
 
 **P3-25 Shared skill install tool, default off**, medium, build, M
-- Evidence: The Discover design (FigCraft 75043) is a proposed flow: live GitHub discovery is not wired on main, and the current `skill` tool only lists and loads installed skills from Project, User and BuiltIn scopes; the user copies a skill into a folder by hand. No install tool exists on main: `skill` (dispatched from `runtime/src/tools/host.rs` to `runtime/src/skill_tool.rs`) only lists and loads installed skills, and GOAL item 15 covers loading, not installing. A skill-install capability therefore needs a GOAL update before it is built.
-- How: one shared agent tool, off by default behind a user toggle in Settings > Skills, used by Hull chat and teammates alike. It installs only a candidate from a repository the user has added and trusts, pinned to the resolved full immutable commit ID (not a branch, tag or ref) and bound to the candidate and destination the user saw before any write. Results are visible in the transcript and on the Skills page. It never overwrites an existing folder, never executes skill content, and never retries an unknown outcome automatically; the user chooses any retry.
-- Accept: with the toggle off the tool is absent from every agent's tool set. With it on, the test oracles are: an existing target returns Conflict and stays byte-for-byte unchanged; installation never executes SKILL.md or other downloaded content, because the tool has no execution capability; an uncertain outcome causes no automatic retry or replay, and any user-chosen retry is a separate invocation. "Approved" means the UI-selected source identified by scope and source ID plus the exact candidate provenance (resolved full commit ID and skill path). The Discover preview is informational unless a Runtime-issued token binds the displayed path. Absent such a token, state the binding as source ID and scope; the displayed preview path (source snapshot path plus the final slash component of candidate skill_path) is not a write authorization. The Discover UI does not complete this item. Link the GOAL update when it lands.
-- Depends on: Discover wired to live GitHub results; a GOAL item for the install capability; Runtime and App agreement on the tool surface.
+- Remaining: finish the default-off shared install tool with a pinned trusted source and destination, no overwrite, and destination disclosure. PR #3877 is in progress; live CLI pre-write display can be missed by the watch stream and must not be claimed as guaranteed. No approval gate or artificial delay.
 
 **P3-26 Seat chat breadcrumb and work-plan bar replace the old header**, medium, build, M
 - Evidence: requested by Tayo (FigCraft frame 64424527503, anchored 64424528388; thread 75529). Current main shows the seat header as the task title, falling back to the seat name whenever the title is unavailable (no current task, or a lookup error), with the available role, model and usage metadata (`seat_view/presentation.rs` `render_header`), and the plan as a collapsible "Work plan" toggle with refresh and a 300px scroll (`seat_todo_view.rs`). The code has no breadcrumb, so the requested replacement is not built. P3-18 covers header alignment only and does not cover this replacement.
@@ -415,13 +393,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Breadcrumb data: the middle segment is the seat's project-local pod. Resolve `SeatView.pod` (`core/src/seat_view.rs`) against `ProjectRoster.pods` (`PodRecord { id, name }`, `core/src/project.rs`) and show its name. Omit the segment and its separator when the seat has no pod, the ID is unresolved, or the roster lookup fails; never show a placeholder.
 - Work-plan button: tooltip and accessible name "Show work plan" when closed and "Hide work plan" when open.
 - Depends on: FigCraft export of the approved frame states; App agreement on the seat header lane.
-
-**P4-03 Pre-release real-model smoke and the footprint check**, medium, fix, S
-- Merges: none (release gate from the TC-09 revision and the keep list).
-- Evidence: `smoke.sh` covers skills, commands, hooks, web, MCP and ask_user using API-key routes in a scratch store. The fixture verifies failed exits and answer results; the real-model run remains. `examples/footprint.rs` measures about 267 KiB per seat.
-- Boundary: no real-model release smoke has been independently run. DECISIONS permits clearly labelled ad-hoc non-notarized prereleases without Developer ID; this does not establish clean-install core-loop acceptance.
-- How: both run as manual pre-release steps in the checklist, or from release.yml on the integrate runner. Fail if per-seat RSS regresses more than 20% against `architecture.md`.
-- Depends on: a configured real provider and a scratch data directory; Developer ID is not a prerequisite for the user-authorized ad-hoc prerelease.
 
 ---
 
@@ -460,12 +431,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Evidence: Tayo reports that result screens are confusing (FigCraft thread 81604423873). Project Home shows page counts and ordinal evidence references; the evidence viewer exposes byte ranges and UTF-8 boundaries. Generated evidence is serialized Message JSON but the viewer shows its raw bytes as text. Separate evidence items lack useful human labels.
 - How: follow the live FigCraft result journey. Show readable result and evidence content with meaningful labels and a simple continuation, not transport details. Keep every artifact discoverable, with a plain safe action for unavailable or unsupported content. Remove duplicate App page-shape checks only after public Runtime contract tests guarantee the same properties; retain current-item and stale-request binding.
 - Accept: a completed result with multiple distinct artifacts can be opened, identified, read and continued without exposing JSON, byte offsets or cursors as user-facing machinery; unavailable and non-text evidence have an honest safe path. Tests cover bounded continuation, authorization, revision binding, project and symlink confinement, proof verification and stale responses. Accepting work remains explicit; reading never reruns work.
-
-**P3-35 Simplify Away and return briefing machinery**, high, simplify, M
-- Evidence: Tayo requested an end-to-end cleanup of result, Away and Briefing complexity in FigCraft thread 81604423873. Away answer and continuation and return briefing work are in progress; assess the current paths and live journey rather than adding parallel state or deleting functionality.
-- How: trace user tasks and current App, Runtime and Store paths; remove evidenced duplicate state, validation and transport-facing UI where a simpler existing seam preserves behavior. Follow the live FigCraft briefing. Add pagination only if the trace establishes a required bounded-read contract under GOAL 20. Keep authorization, data integrity, actual decision and basis, continuation and no-replay protections.
-- Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
-- Update (24 Nov): folded into P2-72 (the user keeps Away and the briefing; the code under them is simplified there).
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
 - Source: the user's review of the live app (25 Nov). The examples below are only examples of a class: layout shifts when something expands, states that match no FigCraft frame, system-prompt text in chat, scrolls and jumps that snap instead of animating (Follow latest, the outline jump), and any other place where behaviour is jumpy, one-off or inconsistent.
@@ -538,7 +503,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Crash and error handling**
 - [x] `panic_log.rs` writes a bounded, redacted panic file. No `unwrap` or `expect` in production code (lint deny, P0-13).
 - [x] No unlogged `let _ =` on fallible calls. Provider errors show the provider's own scrubbed message.
-- [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
+- [x] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10). Signed main `ea1c6d4ff`, scratch data path was a regular file: one plain summary and expandable, specific details; collapsed and expanded captures at `/Users/light/.openrig/evidence/hull/p3-10-startfail-current-main-20261125/`.
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
 - [x] Cold launch to first usable frame: five scratch launches of `e2e3b042` had a tracing-span median of 882.671ms, all under 2s; Welcome was observed without resizing. No startup stall was observed in this batch; the earlier intermittent stall's cause remains unknown.
