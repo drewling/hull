@@ -1,8 +1,9 @@
-use gpui::{ClipboardItem, Context, Window, div, prelude::*, px, relative};
+use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
-    Disableable, IconName, Sizable,
+    IconName,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
+    popover::Popover,
 };
 use gpui_kit::TestSupportExt;
 
@@ -11,21 +12,18 @@ use crate::theme::{META_SIZE, TITLE_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
+const HEADER_HEIGHT: f32 = 49.0;
+const HEADER_ACTION_SIZE: f32 = 32.0;
+const HEADER_ICON_SIZE: f32 = 14.0;
+
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
-    role: Option<String>,
     pod_name: Option<String>,
 }
 
 impl SeatView {
-    pub(crate) fn set_header_details(
-        &mut self,
-        role: Option<String>,
-        pod_name: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_header_details(&mut self, pod_name: Option<String>, cx: &mut Context<Self>) {
         let details = HeaderDetails {
-            role,
             pod_name: pod_name.filter(|name| !name.trim().is_empty()),
         };
         if self.header_details != details {
@@ -34,36 +32,14 @@ impl SeatView {
         }
     }
 
-    fn stop_action(&self, cx: &Context<Self>) -> Option<Button> {
-        let run = self.active_run()?;
-        let target = self.target;
-        let stopping = self.stop_requested_for == Some((self.target, run));
-        Some(
-            Button::new("seat-view-stop-run")
-                .accessibility_id("seat-view-stop-run")
-                .debug_selector(|| "seat-view-stop-run".to_owned())
-                .icon(IconName::Square)
-                .label(if stopping { "Stopping…" } else { "Stop" })
-                .accessibility_label("Stop current seat turn")
-                .tooltip(if stopping {
-                    "Waiting for the turn to stop"
-                } else {
-                    "Stop this turn (Esc)"
-                })
-                .small()
-                .ghost()
-                .disabled(stopping)
-                .on_click(cx.listener(move |this, _, _, cx| this.stop_run(target, run, cx))),
-        )
-    }
-
     fn render_seat_overflow(&self, window: &Window, cx: &gpui::App) -> impl IntoElement {
         let seat_id = self.target.seat.to_string();
         let overflow = Button::new("seat-overflow")
             .accessibility_id("seat-overflow")
             .accessibility_label("Seat actions")
             .icon(IconName::Ellipsis)
-            .small()
+            .w(px(HEADER_ACTION_SIZE))
+            .h(px(HEADER_ACTION_SIZE))
             .ghost()
             .tooltip("Seat actions")
             .dropdown_menu(move |menu, _, _| {
@@ -112,69 +88,98 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let title = self.render_breadcrumb(seat, cx);
-        let seat_status = crate::view_model::app_seat_status_for_view(seat);
-        let status = div()
-            .flex()
-            .justify_center()
-            .child(crate::components::status_chip(
-                seat_status,
-                format!("seat-view-status-{}", self.target.seat),
-                cx,
-            ))
-            .into_any_element();
-        let stop_action = self.stop_action(cx);
+        let usage = crate::format::usage_label(&seat.usage);
+        let plan_trigger = self.render_plan_trigger(cx);
         let overflow = self.render_seat_overflow(window, cx);
         div()
             .w_full()
+            .h(px(HEADER_HEIGHT))
             .flex()
-            .justify_center()
+            .items_center()
             .border_b_1()
             .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
-                    .max_w_full()
+                    .w_full()
                     .min_w_0()
                     .px(px(spacing::MD))
-                    .py(px(spacing::SM))
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::SM))
-                            .child(title)
-                            .child(status)
-                            .when_some(stop_action, gpui::ParentElement::child)
-                            .child(overflow),
-                    )
-                    .child(self.render_header_metadata(seat, cx)),
+                    .child(title)
+                    .when_some(usage, |header, usage| {
+                        header.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(usage),
+                        )
+                    })
+                    .when_some(plan_trigger, gpui::ParentElement::child)
+                    .child(overflow),
             )
     }
 
-    fn render_header_metadata(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
-        let metadata = [
-            self.header_details
-                .role
-                .as_deref()
-                .and_then(|role| header_role(role, &seat.display_name)),
-            model_label(seat).map(str::to_owned),
-            crate::format::usage_label(&seat.usage),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ");
-        div()
-            .w_full()
-            .overflow_hidden()
-            .text_ellipsis()
-            .text_size(px(META_SIZE))
-            .text_color(cx.hull_theme().text_muted)
-            .child(metadata)
+    fn render_plan_trigger(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let todo = self.todo_view.as_ref()?;
+        if !todo.read(cx).has_plan_trigger() {
+            return None;
+        }
+        let open = self.todo_open;
+        let open_content = todo.clone();
+        let weak = cx.weak_entity();
+        let button = Button::new("seat-work-plan")
+            .accessibility_id("seat-work-plan")
+            .accessibility_label(if open {
+                "Hide work plan"
+            } else {
+                "Show work plan"
+            })
+            .tooltip(if open {
+                "Hide work plan"
+            } else {
+                "Show work plan"
+            })
+            .w(px(HEADER_ACTION_SIZE))
+            .h(px(HEADER_ACTION_SIZE))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .ghost()
+            .child(
+                gpui::svg()
+                    .path("icons/list-todo.svg")
+                    .size(px(HEADER_ICON_SIZE))
+                    .text_color(cx.hull_theme().text_muted),
+            );
+        Some(
+            Popover::new("seat-work-plan-popover")
+                .appearance(false)
+                .trigger(button)
+                .anchor(Anchor::TopRight)
+                .open(open)
+                .content(move |_, window, cx| {
+                    let popover = cx.entity().downgrade();
+                    window
+                        .subscribe(
+                            &open_content,
+                            cx,
+                            move |_, _: &gpui::DismissEvent, window, cx| {
+                                if let Some(popover) = popover.upgrade() {
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                }
+                            },
+                        )
+                        .detach();
+                    open_content.clone()
+                })
+                .on_open_change(move |open, _, cx| {
+                    drop(weak.update(cx, |this, cx| {
+                        this.todo_open = *open;
+                        cx.notify();
+                    }));
+                })
+                .into_any_element(),
+        )
     }
 
     fn render_breadcrumb(&self, seat: &RuntimeSeatView, cx: &mut Context<Self>) -> gpui::Div {
@@ -256,50 +261,9 @@ fn breadcrumb_parts(
     (project, pod, seat)
 }
 
-fn header_role(role: &str, seat_name: &str) -> Option<String> {
-    let mut characters = role.chars();
-    let role: String = characters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(characters).collect()
-    });
-    (!role.eq_ignore_ascii_case(seat_name)).then_some(role)
-}
-
-/// The model a person recognises. The route identifier is internal, so only the model shows.
-fn model_label(seat: &RuntimeSeatView) -> Option<&str> {
-    match &seat.route_label {
-        Ok(Some(label)) if !label.trim().is_empty() => Some(
-            label
-                .rsplit_once(" / ")
-                .map_or(label.as_str(), |(_, model)| model),
-        ),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{breadcrumb_parts, header_role, model_label};
-    use hull_core::{
-        ExecutionState, LastActivity, SeatAttention, SeatView as RuntimeSeatView, UsageSubject,
-        UsageTotals, ViewError,
-    };
-
-    fn seat_with_route(route: &str) -> RuntimeSeatView {
-        let seat = hull_core::SeatId::new();
-        RuntimeSeatView {
-            project: hull_core::ProjectId::new(),
-            seat,
-            pod: Err(ViewError::Unknown),
-            display_name: "Seat".into(),
-            execution: ExecutionState::Idle,
-            attention: SeatAttention::None,
-            current_task: Ok(None),
-            current_run: Ok(None),
-            route_label: Ok(Some(route.into())),
-            last_activity: LastActivity::Unknown,
-            usage: UsageTotals::empty(UsageSubject::Seat(seat)),
-        }
-    }
+    use super::breadcrumb_parts;
 
     #[test]
     fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
@@ -330,29 +294,6 @@ mod tests {
         assert_eq!(
             breadcrumb_parts(Some("Project"), Some("  "), "Builder"),
             (Some("Project".to_owned()), None, Some("Builder".to_owned()))
-        );
-    }
-
-    #[test]
-    fn seat_header_capitalizes_roles_and_drops_one_the_name_repeats() {
-        assert_eq!(
-            header_role("designer", "Builder").as_deref(),
-            Some("Designer")
-        );
-        assert_eq!(header_role("operator", "Lead").as_deref(), Some("Operator"));
-        assert_eq!(header_role("designer", "Designer"), None);
-        assert_eq!(header_role("Project lead", "project lead"), None);
-    }
-
-    #[test]
-    fn seat_header_shows_the_model_not_the_internal_route_id() {
-        assert_eq!(
-            model_label(&seat_with_route("openai_siwc / test-model")),
-            Some("test-model")
-        );
-        assert_eq!(
-            model_label(&seat_with_route("test-model")),
-            Some("test-model")
         );
     }
 }

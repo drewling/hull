@@ -13,7 +13,7 @@ impl AppShell {
         else {
             return;
         };
-        let (role, pod_name) = self
+        let (_role, pod_name) = self
             .project_home
             .as_ref()
             .map_or((None, None), |home| home.header_details_for_seat(&seat));
@@ -65,7 +65,7 @@ impl AppShell {
             }
         };
         view.update(cx, |view, cx| {
-            view.set_header_details(role, pod_name, cx);
+            view.set_header_details(pod_name, cx);
             view.set_project_lead(is_project_lead, cx);
         });
     }

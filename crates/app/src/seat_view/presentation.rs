@@ -250,7 +250,7 @@ impl SeatView {
             editor_disabled: self.composer_sending,
             notice,
             sending: self.composer_sending,
-            stop_active: self.target.project.is_none() && self.active_run().is_some(),
+            stop_active: self.active_run().is_some(),
             stop_disabled: self.stop_requested_for.is_some(),
             context_usage: (self.target.project.is_none()
                 && self.target.seat == self.data.hull_seat_id())

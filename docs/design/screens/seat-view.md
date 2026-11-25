@@ -3,28 +3,27 @@ Job: "Watch a seat and talk to it." One chat with the seat; no Transcript or Ter
 Primary action: Send in the composer (Enter; Shift-Enter adds a line). No take-control or hand-back mode.
 ## Layout
 ```text
-Task title (seat name if no task)      [status chip] [...]
-Role · project · model · cost · cache hit  (unknown values left out; cost reads "Tokens only" when the model has no price)
----------------------------------------------------------
-Plan  2 of 4  current step           (collapsed, hidden if no plan)
+Project / Pod / Seat                         Cost · cache   [plan] [...]
+---------------------------------------------------------------
    chat column, 720 max, centred
                           [user bubble, right, hugs text]
    assistant text, plain, left, unboxed   (24 gap between turns)
    > tool row: status icon, verb + target, one-line result
                  [Follow latest, centered 12px above composer when paused]
-[ composer card: "Message Builder"      model chip   Send ]
+[ composer card: "Message Builder"      model chip   Send/Stop ]
 ```
+The 49px header is one row. It keeps the breadcrumb left, truthful usage right, and the plan trigger immediately before Seat actions. The plan trigger stays visible during loading or read failure; only a successful empty read hides it. The 272px popover is anchored to the trigger, scrolls its plan within the available height, and never pushes the composer. Its error Retry is a filled 144×28 primary button.
 Secondary: the `...` menu holds only supported actions (Copy seat id); hover or focus shows a Copy icon on each message and tool row (tooltip "Copy"; tool rows copy the full response). A left-edge turn navigator represents loaded user turns only; it identifies the current viewport turn and previews a turn and its first reply when available. Activating a selected turn scrolls to it and pauses tail following; arrow selection alone does not. The rail is bounded rather than shrinking marks for long histories; earlier turns appear as their history loads. Dense 5px pitch requires precise pointer selection; the single keyboard stop and arrows offer an alternative. Attach and drop stay hidden until supported.
 
 ## States
 | State | What shows |
 |---|---|
-| Status chip | One word with a matching tooltip and accessible name: Running "This seat is working.", Waiting "This seat is waiting for something.", Idle "This seat is idle.", Failed "This seat's latest run failed.", Stale "This seat hasn't checked in recently." Never a Human or "You have control" state; show Idle or Running by run state. |
+| Status | Running, waiting, idle, failed and stale status stay on the existing seat and project status surfaces. The seat chat header has no second status chip. Stop appears in the active composer for project seats and Hull chat. |
 | Loading | Real header, three skeleton message blocks, composer. Never "No transcript entries yet" while loading. Retry only after a failure. |
 | Empty (no run yet) | "No messages yet" centred, composer ready; sending starts the seat. |
 | Chat errors | Load: inline line with Retry. Turn failure: one sanitized status row directly below the composer card, outside it (dictation, model and other composer errors keep their place and precedence); Edit and resend restores the admitted message for review without sending, or Copy message preserves a newer draft. The action lasts only for the current view; the original and generic failed status remain in the transcript after reopening. |
-| Plan error | Strip says "Couldn't load the plan" with a text button "Retry". |
-| Stopped seat | Plan strip reads "Waiting: this seat needs to be restarted" in the waiting colour, never red, no system wording. |
+| Plan read | Loading shows the Hull spinner and "Loading work plan…". A failed read says "Couldn't load the work plan." with a filled Retry button that starts one new read. A successful empty plan hides the trigger; loading and errors do not. |
+| Plan steps | Each step shows its title and Done, Working, Next or Waiting status. A stale seat's recovery step uses the waiting colour and user-facing restart wording, never red or system wording. |
 | Message sent mid-run | Normal bubble plus a muted right-aligned line "Waiting for {seat}'s next turn", gone when picked up. If undeliverable: "Couldn't send. Try again." with ghost Retry. Automatic messages and Inbox answers never touch an unsent draft. |
 | Project lead | Cmd-N opens the selected project's lead, or Hull chat without a project. The lead composer offers Run now and Schedule. Schedule sends the request for clarification and routine creation only after explicit Send; text and selection survive navigation. |
 | Lead changed | A saved scheduled draft on the former lead stays blocked with an explanation and a Run now control for explicit conversion. An unknown lead state never silently converts or sends it. |
@@ -38,14 +37,14 @@ Secondary: the `...` menu holds only supported actions (Copy seat id); hover or 
 | Blocked by hook | One card "Blocked: {what it tried}" (or "Blocked: a tool action"), "Denied" in error colour, reason "A project rule stopped this." Never hook names, scripts, exit codes or JSON. Hidden: lifecycle lines, system prompt, empty "Tool" rows. Invalid output shows once as "Hook: Invalid JSON output"; malformed hook config shows once as a system notice with file path and line. |
 | Long content | Title and meta truncate at the end; tool output scrolls inside its row past 12 lines. At 900 wide the column fills with 16 padding. |
 ## Keys
-Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: menu, plan strip, chat, recovery actions, composer. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
+Opening a seat focuses the composer; its card has a plain grey outline and no glow, and a blue ring appears only while the editor has keyboard focus. Tab: work-plan trigger, Seat actions, chat, recovery actions, composer. Esc in the composer goes to the chat, J and K move between messages, Esc again returns to the sidebar. Menu opens with Enter or Space. The turn navigator is one Tab stop; arrows select a loaded turn and Enter reveals it, with an accessible label and count. Reduced motion uses immediate movement. In the model menu, Up/Down skip headings and disabled rows, Enter selects, Esc returns focus to the chip, and Tab closes.
 Reference: [Devin agent chat](../references/mobbin/03-devin-agent-chat.webp)
 
-## Target: breadcrumb and work-plan bar (not approved, not built)
-Status: target only. Frames 64424527503 (main), 64424527832 (expanded) and 64424528388 (breadcrumb) are unsaved live-guest references. The user's own words in thread 55834575529 ask to replace the old seat header with the work-plan bar. The visual states below are pending FigCraft's confirmed state list; this section does not claim approval or parity.
-- The old seat header is replaced, not stacked. One header only.
-- Breadcrumb: Project / Pod / Seat. The pod segment is the seat's project-local pod name, matched from SeatView.pod against ProjectRoster.pods. Omit the segment and its separator when the lookup fails or nothing matches; never show an opaque ID or placeholder.
-- Current on main: the plan is an inline collapsible labelled "Work plan"; its accessible labels are "Expand work plan" and "Collapse work plan" (seat_todo_view.rs). There is no popover on main.
-- Target (not built): the bar's toggle label and any popover are pending FigCraft's confirmed state list. Do not treat "Show work plan" or "Hide work plan" as implemented.
-- Data for either form: the existing saved plan loader; no new plan state.
-- Model, usage and status chip stay visible where the frame shows them; no second header.
+## Breadcrumb and work-plan popover
+Approved live Page 03 frames: loading 98784249771, failed read 98784250080, and Seat actions 98784250394. Evidence is under `/Users/light/.openrig/evidence/hull/p3-26-plan-read-20261124/`.
+- The old header is replaced, not stacked. One 49px row shows Project / Pod / Seat. Omit unavailable pod names and separators; never show opaque IDs or placeholders.
+- Usage remains truthful and right aligned. Keep Copy seat ID in the Seat actions overflow. The list-todo 14px trigger sits immediately before overflow; accessible labels are Show work plan and Hide work plan.
+- The existing saved-plan loader is authoritative. Keep the trigger during pending or failed reads. Only a successful empty read hides it. Closing the popover does not imply an empty plan.
+- Loading shows a 16px Hull spinner and "Loading work plan…". Error says "Couldn't load the work plan." and offers a filled 144×28 Retry at x16/y88; Retry begins one fresh read, never a message or tool replay.
+- The plan panel is 272px wide with 12px radius and theme surface/border. The list scrolls within available height at 760×480; it does not move the composer. The panel includes a close control and dismisses on Escape, returning focus to the trigger.
+- Stop remains in the active composer, including project seats. Seat and project status remains on the existing status surfaces; do not add a header status chip.
