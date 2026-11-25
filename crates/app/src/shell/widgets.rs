@@ -134,7 +134,8 @@ pub(super) fn sidebar_overlay(
         .left(px(0.))
         .h_full()
         .border_r_1()
-        .border_color(theme.border_strong);
+        .border_color(theme.border)
+        .shadow(vec![crate::theme::sidebar_overlay_shadow()]);
     let escape_shell = shell.clone();
     overlay = overlay
         .key_context("SidebarOverlay")
