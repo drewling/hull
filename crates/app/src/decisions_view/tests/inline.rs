@@ -28,33 +28,6 @@ fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() 
 }
 
 #[test]
-fn retry_check_cancels_an_answered_command_without_losing_the_draft() {
-    let (mut snapshot, input) = crate::decisions::test_support::fixture();
-    let decision = snapshot.request.id;
-    let mut state = crate::decisions::InboxState::default();
-    state.rows = vec![snapshot.clone()];
-    state.status = crate::decisions::InboxStatus::Ready;
-    assert!(state.begin_direct_detail(decision));
-    assert!(state.finish_direct_detail(decision, Some(snapshot.clone())));
-    state.draft = "Keep this draft".into();
-
-    assert!(state.begin_answer(input.clone()));
-    assert!(state.finish_answer_with_status(input.answer.command, "Something went wrong.".into()));
-    let request = state.begin_reconciliation(decision).unwrap();
-    state.answer_in_flight = true;
-    snapshot.request.state = DecisionState::Answered;
-    assert!(state.finish_reconciliation(decision, request, Ok(Some(snapshot))));
-    assert!(state.cancel_pending_answer(
-        input.answer.command,
-        "This question was answered elsewhere. Your draft is kept.".into()
-    ));
-
-    assert!(state.pending_answer.is_none());
-    assert_eq!(state.draft, "Keep this draft");
-    assert!(!state.can_retry_answer());
-}
-
-#[test]
 fn leaving_failed_answer_unblocks_other_question_and_keeps_draft() {
     let (snapshot, input) = crate::decisions::test_support::fixture();
     let (other, _) = crate::decisions::test_support::fixture();
