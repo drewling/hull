@@ -7,8 +7,7 @@ use hull_runtime::RuntimeStoreErrorKind;
 pub(super) enum TodoPlanLoadState {
     Loading,
     Ready(TodoPlanPages),
-    Failed(ProjectLoadError),
-    Changed,
+    Failed,
 }
 
 pub(super) struct TodoPlanPages {
@@ -95,9 +94,7 @@ impl SeatTodoView {
     fn next_cursor(&self) -> Option<TodoPlanCursor> {
         match &self.state {
             TodoPlanLoadState::Ready(plan) => plan.next_cursor.clone(),
-            TodoPlanLoadState::Loading
-            | TodoPlanLoadState::Failed(_)
-            | TodoPlanLoadState::Changed => None,
+            TodoPlanLoadState::Loading | TodoPlanLoadState::Failed => None,
         }
     }
 
@@ -115,7 +112,8 @@ impl SeatTodoView {
             }
             Err(error) => {
                 self.expanded = true;
-                TodoPlanLoadState::Failed(error)
+                tracing::warn!(%error, "failed to load work plan");
+                TodoPlanLoadState::Failed
             }
         };
     }
@@ -139,7 +137,8 @@ impl SeatTodoView {
                 }
             }
             Err(error) if is_stale_cursor_error(&error) => {
-                self.state = TodoPlanLoadState::Changed;
+                tracing::warn!(%error, "work plan changed during loading");
+                self.state = TodoPlanLoadState::Failed;
             }
             Err(_) => {
                 if let TodoPlanLoadState::Ready(plan) = &mut self.state {

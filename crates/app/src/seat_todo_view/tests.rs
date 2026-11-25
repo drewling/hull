@@ -102,7 +102,7 @@ async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_i
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed(_))
+            matches!(view.state, TodoPlanLoadState::Failed)
         })
         .await;
     let unchanged: String = connection
@@ -132,7 +132,7 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed(_))
+            matches!(view.state, TodoPlanLoadState::Failed)
         })
         .await;
 }
@@ -553,7 +553,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Changed)
+            matches!(view.state, TodoPlanLoadState::Failed)
         })
         .await;
     window.update(|window, cx| {
