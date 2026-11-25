@@ -199,8 +199,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
 - Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
 
-**P2-75 Remaining removed-feature code**: remove 2 Store compatibility mappings for the old revoked lead state and their test when safe; the revoked controls, walkthrough, Inbox review-link actions and project appearance submenu were removed.
-
 ### Phase 3: the UX core loop
 
 **Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
