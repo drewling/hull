@@ -319,6 +319,7 @@ fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
         .filter(|route| route.model.as_str() == model.as_str())
         .count()
         > 1;
+    let model = crate::model_display::name(model);
     let label = if duplicate {
         let route_label = choices::route_display_names(settings)
             .get(route_id)?
@@ -337,7 +338,7 @@ fn route_label(_target: &SeatModelTarget, route: &SeatModelRouteStatus) -> Strin
             provider_name,
             model,
             ..
-        } => format!("{provider_name} · {model}"),
+        } => format!("{provider_name} · {}", crate::model_display::name(model)),
     }
 }
 
@@ -357,5 +358,9 @@ pub(super) fn unavailable_saved_model_label(
     if route.model.trim().is_empty() {
         return None;
     }
-    Some(format!("{} · {}", route.provider_name, route.model))
+    Some(format!(
+        "{} · {}",
+        route.provider_name,
+        crate::model_display::name(&route.model)
+    ))
 }

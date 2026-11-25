@@ -379,7 +379,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
-    click_label(&mut window, "model-a");
+    click_label(&mut window, "Model A");
     wait_for_route_management_state(&mut window, &settings, "model-a becomes selected", |view| {
         view.provider_profiles
             .route_management
