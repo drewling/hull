@@ -70,7 +70,7 @@ pub(super) async fn prepare_tool_schemas(
     dispatch_ready: bool,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
-        Ok(enabled) => enabled && runtime.github_skill_install_consumer_attached(),
+        Ok(enabled) => enabled,
         Err(error) => {
             tracing::warn!(%error, "GitHub skill install setting unavailable; omitting agent tool");
             false
@@ -209,15 +209,6 @@ mod tests {
             .set_github_skill_agent_install_enabled(true)
             .await
             .unwrap();
-        for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
-            assert!(
-                !schemas
-                    .iter()
-                    .any(|schema| schema.name == "github_skill_install")
-            );
-        }
-        let _requests = runtime.take_github_skill_install_requests().unwrap();
         for scope in [None, Some(project)] {
             let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(

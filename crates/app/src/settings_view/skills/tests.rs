@@ -195,3 +195,68 @@ async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
         });
     });
 }
+
+fn mount_skills_view(
+    cx: &mut gpui::TestAppContext,
+    data: RuntimeHostData,
+    project: ProjectId,
+) -> (gpui::Entity<SkillsView>, &mut gpui::VisualTestContext) {
+    let view_slot = Rc::new(RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| SkillsView::new(Some(data.clone()), Some(project), window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = view_slot.borrow().clone().expect("mounted Skills view");
+    (view, window)
+}
+
+#[gpui::test]
+async fn agent_install_permission_is_off_by_default_and_persists_toggle(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let (view, window) = mount_skills_view(cx, fixture.data.clone(), fixture.project_a);
+    window
+        .condition(&view, |view, _| view.agent_install_enabled == Some(false))
+        .await;
+    let switch = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Allow Hull and teammates to install skills"))
+            .map(|item| item.bounds().center())
+    });
+    window.simulate_click(
+        switch.expect("the persisted agent install switch is visible"),
+        gpui::Modifiers::default(),
+    );
+    window
+        .condition(&view, |view, _| {
+            view.agent_install_enabled == Some(true) && !view.agent_install_busy
+        })
+        .await;
+    assert!(
+        fixture
+            .executor
+            .block_on(fixture.runtime.github_skill_agent_install_enabled())
+            .expect("the persisted setting is readable")
+    );
+
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_context(Some(fixture.data.clone()), Some(fixture.project_a), cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| view.agent_install_enabled == Some(true))
+        .await;
+    fixture
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("the scratch Runtime shuts down cleanly");
+}

@@ -34,11 +34,14 @@ fn overlapping_calls_have_generic_descriptions_until_one_remains() {
     let first_call = ToolCallId::new();
     let second_call = ToolCallId::new();
     let first = registry
-        .begin(run, attempt, first_call, Some("Reading a file"))
+        .begin(run, attempt, first_call, Some("Reading a file".into()))
         .expect("first call");
-    assert_eq!(subscription.snapshot().description, Some("Reading a file"));
+    assert_eq!(
+        subscription.snapshot().description.as_deref(),
+        Some("Reading a file")
+    );
     let second = registry
-        .begin(run, attempt, second_call, Some("Sending a message"))
+        .begin(run, attempt, second_call, Some("Sending a message".into()))
         .expect("second call");
     assert_eq!(subscription.snapshot().active_call_count, 2);
     assert_eq!(
@@ -49,7 +52,7 @@ fn overlapping_calls_have_generic_descriptions_until_one_remains() {
     drop(first);
     assert_eq!(subscription.snapshot().active_call_count, 1);
     assert_eq!(
-        subscription.snapshot().description,
+        subscription.snapshot().description.as_deref(),
         Some("Sending a message")
     );
     drop(second);

@@ -140,7 +140,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                     attempt: AttemptId::FIRST,
                     sequence: 2,
                     active_call_count: 1,
-                    description: Some("Reading a file"),
+                    description: Some("Reading a file".into()),
                     phase: ToolActivityPhase::Active,
                 },
                 cx,

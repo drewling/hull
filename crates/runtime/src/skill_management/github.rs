@@ -50,7 +50,7 @@ impl Runtime {
         .await
     }
 
-    /// Persists whether agents may request a user-confirmed GitHub skill installation.
+    /// Persists whether agents may install skills from user-added repositories.
     pub async fn set_github_skill_agent_install_enabled(
         &self,
         enabled: bool,
