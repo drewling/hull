@@ -64,13 +64,6 @@ impl AppShell {
                 self.away
                     .update(cx, |view, cx| view.request_mode(*away, cx));
             }
-            SidebarEvent::SetAppearance(appearance) => {
-                self.set_appearance_override(*appearance, cx)
-            }
-            SidebarEvent::ToggleIncreaseContrast => {
-                self.ui.increase_contrast = !self.ui.increase_contrast;
-                cx.notify();
-            }
             SidebarEvent::ProjectListLoaded => self.refresh_inbox_count(cx),
             SidebarEvent::ProjectListFailed => {
                 self.inbox_count = InboxCountState::Failed;
@@ -228,8 +221,6 @@ impl AppShell {
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
             notice: self.project_notice.clone(),
-            appearance: self.ui.appearance_override,
-            increase_contrast: self.ui.increase_contrast,
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar.update(cx, |sidebar, cx| {

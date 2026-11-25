@@ -289,8 +289,6 @@ mod tests {
                 },
                 command_busy: false,
                 notice: None,
-                appearance: None,
-                increase_contrast: false,
                 switcher_active: false,
             });
             sidebar

@@ -1,25 +1,16 @@
-use gpui::{
-    App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, WeakEntity, Window,
-    WindowAppearance,
-};
+use gpui::{App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, WeakEntity, Window};
 use hull_core::ProjectId;
-use std::{cell::Cell, rc::Rc};
 
 use super::super::{Sidebar, SidebarEvent};
 
 mod render;
 
-gpui::actions!(
-    project_switcher,
-    [Previous, Next, Open, CloseSubmenu, Activate, OpenSwitcher]
-);
+gpui::actions!(project_switcher, [Previous, Next, Activate, OpenSwitcher]);
 
-pub(crate) fn bindings() -> [gpui::KeyBinding; 8] {
+pub(crate) fn bindings() -> [gpui::KeyBinding; 6] {
     [
         gpui::KeyBinding::new("up", Previous, Some("ProjectSwitcher")),
         gpui::KeyBinding::new("down", Next, Some("ProjectSwitcher")),
-        gpui::KeyBinding::new("right", Open, Some("ProjectSwitcher")),
-        gpui::KeyBinding::new("left", CloseSubmenu, Some("ProjectSwitcher")),
         gpui::KeyBinding::new("enter", Activate, Some("ProjectSwitcher")),
         gpui::KeyBinding::new("space", Activate, Some("ProjectSwitcher")),
         gpui::KeyBinding::new("space", OpenSwitcher, Some("ProjectSwitcherTrigger")),
@@ -48,8 +39,6 @@ pub(super) struct SwitcherData {
     pub status: ProjectStatus,
     pub has_more: bool,
     pub add: AddState,
-    pub appearance: Option<WindowAppearance>,
-    pub contrast: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,13 +47,8 @@ enum Choice {
     LoadMore,
     Retry,
     Add,
-    Appearance,
     About,
     Quit,
-    System,
-    Light,
-    Dark,
-    Contrast,
 }
 
 pub(in crate::sidebar) struct SwitcherMenu {
@@ -72,10 +56,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     sidebar: WeakEntity<Sidebar>,
     focus: FocusHandle,
     return_focus: FocusHandle,
-    appearance_focus: FocusHandle,
-    appearance_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     highlighted: Option<Choice>,
-    appearance_open: bool,
 }
 
 impl SwitcherMenu {
@@ -94,10 +75,7 @@ impl SwitcherMenu {
             sidebar,
             focus: cx.focus_handle(),
             return_focus,
-            appearance_focus: cx.focus_handle(),
-            appearance_bounds: Rc::new(Cell::new(None)),
             highlighted,
-            appearance_open: false,
         }
     }
 
@@ -116,14 +94,6 @@ impl SwitcherMenu {
     }
 
     fn choices(&self) -> Vec<Choice> {
-        if self.appearance_open {
-            return vec![
-                Choice::System,
-                Choice::Light,
-                Choice::Dark,
-                Choice::Contrast,
-            ];
-        }
         self.root_choices()
     }
 
@@ -142,7 +112,7 @@ impl SwitcherMenu {
         if self.data.add == AddState::Ready {
             choices.push(Choice::Add);
         }
-        choices.extend([Choice::Appearance, Choice::About, Choice::Quit]);
+        choices.extend([Choice::About, Choice::Quit]);
         choices
     }
 
@@ -157,9 +127,7 @@ impl SwitcherMenu {
     }
 
     fn activate(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.choices().contains(&choice)
-            && !(self.appearance_open && self.root_choices().contains(&choice))
-        {
+        if !self.choices().contains(&choice) {
             return;
         }
         match choice {
@@ -171,15 +139,6 @@ impl SwitcherMenu {
                         sidebar.retry(cx);
                     }
                 }));
-            }
-            Choice::Appearance => {
-                self.appearance_open = true;
-                self.highlighted = Some(match self.data.appearance {
-                    None => Choice::System,
-                    Some(WindowAppearance::Light | WindowAppearance::VibrantLight) => Choice::Light,
-                    Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => Choice::Dark,
-                });
-                cx.notify();
             }
             Choice::Project(id) => self.open_project(id, cx),
             Choice::Add => {
@@ -193,19 +152,6 @@ impl SwitcherMenu {
             Choice::Quit => {
                 cx.emit(DismissEvent);
                 window.dispatch_action(Box::new(crate::Quit), cx);
-            }
-            Choice::System | Choice::Light | Choice::Dark => {
-                let appearance = match choice {
-                    Choice::System => None,
-                    Choice::Light => Some(WindowAppearance::Light),
-                    _ => Some(WindowAppearance::Dark),
-                };
-                Sidebar::send(&self.sidebar, SidebarEvent::SetAppearance(appearance), cx);
-                cx.emit(DismissEvent);
-            }
-            Choice::Contrast => {
-                Sidebar::send(&self.sidebar, SidebarEvent::ToggleIncreaseContrast, cx);
-                cx.emit(DismissEvent);
             }
         }
     }
@@ -227,13 +173,6 @@ impl SwitcherMenu {
             );
             cx.emit(DismissEvent);
         }
-    }
-
-    fn close_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
-        self.appearance_open = false;
-        self.highlighted = Some(Choice::Appearance);
-        cx.notify();
     }
 }
 

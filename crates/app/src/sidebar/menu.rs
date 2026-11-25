@@ -65,8 +65,6 @@ impl Sidebar {
             } else {
                 AddState::Ready
             },
-            appearance: props.appearance,
-            contrast: props.increase_contrast,
         };
         let menu_sidebar = weak.clone();
         let return_focus = return_focus.clone();

@@ -11,8 +11,8 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 **Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
 1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
 2. Claim an item with a comment on its row before writing code; if you stop, say so there.
-3. Two different fixes for the same failing check have not worked: leave the PR as a draft, write what fails and what was tried in its description, tell the lead, and take the next item. A failure that also happens on main is the lead's to assign.
-4. About 90 minutes from claim to first PR. If an item is bigger, split it into PRs that each delete or finish something visible.
+3. Premise first: before more than 30 minutes on a bug, reproduce it on the newest main build (check its SHA; old builds, a waiting Keychain prompt and leftover test windows look like hangs). If it doesn't reproduce, close the row.
+4. Loop rule: an item that failed twice or has run about an hour with no merge goes to the product owner (dev-design) as three lines (problem, tried, evidence); it decides within 15 minutes: drop, shrink or redefine. Follow it; never park an item silently.
 5. Deletion first. A simplification PR removes more lines than it adds. Do not add a layer, a type, a flag or a test file the item does not name. If a fix seems to need a new abstraction, stop and ask the lead.
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
 7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
@@ -35,12 +35,12 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
 
 **Wave 3: UI matches FigCraft** (App, Cleanup, FigCraft, Design)
-Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
+Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-36 (transcript polish with shared animation timing, P3-30), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
 
 **Wave 4: prove it and ship** (QA, Design, lead)
 Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
 
-**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-30 shared animation timing, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
 
 ## 1. Verdict
 
@@ -466,6 +466,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
 - Update (24 Nov): folded into P2-72 (the user keeps Away and the briefing; the code under them is simplified there).
 
+**P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
+- Source: the user's review of the live app (25 Nov). The examples below are only examples of a class: layout shifts when something expands, states that match no FigCraft frame, system-prompt text in chat, scrolls and jumps that snap instead of animating (Follow latest, the outline jump), and any other place where behaviour is jumpy, one-off or inconsistent.
+- How, in order: (1) the product owner does ONE sweep of the whole app against the live FigCraft design and writes a single list of every such case, grouped by the shared mechanism that fixes it (expand/collapse row, scroll and jump helper, one timing set P3-30, spacing and type tokens, hidden system entries); (2) App builds each shared mechanism once and migrates every screen onto it, deleting the one-off versions; (3) FigCraft supplies any missing state values; (4) the product owner re-checks the merged build once and sends one list of leftovers.
+- Accept: no layout shift on expand/collapse; every scroll/jump/expand uses the shared helper and timing set and stops when the user scrolls; no system-prompt text in any chat; each state matches its FigCraft frame; net lines negative.
+- Owner: product owner (sweep and re-check), App (shared systems), FigCraft (values).
+
 ## 4. What to keep
 
 **Architecture and runtime**
@@ -516,13 +522,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 ## 5. Alpha release checklist
 
 **Build and distribution**
-- [ ] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements.
+- [x] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements. (QA verified checksum and signature of dev-000315 against its source SHA and CI; ad-hoc signed, not notarized, macOS 26+, Apple Silicon.)
 - [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
-- [ ] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly.
+- [x] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly. (Gatekeeper blocks the first open; the dialog's default button is Move to Bin, so the steps say: choose Done, then Privacy & Security -> Open Anyway. Done by the owner and by QA.)
 - [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
-- [ ] The README quick start works for someone outside the team.
+- [x] The README quick start works for someone outside the team. (QA followed it from a scratch clone, fixed the path in #3817; provider sign-in is the owner's one-time step.)
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
