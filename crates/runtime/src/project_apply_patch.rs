@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use crate::project_file_write::{ProjectFileWriteError, atomic_replace_project_file};
 use crate::{Runtime, project_file_write::ProjectMutationTarget};
-use hull_core::{ContentBlock, ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome};
+use hull_core::{ContentHash, ProjectId, RunContext, ToolCall, ToolOutcome};
 use tokio_util::sync::CancellationToken;
 
 const BEGIN: &str = "*** Begin Patch";
@@ -186,11 +186,9 @@ impl Runtime {
                     }
                 }
             }
-            Ok(ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: format!("Applied patch to {planned_count} project files."),
-                }],
-            })
+            Ok(crate::tools::tool_success(format!(
+                "Applied patch to {planned_count} project files."
+            )))
         }).await;
         result.unwrap_or_else(|_| patch_error("patch_install_failed", "patch worker failed"))
     }
