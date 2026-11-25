@@ -172,6 +172,9 @@ pub struct RouteEntry {
     #[serde(default)]
     pub endpoint: String,
     pub model: String,
+    /// Disabled models remain addressable by existing seat selections.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
     /// A `chat_completions` route may name a preset that fills `endpoint` and `api_key_env`.
     preset: Option<String>,
     /// Environment variable holding a `chat_completions` route's key; none means no key.
@@ -214,6 +217,10 @@ fn valid_key_env(route: &RouteEntry) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
     })
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 fn default_connect_timeout_seconds() -> u64 {

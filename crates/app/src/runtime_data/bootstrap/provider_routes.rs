@@ -75,6 +75,7 @@ mod tests {
             default_route: Some(route.clone()),
             route_summaries: vec![ConfiguredRouteSummary {
                 id: route.clone(),
+                enabled: true,
                 provider_id: "test".into(),
                 credential_route: None,
                 model: "model".into(),
@@ -120,6 +121,7 @@ mod tests {
             configured_routes: vec![stale_route.clone()],
             route_summaries: vec![ConfiguredRouteSummary {
                 id: stale_route,
+                enabled: true,
                 provider_id: "stale-provider".into(),
                 credential_route: None,
                 model: "stale-model".into(),
