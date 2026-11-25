@@ -18,6 +18,7 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
 8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
 9. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
+10. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
