@@ -31,12 +31,12 @@ fn text_attachments_reject_non_utf8_and_non_files() {
         Err(AttachmentError::UnsupportedFile)
     );
 
-    let binary = directory.path().join("binary.dat");
-    std::fs::write(&binary, [0, 1, 2]).unwrap();
-    assert_eq!(
-        read_attachment(&binary),
-        Err(AttachmentError::UnsupportedFile)
-    );
+    let text_with_nul = directory.path().join("with-nul.txt");
+    std::fs::write(&text_with_nul, b"before\0after").unwrap();
+    assert!(matches!(
+        read_attachment(&text_with_nul).unwrap().contents,
+        AttachmentContent::Text(text) if text == "before\0after"
+    ));
 
     let non_file = directory.path().join("folder.txt");
     std::fs::create_dir(&non_file).unwrap();

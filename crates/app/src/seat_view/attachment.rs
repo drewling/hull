@@ -52,9 +52,6 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         file.read_to_end(&mut bytes)
             .map_err(|_| AttachmentError::ReadFailed)?;
         let text = String::from_utf8(bytes).map_err(|_| AttachmentError::UnsupportedFile)?;
-        if text.contains('\0') {
-            return Err(AttachmentError::UnsupportedFile);
-        }
         AttachmentContent::Text(text)
     };
     let display_name = safe_basename(path);
