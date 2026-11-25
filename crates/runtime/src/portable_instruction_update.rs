@@ -67,21 +67,13 @@ pub(super) async fn update(
                     "source_revision_changed",
                     "seat instruction source changed before installation; newer workspace intent was preserved",
                 ),
-                Err(_) => ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message:
-                        "seat instruction update may have been installed; read the file before retrying"
-                            .into(),
-                },
+                Err(error) => project_edit::error("instruction_update_failed", error.to_string()),
             })
         },
     )
     .await;
-    result.unwrap_or_else(|_| ToolOutcome::Error {
-        code: "outcome_unknown".into(),
-        message: "seat instruction update may have been installed; read the file before retrying"
-            .into(),
-    })
+    result
+        .unwrap_or_else(|error| project_edit::error("instruction_update_failed", error.to_string()))
 }
 
 async fn validate_update(
