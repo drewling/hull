@@ -792,8 +792,12 @@ fn render_plain_message_row(
             }
         },
         cx,
-    );
+    )
+    .opacity(0.)
+    .group_hover("transcript-message", |style| style.opacity(1.))
+    .focus(|style| style.opacity(1.));
     let row = div()
+        .group("transcript-message")
         .w_full()
         .flex()
         .flex_col()
