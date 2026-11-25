@@ -6,7 +6,7 @@ cc "$@" || exit $?
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done
 case "${out##*/}" in
-  hull_app-*|hull-app)
+  hull_app-*|hull-app|hull-[0-9a-f]*|hull)
     identity=${HULL_DEV_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development:/ { print $2; exit }')}
     [ -n "$identity" ] && codesign --force --timestamp=none --sign "$identity" --identifier com.hull.desktop.app "$out" >/dev/null 2>&1
     ;;
