@@ -61,7 +61,6 @@ async fn make_daily_overdue(fixture: &RoutineProofFixture, routine: RoutineId) {
     fixture
         .runtime
         .edit_routine(EditRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision,
             scheduled_at: old,
