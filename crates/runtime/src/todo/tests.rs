@@ -85,6 +85,7 @@ fn poisoned_todo_store_lock_is_logged_without_exposing_diagnostics_to_tool_outpu
         attempt: AttemptId::FIRST,
         assistant_message: hull_core::MessageId::new(),
         project_root: None,
+        tool_round: 0,
     };
     let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, json!({"action": "read"})).unwrap();
     let trace_bytes = Arc::new(Mutex::new(Vec::new()));
@@ -159,6 +160,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
         attempt: AttemptId::FIRST,
         assistant_message: hull_core::MessageId::new(),
         project_root: None,
+        tool_round: 0,
     };
     let call = ToolCall::new(
         ToolCallId::new(),
