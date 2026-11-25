@@ -63,7 +63,7 @@ impl Store {
             let next_revision = expected_revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
-            let changed = transaction.execute(
+            transaction.execute(
                 "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?2,last_failure=?3,revision=?4 WHERE id=?1",
                 params![
                     wake.to_string(),
@@ -72,9 +72,6 @@ impl Store {
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
-            if changed != 1 {
-                return Err(StoreError::RevisionConflict);
-            }
             transaction.commit()?;
             Ok(())
         })
@@ -131,7 +128,7 @@ impl Store {
             let next_revision = expected_revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
-            let changed = transaction.execute(
+            transaction.execute(
                 "UPDATE wake_intents SET stop_reason=?2,revision=?3 WHERE id=?1",
                 params![
                     wake.to_string(),
@@ -139,9 +136,6 @@ impl Store {
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
-            if changed != 1 {
-                return Err(StoreError::RevisionConflict);
-            }
             transaction.commit()?;
             Ok(())
         })
