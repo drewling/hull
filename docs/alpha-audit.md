@@ -146,12 +146,7 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-07 Test-only files, seams and ticket names out of production**, medium, fix, M
-- Merges: RT-22, RT-23, TC-16, TC-18, TC-24, APP-20, PRV-11.
-- Evidence: On main `c72558e3`, the cited paths `src/host_config/provider_routes/acceptance.rs`, `src/fallback_shutdown_regression.rs`, `app_tool_flow.rs`, `bootstrap/fixtures.rs`, `cli/pipe_foreground_tests.rs`, `project_event_subscription.rs` and `tests/user_model_learning.rs` are absent. `RuntimeInner` has no cited test fields; `RuntimeHostData` has no `#[cfg(test)]` fields. The cited `shell.rs:55` location for `PROJECT_PAGE_SIZE` is stale; the live test-mode override remains at `crates/app/src/sidebar/projects.rs:7` (2 in tests, 500 in production). Provider seams are absent: `openai_siwc.rs` has no disable-env read or `with_store`; `shared.rs` has no `task_local!` (#3317 moved the OpenAI test store into `tests.rs`, and #3321 moved Anthropic OAuth test support). The user-model eval is now `crates/runtime/evals/user_model_predicts_held_out_answers.rs`; the listed ticket identifiers and App `*_for_test` definitions are absent from code. On current main `6a8f26ed6e3a432a6d09d61bd3334bf4578195b5`, `RuntimeProjectData.root_recovery_test_gate` and App/runtime `*_for_test` definitions are absent. `AppLaunch.fixture` and `AppShell.capture_mode` remain behind `#[cfg(test)]` (`crates/app/src/launch.rs:17-18`, `crates/app/src/shell.rs:142-143`); the project-home wait in `crates/app/src/shell/project_events.rs:88-89` is also `#[cfg(test)]`. These are not production hooks; the source-level fixture plumbing remains an open cleanup candidate, with no production deletion claimed.
-- Boundary: This corrects stale snapshot evidence only; remaining test-only seams and the P2-36 dependency stay in scope.
-- How: Move remaining test-only files/seams to `tests.rs`, `tests/*.rs` or `test_support.rs`; replace remaining hooks with public-API tests using ScriptedProvider (P2-36).
-- Depends on: P2-36 for the hook rewrites.
+**P1-07 Test-only seams**: remove or move 3 remaining test-only fixture seams (`AppLaunch.fixture`, `AppShell.capture_mode`, project-home wait); the sidebar test page-size override is gone.
 
 ### Phase 2: rewrite and collapse
 
@@ -205,10 +200,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-23 One tool system:** Replace ToolBackend and simplify dispatch and read-before-edit while preserving hooks and scope; 18 backend variants and a 791-line dispatcher remain.
 
-**P2-57 Provider settings: direct config save with one Retry**, medium, simplify, M
-- Evidence: provider settings currently model a configuration write with pending, partial-recovery, unknown-outcome and recovery-notice states.
-- How: Save writes the selected configuration. On failure, show one error and Retry; Retry performs a new write. Remove the pending, partial-recovery, unknown-outcome, recovery-notice and unconfirmed-write disabled-state machinery and their tests. Keep credential handling. Provider refusals are never retried.
-- Accept: a failed Save shows one error and an actionable Retry that writes again. No pending, partial-recovery, unknown-outcome or recovery-notice state remains. Provider refusals are not retried.
+**P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
 
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
 
@@ -218,11 +210,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-39 Delete the tests that pin removed machinery, in the same PR as the machinery**, high, delete, L
-- Merges: RT-24, STORE-26, APP-21, TC-15.
-- Evidence: runtime has about 31.5K test LOC across 9 binaries, with 91 names about uncertain, reconcile, replay or admission. Store has 10,661 test LOC and 152 tests, including 10,001-event and 1 MB replay tests and `transaction_replay.rs` (430). App has about 32K test LOC (`routines_view/tests.rs` 889, `wake_consumer/tests.rs` 792, `project_events/tests.rs` 737). In total 83 test names guard admission, cursor or revision behaviour.
-- How: this is a sequencing rule, not a keyword purge. Each Phase 1 and 2 PR deletes its own pinning tests. Keep outcome tests: a run completes, cancel stops work, restart marks the run interrupted (nothing resumes by itself), an answered decision resumes work, single-instance, fallback on 429, compaction, read-before-edit, hook veto, routine wake and pipe mode. Move inline test modules over 150 lines into sibling `tests.rs` files. Targets: runtime about 6K, store about 2K, app about 10K test LOC.
-- Depends on: each machinery item.
+**P2-39 Test cleanup**: delete tests with the machinery they pin and move inline test modules over 150 lines; 13 test names in `src` match unknown, replay, reconcile or admission and need individual review, not a keyword purge.
 
 #### 2d. App architecture
 
@@ -232,12 +220,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
 
-**P2-45 Delete generation and epoch counters next to owned tasks**, high, delete, M
-- Merges: APP-11.
-- Evidence: 43 `*_generation` or `*_epoch` u64 fields next to 33 `Option<Task>`. For example `transcript.rs:532-533` bumps the counter and then drops the task. There are 45 `.detach()` calls.
-- How: where a spawn is stored, delete the counter. Where it is detached, store it and then delete the counter. Keep at most 5 for channel results, each with a one-line reason. About -500 LOC.
-- Depends on: P2-14 (AbortOnDrop).
-- Also: delete generation and epoch counters that only re-check a value the same caller just read. Do not delete `destination_generation` (crates/app/src/shell/project_events.rs mission usage) while it suppresses out-of-order results for a superseded destination: P2-17 cancellation does not replace that check. Remove it only with a concrete current-scope or cancellation replacement that preserves the suppression. Keep authorization, no-replay and refusal checks.
+**P2-45 Generation counters**: assess the 2 remaining app `*_generation: u64` fields in `seat_view.rs`; preserve draft ordering and prevent a late send from clearing a newer draft.
+
 **P2-70 Interrupted runs:** Delete remaining unknown-outcome and reconciliation machinery and pinning tests; 30 `unknown.outcome|reconcil` matches remain in non-test-path crate files.
 
 **P2-71 Missions, slices and pods: keep, dead simple**, medium, simplify, M
@@ -262,11 +246,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
 - Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
 
-**P2-75 Remove the remaining unrequested pieces**, medium, delete, S-M
-- Source: the user's decisions (24 Nov).
-- Items: project-lead REVOKED state end to end (state, revoke and restore paths, Project Home "no lead" view, disabled Message-lead and Cmd-N, tests, capture seed); the onboarding walkthrough card; the review-link confirmation flows in Inbox; the per-project appearance submenu in the project switcher (light/dark/system is chosen once, in Settings).
-- How: delete code, tests and fixtures together, one small PR per item.
-- Accept: none of those controls or states exists; the matching tests are gone; main stays green.
+**P2-75 Remaining removed-feature code**: remove 2 Store compatibility mappings for the old revoked lead state and their test when safe; the revoked controls, walkthrough, Inbox review-link actions and project appearance submenu were removed.
 
 ### Phase 3: the UX core loop
 
@@ -304,9 +284,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-24 Transcript activity line and approved states**, medium, fix, S-M
 - Remaining: Verify and match streaming and expanded tool-activity states in light and dark, including credential redaction and reduced motion; 1 shared tool-activity presentation path remains.
-
-**P3-25 Shared skill install tool, default off**, medium, build, M
-- Remaining: finish the default-off shared install tool with a pinned trusted source and destination, no overwrite, and destination disclosure. PR #3877 is in progress; live CLI pre-write display can be missed by the watch stream and must not be claimed as guaranteed. No approval gate or artificial delay.
 
 **P3-26 Seat chat breadcrumb and work-plan bar replace the old header**, medium, build, M
 - Remaining: Compare the existing breadcrumb and work-plan popover against all live FigCraft states at 1280 and 760; 1 seat header implementation remains.
