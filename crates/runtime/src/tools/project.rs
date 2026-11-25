@@ -308,10 +308,9 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."},
-                    "expected_revision": {"type": "integer", "description": "The CWD revision shown in the current Runtime environment context."}
+                    "path": {"type": ["string", "null"], "description": "Project-relative directory. Use null to return to the project root."}
                 },
-                "required": ["path", "expected_revision"],
+                "required": ["path"],
                 "additionalProperties": false
             }),
         );

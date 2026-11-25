@@ -9,6 +9,5 @@ use serde::{Deserialize, Serialize};
 pub struct SeatWorkingDirectory {
     pub project: ProjectId,
     pub seat: SeatId,
-    pub revision: u64,
     pub path: Option<ProjectRelativePath>,
 }
