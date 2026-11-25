@@ -72,14 +72,29 @@ fn render_tool_call_card(
     } else {
         tool_name
     };
-    let name = if let Some(details) = &file_details {
+    let skill_name = (call.name() == "skill")
+        .then(|| call.arguments().get("name").and_then(|name| name.as_str()))
+        .flatten()
+        .filter(|name| !name.trim().is_empty());
+    let name = if let Some(skill_name) = skill_name {
+        let skill_name = bounded_text(
+            &super::credential_redaction::redact_tool_text(&super::without_control_and_bidi(
+                skill_name,
+            )),
+            MAX_TOOL_CARD_PATH_CHARS,
+        );
+        match result.map(ToolResult::outcome) {
+            None => "Using a tool…".to_owned(),
+            Some(hull_core::ToolOutcome::Success { .. }) => format!("Loaded skill · {skill_name}"),
+            _ => format!("Load skill · {skill_name}"),
+        }
+    } else if let Some(details) = &file_details {
         details.title.clone()
     } else if let Some(host) = host_name {
         format!("{host} · {display_tool_name}")
     } else {
         display_tool_name
     };
-    let denied = is_denied_result(result);
     let collapsed_success = !expanded
         && matches!(
             result.map(ToolResult::outcome),
@@ -94,15 +109,25 @@ fn render_tool_call_card(
         None
     };
     let display_name = collapsed_title.as_deref().unwrap_or(&name);
-    let row = if collapsed_success {
-        row::render_collapsed_success_tool_row(
-            display_name,
-            collapsed_success_preview(call.name(), preview),
-            cx,
+    let row_name = if collapsed_success {
+        collapsed_success_preview(call.name(), preview).map_or_else(
+            || display_name.to_owned(),
+            |count| format!("{display_name} · {count}"),
         )
     } else {
-        row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
+        name.clone()
     };
+    let row = row::render_tool_call_row(
+        &row_name,
+        if collapsed_success {
+            None
+        } else {
+            file_details.as_ref()
+        },
+        result,
+        expanded,
+        cx,
+    );
     let action = if expanded { "Hide" } else { "Show" };
     let accessible_title = visible_tool_call_title(display_name, result);
     let accessibility_label = if failed_or_denied {
@@ -131,60 +156,33 @@ fn render_tool_call_card(
                 cx.notify();
             });
         });
-    let button = if collapsed_success {
-        button
-            .w_full()
-            .min_w_0()
-            .max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
-            .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
-            .px(px(crate::theme::spacing::XS))
+    let button = button
+        .w_full()
+        .min_w_0()
+        .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+        .px(px(crate::theme::spacing::XS));
+    let row_width = if render_context.window.bounds().size.width
+        < px(crate::theme::TOOL_ROW_NARROW_BREAKPOINT)
+    {
+        crate::theme::NARROW_TOOL_ROW_MAX_WIDTH
     } else {
-        button
-            .w_full()
-            .min_w_0()
-            .when(failed_or_denied, |this| {
-                this.h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
-            })
-            .when(!expanded && failed_or_denied, |this| {
-                this.pr(px(crate::theme::spacing::XS))
-            })
+        crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH
     };
-    let mut card = div().w_full().py(px(crate::theme::spacing::XS));
-    card = if collapsed_success {
-        card.px(px(crate::theme::spacing::XS))
-            .flex()
-            .justify_center()
-    } else {
-        card.px(px(crate::theme::spacing::MD))
-    };
-    if failed_or_denied {
-        let row_width = if render_context.window.bounds().size.width
-            < px(crate::theme::TOOL_ROW_NARROW_BREAKPOINT)
-        {
-            crate::theme::NARROW_TOOL_ROW_MAX_WIDTH
-        } else {
-            crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH
-        };
-        card = card.max_w(px(row_width + 2.0 * crate::theme::spacing::MD));
-    }
-    card = card.child(button);
+    let mut card = div()
+        .w_full()
+        .max_w(px(row_width))
+        .py(px(crate::theme::spacing::XS))
+        .child(button);
     if expanded {
         let details = tool_result_details_text(result);
         if !details.is_empty() {
-            let result_block = render_tool_result_block(&details, result, cx);
-            let result_card = if denied {
+            card = card.child(
                 div()
                     .w_full()
                     .mt(px(crate::theme::spacing::XS))
-                    .pb(px(crate::theme::spacing::XS))
-                    .child(result_block)
-            } else {
-                div()
-                    .w_full()
-                    .pb(px(crate::theme::spacing::XS))
-                    .child(result_block)
-            };
-            card = card.child(result_card);
+                    .px(px(crate::theme::spacing::MD))
+                    .child(render_tool_result_block(&details, result, cx)),
+            );
         }
     }
     card
@@ -240,7 +238,6 @@ fn sentence_case_tool_name(name: &str) -> String {
 }
 
 fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::App) -> gpui::Div {
-    let denied = is_denied_result(result);
     let failed_or_denied = is_failure_or_denied(result);
     let theme = cx.hull_theme();
     let mut content = div()
@@ -248,12 +245,8 @@ fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::
         .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
-        .px(px(if denied {
-            crate::theme::spacing::MD
-        } else {
-            crate::theme::spacing::SM
-        }))
-        .py(px(crate::theme::spacing::XS))
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::MD))
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);

@@ -5,45 +5,6 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
-pub(super) fn render_collapsed_success_tool_row(
-    name: &str,
-    count: Option<&str>,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let title = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(crate::theme::spacing::ICON_GAP))
-        .child(
-            div().flex_none().child(
-                gpui_component::Icon::new(gpui_component::IconName::Check)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(theme.text_muted),
-            ),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_left()
-                .text_size(px(crate::theme::BODY_SIZE))
-                .font_weight(gpui::FontWeight::NORMAL)
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(title),
-        )
-        .child(
-            div().flex_none().child(
-                gpui_component::Icon::new(gpui_component::IconName::ChevronRight)
-                    .size(px(crate::theme::ICON_SIZE))
-                    .text_color(theme.text_muted),
-            ),
-        )
-}
-
 fn render_tool_card_title(
     name: &str,
     preview: Option<&str>,
@@ -59,11 +20,7 @@ fn render_tool_card_title(
         .items_center()
         .gap(px(crate::theme::spacing::XXS))
         .text_left()
-        .text_size(px(if failed_or_denied {
-            crate::theme::BODY_SIZE
-        } else {
-            crate::theme::META_SIZE
-        }))
+        .text_size(px(crate::theme::BODY_SIZE))
         .font_weight(if failed_or_denied {
             gpui::FontWeight::MEDIUM
         } else {
@@ -100,11 +57,7 @@ pub(super) fn render_tool_call_row(
     } else {
         crate::theme::ICON_SIZE
     };
-    let row_gap = if failed_or_denied {
-        crate::theme::spacing::XS
-    } else {
-        crate::theme::spacing::SM
-    };
+    let row_gap = crate::theme::spacing::ICON_GAP;
     let title_color = if failed_or_denied {
         status_color
     } else {
