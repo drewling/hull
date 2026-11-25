@@ -367,7 +367,11 @@ fn render_profile_action(
             .outline()
             .track_focus(action_focus)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.provider_profiles.observe_row_from_action(index, cx);
+                if let Some(row) = this.provider_profiles.rows.get_mut(index) {
+                    row.feedback = None;
+                }
+                this.provider_profiles.observe_row(index, cx);
+                cx.notify();
             })),
         kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
             let restore_focus = action_focus.clone();
