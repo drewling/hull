@@ -4,7 +4,7 @@ use hull_core::{
     EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
 };
 use hull_core::{
-    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
+    ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue,
     NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceResolution, OccurrenceTiming, ProjectId, ProjectRelativePath, Role,
     RoutineDefinition, RoutineId, RunId, SkipReason, TaskId, Timestamp, WakeId,
@@ -27,58 +27,29 @@ struct DueNominal {
 
 fn append_catch_up_history(
     missed: &[DueNominal],
-    anchor: OccurrenceId,
     cutoff: Option<Timestamp>,
     now: Timestamp,
     history: &mut Vec<Occurrence>,
 ) {
-    let mut coalesced = Vec::<&DueNominal>::new();
-    let flush = |group: &mut Vec<&DueNominal>, history: &mut Vec<Occurrence>| {
-        let (Some(first), Some(last)) = (group.first(), group.last()) else {
-            return;
-        };
-        let key = first.due.nominal.clone();
-        let occurrence = scheduled_history_occurrence(
-            first,
-            now,
-            OccurrenceDisposition::Coalesced {
-                into: anchor,
-                covered: NominalRange {
-                    first: key.clone(),
-                    last: last.due.nominal.clone(),
-                },
-                count: u64::try_from(group.len()).unwrap_or(u64::MAX),
-            },
-        );
-        history.push(occurrence);
-        group.clear();
-    };
-
     for item in missed {
-        match (&item.resolution, item.paused) {
-            (OccurrenceResolution::Resolved { scheduled_for, .. }, false)
-                if cutoff.is_none_or(|cutoff| *scheduled_for >= cutoff) =>
-            {
-                coalesced.push(item);
-            }
-            (resolution, paused) => {
-                flush(&mut coalesced, history);
-                let reason = if paused {
-                    SkipReason::RoutinePaused
-                } else if matches!(resolution, OccurrenceResolution::SkippedGap { .. }) {
-                    SkipReason::DstGap
-                } else {
-                    SkipReason::SupersededByCatchUp
-                };
-                history.push(scheduled_history_occurrence(
-                    item,
-                    now,
-                    OccurrenceDisposition::Skipped { reason },
-                ));
-            }
-        }
+        let reason = if item.paused {
+            SkipReason::RoutinePaused
+        } else if matches!(item.resolution, OccurrenceResolution::SkippedGap { .. }) {
+            SkipReason::DstGap
+        } else if matches!(item.resolution, OccurrenceResolution::Error { .. })
+            || matches!(item.resolution, OccurrenceResolution::Resolved { scheduled_for, .. }
+                if cutoff.is_some_and(|cutoff| scheduled_for < cutoff))
+        {
+            SkipReason::SupersededByCatchUp
+        } else {
+            continue;
+        };
+        history.push(scheduled_history_occurrence(
+            item,
+            now,
+            OccurrenceDisposition::Skipped { reason },
+        ));
     }
-    flush(&mut coalesced, history);
 }
 
 fn scheduled_history_occurrence(
@@ -185,13 +156,7 @@ fn prepare_scheduled_input(
     let anchor = &missed[anchor_index];
     let occurrence_id = OccurrenceId::new();
     let mut history = Vec::new();
-    append_catch_up_history(
-        &missed[..anchor_index],
-        occurrence_id,
-        cutoff,
-        now,
-        &mut history,
-    );
+    append_catch_up_history(&missed[..anchor_index], cutoff, now, &mut history);
 
     let is_candidate = !has_more_due && eligible_anchor == Some(anchor_index);
     let disposition = if is_candidate {
