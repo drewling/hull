@@ -9,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 #[serde(deny_unknown_fields)]
 struct SetWorkingDirectoryArguments {
     path: Option<String>,
-    expected_revision: u64,
 }
 
 pub(crate) async fn set_working_directory(
@@ -49,7 +48,6 @@ pub(crate) async fn set_working_directory(
         run: context.run,
         attempt,
         owner: context.owner,
-        expected_revision: arguments.expected_revision,
         path,
     };
 
@@ -82,10 +80,7 @@ pub(crate) async fn set_working_directory(
             );
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
-                    text: format!(
-                        "Working directory set to {path} (CWD revision {}).",
-                        saved.revision
-                    ),
+                    text: format!("Working directory set to {path}."),
                 }],
             }
         }
@@ -119,14 +114,6 @@ async fn validate_directory(
 
 fn store_error(store_error: &RuntimeError) -> ToolOutcome {
     match store_error {
-        RuntimeError::Store(StoreError::RevisionConflict) => error(
-            "working_directory_revision_conflict",
-            "the working-directory preference changed; use the current CWD revision and retry",
-        ),
-        RuntimeError::Store(StoreError::CommandPayloadConflict) => error(
-            "working_directory_command_conflict",
-            "this command ID was already used with different working-directory arguments",
-        ),
         RuntimeError::Store(
             StoreError::WrongOwner
             | StoreError::ProjectNotFound
