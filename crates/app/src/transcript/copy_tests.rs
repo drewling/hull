@@ -80,6 +80,20 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Copy message ")
+                        && label.ends_with(" from Builder")))
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Copy code block 1 from Builder"))
+        );
     });
     let message_id: &'static str =
         Box::leak(format!("transcript-message-copy-{}", key.suffix()).into_boxed_str());
