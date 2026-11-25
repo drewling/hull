@@ -35,14 +35,6 @@ async fn instruction_loaders_do_not_adopt_a_replaced_project_root() {
 }
 
 #[test]
-fn environment_context_exposes_working_directory_revision_for_cas() {
-    let environment = environment_layer(Some(Path::new("/project/apps/api")), 7);
-
-    assert!(environment.contains("CWD: /project/apps/api"));
-    assert!(environment.contains("CWD revision: 7"));
-}
-
-#[test]
 fn prompt_layers_keep_stable_order_and_mark_local_counts_unavailable() {
     let seat = layer(PromptLayerKind::Seat, None, "seat".into(), false);
     let global = layer(

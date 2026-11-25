@@ -112,7 +112,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
             (
                 "set-cwd",
                 "project.set_working_directory",
-                serde_json::json!({"path":"work", "expected_revision":0}),
+                serde_json::json!({"path":"work"}),
             ),
             (
                 "save-plan",

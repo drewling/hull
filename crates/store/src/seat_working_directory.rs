@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 struct WorkingDirectoryChange {
     project: ProjectId,
     seat: SeatId,
-    expected_revision: u64,
     path: Option<ProjectRelativePath>,
 }
 
@@ -22,7 +21,6 @@ pub struct SetSeatWorkingDirectoryForRunInput {
     pub run: RunId,
     pub attempt: AttemptId,
     pub owner: SeatId,
-    pub expected_revision: u64,
     pub path: Option<ProjectRelativePath>,
 }
 
@@ -50,7 +48,7 @@ impl Store {
     /// and validating the path against the project filesystem.
     ///
     /// # Errors
-    /// Returns an error when the run/project/owner is invalid, the expected revision is stale, or persistence fails.
+    /// Returns an error when the run/project/owner is invalid or persistence fails.
     pub fn set_seat_working_directory_for_run(
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
@@ -67,7 +65,6 @@ impl Store {
                 WorkingDirectoryChange {
                     project,
                     seat,
-                    expected_revision: input.expected_revision,
                     path: input.path,
                 },
             )
@@ -90,24 +87,12 @@ fn set_working_directory_in_transaction(
     transaction: rusqlite::Transaction<'_>,
     change: WorkingDirectoryChange,
 ) -> Result<SeatWorkingDirectory, StoreError> {
-    let current = load_working_directory(&transaction, change.project, change.seat)?;
-    if current.revision != change.expected_revision {
-        return Err(StoreError::RevisionConflict);
-    }
-    let revision = current
-        .revision
-        .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
-    let revision_sql = i64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let path_text = change.path.as_ref().map(ProjectRelativePath::as_str);
     let changed = transaction.execute(
-        "UPDATE seats SET working_directory_revision=?3,working_directory_path=?4
-         WHERE project_id=?1 AND id=?2",
+        "UPDATE seats SET working_directory_path=?3 WHERE project_id=?1 AND id=?2",
         params![
             change.project.to_string(),
             change.seat.to_string(),
-            revision_sql,
             path_text
         ],
     )?;
@@ -118,7 +103,6 @@ fn set_working_directory_in_transaction(
     let working_directory = SeatWorkingDirectory {
         project: change.project,
         seat: change.seat,
-        revision,
         path: change.path,
     };
     transaction.commit()?;
@@ -130,19 +114,16 @@ fn load_working_directory(
     project: ProjectId,
     seat: SeatId,
 ) -> Result<SeatWorkingDirectory, StoreError> {
-    let row: Option<(i64, Option<String>)> = connection
+    let row: Option<Option<String>> = connection
         .query_row(
-            "SELECT working_directory_revision,working_directory_path
-             FROM seats WHERE project_id=?1 AND id=?2",
+            "SELECT working_directory_path FROM seats WHERE project_id=?1 AND id=?2",
             params![project.to_string(), seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((revision, path)) = row else {
+    let Some(path) = row else {
         return Err(StoreError::SeatNotFound);
     };
-    let revision = u64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let path = path
         .map(ProjectRelativePath::new)
         .transpose()
@@ -150,7 +131,6 @@ fn load_working_directory(
     Ok(SeatWorkingDirectory {
         project,
         seat,
-        revision,
         path,
     })
 }
@@ -211,7 +191,6 @@ mod tests {
             run,
             attempt,
             owner: seat,
-            expected_revision: 0,
             path: Some(ProjectRelativePath::new("apps/worker").unwrap()),
         };
         let changed = store
@@ -219,15 +198,9 @@ mod tests {
             .unwrap();
         assert_eq!(changed.project, project);
         assert_eq!(changed.seat, seat);
-        assert_eq!(changed.revision, 1);
         assert_eq!(changed.path, input.path);
-        assert!(matches!(
-            store.set_seat_working_directory_for_run(input.clone()),
-            Err(StoreError::RevisionConflict)
-        ));
         let wrong_attempt = SetSeatWorkingDirectoryForRunInput {
             attempt: attempt.next().unwrap(),
-            expected_revision: changed.revision,
             ..input.clone()
         };
         assert!(matches!(
