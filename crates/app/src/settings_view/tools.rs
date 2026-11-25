@@ -7,21 +7,57 @@ use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 impl SettingsView {
     pub(super) fn render_tools(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let (files, team): (Vec<_>, Vec<_>) = self.builtin_tools.iter().partition(|name| {
-            matches!(
-                name.as_str(),
-                "shell"
-                    | "web_search"
-                    | "web_fetch"
-                    | "project.read_file"
-                    | "project.write_file"
-                    | "project.edit"
-                    | "project.apply_patch"
-                    | "project.grep"
-                    | "project.glob"
-                    | "project.list_dir"
-                    | "project.set_working_directory"
-            )
+        let files_order = [
+            "project.read_file",
+            "project.write_file",
+            "project.edit",
+            "project.apply_patch",
+            "project.grep",
+            "project.glob",
+            "project.list_dir",
+            "shell",
+            "skill",
+            "github_skill_install",
+            "web_search",
+            "web_fetch",
+            "todo",
+        ];
+        let team_order = [
+            "send_message",
+            "project.ask_user",
+            "answer_decision",
+            "list_projects",
+            "project.list_seats",
+            "project.list_active_work",
+            "project.read_task_result",
+            "project.read_work_outcome",
+            "project.create_seat",
+            "project.rename_seat",
+            "project.create_pod",
+            "project.rename_pod",
+            "project.set_seat_pod",
+            "project.set_working_directory",
+            "project.update_lead_seat_instructions",
+            "project.create_mission",
+            "project.list_missions",
+            "project.create_slice",
+            "project.create_routine",
+            "project.create_own_routine",
+            "project.list_own_routines",
+            "project.cancel_own_routine",
+            "project.complete_work",
+            "project.cancel_work",
+        ];
+        let (mut files, mut team): (Vec<_>, Vec<_>) = self
+            .builtin_tools
+            .iter()
+            .partition(|name| files_order.contains(&name.as_str()));
+        files.sort_by_key(|name| files_order.iter().position(|item| *item == name.as_str()));
+        team.sort_by_key(|name| {
+            team_order
+                .iter()
+                .position(|item| *item == name.as_str())
+                .unwrap_or(usize::MAX)
         });
         let column = |title: &'static str, names: Vec<&String>| {
             div()
