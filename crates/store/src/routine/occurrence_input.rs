@@ -11,14 +11,15 @@ use hull_core::{
 
 const MAX_SCHEDULED_HISTORY_ROWS: usize = 128;
 
-pub(super) fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<(), StoreError> {
+pub(super) fn validate_run_now_occurrence(
+    input: &RunRoutineNowInput,
+) -> Result<hull_core::CommandId, StoreError> {
     let occurrence = &input.occurrence;
+    let OccurrenceKey::RunNow { command } = occurrence.key else {
+        return Err(StoreError::InvalidRoutine);
+    };
     if occurrence.routine != input.routine
         || occurrence.routine_revision != input.expected_revision
-        || occurrence.key
-            != (OccurrenceKey::RunNow {
-                command: input.command_id,
-            })
         || occurrence.timing
             != (OccurrenceTiming::RunNow {
                 requested_at: input.requested_at,
@@ -32,7 +33,8 @@ pub(super) fn validate_run_now_occurrence(input: &RunRoutineNowInput) -> Result<
     }
     occurrence
         .validate()
-        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))
+        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
+    Ok(command)
 }
 
 fn validate_scheduled_history(
