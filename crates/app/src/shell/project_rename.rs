@@ -49,6 +49,7 @@ pub(super) fn project_rename_overlay(
                             Button::new("cancel-project-rename")
                                 .label("Cancel")
                                 .ghost()
+                                .disabled(saving)
                                 .on_click(move |_, _, cx| {
                                     // The view or window may already be closed.
                                     cancel_shell
