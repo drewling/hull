@@ -39,8 +39,7 @@ fn validate_scheduled_history(
     input: &AdmitScheduledOccurrenceInput,
     anchor_key: &NominalScheduledOccurrenceKey,
 ) -> Result<(), StoreError> {
-    for (index, record) in input.history.iter().enumerate() {
-        let occurrence = &record.occurrence;
+    for (index, occurrence) in input.history.iter().enumerate() {
         let OccurrenceKey::Scheduled(key) = &occurrence.key else {
             return Err(StoreError::InvalidRoutine);
         };
@@ -48,9 +47,9 @@ fn validate_scheduled_history(
             || occurrence.routine != input.routine
             || occurrence.routine_revision != input.expected_revision
             || !nominal_key_precedes(key, anchor_key)
-            || input.history[..index].iter().any(|prior| {
-                prior.occurrence.id == occurrence.id || prior.occurrence.key == occurrence.key
-            })
+            || input.history[..index]
+                .iter()
+                .any(|prior| prior.id == occurrence.id || prior.key == occurrence.key)
         {
             return Err(StoreError::InvalidRoutine);
         }
@@ -228,7 +227,7 @@ pub(super) fn validate_scheduled_occurrence_definition(
     if !scheduled_nominal_matches(&input.expected_due.nominal, definition)
         || !scheduled_nominal_matches(anchor_key, definition)
         || input.history.iter().any(|record| {
-            let OccurrenceKey::Scheduled(key) = &record.occurrence.key else {
+            let OccurrenceKey::Scheduled(key) = &record.key else {
                 return true;
             };
             !scheduled_nominal_matches(key, definition)

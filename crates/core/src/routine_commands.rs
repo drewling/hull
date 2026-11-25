@@ -94,7 +94,6 @@ pub struct RunRoutineNowInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitScheduledOccurrenceInput {
-    pub command_id: CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub expected_due: NextDue,
@@ -102,12 +101,5 @@ pub struct AdmitScheduledOccurrenceInput {
     pub scheduled_at: Timestamp,
     pub occurrence: Occurrence,
     /// Bounded missed-key history committed with the admitted or catch-up anchor occurrence.
-    pub history: Vec<ScheduledOccurrenceHistory>,
-}
-
-/// One frozen history row attached to a scheduled admission transaction.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ScheduledOccurrenceHistory {
-    pub command_id: CommandId,
-    pub occurrence: Occurrence,
+    pub history: Vec<Occurrence>,
 }

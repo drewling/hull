@@ -284,7 +284,6 @@ fn scheduled_input(
     scheduled_at: Timestamp,
 ) -> AdmitScheduledOccurrenceInput {
     AdmitScheduledOccurrenceInput {
-        command_id: CommandId::new(),
         routine: fixture.input.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
