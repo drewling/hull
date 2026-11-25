@@ -1032,11 +1032,6 @@ pub(super) fn message_text(message: &Message) -> String {
     } else {
         parts.join("\n")
     };
-    if message.role() == Role::System
-        && let Some(display_copy) = hull_runtime::session_start_context_display_copy(&text)
-    {
-        return display_copy;
-    }
     if message.role() == Role::Tool {
         let urls_redacted = redact_embedded_urls(&text);
         credential_redaction::redact_tool_text(&urls_redacted)

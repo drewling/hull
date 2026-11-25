@@ -95,7 +95,6 @@ mod work_evidence_pages;
 mod workflows;
 pub use generation_activation::is_default_seat_system_message;
 pub use generation_commands::PreparedWorkDelivery;
-pub use hooks::session_start_context_display_copy;
 pub use host_config::{
     ConfiguredRouteSummary, HostMcpConfigError, HostProviderConfigError, HostProviderRouteSettings,
     HostProviderRoutes, OAuthRouteProfile, OpenHostRuntime, OpenHostRuntimeError,

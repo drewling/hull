@@ -4,6 +4,84 @@ use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ProjectId, RunTarget, SeatId, TranscriptCursor};
 use hull_runtime::{NewRun, Runtime, Store};
 
+#[gpui::test]
+async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Host,
+            seat: SeatId::HULL_LEAD,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    let system = Message::new(
+        MessageId::new(),
+        Role::System,
+        vec![ContentBlock::Text {
+            text: "Internal system prompt".into(),
+        }],
+    );
+    let answer = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text {
+            text: "Visible answer".into(),
+        }],
+    );
+    for message in [&system, &answer] {
+        store
+            .append_transcript(run, AttemptId::FIRST, message)
+            .unwrap();
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
+        .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.message().id() == answer.id())
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.contains("Internal system prompt")
+                    || label.contains("from System")))
+        );
+        assert!(
+            !view
+                .read(cx)
+                .rows
+                .iter()
+                .any(|row| row.message().id() == system.id())
+        );
+    });
+    assert!(
+        store
+            .transcripts_for_run(run)
+            .unwrap()
+            .iter()
+            .any(|entry| entry.message == system)
+    );
+}
+
 fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
     store
         .begin_run(&NewRun {
