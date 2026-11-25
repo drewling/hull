@@ -554,7 +554,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
 - [x] `hull -p` pipe mode works headless: 17 focused CLI tests passed on `23bdd6db`, including a local mock provider, piped context and a second turn.
 - [ ] Voice dictation works with the `voice` feature on. Missing-model and existing-model-no-network tests passed; actual microphone dictation was not exercised.
-- [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
+- [x] The manual pre-release `smoke.sh --real-model` passed on `12b72e96b` using OpenAI `gpt-6-luna`, low effort, with a signed CLI and scratch data. Evidence: `/Users/light/.openrig/evidence/hull/qitem-20261125085303-f22a7d27dc8a22ec/smoke.log` (P4-03).
 
 **Docs and repo hygiene**
 - [x] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
