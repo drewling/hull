@@ -118,7 +118,6 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
             StoreError::WrongOwner
             | StoreError::ProjectNotFound
             | StoreError::RunNotFound
-            | StoreError::AttemptNotFound
             | StoreError::InvalidTransition,
         ) => error(
             "working_directory_not_authorized",

@@ -98,7 +98,6 @@ fn read_failure(error: &RuntimeError) -> ToolOutcome {
             | StoreError::TodoNotAuthorized
             | StoreError::WrongOwner
             | StoreError::RunNotFound
-            | StoreError::AttemptNotFound
             | StoreError::InvalidTransition,
         ) => tool_error(
             "not_authorized",
