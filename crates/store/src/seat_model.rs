@@ -83,40 +83,33 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let current = load_selection(&transaction, project, seat)?;
-            if current.revision != expected_revision {
+            let mut selection = load_selection(&transaction, project, seat)?;
+            if selection.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
             let busy = seat_has_active_work(&transaction, project, seat)?;
-            let same_as_current = current.current == target;
-            let (next_current, next_pending) = if same_as_current {
-                (current.current.clone(), None)
+            if selection.current == target {
+                selection.pending = None;
             } else if busy {
-                (current.current.clone(), Some(target))
+                selection.pending = Some(target);
             } else {
-                (target, None)
-            };
-            let revision = current
+                selection.current = target;
+                selection.pending = None;
+            }
+            selection.revision = selection
                 .revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
+            selection.pending_failed = false;
             persist_selection(
                 &transaction,
                 project,
                 seat,
-                revision,
-                &next_current,
-                next_pending.as_ref(),
+                selection.revision,
+                &selection.current,
+                selection.pending.as_ref(),
                 false,
             )?;
-            let selection = SeatModelSelection {
-                project,
-                seat,
-                revision,
-                current: next_current,
-                pending: next_pending,
-                pending_failed: false,
-            };
             transaction.commit()?;
             Ok(selection)
         })
