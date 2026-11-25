@@ -56,7 +56,7 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     );
     assert_eq!(
         runtime
-            .load_image_attachments(&[message.clone()])
+            .load_image_attachments(std::slice::from_ref(&message))
             .await
             .unwrap(),
         vec![(artifact.clone(), bytes)]
