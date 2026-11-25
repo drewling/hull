@@ -28,8 +28,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window,
-    WindowAppearance, div, prelude::FluentBuilder as _, px,
+    ParentElement, Pixels, Render, ScrollHandle, Styled, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use hull_core::ProjectId;
 use hull_core::ProjectListItem;
@@ -54,8 +54,6 @@ pub(crate) enum SidebarEvent {
     OpenSettings,
     ShowAwayBriefing,
     SetAway(bool),
-    SetAppearance(Option<WindowAppearance>),
-    ToggleIncreaseContrast,
     ProjectListLoaded,
     ProjectListFailed,
     ProjectsChanged(Vec<ProjectId>),
@@ -113,8 +111,6 @@ pub(crate) struct SidebarProps {
     pub away: AwayFooterState,
     pub command_busy: bool,
     pub notice: Option<String>,
-    pub appearance: Option<WindowAppearance>,
-    pub increase_contrast: bool,
     pub switcher_active: bool,
 }
 
