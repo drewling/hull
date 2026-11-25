@@ -1,4 +1,5 @@
 use super::*;
+use hull_core::ContentBlock;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
