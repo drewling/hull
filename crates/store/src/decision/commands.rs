@@ -38,7 +38,8 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let context = crate::load_run_context(&transaction, input.run)?;
+            let run = crate::load_run(&transaction, input.run)?;
+            let context = &run.context;
             let project = context.project().ok_or(StoreError::ProjectNotFound)?;
             let request = &input.decision;
             if request.state != DecisionState::Open
@@ -72,14 +73,9 @@ impl Store {
                 .validate()
                 .map_err(|_| StoreError::InvalidDecision)?;
             crate::validate_seat_membership(&transaction, project, input.owner)?;
-            let attempt_project = crate::validate_run_attempt_owner(
-                &transaction,
-                input.run,
-                input.attempt,
-                input.owner,
-            )?;
-            if attempt_project != project {
-                return Err(StoreError::ProjectNotFound);
+            crate::runs::validate_live_run(&transaction, &run, input.owner)?;
+            if run.attempt != input.attempt {
+                return Err(StoreError::WrongOwner);
             }
 
             if request.scope != DecisionScope::Project(Scope::of_project(project)) {
@@ -87,7 +83,7 @@ impl Store {
             }
             crate::validate_scope_parents(&transaction, &Scope::of_project(project))?;
 
-            crate::runs::end_run(&transaction, &context, RunState::Interrupted, None)?;
+            crate::runs::end_run(&transaction, context, RunState::Interrupted, None)?;
             let snapshot = DecisionSnapshot {
                 request: request.clone(),
                 blocker_pin: None,
