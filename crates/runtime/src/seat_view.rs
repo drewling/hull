@@ -108,7 +108,6 @@ impl Runtime {
         project: ProjectId,
         seat: SeatId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_change(Some(project), None, move |store| {
             store.clear_transcript_context(project, seat)
         })
@@ -192,7 +191,6 @@ impl Runtime {
         &self,
         input: EnsureNativeSeatForStart,
     ) -> Result<SeatId, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let store_input = StoreEnsureNativeSeatInput {
             project: input.project,
             candidate: input.candidate_seat,
