@@ -528,24 +528,8 @@ mod accessibility_tests {
         .await;
         window.simulate_keystrokes("escape");
         frame(window);
-        // Shift-Tab from Reset reaches Forget, whose confirmation replaces the button.
-        window.simulate_keystrokes("shift-tab space");
-        crate::notification_test_support::wait_for_rendered_view(
-            window,
-            std::time::Duration::from_secs(5),
-            |items| {
-                items.iter().any(|item| item.label() == Some("Confirm"))
-                    && !items.iter().any(|item| item.label() == Some("Forget"))
-            },
-        )
-        .await;
-        frame(window);
-        window.simulate_keystrokes("tab enter");
-        for _ in 0..3 {
-            frame(window);
-        }
-        // Cancelling returns focus to Forget, so Tab goes on to Reset.
-        window.simulate_keystrokes("tab space");
+        // Shift-Tab from Reset reaches the direct Forget action without activating it.
+        window.simulate_keystrokes("shift-tab tab space");
         crate::notification_test_support::wait_for_rendered_view(
             window,
             std::time::Duration::from_secs(5),
