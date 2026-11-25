@@ -70,6 +70,22 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     )
     .unwrap();
     assert!(runtime.load_image_attachments(&[message]).await.is_err());
+    let jpeg = vec![0xff, 0xd8, 0xff, 0];
+    let artifact = runtime
+        .write_image_attachment(jpeg.clone(), "image/jpeg".into())
+        .await
+        .unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Image {
+            artifact: artifact.clone(),
+        }],
+    );
+    assert_eq!(
+        runtime.load_image_attachments(&[message]).await.unwrap(),
+        vec![(artifact, jpeg)]
+    );
     assert!(
         runtime
             .write_image_attachment(b"not png".to_vec(), "image/png".into())
