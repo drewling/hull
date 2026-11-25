@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot,
-    TaskId, Timestamp, TranscriptCursor, TranscriptJsonFragment, TranscriptPage,
+    Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot, TaskId,
+    Timestamp, TranscriptCursor, TranscriptJsonFragment, TranscriptPage,
 };
 use hull_store::EnsureNativeSeatInput as StoreEnsureNativeSeatInput;
 
@@ -15,8 +15,6 @@ pub use run_handle::{RunDeltas, RunHandle};
 /// Request to reuse or provision the seat for one Start request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EnsureNativeSeatForStart {
-    /// Stable across retries of the same Start request.
-    pub request_id: CommandId,
     pub project: ProjectId,
     /// Frozen fallback seat ID used only when a native seat must be created.
     pub candidate_seat: SeatId,

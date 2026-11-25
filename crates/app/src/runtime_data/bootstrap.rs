@@ -28,8 +28,8 @@ pub(crate) use decisions::{AnswerSubmissionError, InboxQuery};
 use hull_core::CreateWorkInput;
 use hull_core::ProjectListPage;
 use hull_core::{
-    AttemptId, CommandId, Message, ProjectId, RunId, RunState, Scope, SeatId,
-    SeatView as RuntimeSeatView, TaskId,
+    AttemptId, Message, ProjectId, RunId, RunState, Scope, SeatId, SeatView as RuntimeSeatView,
+    TaskId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
@@ -62,7 +62,6 @@ pub const MAX_ACTIVE_READS: usize = 4;
 #[derive(Clone)]
 pub(crate) struct WorkStartPlan {
     pub create: CreateWorkInput,
-    pub seat_request_id: CommandId,
     pub explicit_seat: Option<SeatId>,
     pub authored_message: Message,
     pub run: RunId,
@@ -434,7 +433,6 @@ impl RuntimeProjectData {
                     owner: seat.seat,
                     source_revision: None,
                 },
-                seat_request_id: CommandId::new(),
                 explicit_seat: Some(seat.seat),
                 authored_message,
                 run,
@@ -568,7 +566,6 @@ impl RuntimeProjectData {
         }
         let runtime = context.runtime;
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
-            request_id: plan.seat_request_id,
             project,
             candidate_seat: plan.create.owner,
             explicitly_selected_seat: plan.explicit_seat,
