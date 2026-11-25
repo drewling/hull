@@ -1,8 +1,7 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{
-    detail_header, empty_state, main_region, new_work_started_notice, project_rename_overlay,
-    sidebar_overlay,
+    detail_header, empty_state, main_region, new_work_started_notice, sidebar_overlay,
 };
 use super::*;
 use crate::components::{loading_state, page_title};
@@ -118,7 +117,7 @@ impl Render for AppShell {
             root = root.child(new_work_started_notice(&notices.join("\n"), cx));
         }
         if self.rename_project.is_some() {
-            root = root.child(project_rename_overlay(
+            root = root.child(super::project_rename::project_rename_overlay(
                 &self.rename_input,
                 cx.entity().downgrade(),
                 self.project_notice.as_deref(),
