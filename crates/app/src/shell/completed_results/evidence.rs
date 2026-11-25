@@ -96,7 +96,13 @@ impl CompletedResults {
                                 format!("{}: {text}", sender.trim())
                             });
                         }
-                        Err(_) => state.error = true,
+                        Err(error) => {
+                            state.error = Some(if error.is_revision_conflict() {
+                                ContinuationError::Changed
+                            } else {
+                                ContinuationError::Request
+                            });
+                        }
                     }
                     cx.notify();
                 })
@@ -124,6 +130,11 @@ impl CompletedResults {
         };
         let path = artifact.path.as_str();
         let conversation = path.contains("/work-evidence/");
+        let unsupported = !conversation
+            && artifact
+                .media_type
+                .as_deref()
+                .is_some_and(|media_type| !media_type.starts_with("text/"));
         let name = crate::transcript::without_control_and_bidi(if conversation {
             "Conversation evidence"
         } else {
@@ -178,6 +189,14 @@ impl CompletedResults {
                     if selected {
                         results.evidence_artifact = None;
                         cx.notify();
+                    } else if unsupported {
+                        results.evidence_artifact = Some(EvidenceArtifactContinuation {
+                            selection: Some(selection),
+                            text: Some("This file type can’t be previewed.".to_owned()),
+                            visible_chars: EVIDENCE_PAGE_CHARS,
+                            ..EvidenceArtifactContinuation::default()
+                        });
+                        cx.notify();
                     } else {
                         results.load_evidence(&task_item, index, cx);
                     }
@@ -228,7 +247,7 @@ impl CompletedResults {
                     );
                 }
             }
-            if state.error {
+            if let Some(error) = state.error {
                 let weak = shell.clone();
                 let task_item = item.clone();
                 content = content.child(
@@ -250,7 +269,11 @@ impl CompletedResults {
                                 .on_click(move |_, _, cx| {
                                     let task_item = task_item.clone();
                                     weak.update(cx, move |results, cx| {
-                                        results.load_evidence(&task_item, index, cx)
+                                        if error == ContinuationError::Changed {
+                                            results.refresh(cx);
+                                        } else {
+                                            results.load_evidence(&task_item, index, cx);
+                                        }
                                     })
                                     .ok();
                                 }),
