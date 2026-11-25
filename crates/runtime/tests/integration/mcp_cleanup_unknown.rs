@@ -50,7 +50,7 @@ finally:
 "#;
 
 #[tokio::test]
-async fn runtime_reports_unconfirmed_cleanup_after_mcp_discovery_failure() {
+async fn runtime_reports_discovery_failure_and_closes_candidate() {
     let scratch = tempfile::tempdir().unwrap();
     let gate = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let project = ProjectId::new();
@@ -72,7 +72,7 @@ async fn runtime_reports_unconfirmed_cleanup_after_mcp_discovery_failure() {
     assert_eq!(failures[0].server, "fixture");
     assert_eq!(
         failures[0].reason,
-        "MCP server discovery failed and candidate cleanup could not be confirmed"
+        "MCP discovery failed: MCP tool discovery failed"
     );
 }
 
