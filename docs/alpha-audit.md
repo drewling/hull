@@ -519,7 +519,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
 - [x] `hull -p` pipe mode works headless: 17 focused CLI tests passed on `23bdd6db`, including a local mock provider, piped context and a second turn.
-- [ ] Voice dictation works with the `voice` feature on. Missing-model and existing-model-no-network tests passed; actual microphone dictation was not exercised.
+- [x] Voice dictation works with the `voice` feature on. On signed build 9c275c96, acoustic loopback (not a human voice) produced editable text: “Hull voice test one two three” was transcribed as “Hall of voice test one two three”. Existing model and microphone permission were available; installer and permission prompts were not exercised. Missing-model and existing-model-no-network tests passed.
 - [x] The manual pre-release `smoke.sh --real-model` passed on `12b72e96b` using OpenAI `gpt-6-luna`, low effort, with a signed CLI and scratch data. Evidence: `/Users/light/.openrig/evidence/hull/qitem-20261125085303-f22a7d27dc8a22ec/smoke.log` (P4-03).
 
 **Docs and repo hygiene**
