@@ -78,6 +78,7 @@ impl Runtime {
         revision: u64,
         enabled: bool,
     ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
             store.set_profile_learning(revision, enabled)
         })
@@ -94,6 +95,7 @@ impl Runtime {
         revision: u64,
         evidence: EventId,
     ) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
             store.forget_profile_evidence(revision, evidence)
         })
@@ -106,6 +108,7 @@ impl Runtime {
     /// # Errors
     /// Returns an error for a stale revision, shutdown or Store failure.
     pub async fn reset_user_profile(&self, revision: u64) -> Result<(), RuntimeError> {
+        let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| store.reset_user_profile(revision))
             .await
     }
