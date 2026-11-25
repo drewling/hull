@@ -165,8 +165,6 @@ pub enum StoreError {
     InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
-    #[error("seat already exists")]
-    SeatAlreadyExists,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
     #[error("seat name must be non-empty and contain no control characters")]
@@ -179,8 +177,6 @@ pub enum StoreError {
     ProjectLeadUnavailable,
     #[error("pod does not belong to the requested project")]
     PodNotFound,
-    #[error("pod ID already exists")]
-    PodAlreadyExists,
     #[error("pod name already exists in the project")]
     PodNameAlreadyExists,
     #[error(

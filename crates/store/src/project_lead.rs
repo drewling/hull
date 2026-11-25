@@ -115,7 +115,7 @@ fn provision_lead(
             |row| row.get(0),
         )?;
         if seat_exists {
-            return Err(StoreError::SeatAlreadyExists);
+            return Err(StoreError::Conflict("seat already exists"));
         }
         let model = initial_model
             .map(|route| {
