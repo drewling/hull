@@ -92,13 +92,8 @@ fn validate_declaration(
     project: ProjectId,
 ) -> Result<(), StoreError> {
     validate_work_not_cancelled(transaction, declaration.task)?;
-    validate_active_declaration(transaction, declaration, project)?;
-    let already_declared: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND outcome_revision IS NOT NULL)",
-        [declaration.task.to_string()],
-        |row| row.get(0),
-    )?;
-    if already_declared {
+    let (completed, _) = validate_active_declaration(transaction, declaration, project)?;
+    if completed {
         return Err(StoreError::InvalidTransition);
     }
     crate::work_validation::persist_work_evidence(
@@ -114,7 +109,7 @@ fn validate_active_declaration(
     transaction: &rusqlite::Transaction<'_>,
     declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
-) -> Result<(), StoreError> {
+) -> Result<(bool, bool), StoreError> {
     let run_project = validate_run_attempt_owner(
         transaction,
         declaration.run,
@@ -140,15 +135,15 @@ fn validate_active_declaration(
     {
         return Err(StoreError::WrongOwner);
     }
-    let pending_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
+    let state: Option<(bool, bool, bool)> = transaction.query_row(
+        "SELECT owner IS NOT NULL AND state='pending', outcome_revision IS NOT NULL, cancellation_revision IS NOT NULL FROM tasks WHERE id=?1",
         [declaration.task.to_string()],
-        |row| row.get(0),
-    )?;
-    if pending_count != 1 {
-        return Err(StoreError::WorkIncomplete);
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional()?;
+    match state {
+        Some((true, completed, cancelled)) => Ok((completed, cancelled)),
+        _ => Err(StoreError::WorkIncomplete),
     }
-    Ok(())
 }
 
 fn persist_declaration(
