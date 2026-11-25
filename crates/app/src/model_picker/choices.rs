@@ -110,7 +110,11 @@ fn retain_latest_models(
     let mut pending_heading = None;
     choices.retain_mut(|choice| {
         let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route))) if Some(route.route_id.as_str()) == selected_route);
-        if choice.selected || saved || identity(choice).is_none_or(|item| latest.contains(&item)) {
+        if choice.selected
+            || saved
+            || choice.tags.contains(&ModelTag::Active)
+            || identity(choice).is_none_or(|item| latest.contains(&item))
+        {
             if choice.heading.is_none() { choice.heading = pending_heading.take(); } else { pending_heading = None; }
             true
         } else {
