@@ -19,16 +19,16 @@ Below the compact breakpoint the detail replaces the list with a back control; c
 | State | What shows |
 |---|---|
 | Loading | Skeleton rows; header and tabs real. |
-| Empty | Per tab, with the Inbox icon: "Nothing waiting on you" / "Questions routed to you will appear here."; "No answered decisions yet" / "Completed decisions will appear here." |
-| Error | "Could not load Inbox" with Retry in place of the list; "Inbox connection stopped" uses the same Retry. |
-| Refresh failed | Keep loaded rows; muted line under the header "Could not refresh Inbox. Showing your last loaded items." |
+| Empty | Per tab, with the Inbox icon: "Nothing waiting on you" / "Questions for you will appear here."; "No answered decisions yet" / "Completed decisions will appear here." |
+| Error | With no rows, show “Couldn’t refresh the Inbox.” with Retry; a stopped executor says “Hull is disconnected. Reconnect to continue.” |
+| Refresh failed | Keep loaded rows; line under the header “Couldn’t refresh the Inbox. Showing your last loaded items.” with a filled Retry button. |
 | More questions | Ghost "Load more" below the list; a failed page uses the refresh error. The list scrolls alone. |
-| Disconnected, busy, out of date | Existing copy; the draft is kept and says so. |
 | Row | Question (one line, full text in tooltip), age on the right (faint), subtitle "requester · summary", or "Hull is handling this" on handling rows. No status dot on idle or waiting rows; a status dot is reserved for running work (alpha audit rule). Same height for all rows; Answered rows quieter. |
 | Handling | Waiting ends with collapsed "Hull is handling N" when N is nonzero. Expand to read-only questions; selecting one shows its detail and choices without Answer. The Inbox badge counts only questions waiting on the user. |
 | Nothing chosen | No default answer: no row selected and Answer disabled until click, Enter or Space on a focused choice, digit, or typing. Cmd-Return without an answer shows "Choose an answer". Disabled label "Answer". |
 | Recommended | Agent-recommended row is marked "Recommended" with a one-line reason, still unselected. A pure acknowledgement ("Got it") may be the focused primary but needs a click or Enter. |
-| Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An answer with an unknown outcome offers Retry with the draft kept and never claims failure. |
+| Answer source | One source is submitted. Picking a choice keeps an unsent custom draft untouched; typing in the editor clears the choice; empty editor and no choice disables Answer. Draft survives errors and switching questions. Focus alone never changes the source. An ordinary or unknown send failure shows one “Couldn’t send answer.” with explicit Retry and a retained draft. Retry reads the current decision first; it does not resend when already Answered, and reuses the same command only when the original question is still Open and unchanged. No answer or message is replayed automatically. While a command is in progress, keep its choice and draft visible with read-only inputs, dim choices and dictation, and use the branded inline spinner with disabled actions. A definitive rejection clears the pending command so the answer can be reviewed after refresh.
+| Read retry | Retry on an Inbox refresh error reads Inbox data only and never repeats a pending answer or other write. Answer Retry has the separate current-decision check above. |
 | Long content | Question wraps in detail; choice labels wrap and the row grows; the radio stays top aligned. |
 
 ## Keys

@@ -2,7 +2,11 @@ use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{CONTROL_HEIGHT, ICON_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE,
+    INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH,
+    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+};
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
 use gpui_kit::TestSupportExt;
@@ -15,37 +19,7 @@ impl DecisionsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut content = div()
-            .id("inline-question-content")
-            .debug_selector({
-                let decision = self.state.selected;
-                move || format!("inline-question-{decision:?}")
-            })
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM));
-        if let Some(message) = &self.state.answer_confirmation {
-            content = content.child(presentation::render_answer_confirmation(message, cx));
-        }
-        if let Some(snapshot) = self.state.selected().cloned() {
-            content = self.render_selected_detail(content, &snapshot, window, cx);
-            if !self.state.can_answer() && self.state.pending_answer.is_none() {
-                content = content.child(div().text_color(cx.hull_theme().text_muted).child(
-                    match snapshot.request.state {
-                        hull_core::DecisionState::Open => "Waiting elsewhere",
-                        hull_core::DecisionState::Answered => "Answered",
-                        hull_core::DecisionState::Cancelled => "Question cancelled",
-                    },
-                ));
-            }
-        } else if self.direct_decision_loading.is_some() {
-            content = content.child(loading_state("Loading question…", cx));
-        }
-        if self.state.can_answer() {
-            content = content.child(self.render_answer_footer(cx));
-        }
-        content = self.render_detail_status(content, cx);
+        let content = self.render_inline_answer_content(window, cx);
         div()
             .w_full()
             .key_context("Inbox")
@@ -75,6 +49,53 @@ impl DecisionsView {
             }))
             .child(content)
             .children(self.render_triage_retry(cx))
+    }
+
+    fn render_inline_answer_content(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut content = div()
+            .id("inline-question-content")
+            .debug_selector({
+                let decision = self.state.selected;
+                move || format!("inline-question-{decision:?}")
+            })
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM));
+        if let Some(message) = &self.state.answer_confirmation {
+            content = content.child(presentation::render_answer_confirmation(message, cx));
+        }
+        if let Some(snapshot) = self.state.selected().cloned() {
+            content = self.render_selected_detail(content, &snapshot, window, cx);
+            let selected_command_pending = self.state.selected_has_pending_answer()
+                && self.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.state == hull_core::DecisionState::Open
+                });
+            if !self.state.can_answer() && !selected_command_pending {
+                content = content.child(div().text_color(cx.hull_theme().text_muted).child(
+                    match snapshot.request.state {
+                        hull_core::DecisionState::Open => "Waiting elsewhere",
+                        hull_core::DecisionState::Answered => "Answered",
+                        hull_core::DecisionState::Cancelled => "Question cancelled",
+                    },
+                ));
+            }
+        } else if self.direct_decision_loading.is_some() {
+            content = content.child(loading_state("Loading question…", cx));
+        }
+        let pending_answer_visible = self.state.selected_has_pending_answer()
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if self.state.can_answer() || pending_answer_visible {
+            content = content.child(self.render_answer_footer(cx));
+        }
+        self.render_detail_status(content, cx)
     }
 
     pub(super) fn render_detail(
@@ -154,10 +175,19 @@ impl DecisionsView {
             .flex_col()
             .overflow_hidden()
             .child(body);
-        if self.state.can_answer() {
-            detail
-                .child(self.render_answer_footer(cx))
-                .children(self.render_triage_retry(cx))
+        let can_answer = self.state.can_answer();
+        let pending_answer_visible = self.state.selected_has_pending_answer()
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if can_answer || pending_answer_visible {
+            let detail = detail.child(self.render_answer_footer(cx));
+            if can_answer {
+                detail.children(self.render_triage_retry(cx))
+            } else {
+                detail
+            }
         } else {
             detail
         }
@@ -307,6 +337,7 @@ impl DecisionsView {
                     .child(banner),
             );
         }
+        let mut content = self.render_answers(content, snapshot, window, cx);
         let dictation = self.dictation.read(cx);
         let status = self.state.answer_status.clone().or_else(|| {
             dictation
@@ -314,10 +345,9 @@ impl DecisionsView {
                 .or_else(|| dictation.notice())
                 .map(str::to_owned)
         });
-        if let Some(status) = &status {
-            content = content.child(self.render_answer_status(status, cx));
+        if let Some(status) = status {
+            content = content.child(self.render_answer_status(&status, cx));
         }
-        let content = self.render_answers(content, snapshot, window, cx);
         content.children(self.render_correction(cx))
     }
 }
@@ -331,20 +361,45 @@ fn review_file_name(path: &str) -> &str {
 impl DecisionsView {
     fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let row = div().w_full().flex().items_center().gap_2().child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(status.to_owned()),
-        );
-        if self.state.can_retry_answer() || self.state.answer_retry_in_flight {
-            let retry_label = if self.state.answer_retry_in_flight {
-                "Retrying…"
-            } else {
-                "Retry"
-            };
+        let working = self.state.selected_has_pending_answer() && self.state.answer_in_flight;
+        let progress_label = if status == super::answer::ANSWER_CHECKING_STATUS {
+            "Checking…"
+        } else {
+            "Sending…"
+        };
+        let can_retry = self.state.can_retry_answer();
+        let status_color = if can_retry {
+            theme.status_error
+        } else {
+            theme.text_muted
+        };
+        let mut row = div().w_full().flex().items_center().gap_2();
+        if working {
+            row = row.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(INBOX_RETRY_STATUS_GAP))
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(crate::hull_spinner::hull_spinner(
+                        crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
+                        true,
+                        cx,
+                    ))
+                    .child(progress_label),
+            );
+        } else {
+            row = row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(LABEL_SIZE))
+                    .text_color(status_color)
+                    .child(status.to_owned()),
+            );
+        }
+        if can_retry {
             let tooltip = inbox_shortcut_label(
                 cx.try_global::<crate::keymap::KeymapState>(),
                 crate::keymap::ActionId::RetryInbox,
@@ -353,9 +408,11 @@ impl DecisionsView {
             );
             row.child(inbox_button_tooltip(
                 Button::new("retry-inbox-inline")
-                    .label(retry_label)
-                    .small()
-                    .disabled(self.state.answer_in_flight)
+                    .label("Retry")
+                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                    .h(px(CONTROL_HEIGHT))
+                    .rounded(px(CONTROL_RADIUS))
+                    .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 tooltip,
             ))
@@ -372,7 +429,12 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = content;
-        if self.state.can_answer() {
+        let selected_command_pending = self.state.selected_has_pending_answer()
+            && self
+                .state
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
+        if self.state.can_answer() || selected_command_pending {
             content = self.render_answer_entry(content, snapshot, window, cx);
         } else if self
             .state
@@ -405,9 +467,6 @@ impl DecisionsView {
                     );
                 }
             }
-        }
-        if let Some(input) = self.confirmation.clone() {
-            content = self.render_confirmation(content, input, window, cx);
         }
         content
     }
@@ -445,7 +504,13 @@ impl DecisionsView {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
+            .bg(
+                if self.state.selected_has_pending_answer() && self.state.answer_in_flight {
+                    theme.surface
+                } else {
+                    theme.raised
+                },
+            )
             .px(px(spacing::SM))
             .pt(px(spacing::XS))
             .pb(px(spacing::XXS))
@@ -476,7 +541,9 @@ impl DecisionsView {
                             .bg(gpui::transparent_black())
                             .border_color(gpui::transparent_black())
                             .w_full()
+                            .text_size(px(INBOX_ANSWER_INPUT_SIZE))
                             .aria_label("Your answer")
+                            .readonly(self.state.selected_has_pending_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),
                     ),
             )
@@ -504,60 +571,8 @@ impl DecisionsView {
             return content;
         }
         let theme = cx.hull_theme();
-        let decision_id = request.id;
-        let active = self.choice_focus_handle.is_focused(window);
-        let focus_index = self
-            .choice_focus
-            .filter(|(id, _)| *id == decision_id)
-            .map_or(0, |(_, index)| index.min(choices.len() - 1));
-        let rows = choices
-            .into_iter()
-            .enumerate()
-            .map(|(index, (_, _, label))| {
-                let checked = self.choice_selection == Some((decision_id, index));
-                let keyboard_focused = active && focus_index == index;
-                let row = HullRow::new(("answer-choice", index))
-                    .selected(checked)
-                    .rounded(px(SURFACE_RADIUS))
-                    .radio(checked)
-                    .keyboard_focused(keyboard_focused)
-                    .accessibility_label(label.clone())
-                    .min_h(px(CONTROL_HEIGHT))
-                    .py(px(spacing::XS))
-                    .flex()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .size(px(ICON_SIZE))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .border_1()
-                            .border_color(if checked { theme.accent } else { theme.border })
-                            .when(checked, |ring| {
-                                ring.child(
-                                    div()
-                                        .size(px(STATUS_DOT_SIZE))
-                                        .rounded_full()
-                                        .bg(theme.accent),
-                                )
-                            }),
-                    )
-                    .child(div().flex_1().min_w_0().child(label))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_answer_choice(decision_id, index, window, cx);
-                    }));
-                if index < 2 {
-                    row.tooltip(format!("Choose · {}", index + 1))
-                        .into_any_element()
-                } else {
-                    row.into_any_element()
-                }
-            })
-            .collect::<Vec<_>>();
+        let pending = self.state.selected_has_pending_answer();
+        let rows = self.render_answer_choice_rows(choices, request.id, window, cx);
         content
             .child(
                 div()
@@ -576,13 +591,84 @@ impl DecisionsView {
                     .role(gpui::Role::RadioGroup)
                     .aria_label("Choose an answer")
                     .track_focus(&self.choice_focus_handle)
-                    .focusable()
-                    .tab_stop(true)
+                    .when(!pending, |group| group.focusable().tab_stop(true))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
                     .children(rows),
             )
+    }
+
+    fn render_answer_choice_rows(
+        &self,
+        choices: Vec<(DecisionOptionId, DecisionResponsePayload, String)>,
+        decision_id: DecisionId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let active = self.choice_focus_handle.is_focused(window);
+        let focus_index = self
+            .choice_focus
+            .filter(|(id, _)| *id == decision_id)
+            .map_or(0, |(_, index)| index.min(choices.len() - 1));
+        choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (_, _, label))| {
+                self.render_answer_choice_row(
+                    decision_id,
+                    index,
+                    label,
+                    active && focus_index == index,
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    fn render_answer_choice_row(
+        &self,
+        decision_id: DecisionId,
+        index: usize,
+        label: String,
+        keyboard_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let pending = self.state.selected_has_pending_answer();
+        let busy = pending && self.state.answer_in_flight;
+        let checked = self.choice_selection == Some((decision_id, index));
+        let accessibility_label = if pending {
+            format!("{label}, unavailable while the answer is pending")
+        } else {
+            label.clone()
+        };
+        let mut row = HullRow::new(("answer-choice", index))
+            .selected(checked)
+            .rounded(px(SURFACE_RADIUS))
+            .radio(checked)
+            .keyboard_focused(keyboard_focused)
+            .accessibility_label(accessibility_label)
+            .min_h(px(CONTROL_HEIGHT))
+            .py(px(spacing::XS))
+            .flex()
+            .items_start()
+            .gap(px(spacing::SM))
+            .child(answer_choice_indicator(checked, cx))
+            .child(div().flex_1().min_w_0().child(label));
+        if self.state.can_answer() {
+            row = row.on_click(cx.listener(move |this, _, window, cx| {
+                this.select_answer_choice(decision_id, index, window, cx);
+            }));
+        }
+        if busy {
+            row = row.opacity(crate::theme::INBOX_PENDING_CHOICE_OPACITY);
+        }
+        if index < 2 {
+            row.tooltip(format!("Choose · {}", index + 1))
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
     }
 
     pub(super) fn select_answer_choice(
@@ -614,9 +700,10 @@ impl DecisionsView {
     fn render_answer_footer(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let choice_selected = self.selected_answer_choice().is_some();
-        let can_answer = self.state.selected().is_some_and(|snapshot| {
-            super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
-        });
+        let can_answer = self.state.can_answer()
+            && self.state.selected().is_some_and(|snapshot| {
+                super::footer_can_answer(&snapshot.request, &self.state.draft, choice_selected)
+            });
         let answer_disabled = !can_answer || self.state.answer_in_flight;
         let footer_content = div()
             .w_full()
@@ -633,12 +720,12 @@ impl DecisionsView {
                     Button::new("answer-decision-footer")
                         .debug_selector(|| "answer-decision-footer".to_owned())
                         .label("Answer")
-                        .small()
+                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                        .h(px(CONTROL_HEIGHT))
+                        .rounded(px(CONTROL_RADIUS))
                         .primary()
                         .disabled(answer_disabled)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.answer_footer(window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                 ),
             );
         div()
@@ -648,55 +735,6 @@ impl DecisionsView {
             .border_color(theme.border)
             .bg(theme.raised)
             .child(footer_content)
-    }
-
-    fn render_confirmation(
-        &self,
-        content: gpui::Stateful<gpui::Div>,
-        input: AnswerDecisionInput,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        content.child(
-            div()
-                .w_full()
-                .text_size(px(META_SIZE))
-                .child("Approve this exact action? This permits the action shown above.")
-                .child(
-                    div()
-                        .id("approval-confirmation-controls")
-                        .flex()
-                        .gap_2()
-                        .track_focus(&self.confirmation_group_focus)
-                        .tab_group()
-                        .tab_stop(false)
-                        .child(crate::theme::focus_ring(
-                            Button::new("cancel-approval")
-                                .label("Cancel")
-                                .small()
-                                .tab_stop(false)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.cancel_confirmation(window, cx);
-                                })),
-                            &self.confirmation_cancel_focus,
-                            window,
-                            cx,
-                        ))
-                        .child(crate::theme::focus_ring(
-                            Button::new("confirm-approval")
-                                .label("Approve exact action")
-                                .small()
-                                .disabled(!self.state.can_answer())
-                                .tab_stop(false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.begin_submission(input.clone(), cx);
-                                })),
-                            &self.confirmation_confirm_focus,
-                            window,
-                            cx,
-                        )),
-                ),
-        )
     }
 
     fn render_detail_status(
@@ -852,6 +890,27 @@ pub(super) fn handle_choice_key(
         }
         _ => false,
     }
+}
+
+fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gpui::Div {
+    let theme = cx.hull_theme();
+    div()
+        .size(px(ICON_SIZE))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(if checked { theme.accent } else { theme.border })
+        .when(checked, |ring| {
+            ring.child(
+                div()
+                    .size(px(STATUS_DOT_SIZE))
+                    .rounded_full()
+                    .bg(theme.accent),
+            )
+        })
 }
 
 pub(super) fn answer_choices(

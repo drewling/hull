@@ -56,12 +56,7 @@ impl DecisionsView {
             .child(page_title("Inbox"))
     }
 
-    fn select_filter(
-        &mut self,
-        filter: DecisionInboxFilter,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn select_filter(&mut self, filter: InboxTab, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.filter == filter || self.state.answer_in_flight {
             return;
         }
@@ -75,7 +70,6 @@ impl DecisionsView {
             });
         }
         self.close_detail(window, cx);
-        self.confirmation = None;
         self.reload(false, cx);
     }
 
@@ -100,12 +94,8 @@ impl DecisionsView {
             .bg(theme.surface);
         let waiting_label = waiting_tab_label(&self.state);
         for (index, label, filter) in [
-            (
-                0usize,
-                waiting_label.as_str(),
-                DecisionInboxFilter::WaitingOnYou,
-            ),
-            (1, INBOX_FILTER_ORDER[1], DecisionInboxFilter::Answered),
+            (0usize, waiting_label.as_str(), InboxTab::NeedsYou),
+            (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;
             let mut button = Button::new(("inbox-tab", index))
@@ -234,7 +224,7 @@ impl Render for DecisionsView {
             root = root.child(toast_view);
         }
         root.key_context(if self.detail_open {
-            if self.confirmation.is_some() || self.dictation.read(cx).is_active(cx) {
+            if self.dictation.read(cx).is_active(cx) {
                 "Inbox detail_open = true Input"
             } else {
                 "Inbox detail_open = true"

@@ -4,11 +4,10 @@ use gpui_component::ElementExt as _;
 impl DecisionsView {
     pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
         match self.state.status {
-            InboxStatus::Failed if !self.state.rows.is_empty() => {
-                Some("Could not refresh Inbox. Showing your last loaded items.")
+            InboxStatus::Failed | InboxStatus::Disconnected if !self.state.rows.is_empty() => {
+                Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
             }
-            InboxStatus::Failed => Some("Could not load Inbox"),
-            InboxStatus::Disconnected => Some("Inbox connection stopped"),
+            InboxStatus::Failed | InboxStatus::Disconnected => Some("Couldn’t load the Inbox."),
             InboxStatus::Loading | InboxStatus::Ready => None,
         }
     }
@@ -45,7 +44,7 @@ impl DecisionsView {
         } else {
             format!("{requester} · {summary}")
         };
-        let answered = self.state.filter == DecisionInboxFilter::Answered;
+        let answered = self.state.filter == InboxTab::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
         let row_kind = if handling {
@@ -185,11 +184,8 @@ impl DecisionsView {
             list = list.child(loading_state("Loading questions…", cx));
         } else if self.state.rows.is_empty() && self.state.status == InboxStatus::Ready {
             let guidance = match self.state.filter {
-                DecisionInboxFilter::WaitingOnYou => "Questions for you will appear here.",
-                DecisionInboxFilter::InProgressElsewhere => {
-                    "Questions your teammates are handling will appear here."
-                }
-                DecisionInboxFilter::Answered => "Completed decisions will appear here.",
+                InboxTab::NeedsYou => "Questions for you will appear here.",
+                InboxTab::Answered => "Completed decisions will appear here.",
             };
             let scroll_list = div()
                 .id("inbox-list")
@@ -258,10 +254,12 @@ impl DecisionsView {
     }
 
     fn render_handling_group(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.state.filter != DecisionInboxFilter::WaitingOnYou {
+        if self.state.filter != InboxTab::NeedsYou {
             return None;
         }
-        if self.state.handling_error && self.state.handling_count.is_none_or(|count| count == 0) {
+        if self.state.handling_load.error
+            && self.state.handling_count.is_none_or(|count| count == 0)
+        {
             return Some(
                 error_state(
                     "retry-handling-inbox",
@@ -296,7 +294,7 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
             ),
         );
-        if self.state.handling_error {
+        if self.state.handling_load.error {
             group = group.child(error_state(
                 "retry-handling-refresh",
                 "Could not refresh team questions.",
@@ -336,13 +334,13 @@ impl DecisionsView {
                 self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
             })
             .collect();
-        if self.state.handling_next.is_some() && !self.state.handling_error {
+        if self.state.handling_next.is_some() && !self.state.handling_load.error {
             rows.push(
                 Button::new("more-handling-inbox")
                     .label("Load more")
                     .small()
                     .ghost()
-                    .disabled(self.state.handling_loading)
+                    .disabled(self.state.handling_load.loading)
                     .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
                     .into_any_element(),
             );
@@ -359,9 +357,12 @@ impl DecisionsView {
         #[cfg(not(feature = "offscreen-capture"))]
         let forced_stale = false;
         let stale = !self.state.rows.is_empty()
-            && (self.state.status == InboxStatus::Failed || forced_stale);
+            && (matches!(
+                self.state.status,
+                InboxStatus::Failed | InboxStatus::Disconnected
+            ) || forced_stale);
         let message = if forced_stale && stale {
-            Some("Could not refresh Inbox. Showing your last loaded items.")
+            Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
         } else {
             self.list_load_message()
         };
@@ -389,29 +390,48 @@ impl DecisionsView {
                         .child(inbox_button_tooltip(
                             Button::new("retry-inbox-refresh")
                                 .label("Retry")
-                                .small()
-                                .ghost()
+                                .w(px(INBOX_REFRESH_RETRY_BUTTON_WIDTH))
+                                .h(px(CONTROL_HEIGHT))
+                                .rounded(px(CONTROL_RADIUS))
+                                .primary()
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
                             tooltip,
                         )),
                 );
             }
-            list = list.child(div().px(px(spacing::MD)).child(error_state(
-                "retry-inbox-load",
-                message,
-                false,
-                cx.listener(|this, _, _, cx| this.reload(false, cx)),
-                cx,
-            )));
-            if let Some(error) = self.state.error.as_ref() {
-                list = list.child(
-                    div()
-                        .px_3()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(error.clone()),
-                );
-            }
+            let tooltip = inbox_shortcut_label(
+                cx.try_global::<crate::keymap::KeymapState>(),
+                crate::keymap::ActionId::RetryInbox,
+                "R",
+                "Retry",
+            );
+            list = list.child(
+                div()
+                    .w_full()
+                    .mt(px(spacing::SM))
+                    .pt(px(spacing::XL))
+                    .px(px(spacing::XL))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.status_error)
+                            .child(message),
+                    )
+                    .child(inbox_button_tooltip(
+                        Button::new("retry-inbox-load")
+                            .label("Retry")
+                            .w(px(INBOX_LOAD_RETRY_BUTTON_WIDTH))
+                            .h(px(CONTROL_HEIGHT))
+                            .rounded(px(CONTROL_RADIUS))
+                            .primary()
+                            .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
+                        tooltip,
+                    )),
+            );
         }
         list
     }
