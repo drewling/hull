@@ -180,13 +180,10 @@ impl WorkOutcomeKind {
         }
     }
 
-    fn uncertain(self) -> ToolOutcome {
+    fn failed(self) -> ToolOutcome {
         ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: format!(
-                "work {} outcome is uncertain; read project work before retrying",
-                self.label()
-            ),
+            code: "work_outcome_failed".into(),
+            message: format!("Recording work {} encountered an error.", self.label()),
         }
     }
 }
@@ -197,8 +194,8 @@ pub(crate) async fn complete_work(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Completion) {
-        return outcome;
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
     }
     if !bounded_arguments(call.arguments(), "result") {
         return invalid_arguments();
@@ -228,8 +225,8 @@ pub(crate) async fn cancel_work(
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
-    if let Some(outcome) = work_outcome_not_started(&cancellation, WorkOutcomeKind::Cancellation) {
-        return outcome;
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
     }
     if !bounded_arguments(call.arguments(), "reason") {
         return invalid_cancellation_arguments();
@@ -251,16 +248,6 @@ pub(crate) async fn cancel_work(
         },
     )
     .await
-}
-
-fn work_outcome_not_started(
-    cancellation: &CancellationToken,
-    kind: WorkOutcomeKind,
-) -> Option<ToolOutcome> {
-    cancellation.is_cancelled().then(|| ToolOutcome::Error {
-        code: "outcome_unknown".into(),
-        message: format!("work {} was admitted but did not start", kind.label()),
-    })
 }
 
 async fn record_work_outcome(
@@ -434,7 +421,7 @@ fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutco
         {
             kind.rejected()
         }
-        _ => kind.uncertain(),
+        _ => kind.failed(),
     }
 }
 

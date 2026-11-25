@@ -99,7 +99,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             .unwrap();
         let provisional = snapshots
             .iter()
-            .find(|item| item.label() == Some("Assistant responding"))
+            .find(|item| item.label() == Some("Builder responding"))
             .unwrap();
         assert_eq!(status.role(), Some(gpui::Role::Status));
         assert!(
@@ -285,7 +285,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
             .unwrap();
         let provisional = snapshots
             .iter()
-            .find(|item| item.label() == Some("Assistant responding"))
+            .find(|item| item.label() == Some("Builder responding"))
             .unwrap();
         assert!(
             status.bounds().top() >= provisional.bounds().bottom(),
