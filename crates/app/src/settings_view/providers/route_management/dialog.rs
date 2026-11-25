@@ -444,10 +444,15 @@ fn render_model_list(
     if display.models.is_empty() {
         return None;
     }
+    let latest = crate::model_display::latest(display.models.iter().map(String::as_str));
     let rows = display
         .models
         .iter()
         .enumerate()
+        .filter(|(_, model)| {
+            latest.contains(&model.as_str())
+                || display.selected_model_id.as_deref() == Some(model.as_str())
+        })
         .map(|(index, model)| render_model_choice(index, model, display, weak.clone()));
     Some(
         div()
@@ -490,7 +495,7 @@ fn render_model_choice(
         .outline()
         .selected(selected)
         .disabled(display.previewing)
-        .label(model)
+        .label(crate::model_display::name(model))
         .on_click(move |_, _, app| {
             weak.update(app, |view, cx| {
                 view.provider_profiles

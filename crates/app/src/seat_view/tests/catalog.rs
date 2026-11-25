@@ -501,7 +501,7 @@ async fn click_catalog_candidate(
         .condition(picker, |picker, _| {
             picker.open
                 && picker.choices().iter().any(|choice| {
-                    choice.label == candidate
+                    choice.label == crate::model_display::name(candidate)
                         && !choice.disabled
                         && choice.disabled_reason.is_none()
                 })
@@ -516,7 +516,7 @@ async fn click_catalog_candidate(
             .find(|snapshot| {
                 snapshot
                     .label()
-                    .is_some_and(|label| label.starts_with(candidate))
+                    .is_some_and(|label| label.starts_with(&crate::model_display::name(candidate)))
             })
             .expect("provider-discovered model row");
     });
@@ -816,7 +816,7 @@ async fn select_discovered_model(
         .condition(picker, |picker, _| {
             picker.open
                 && picker.choices().iter().any(|choice| {
-                    choice.label == model
+                    choice.label == crate::model_display::name(model)
                         && matches!(
                             &choice.target,
                             Some(crate::composer_pill::ModelChoiceTarget::Catalog { .. })
@@ -829,7 +829,7 @@ async fn select_discovered_model(
             .read(cx)
             .choices()
             .into_iter()
-            .find(|choice| choice.label == model)
+            .find(|choice| choice.label == crate::model_display::name(model))
             .and_then(|choice| choice.target)
             .expect("discovered model choice")
     });
@@ -876,7 +876,7 @@ async fn assert_remounted_catalog_choices(
         .condition(&picker, |picker, _| {
             picker.open
                 && picker.choices().iter().any(|choice| {
-                    choice.label == selected_model
+                    choice.label == crate::model_display::name(selected_model)
                         && choice.selected
                         && matches!(
                             &choice.target,
@@ -889,7 +889,7 @@ async fn assert_remounted_catalog_choices(
     for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
         let matching = choices
             .iter()
-            .filter(|choice| choice.label == model)
+            .filter(|choice| choice.label == crate::model_display::name(model))
             .collect::<Vec<_>>();
         assert_eq!(matching.len(), 1, "model appears once: {model}");
         assert!(matches!(
@@ -902,7 +902,7 @@ async fn assert_remounted_catalog_choices(
         .iter()
         .find(|choice| choice.heading.as_deref() == Some("OpenAI-compatible"))
         .expect("provider model group");
-    assert_eq!(first_available.label, "mock-chat");
+    assert_eq!(first_available.label, "Mock Chat");
 }
 
 #[gpui::test]
@@ -980,7 +980,9 @@ async fn wait_for_model_selection_applied(
         .condition(picker, |picker, _| {
             !picker.is_loading()
                 && picker.submission_blocker().is_none()
-                && picker.label().ends_with(&format!(" · {model}"))
+                && picker
+                    .label()
+                    .ends_with(&format!(" · {}", crate::model_display::name(model)))
         })
         .await;
 }

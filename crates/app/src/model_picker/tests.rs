@@ -55,11 +55,11 @@ fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
 
     assert_eq!(
         unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
-        Some("OpenAI · gpt-test")
+        Some("OpenAI · GPT-Test")
     );
     assert_eq!(
         unavailable_saved_model_label(&SeatModelTarget::HostDefault, Some(&settings)).as_deref(),
-        Some("OpenAI · gpt-test")
+        Some("OpenAI · GPT-Test")
     );
 }
 
@@ -201,7 +201,7 @@ fn failed_pending_notice_disambiguates_duplicate_routes() {
 
     assert_eq!(
         pending_failure_message(&view),
-        "Couldn’t apply gpt-4.1 · OpenAI 2. Current selection shown."
+        "Couldn’t apply GPT-4.1 · OpenAI 2. Current selection shown."
     );
 }
 
@@ -261,7 +261,7 @@ fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
 
     assert_eq!(
         pending_failure_message(&view),
-        "Couldn’t apply gpt-4.1 · OpenAI 2. Current selection shown."
+        "Couldn’t apply GPT-4.1 · OpenAI 2. Current selection shown."
     );
 }
 
