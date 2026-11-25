@@ -81,6 +81,10 @@ pub(crate) struct TranscriptFragmentAssembly {
 }
 
 impl TranscriptFragmentAssembly {
+    pub(crate) fn starts_at_beginning(&self) -> bool {
+        self.after_sequence.is_none()
+    }
+
     pub(crate) fn new(
         target: SeatViewTarget,
         run: RunId,

@@ -109,6 +109,60 @@ fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
 }
 
 #[gpui::test]
+async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    append_finished_host_run(&store, run, "Keep this sent message");
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| !view.rows.is_empty())
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
+    window
+        .condition(&view, |view, _| view.error.is_some())
+        .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .rows
+                .iter()
+                .any(|row| row.run == run && row.message().role() == Role::User)
+        );
+    });
+    drop(guards);
+    window.update(|_, cx| view.update(cx, |view, cx| view.retry_load(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none()
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == run
+                        && loaded.page_load_state == TranscriptPageLoadState::Loaded
+                })
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rows
+                .iter()
+                .filter(|row| row.run == run && row.message().role() == Role::User)
+                .count(),
+            1
+        );
+    });
+}
+
+#[gpui::test]
 async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
     test_cx: &mut gpui::TestAppContext,
 ) {
