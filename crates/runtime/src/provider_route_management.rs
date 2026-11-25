@@ -74,7 +74,6 @@ impl fmt::Debug for ProviderRouteDraftHandle {
 /// Explicit model-list preview from an unsaved provider draft.
 #[derive(Debug)]
 pub struct ProviderRouteModelPreview {
-    pub source_revision: Option<SourceRevision>,
     pub model_ids: Vec<String>,
     pub completeness: ModelListCompleteness,
     pub handle: ProviderRouteDraftHandle,
@@ -84,9 +83,6 @@ pub struct ProviderRouteModelPreview {
 #[derive(Debug)]
 pub enum ProviderRoutePreviewOutcome {
     Models(ProviderRouteModelPreview),
-    Stale {
-        current_revision: Option<SourceRevision>,
-    },
     Failed,
 }
 
@@ -140,11 +136,9 @@ impl Runtime {
     /// The returned handle binds Add to the returned model list.
     ///
     /// # Errors
-    /// Returns an error when cancelled or route settings cannot be read.
+    /// Returns an error when cancelled.
     pub async fn preview_provider_route_models(
         &self,
-        data_dir: &Path,
-        expected_revision: Option<SourceRevision>,
         input: ProviderRouteSetupInput,
         cancellation: CancellationToken,
     ) -> Result<ProviderRoutePreviewOutcome, HostProviderConfigError> {
@@ -152,11 +146,6 @@ impl Runtime {
             return Err(HostProviderConfigError::Runtime(RuntimeError::Provider(
                 ProviderError::Cancelled,
             )));
-        }
-        let current_revision =
-            read_host_provider_route_file(data_dir)?.map(|(_file, revision)| revision);
-        if current_revision != expected_revision {
-            return Ok(ProviderRoutePreviewOutcome::Stale { current_revision });
         }
         let setup_kind = input.provider;
         let (provider, endpoint, api_key) = resolve_setup(input)?;
@@ -177,7 +166,6 @@ impl Runtime {
                 let model_ids = models.model_ids;
                 Ok(ProviderRoutePreviewOutcome::Models(
                     ProviderRouteModelPreview {
-                        source_revision: current_revision.clone(),
                         completeness: models.completeness,
                         handle: ProviderRouteDraftHandle {
                             provider: setup_kind,
@@ -524,7 +512,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn preview_provider_route_models_keeps_unsaved_endpoint_and_reports_incomplete() {
+    async fn model_preview_works_without_a_provider_config_file() {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -548,13 +536,11 @@ mod tests {
         let data_dir = directory.path();
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let runtime = new_runtime(data_dir);
-        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        std::fs::remove_file(crate::host_provider_routes_path(data_dir)).unwrap();
         let endpoint = format!("http://127.0.0.1:{port}/v1");
 
         let outcome = runtime
             .preview_provider_route_models(
-                data_dir,
-                snapshot.revision.clone(),
                 ProviderRouteSetupInput {
                     provider: ProviderRouteSetupKind::OpenAiCompatible,
                     server_url: Some(endpoint.clone()),
@@ -569,7 +555,6 @@ mod tests {
         };
         assert_eq!(preview.model_ids, ["model-a", "model-b"]);
         assert_eq!(preview.completeness, ModelListCompleteness::Incomplete);
-        assert_eq!(preview.source_revision, snapshot.revision);
         let diagnostic = format!("{preview:?}");
         assert!(!diagnostic.contains(&endpoint));
         server.await.unwrap();
@@ -587,7 +572,7 @@ mod tests {
         assert!(snapshot.revision.is_none());
         assert!(!path.exists());
 
-        let draft = preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision).await;
+        let draft = preview_keyless_compatible_route(&runtime).await;
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
         let outcome = runtime
             .add_provider_route(data_dir, &draft, &selected_model)
@@ -610,9 +595,7 @@ mod tests {
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let path = crate::host_provider_routes_path(data_dir);
         let runtime = new_runtime(data_dir);
-        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
-        let draft =
-            preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision.clone()).await;
+        let draft = preview_keyless_compatible_route(&runtime).await;
         std::fs::remove_file(&path).unwrap();
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
 
@@ -636,8 +619,7 @@ mod tests {
         let data_dir = directory.path();
         let path = crate::host_provider_routes_path(data_dir);
         let runtime = new_runtime(data_dir);
-        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
-        let draft = preview_keyless_compatible_route(&runtime, data_dir, snapshot.revision).await;
+        let draft = preview_keyless_compatible_route(&runtime).await;
         crate::initialize_host_provider_routes(data_dir).unwrap();
         let before = std::fs::read(&path).unwrap();
         let selected_model = draft.model_ids.iter().next().expect("one model").clone();
@@ -839,11 +821,7 @@ mod tests {
         assert!(diagnostic.contains("[REDACTED]"));
     }
 
-    async fn preview_keyless_compatible_route(
-        runtime: &Runtime,
-        data_dir: &Path,
-        expected_revision: Option<SourceRevision>,
-    ) -> ProviderRouteDraftHandle {
+    async fn preview_keyless_compatible_route(runtime: &Runtime) -> ProviderRouteDraftHandle {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -866,8 +844,6 @@ mod tests {
         let endpoint = format!("http://127.0.0.1:{port}/v1");
         let outcome = runtime
             .preview_provider_route_models(
-                data_dir,
-                expected_revision.clone(),
                 ProviderRouteSetupInput {
                     provider: ProviderRouteSetupKind::OpenAiCompatible,
                     server_url: Some(endpoint),
@@ -882,7 +858,6 @@ mod tests {
             panic!("synthetic model endpoint should return a model list");
         };
         assert_eq!(preview.model_ids, ["test-model"]);
-        assert_eq!(preview.source_revision, expected_revision);
         preview.handle
     }
 
