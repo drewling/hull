@@ -64,7 +64,7 @@ pub(super) struct EvidenceArtifactContinuation {
     pub(super) text: Option<String>,
     pub(super) visible_chars: usize,
     pub(super) loading: bool,
-    pub(super) error: bool,
+    pub(super) error: Option<ContinuationError>,
     task: Option<Task<()>>,
 }
 

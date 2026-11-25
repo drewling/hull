@@ -58,6 +58,12 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
     let artifact = executor
         .block_on(runtime.write_work_evidence_artifact(project, run, &message))
         .unwrap();
+    let archive = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new(format!("{project}/archive.zip")).unwrap(),
+        content_hash: hull_core::ContentHash::sha256(b"archive"),
+        media_type: Some("application/zip".into()),
+        integrity_commitment: None,
+    };
     store
         .declare_work_completed(
             task,
@@ -65,7 +71,7 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
             AttemptId::FIRST,
             seat,
             "Done".into(),
-            vec![artifact.clone()],
+            vec![artifact.clone(), archive],
         )
         .unwrap();
     store
@@ -109,9 +115,14 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
         })
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let button = window
-        .debug_bounds("completed-result-evidence-action")
-        .unwrap();
+    let button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Conversation evidence"))
+            .unwrap()
+            .bounds()
+    });
     window.simulate_click(button.center(), gpui::Modifiers::default());
     window
         .condition(&results, |results, _| {
@@ -149,6 +160,23 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.label() == Some(format!("Reviewer: {text}").as_str()))
+        );
+    });
+    let archive = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("archive.zip"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(archive.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("This file type can’t be previewed."))
         );
     });
     executor
