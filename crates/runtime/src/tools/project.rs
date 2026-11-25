@@ -475,10 +475,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCancelOwnRoutine { project },
+        Self::new(std::sync::Arc::new(super::RoutineCancelTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers a read-only, project-scoped seat roster.

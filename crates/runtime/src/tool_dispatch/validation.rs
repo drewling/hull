@@ -94,8 +94,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project }
         | ToolBackend::ProjectCreateRoutine { project }
-        | ToolBackend::ProjectCreateOwnRoutine { project }
-        | ToolBackend::ProjectCancelOwnRoutine { project } => {
+        | ToolBackend::ProjectCreateOwnRoutine { project } => {
             if scoped(*project) {
                 Ok(())
             } else {
