@@ -121,19 +121,15 @@ impl Store {
             if !project_exists {
                 return Err(StoreError::ProjectNotFound);
             }
-            let pod_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1)",
-                [input.pod.to_string()],
-                |row| row.get(0),
+            let (pod_exists, same_name): (bool, bool) = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1),
+                        EXISTS(SELECT 1 FROM pods WHERE project_id=?2 AND name=?3)",
+                params![input.pod.to_string(), input.project.to_string(), input.name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             if pod_exists {
                 return Err(StoreError::Conflict("pod ID already exists"));
             }
-            let same_name: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pods WHERE project_id=?1 AND name=?2)",
-                params![input.project.to_string(), input.name],
-                |row| row.get(0),
-            )?;
             if same_name {
                 return Err(StoreError::PodNameAlreadyExists);
             }
