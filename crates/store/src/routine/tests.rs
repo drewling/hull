@@ -127,10 +127,6 @@ fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
         .unwrap()
         .unwrap()
         .1;
-    fixture
-        .store
-        .mark_wake_delivered(fixture.project, outcome.wake.unwrap())
-        .unwrap();
     let seat = routine.definition.target;
     let run = RunId::new();
     fixture
