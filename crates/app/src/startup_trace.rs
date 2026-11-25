@@ -30,7 +30,13 @@ impl StartupTrace {
     }
 }
 
-pub(crate) fn record_first_usable_frame(started_at: &Instant, span: &Span, runtime_error: bool) {
+pub(crate) fn record_first_usable_frame(
+    started_at: &Instant,
+    span: &Span,
+    runtime_error: bool,
+    window_bounds: gpui::Bounds<gpui::Pixels>,
+    window_active: bool,
+) {
     let elapsed_ms = started_at.elapsed().as_secs_f64() * 1_000.0;
     let runtime_result = if runtime_error {
         "retryable_error"
@@ -44,6 +50,8 @@ pub(crate) fn record_first_usable_frame(started_at: &Instant, span: &Span, runti
         parent: span,
         first_usable_frame_ms = elapsed_ms,
         runtime_result,
+        window_bounds = ?window_bounds,
+        window_active = ?window_active,
         "first usable shell frame"
     );
 }
