@@ -92,7 +92,6 @@ fn fixture() -> Fixture {
     let input = RunRoutineNowInput {
         routine,
         expected_revision: RoutineRevision::FIRST,
-        requested_at,
         occurrence,
         title: "Run the routine now".to_owned(),
     };
