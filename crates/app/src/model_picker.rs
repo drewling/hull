@@ -5,6 +5,7 @@ use hull_runtime::{
     HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelection, SeatModelSelectionView,
 };
 
+#[cfg(test)]
 pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
 pub(crate) const MODEL_DISCOVERY_FAILED: &str =
@@ -92,19 +93,6 @@ impl ModelPicker {
         if self.data.project() == data.project() && self.seat == seat && self.data.same_host(&data)
         {
             self.data = data;
-            if self.unsettled_write {
-                return;
-            }
-            if !self.loading
-                && !self.saving
-                && self.settings.as_ref().is_some_and(|settings| {
-                    self.data
-                        .model_route_settings()
-                        .is_ok_and(|current| &current != settings)
-                })
-            {
-                self.reload(cx);
-            }
             return;
         }
         self.cancel_reload();
@@ -128,9 +116,6 @@ impl ModelPicker {
         self.open = open;
         if !open {
             self.cancel_discovery();
-            if self.status.as_deref() == Some(LOADING_MODEL_STATUS) {
-                self.status = None;
-            }
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving && !self.unsettled_write {
