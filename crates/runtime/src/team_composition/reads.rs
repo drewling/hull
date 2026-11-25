@@ -208,7 +208,38 @@ pub(crate) async fn list_active_work_of_project(
     }
 }
 
-pub(crate) async fn list_project_missions(
+pub(crate) struct MissionListTool {
+    pub(crate) project: ProjectId,
+    pub(crate) schema: hull_core::ToolSchema,
+}
+
+impl crate::RuntimeTool for MissionListTool {
+    fn schema(&self) -> &hull_core::ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &hull_core::RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: crate::ToolExecutionContext,
+        _: ToolCall,
+        cancellation: CancellationToken,
+    ) -> crate::tools::ToolFuture<'_> {
+        let project = self.project;
+        Box::pin(
+            async move { Ok(list_project_missions(&context.runtime, project, cancellation).await) },
+        )
+    }
+}
+
+async fn list_project_missions(
     runtime: &Runtime,
     project: ProjectId,
     cancellation: CancellationToken,

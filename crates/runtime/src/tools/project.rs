@@ -528,18 +528,20 @@ impl ToolRegistration {
     /// Registers the current project's mission and slice tree.
     #[must_use]
     pub fn project_list_missions(project: ProjectId) -> Self {
-        Self {
-            backend: ToolBackend::ProjectListMissions { project },
-            schema: schema(
-                "project.list_missions",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {},
-                    "required": [],
-                    "additionalProperties": false
-                }),
-            ),
-        }
+        Self::new(std::sync::Arc::new(
+            crate::team_composition::MissionListTool {
+                project,
+                schema: schema(
+                    "project.list_missions",
+                    serde_json::json!({
+                        "type": "object",
+                        "properties": {},
+                        "required": [],
+                        "additionalProperties": false
+                    }),
+                ),
+            },
+        ))
     }
 
     /// Registers project-scoped mission creation.
