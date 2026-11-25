@@ -259,7 +259,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-34 Project results and evidence**: follow live FigCraft to make multiple artifacts readable and meaningfully labelled, including unsupported content and continuation; byte-boundary details were hidden in `ca1762ab9`, but raw UTF-8 evidence rendering and 8 App `WorkEvidenceArtifactCursor` occurrences remain, with authorization and stale-response safety to preserve.
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
-- Remaining: Finish the shared expand-row and scroll migration and compare merged states with live FigCraft; 18 direct scroll calls remain across App source.
+- Remaining: Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
 
 ## 4. What to keep
 
