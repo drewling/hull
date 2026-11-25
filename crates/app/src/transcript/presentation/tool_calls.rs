@@ -510,7 +510,9 @@ pub(in crate::transcript) fn tool_file_card_details(
         .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Denied { .. }));
     let is_success = result
         .is_some_and(|result| matches!(result.outcome(), hull_core::ToolOutcome::Success { .. }));
-    let title = if is_denied {
+    let title = if !is_write && result.is_none() {
+        format!("Reading {path}")
+    } else if is_denied {
         format!("Blocked: {action} {path}")
     } else if is_write && is_success {
         format!("Wrote {path}")
