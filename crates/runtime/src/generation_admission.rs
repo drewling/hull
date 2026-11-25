@@ -19,7 +19,7 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
 pub(super) struct PreparedGenerationAdmission {
     pub(super) input: GenerateInnerInput,
     pub(super) routes: PreparedGenerationRoutes,
-    pub(super) admission: hull_store::GenerateAdmission,
+    pub(super) admission: hull_core::RunContext,
     pub(super) transcript_history: Vec<hull_core::Message>,
     pub(super) prior_chat_history: Vec<hull_core::Message>,
     pub(super) prior_transcript_sequence: u64,
@@ -49,12 +49,6 @@ async fn add_operator_instructions(
         ),
     );
     Ok(())
-}
-
-struct AdmissionState {
-    admission: hull_store::GenerateAdmission,
-    transcript_history: Vec<hull_core::Message>,
-    prior_transcript_sequence: u64,
 }
 
 async fn add_portable_instructions(
@@ -136,15 +130,16 @@ pub(super) async fn prepare(
         None => runtime.load_host_chat_history().await?,
     };
 
-    let state = prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
+    let (admission, transcript_history, prior_transcript_sequence) =
+        prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
 
     Ok(Box::new(PreparedGenerationAdmission {
         input,
         routes,
-        admission: state.admission,
-        transcript_history: state.transcript_history,
+        admission,
+        transcript_history,
         prior_chat_history,
-        prior_transcript_sequence: state.prior_transcript_sequence,
+        prior_transcript_sequence,
     }))
 }
 
@@ -219,7 +214,7 @@ async fn prepare_first_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
-) -> Result<AdmissionState, RuntimeError> {
+) -> Result<(hull_core::RunContext, Vec<Message>, u64), RuntimeError> {
     let initial_user_turn_message = if input.persist_user_turn {
         input
             .messages
@@ -254,18 +249,18 @@ async fn prepare_first_admission(
             )?;
             // Admission is durable even if its asynchronous waiter is dropped.
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                project: admitted.context.project(),
-                owner: admitted.context.owner,
-                run: admitted.context.run,
+                project: admitted.project(),
+                owner: admitted.owner,
+                run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
             Ok(admitted)
         })
         .await?;
 
-    Ok(AdmissionState {
-        admission: decision,
-        transcript_history: initial_user_turn_message.into_iter().collect(),
+    Ok((
+        decision,
+        initial_user_turn_message.into_iter().collect(),
         prior_transcript_sequence,
-    })
+    ))
 }
