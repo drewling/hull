@@ -215,7 +215,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     };
     assert_eq!(returned_artifact, evidence[0]);
     let mut forged_cursor = cursor.clone();
-    forged_cursor.mac.clear();
+    forged_cursor.byte_offset += 1;
     assert!(matches!(
         store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(forged_cursor)),
         Err(StoreError::InvalidCursor)
