@@ -263,10 +263,6 @@ pub enum StoreError {
     Conflict(&'static str),
     #[error("routine does not exist in the requested project")]
     RoutineNotFound,
-    #[error("presence changes require the user actor")]
-    PresenceNotAuthorized,
-    #[error("automatic decision answers require the user to be away")]
-    AutonomyNotEnabled,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
     #[error("todo plan is invalid")]

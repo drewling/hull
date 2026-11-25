@@ -29,7 +29,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if input.actor != Actor::User {
-                return Err(StoreError::PresenceNotAuthorized);
+                return Err(StoreError::Conflict("presence changes require the user actor"));
             }
             let (current, requested) = load_presence(&transaction, input.interval)?;
             if current.revision != input.expected_revision {
