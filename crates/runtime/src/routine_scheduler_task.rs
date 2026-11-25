@@ -1,7 +1,5 @@
-use hull_core::AdmitScheduledOccurrenceInput;
-use hull_core::{ProjectId, RoutineId, Timestamp};
+use hull_core::{ProjectId, Timestamp};
 use std::{
-    collections::HashMap,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -60,8 +58,6 @@ async fn scheduler_loop(
     changed: Arc<tokio::sync::Notify>,
     stop: CancellationToken,
 ) {
-    let mut pending: HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput> =
-        HashMap::new();
     let mut pending_deadline = None;
     loop {
         if pending_deadline.is_some_and(|deadline| deadline <= Timestamp::now()) {
@@ -80,7 +76,7 @@ async fn scheduler_loop(
         let host = crate::Runtime { inner };
         host.rewrite_due_user_profile(&changed, &stop).await;
         let now = Timestamp::now();
-        let scanned_deadline = match scan_and_fire(&host, now, &mut pending, &stop).await {
+        let scanned_deadline = match scan_and_fire(&host, now, &stop).await {
             Ok(deadline) => deadline,
             Err(_) => resync_deadline(now),
         };
@@ -115,7 +111,6 @@ async fn scheduler_loop(
 async fn scan_and_fire(
     runtime: &crate::Runtime,
     now: Timestamp,
-    pending: &mut HashMap<(ProjectId, RoutineId), AdmitScheduledOccurrenceInput>,
     stop: &CancellationToken,
 ) -> Result<Option<Timestamp>, crate::RuntimeError> {
     if stop.is_cancelled() {
@@ -165,14 +160,14 @@ async fn scan_and_fire(
                         earliest =
                             Some(earliest.map_or(due, |current: Timestamp| current.min(due)));
                     }
-                    let candidate_key = (project.id, routine);
-                    if let std::collections::hash_map::Entry::Vacant(entry) =
-                        pending.entry(candidate_key)
-                        && let Some(candidate) = runtime
-                            .prepare_scheduled_occurrence(project.id, routine, now)
-                            .await?
+                    if let Some(candidate) = runtime
+                        .prepare_scheduled_occurrence(project.id, routine, now)
+                        .await?
+                        && let Err(error) = runtime
+                            .admit_scheduled_occurrence(project.id, candidate)
+                            .await
                     {
-                        entry.insert(candidate);
+                        tracing::debug!(%error, %routine, "scheduled routine was not admitted");
                     }
                 }
                 after = page.next_after;
@@ -185,27 +180,6 @@ async fn scan_and_fire(
             break;
         };
         project_offset = next;
-    }
-
-    for (key, candidate) in std::mem::take(pending) {
-        if stop.is_cancelled() {
-            pending.insert(key, candidate);
-            return Ok(None);
-        }
-        match runtime
-            .admit_scheduled_occurrence(key.0, candidate.clone())
-            .await
-        {
-            Ok(_)
-            | Err(crate::RuntimeError::Store(
-                hull_store::StoreError::RevisionConflict | hull_store::StoreError::RoutineNotFound,
-            )) => {}
-            Err(crate::RuntimeError::Store(error))
-                if error.is_kind(&hull_store::StoreError::InvalidRoutine) => {}
-            Err(_) => {
-                pending.insert(key, candidate);
-            }
-        }
     }
 
     let fallback_route = runtime

@@ -12,7 +12,7 @@ pub(crate) mod footer;
 mod rendering;
 mod requests;
 
-const BRIEFING_LOAD_ERROR: &str = "Could not load what happened while you were away.";
+const BRIEFING_LOAD_ERROR: &str = "Couldn’t load the briefing.";
 
 /// What the shell does for the view: show it, close it, or open what a row points at.
 pub(crate) enum AwayEvent {

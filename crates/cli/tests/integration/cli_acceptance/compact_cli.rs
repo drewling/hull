@@ -107,7 +107,6 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     .await
     .unwrap();
     assert!(compacted["compacted"].as_bool().unwrap());
-    assert!(compacted["command_id"].as_str().is_some());
     assert_eq!(provider.request_count(), 2);
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

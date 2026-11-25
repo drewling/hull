@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
 
 impl AppShell {
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
@@ -15,36 +16,43 @@ impl AppShell {
         let window_handle = self.window_handle;
         self.project_picker_task = Some(cx.spawn(async move |this, cx| {
             let response = response.await;
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| {
-                shell.project_picker_task = None;
-                match response {
-                    Ok(Ok(Some(paths))) => {
-                        if let Some(root) = paths.into_iter().next() {
-                            shell.create_project_from_root(root, cx);
-                        }
-                    }
-                    Ok(Ok(None)) => {}
-                    Ok(Err(error)) => {
-                        shell.portable_import_notice = Some(PortableImportNotice {
-                            message: format!("Could not open folder picker: {error}"),
-                            choose_folder: true,
-                        });
-                    }
-                    Err(_) => {
-                        shell.portable_import_notice = Some(PortableImportNotice {
-                            message: "Folder picker stopped before returning a selection"
-                                .to_owned(),
-                            choose_folder: true,
-                        });
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
             // The picker can outlive the window or a navigation away from Hull.
             cx.update_window(window_handle, |_, window, cx| {
+                if !matches!(&response, Ok(Ok(_))) {
+                    use gpui_component::WindowExt as _;
+                    let retry = this.clone();
+                    window.push_notification(
+                        gpui_component::notification::Notification::new()
+                            .message("Couldn’t open folder.")
+                            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                            .bg(cx.hull_theme().bg)
+                            .action(move |_, _, cx| {
+                                let retry = retry.clone();
+                                let notification = cx.weak_entity();
+                                gpui_component::button::Button::new("retry-folder-picker")
+                                    .label("Retry")
+                                    .on_click(move |_, window, cx| {
+                                        notification
+                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                            .ok();
+                                        retry
+                                            .update(cx, |shell, cx| {
+                                                shell.create_project_from_picker(cx)
+                                            })
+                                            .ok();
+                                    })
+                            }),
+                        cx,
+                    );
+                }
                 this.update(cx, |shell, cx| {
+                    shell.project_picker_task = None;
+                    if let Ok(Ok(Some(paths))) = response
+                        && let Some(root) = paths.into_iter().next()
+                    {
+                        shell.create_project_from_root(root, cx);
+                    }
+                    cx.notify();
                     if shell.destination == AppDestination::HullConversation
                         && let Some(chat) = &shell.hull_conversation
                     {

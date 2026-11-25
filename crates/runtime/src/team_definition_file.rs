@@ -98,16 +98,6 @@ pub(crate) enum ProjectTeamDefinitionWritePolicy {
     KeepStoreChangesOnFailure,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProjectTeamDefinitionWriteStatus {
-    Unchanged,
-    Written,
-    Failed {
-        kind: ProjectTeamDefinitionIssueKind,
-        file_valid: bool,
-    },
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct TeamDefinitionFile {

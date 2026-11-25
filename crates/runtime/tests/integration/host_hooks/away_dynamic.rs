@@ -76,7 +76,6 @@ async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -181,7 +180,6 @@ async fn question_asked_while_away_is_automatically_answered_and_continued_once(
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,

@@ -68,7 +68,6 @@ fn set_away_before_open(root: &std::path::Path) {
     let policy = store.away_policy().unwrap();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,

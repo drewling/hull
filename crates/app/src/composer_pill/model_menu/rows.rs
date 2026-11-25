@@ -8,8 +8,7 @@ use gpui_kit::TestSupportExt;
 use super::{
     MODEL_ACTION_ICON_SIZE, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
     MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
-    MODEL_SKELETON_HEIGHT, MODEL_SKELETON_WIDTHS, MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu,
-    enabled, is_model,
+    MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
 };
 use crate::composer_pill::{
     ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
@@ -338,43 +337,6 @@ pub(super) fn unavailable_status(
                     .child(detail.to_owned()),
             )
         })
-        .test_support()
-}
-
-/// "Checking providers…" with the shared spinner and three placeholder lines while the lists load.
-pub(super) fn loading_status(cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    div()
-        .id("model-session-status")
-        .role(gpui::Role::Status)
-        .aria_label("Checking providers…")
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XS))
-        .px(px(spacing::XS))
-        .py(px(spacing::XS))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(MODEL_TAG_PADDING))
-                .text_size(px(LABEL_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child(crate::hull_spinner::hull_spinner(
-                    MODEL_ICON_SIZE,
-                    false,
-                    cx,
-                ))
-                .child("Checking providers…"),
-        )
-        .children(MODEL_SKELETON_WIDTHS.map(|width| {
-            div()
-                .h(px(MODEL_SKELETON_HEIGHT))
-                .w(px(width))
-                .rounded(px(spacing::XXS))
-                .bg(theme.hover)
-        }))
         .test_support()
 }
 

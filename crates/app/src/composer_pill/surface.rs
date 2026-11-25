@@ -48,9 +48,6 @@ impl Composer {
                         .test_support(),
                 )
                 .child(button)
-                .when_some(self.status.open_folder_error.clone(), |row, error| {
-                    row.child(div().text_color(theme.status_error).child(error))
-                })
                 .into_any_element(),
         )
     }
@@ -62,7 +59,7 @@ impl Composer {
     ) -> Option<AnyElement> {
         let name = self.status.attachment_name.clone()?;
         let theme = cx.hull_theme();
-        let chip = self.attachment_chip(name, window, cx);
+        let chip = self.attachment_chip(&name, window, cx);
         let disclosure = div()
             .id(format!("{}.attachment-disclosure", self.config.id_prefix))
             .text_size(px(LABEL_SIZE))
@@ -81,7 +78,7 @@ impl Composer {
         )
     }
 
-    fn attachment_chip(&self, name: String, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn attachment_chip(&self, name: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.hull_theme();
         let id = format!("{}.attachment-remove", self.config.id_prefix);
         let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
@@ -105,7 +102,7 @@ impl Composer {
             .debug_selector(move || remove_selector.clone())
             .child(remove_control)
             .into_any_element();
-        let tooltip_name = name.clone();
+        let tooltip_name = name.to_owned();
         let label = div()
             .id(format!("{}.attachment-name", self.config.id_prefix))
             .min_w_0()
@@ -115,7 +112,7 @@ impl Composer {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
-            .child(name.clone())
+            .child(name.to_owned())
             .test_support();
         div()
             .id(format!("{}.attachment-chip", self.config.id_prefix))

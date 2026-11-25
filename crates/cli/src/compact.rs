@@ -8,16 +8,13 @@ pub(super) async fn dispatch(
     runtime: &Runtime,
     input: CompactContextInput,
 ) -> Result<Value, CliError> {
-    let command = input.command_id;
     let seat = input.seat;
-    let covered_messages = runtime.compact_context(input).await.map_err(|error| {
-        CliError(format!(
-            "Conversation compaction failed for {command}: {error}. The summary may already be saved. Check the conversation before retrying."
-        ))
-    })?;
+    let covered_messages = runtime
+        .compact_context(input)
+        .await
+        .map_err(|error| CliError(format!("Conversation compaction failed: {error}")))?;
     Ok(json!({
         "compacted": true,
-        "command_id": command,
         "seat": seat,
         "covered_messages": covered_messages,
     }))

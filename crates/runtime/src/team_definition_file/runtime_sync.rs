@@ -298,14 +298,8 @@ impl Runtime {
             }));
             self.inner.routine_scheduler_changed.notify_one();
         }
-        match write_result? {
-            ProjectTeamDefinitionWriteStatus::Failed {
-                file_valid: true, ..
-            } if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure => {
-                Err(RuntimeError::ProjectTeamDefinitionSyncFailed)
-            }
-            _ => Ok(result),
-        }
+        write_result?;
+        Ok(result)
     }
 
     pub(crate) async fn write_project_team_definition_after_change(
@@ -313,18 +307,18 @@ impl Runtime {
         project: ProjectId,
         preparation: ProjectTeamDefinitionPreparation,
         policy: ProjectTeamDefinitionWritePolicy,
-    ) -> Result<ProjectTeamDefinitionWriteStatus, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         if preparation.invalid_file {
-            return Ok(ProjectTeamDefinitionWriteStatus::Unchanged);
+            return Ok(());
         }
         let Some(bound_root) = preparation.bound_root.clone() else {
-            return Ok(ProjectTeamDefinitionWriteStatus::Unchanged);
+            return Ok(());
         };
         let current = self
             .store_call(move |store| store.project_team_definition(project))
             .await?;
         if current.definition == preparation.definition {
-            return Ok(ProjectTeamDefinitionWriteStatus::Unchanged);
+            return Ok(());
         }
         match self
             .write_team_definition_file(
@@ -336,7 +330,7 @@ impl Runtime {
         {
             Ok(_) => {
                 self.set_team_definition_issue(project, None);
-                Ok(ProjectTeamDefinitionWriteStatus::Written)
+                Ok(())
             }
             Err(error) => {
                 self.finish_team_definition_write_failure(
@@ -358,7 +352,7 @@ impl Runtime {
         bound_root: std::sync::Arc<BoundProjectRoot>,
         policy: ProjectTeamDefinitionWritePolicy,
         error: ProjectTeamFileWriteError,
-    ) -> Result<ProjectTeamDefinitionWriteStatus, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let (file_valid, kind) = match self.read_bound_team_file(bound_root).await {
             Ok(file) => match file.status {
                 ProjectTeamFileStatus::Found(_) => {
@@ -391,7 +385,11 @@ impl Runtime {
             })
             .await?;
         }
-        Ok(ProjectTeamDefinitionWriteStatus::Failed { kind, file_valid })
+        if policy == ProjectTeamDefinitionWritePolicy::RollbackOnFailure && file_valid {
+            Err(RuntimeError::ProjectTeamDefinitionSyncFailed)
+        } else {
+            Ok(())
+        }
     }
 
     async fn read_bound_team_file(
