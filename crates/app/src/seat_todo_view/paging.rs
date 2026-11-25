@@ -1,7 +1,7 @@
-use super::{SeatTodoView, SeatViewTarget};
+use super::SeatTodoView;
 use crate::runtime_data::ProjectLoadError;
 use gpui::{Context, Window};
-use hull_core::{TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlanCursor, TodoPlanPage};
+use hull_core::{TodoItem, TodoPlanCursor, TodoPlanPage};
 use hull_runtime::RuntimeStoreErrorKind;
 
 pub(super) enum TodoPlanLoadState {
@@ -12,7 +12,6 @@ pub(super) enum TodoPlanLoadState {
 }
 
 pub(super) struct TodoPlanPages {
-    pub(super) revision: u64,
     pub(super) items: Vec<TodoItem>,
     pub(super) total_items: u64,
     pub(super) next_cursor: Option<TodoPlanCursor>,
@@ -61,16 +60,6 @@ impl SeatTodoView {
             return;
         };
         let target = self.target;
-        let valid_cursor = matches!(
-            &self.state,
-            TodoPlanLoadState::Ready(plan)
-                if cursor_matches(&cursor, target, plan.revision, plan.items.len())
-        );
-        if !valid_cursor {
-            self.state = TodoPlanLoadState::Changed;
-            cx.notify();
-            return;
-        }
         if let TodoPlanLoadState::Ready(plan) = &mut self.state {
             plan.loading_more = true;
             plan.continuation_error = false;
@@ -86,7 +75,7 @@ impl SeatTodoView {
                     if this.target != target || !this.is_page_request_active(&cursor) {
                         return false;
                     }
-                    this.apply_continuation_page(target, &cursor, result);
+                    this.apply_continuation_page(result);
                     this.load_task.take();
                     cx.notify();
                     this.expanded
@@ -114,16 +103,16 @@ impl SeatTodoView {
 
     fn apply_first_page(&mut self, result: Result<TodoPlanPage, ProjectLoadError>) {
         self.state = match result {
-            Ok(page) => match first_page(self.target, page) {
-                Some(plan) => {
-                    self.expanded = true;
-                    TodoPlanLoadState::Ready(plan)
-                }
-                None => {
-                    self.expanded = true;
-                    TodoPlanLoadState::Changed
-                }
-            },
+            Ok(page) => {
+                self.expanded = true;
+                TodoPlanLoadState::Ready(TodoPlanPages {
+                    items: page.items,
+                    total_items: page.total_items,
+                    next_cursor: page.next_cursor,
+                    loading_more: false,
+                    continuation_error: false,
+                })
+            }
             Err(error) => {
                 self.expanded = true;
                 TodoPlanLoadState::Failed(error)
@@ -139,22 +128,14 @@ impl SeatTodoView {
         )
     }
 
-    fn apply_continuation_page(
-        &mut self,
-        target: SeatViewTarget,
-        cursor: &TodoPlanCursor,
-        result: Result<TodoPlanPage, ProjectLoadError>,
-    ) {
+    fn apply_continuation_page(&mut self, result: Result<TodoPlanPage, ProjectLoadError>) {
         match result {
             Ok(page) => {
-                let appended = match &mut self.state {
-                    TodoPlanLoadState::Ready(plan) => append_page(plan, target, cursor, page),
-                    TodoPlanLoadState::Loading
-                    | TodoPlanLoadState::Failed(_)
-                    | TodoPlanLoadState::Changed => false,
-                };
-                if !appended {
-                    self.state = TodoPlanLoadState::Changed;
+                if let TodoPlanLoadState::Ready(plan) = &mut self.state {
+                    plan.items.extend(page.items);
+                    plan.next_cursor = page.next_cursor;
+                    plan.loading_more = false;
+                    plan.continuation_error = false;
                 }
             }
             Err(error) if is_stale_cursor_error(&error) => {
@@ -168,97 +149,6 @@ impl SeatTodoView {
             }
         }
     }
-}
-
-fn first_page(target: SeatViewTarget, page: TodoPlanPage) -> Option<TodoPlanPages> {
-    let loaded = u64::try_from(page.items.len()).ok()?;
-    let cursor_valid = match page.next_cursor.as_ref() {
-        Some(cursor) => {
-            page.items.len() == TODO_PLAN_PAGE_SIZE
-                && loaded < page.total_items
-                && cursor_matches(cursor, target, page.revision, page.items.len())
-        }
-        None => loaded == page.total_items,
-    };
-    if page.project != target.project
-        || page.seat != target.seat
-        || page.offset != 0
-        || page.items.len() > TODO_PLAN_PAGE_SIZE
-        || !cursor_valid
-    {
-        return None;
-    }
-    Some(TodoPlanPages {
-        revision: page.revision,
-        items: page.items,
-        total_items: page.total_items,
-        next_cursor: page.next_cursor,
-        loading_more: false,
-        continuation_error: false,
-    })
-}
-
-fn append_page(
-    loaded: &mut TodoPlanPages,
-    target: SeatViewTarget,
-    requested: &TodoPlanCursor,
-    page: TodoPlanPage,
-) -> bool {
-    let Ok(offset) = u64::try_from(loaded.items.len()) else {
-        return false;
-    };
-    let Ok(page_length) = u64::try_from(page.items.len()) else {
-        return false;
-    };
-    let Some(end) = page.offset.checked_add(page_length) else {
-        return false;
-    };
-    let cursor_valid = match page.next_cursor.as_ref() {
-        Some(cursor) => {
-            page.items.len() == TODO_PLAN_PAGE_SIZE
-                && end < page.total_items
-                && cursor.project == target.project
-                && cursor.seat == target.seat
-                && cursor.revision == loaded.revision
-                && cursor.offset == end
-        }
-        None => end == page.total_items,
-    };
-    let valid = loaded.next_cursor.as_ref() == Some(requested)
-        && cursor_matches(requested, target, loaded.revision, loaded.items.len())
-        && page.project == target.project
-        && page.seat == target.seat
-        && page.revision == loaded.revision
-        && page.offset == requested.offset
-        && page.offset == offset
-        && page.total_items == loaded.total_items
-        && !page.items.is_empty()
-        && page.items.len() <= TODO_PLAN_PAGE_SIZE
-        && cursor_valid
-        && page.next_cursor.as_ref() != Some(requested);
-    if !valid {
-        return false;
-    }
-    loaded.items.extend(page.items);
-    loaded.next_cursor = page.next_cursor;
-    loaded.loading_more = false;
-    loaded.continuation_error = false;
-    true
-}
-
-fn cursor_matches(
-    cursor: &TodoPlanCursor,
-    target: SeatViewTarget,
-    revision: u64,
-    item_count: usize,
-) -> bool {
-    let Ok(offset) = u64::try_from(item_count) else {
-        return false;
-    };
-    cursor.project == target.project
-        && cursor.seat == target.seat
-        && cursor.revision == revision
-        && cursor.offset == offset
 }
 
 fn is_stale_cursor_error(error: &ProjectLoadError) -> bool {
