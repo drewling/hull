@@ -4,6 +4,9 @@ use crate::keymap::{self, ActionId, KeymapState};
 
 use super::{SettingsPage, SettingsView};
 
+#[cfg(test)]
+mod tests;
+
 impl SettingsView {
     pub(super) fn start_recording(
         &mut self,
