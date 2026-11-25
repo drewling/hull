@@ -531,8 +531,8 @@ impl Runtime {
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         let operation = operation.take().ok_or(RuntimeError::StoreWorkerFailed)?;
         if wait_for_completion {
-            self.generate_operation_inner(request, Some(operation))
-                .await?;
+            let _operation = operation;
+            self.generate_operation(request).await?;
             return Ok(WakeDispatchExecution::Finished(
                 WakeDispatchOutcome::Dispatched { wake },
             ));
@@ -543,9 +543,8 @@ impl Runtime {
         request.admission_receipt = Some(admission_sender);
         let runtime = self.clone();
         drop(tokio::spawn(async move {
-            let result = runtime
-                .generate_operation_inner(request, Some(operation))
-                .await;
+            let _operation = operation;
+            let result = runtime.generate_operation(request).await;
             drop(completion_sender.send(result));
         }));
         let admitted = match admitted.await {
