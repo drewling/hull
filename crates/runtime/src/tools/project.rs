@@ -302,7 +302,7 @@ impl ToolRegistration {
 
     /// Registers the self-only project working-directory preference command.
     #[must_use]
-    pub fn project_set_working_directory(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_set_working_directory(project: ProjectId) -> Self {
         let schema = schema(
             "project.set_working_directory",
             serde_json::json!({
@@ -314,13 +314,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectSetWorkingDirectory {
-                project,
-                root: root.into(),
-            },
+        Self::new(std::sync::Arc::new(super::SetWorkingDirectoryTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers the project-scoped team command for renaming a pod.
