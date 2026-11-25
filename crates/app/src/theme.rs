@@ -368,6 +368,9 @@ pub(crate) const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
 pub(crate) const COLLAPSED_TOOL_ROW_HEIGHT: f32 = 32.0;
 /// Minimum height of an expanded tool-result panel in the live component frames.
 pub(crate) const TOOL_RESULT_PANEL_HEIGHT: f32 = 36.0;
+pub(crate) const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
+pub(crate) const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
+pub(crate) const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
 /// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
