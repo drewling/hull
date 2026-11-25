@@ -326,14 +326,14 @@ fn latest_decision(
     transaction: &Transaction<'_>,
     decision: DecisionId,
 ) -> Result<DecisionSnapshot, StoreError> {
-    let row: Option<(Option<String>, String)> = transaction
+    let row: Option<String> = transaction
         .query_row(
-            "SELECT project_id,snapshot_json FROM decisions WHERE decision_id=?1",
+            "SELECT snapshot_json FROM decisions WHERE decision_id=?1",
             [decision.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| row.get(0),
         )
         .optional()?;
-    let Some((_project, json)) = row else {
+    let Some(json) = row else {
         return Err(StoreError::DecisionNotFound);
     };
     Ok(serde_json::from_str(&json)?)

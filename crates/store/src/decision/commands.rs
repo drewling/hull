@@ -431,9 +431,15 @@ impl Store {
                         (Some(scope.project().to_string()), task.map(|id| id.to_string()), owner, snapshot.source.map(|source| source.run().to_string()))
                     }
                 };
+                let context = serde_json::to_string(&serde_json::json!({
+                    "question": &snapshot.request.question,
+                    "selected_option": &option.label,
+                    "response": &answer.payload,
+                    "note": &answer.note,
+                })).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 transaction.execute(
                     "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,state,continuation_context) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7)",
-                    params![wake.to_string(), project, task, owner.to_string(), answer.decision.to_string(), source_run, decision_answer_context(&snapshot, answer)?],
+                    params![wake.to_string(), project, task, owner.to_string(), answer.decision.to_string(), source_run, context],
                 )?;
             }
             transaction.commit()?;
@@ -474,27 +480,4 @@ fn acknowledge_answer_retry(
     } else {
         Err(StoreError::CommandPayloadConflict)
     }
-}
-
-fn decision_answer_context(
-    snapshot: &DecisionSnapshot,
-    answer: &hull_core::DecisionAnswer,
-) -> Result<Option<String>, StoreError> {
-    let Some(option) = snapshot
-        .request
-        .response_options
-        .iter()
-        .find(|option| option.id == answer.selected_option)
-    else {
-        return Err(StoreError::InvalidDecision);
-    };
-    let context = serde_json::json!({
-        "question": &snapshot.request.question,
-        "selected_option": &option.label,
-        "response": &answer.payload,
-        "note": &answer.note,
-    });
-    serde_json::to_string(&context)
-        .map(Some)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
 }
