@@ -1,9 +1,7 @@
 use crate::Runtime;
 use crate::project_file_write::{ProjectMutationEntryIdentity, ProjectMutationTarget};
 use crate::project_mutation::ProjectMutationWriteError;
-use hull_core::{
-    ContentBlock, ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolOutcome,
-};
+use hull_core::{ContentHash, ProjectId, RunContext, RunId, SeatId, ToolCall, ToolOutcome};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
@@ -301,14 +299,10 @@ pub(super) async fn edit(
         .write_project_file(target, Some(current_hash), Some(updated), cancellation)
         .await
     {
-        Ok(Some(_)) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text {
-                text: format!(
-                    "edited {raw_path} ({count} match{})",
-                    if count == 1 { "" } else { "es" }
-                ),
-            }],
-        },
+        Ok(Some(_)) => crate::tools::tool_success(format!(
+            "edited {raw_path} ({count} match{})",
+            if count == 1 { "" } else { "es" }
+        )),
         Ok(None) => error(
             "edit_conflict",
             "project file changed before the edit could be installed",
