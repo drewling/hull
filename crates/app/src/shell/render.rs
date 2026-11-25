@@ -447,12 +447,10 @@ impl AppShell {
 
         let starting_focus = window.focused(cx);
         let destination = self.destination;
-        let destination_generation = self.destination_generation;
         let open_folder_focus = self.no_project_open_folder_focus.clone();
         cx.on_next_frame(window, move |shell, window, cx| {
             if shell.snapshot.project_name.is_some()
                 || shell.destination != destination
-                || shell.destination_generation != destination_generation
                 || window.focused(cx) != starting_focus
             {
                 return;
