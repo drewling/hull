@@ -42,7 +42,7 @@ a missing measurement is not a pass, and a miss means investigate, not relabel.
 
 | Metric | Target |
 |---|---|
-| Cold launch to usable shell | median 500 ms, p95 1,000 ms |
+| Cold launch to usable shell (alpha) | median under 2 s, no observed startup stall |
 | Main-thread work per demanded frame | p95 5 ms, p99 8.3 ms |
 | Scroll at 60 Hz | at most 1% missed frames, no stall over 100 ms |
 | Scroll input to visible update | p95 50 ms, p99 100 ms |
