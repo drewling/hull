@@ -64,11 +64,11 @@ impl Store {
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = routine_project(&transaction, input.routine)?;
+            let project = routine_project(&transaction, input.occurrence.routine)?;
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
             }
-            let record = load_routine(&transaction, project, input.routine)?;
+            let record = load_routine(&transaction, project, input.occurrence.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
             }
@@ -104,7 +104,7 @@ impl Store {
                 rusqlite::params![
                     project.to_string(),
                     input.occurrence.id.to_string(),
-                    input.routine.to_string(),
+                    input.occurrence.routine.to_string(),
                     i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.occurrence.key)?,
                     command.to_string(),
