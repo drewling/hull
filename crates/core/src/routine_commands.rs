@@ -86,7 +86,6 @@ pub struct RoutineSchedulerPage {
 pub struct RunRoutineNowInput {
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
-    pub requested_at: Timestamp,
     pub occurrence: Occurrence,
     pub title: String,
 }

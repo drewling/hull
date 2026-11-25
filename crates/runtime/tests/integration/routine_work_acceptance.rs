@@ -394,7 +394,6 @@ async fn admit_routine_task(
         .run_routine_now(RunRoutineNowInput {
             routine,
             expected_revision: RoutineRevision::FIRST,
-            requested_at: now,
             occurrence: Occurrence {
                 id: OccurrenceId::new(),
                 key: OccurrenceKey::RunNow {
