@@ -32,10 +32,10 @@ enum PageEntry {
 }
 
 impl Store {
-    /// Reads one signed, authorization-bound page of an Away briefing.
+    /// Reads one page of an Away briefing.
     ///
     /// Runtime must resolve the caller's current project authorization for every call; the
-    /// signed cursor binds continuation to that supplied scope but grants no access itself.
+    /// cursor binds continuation to that supplied scope but grants no access itself.
     /// An open interval captures its activity high-water mark on the first page. The interval's
     /// blocker snapshot and activity membership/order stay fixed across continuation; mutable
     /// decision and task values are read in each page's own SQLite transaction.
@@ -46,7 +46,7 @@ impl Store {
         &self,
         input: AwayBriefingPageInput,
     ) -> Result<AwayBriefingPage, StoreError> {
-        let request = prepare_request(self, input)?;
+        let request = prepare_request(input)?;
         let page =
             self.with_connection(|connection| read_page_transaction(connection, &request))?;
         let mut items = Vec::with_capacity(page.entries.len());
@@ -66,11 +66,6 @@ impl Store {
         let next_cursor = page
             .cursor_position
             .map(|(last_at, last_id)| {
-                let key = self
-                    .inner
-                    .cursor_key_file
-                    .as_ref()
-                    .ok_or(StoreError::CursorSigningUnavailable)?;
                 AwayBriefingCursor::new(
                     &request.input.briefing,
                     CursorPagePosition {
@@ -80,7 +75,7 @@ impl Store {
                         last_item_id: last_id,
                     },
                 )?
-                .encode(key)
+                .encode()
             })
             .transpose()?;
         Ok(AwayBriefingPage {
@@ -91,10 +86,7 @@ impl Store {
     }
 }
 
-fn prepare_request(
-    store: &Store,
-    mut input: AwayBriefingPageInput,
-) -> Result<PreparedRequest, StoreError> {
+fn prepare_request(mut input: AwayBriefingPageInput) -> Result<PreparedRequest, StoreError> {
     if input.briefing.authorized_projects.is_empty() && !input.briefing.include_host {
         return Err(StoreError::LimitExceeded);
     }
@@ -106,12 +98,7 @@ fn prepare_request(
         .cursor
         .as_deref()
         .map(|encoded| {
-            let key = store
-                .inner
-                .cursor_key_file
-                .as_ref()
-                .ok_or(StoreError::CursorSigningUnavailable)?;
-            let cursor = AwayBriefingCursor::decode(encoded, key)?;
+            let cursor = AwayBriefingCursor::decode(encoded)?;
             cursor.verify_scope(&input.briefing)?;
             Ok::<_, StoreError>(cursor)
         })

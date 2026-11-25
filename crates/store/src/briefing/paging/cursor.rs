@@ -3,7 +3,7 @@ use hull_core::{AwayBriefingInput, AwayIntervalId, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{StoreError, cursor_signing::CursorKeyFile};
+use crate::StoreError;
 
 const CURSOR_VERSION: u8 = 1;
 pub(super) const MAX_CURSOR_BYTES: usize = 4_096;
@@ -32,8 +32,6 @@ pub(super) struct AwayBriefingCursor {
     pub(super) high_water_activity_id: i64,
     pub(super) last_occurred_at: String,
     pub(super) last_item_id: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    mac: String,
 }
 
 impl AwayBriefingCursor {
@@ -53,7 +51,6 @@ impl AwayBriefingCursor {
             high_water_activity_id: position.high_water_activity_id,
             last_occurred_at: position.last_occurred_at,
             last_item_id: position.last_item_id,
-            mac: String::new(),
         })
     }
 
@@ -79,10 +76,7 @@ impl AwayBriefingCursor {
         Ok(())
     }
 
-    pub(super) fn encode(mut self, key_file: &CursorKeyFile) -> Result<String, StoreError> {
-        self.mac.clear();
-        let payload = serde_json::to_vec(&self)?;
-        self.mac = key_file.sign_away_briefing(&payload)?;
+    pub(super) fn encode(self) -> Result<String, StoreError> {
         let encoded = serde_json::to_string(&self)?;
         if encoded.len() > MAX_CURSOR_BYTES {
             return Err(StoreError::LimitExceeded);
@@ -90,16 +84,11 @@ impl AwayBriefingCursor {
         Ok(encoded)
     }
 
-    pub(super) fn decode(encoded: &str, key_file: &CursorKeyFile) -> Result<Self, StoreError> {
+    pub(super) fn decode(encoded: &str) -> Result<Self, StoreError> {
         if encoded.len() > MAX_CURSOR_BYTES {
             return Err(StoreError::InvalidCursor);
         }
-        let mut cursor: Self =
-            serde_json::from_str(encoded).map_err(|_| StoreError::InvalidCursor)?;
-        let supplied_mac = std::mem::take(&mut cursor.mac);
-        let payload = serde_json::to_vec(&cursor).map_err(|_| StoreError::InvalidCursor)?;
-        key_file.verify_away_briefing(&payload, &supplied_mac)?;
-        cursor.mac = supplied_mac;
+        let cursor: Self = serde_json::from_str(encoded).map_err(|_| StoreError::InvalidCursor)?;
         if cursor.version != CURSOR_VERSION {
             return Err(StoreError::InvalidCursor);
         }
