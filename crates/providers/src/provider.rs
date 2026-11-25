@@ -231,6 +231,8 @@ pub enum ProviderError {
         "The selected model does not support this action. Choose a model that does, then try again."
     )]
     UnsupportedCapability,
+    #[error("The provider refused the request.")]
+    Refused,
     #[error("The provider request was canceled.")]
     Cancelled,
     #[error(
@@ -400,7 +402,7 @@ impl ProviderError {
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
             Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
             Self::Cancelled => FailureKind::Cancelled,
-            Self::MaxTokens { .. } | Self::Protocol => FailureKind::Other,
+            Self::MaxTokens { .. } | Self::Protocol | Self::Refused => FailureKind::Other,
             Self::HttpResponse { source, .. } => source.failure_kind(),
             Self::Caused { kind, .. } => *kind,
         }

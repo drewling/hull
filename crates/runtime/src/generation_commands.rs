@@ -115,9 +115,8 @@ impl Runtime {
         };
         let runtime = self.clone();
         drop(tokio::spawn(async move {
-            let result = runtime
-                .generate_operation_inner(input, Some(operation))
-                .await;
+            let _operation = operation;
+            let result = runtime.generate_operation(input).await;
             drop(completion_sender.send(result));
         }));
         Ok(PreparedWorkDelivery {
@@ -171,15 +170,6 @@ impl Runtime {
         &self,
         input: generation_payload::GenerateInnerInput,
     ) -> Result<(), RuntimeError> {
-        self.generate_operation_inner(input, None).await
-    }
-
-    pub(super) async fn generate_operation_inner(
-        &self,
-        input: generation_payload::GenerateInnerInput,
-        operation: Option<tokio_util::task::task_tracker::TaskTrackerToken>,
-    ) -> Result<(), RuntimeError> {
-        let _operation = operation;
         // Registration happens before the caller can stop waiting, and the active guard owns the
         // detached turn until finalization. Shutdown observes it after checking public operations.
         let mut input = input;
