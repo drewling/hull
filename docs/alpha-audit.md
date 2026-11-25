@@ -162,15 +162,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-15 Runtime facade:** Remove Store re-exports and app dependence on Store types; `runtime/src/lib.rs` still re-exports 13 Store items.
 
-**P2-16 Command IDs and revisions:** Remove IDs and CAS not needed for user-edit races while preserving pending sends and drafts; 239 `CommandId` and 297 `expected_revision` occurrences remain across crates.
-
-**P2-17 Cancellation and shutdown:** Reduce public-operation admission and project single-flight without losing shutdown or MCP-child safety; 41 `begin_public_operation` mentions remain in Runtime source.
-
 **P2-20 StoreError:** Consolidate error variants alongside their callers while preserving public classifications; 66 variants remain.
 
 #### 2b. Harness engine
 
-**P2-23 One tool system:** Replace ToolBackend and simplify dispatch and read-before-edit while preserving hooks and scope; 18 backend variants and a 791-line dispatcher remain.
+**P2-23 One tool system:** Finish migrating the 14 remaining ToolBackend variants and remove parallel dispatch while preserving hooks, targets, cancellation and read-before-edit; dispatcher is 748 lines.
 
 **P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
 
@@ -192,15 +188,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
 
-**P2-45 Generation counters**: assess the 2 remaining app `*_generation: u64` fields in `seat_view.rs`; preserve draft ordering and prevent a late send from clearing a newer draft.
-
 **P2-70 Interrupted runs:** Delete remaining unknown-outcome and reconciliation machinery and pinning tests; 30 `unknown.outcome|reconcil` matches remain in non-test-path crate files.
 
 **P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
 
 **P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; on main `0f4e2018d`, `wake_intents|occurrence_` has 120 occurrences and decision storage has 12 `snapshot_json` occurrences (including tests), so the ledger and snapshot reduction remain.
 
-**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; on main `0f4e2018d`, `ToolBackend` has 136 and `begin_public_operation` 44 occurrences across crates (including tests).
+**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle. Retain remaining command IDs and revisions for real operations and edit races, seat draft generation counters for edit-and-restore ordering, and public-operation admission and project single-flight for shutdown and MCP-child safety.
 
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
 - Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
