@@ -117,7 +117,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
 }
 
 #[gpui::test]
-fn project_seat_stream_remains_labeled_assistant(test_cx: &mut gpui::TestAppContext) {
+fn project_seat_stream_uses_the_seat_name(test_cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
     use hull_runtime::{Runtime, Store};
@@ -163,7 +163,7 @@ fn project_seat_stream_remains_labeled_assistant(test_cx: &mut gpui::TestAppCont
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Assistant responding"))
+                .any(|item| item.label() == Some("Seat responding"))
         );
     });
 }
