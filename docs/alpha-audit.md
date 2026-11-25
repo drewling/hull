@@ -231,17 +231,9 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: create a pod, a mission with two slices, assign a seat to a slice, rename and delete each, all from the UI; the team file shows exactly those names and nothing else; deleting the project folder removes them. Fewer tables, no revision or cursor fields on them.
 - Depends on: P3-33.
 
-**P2-72 Simplify the code under the kept features: Inbox, Away, Learned, Routines**, high, simplify, L
-- Source: the user's decision (24 Nov): Inbox, Away (including "Ask Hull again"), Learned (including the evidence rows and Forget) and Routines all stay; the UI matches FigCraft; the code underneath is simplified wherever it is bigger than the job.
-- Evidence: decisions/Inbox about 10.8k lines, routines about 7.7k, Away/briefing about 2.3k, Learned about 1.3k (master list B2-B5), per-occurrence fingerprints, wake-intent retry ledger, signed briefing cursors, revision cursors.
-- How: implement P2-09 (one mutable row per decision), P2-11 (one routines table, one scheduler loop) and P2-13 (one event stream); plain paging instead of signed cursors; the Away/briefing simplification of P3-35 belongs here; delete what FigCraft no longer shows. Keep every feature the user listed.
-- Accept: each feature still does everything in its FigCraft frames; production lines for these four areas drop by at least a third; no signed cursors, wake-intent ledger or per-occurrence admission remain.
+**P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; on main `0f4e2018d`, `wake_intents|occurrence_` has 120 occurrences and decision storage has 12 `snapshot_json` occurrences (including tests), so the ledger and snapshot reduction remain.
 
-**P2-73 Simplify the code under the kept features: seats, chat, providers, composer, tools**, high, simplify, L
-- Source: the user's decision (24 Nov): seats and chat, model per provider with a default, OAuth sign-in (OpenAI and Claude subscriptions; API keys later), skills, MCP, hooks, web search/fetch, voice and file attach all stay.
-- Evidence: seat view about 14.6k lines (store, runtime, app), provider routing and auth about 3k, two tool systems side by side (`RuntimeTool` and the `ToolBackend` enum plus a 925-line dispatcher), per-operation admission on 88 call sites, per-tool paging/validation/cancel copies.
-- How: follow pi-rust and jcode for auth and tools (P3-27, P3-29, P2-23, P2-24); OAuth sign-in first; delete the plumbing marked C1-C10 in the master list as pages and tools are rebuilt. No new auth tests: one real sign-in per provider by the user is the acceptance.
-- Accept: UI unchanged from FigCraft; one tool system; no per-call admission gate; one run lifecycle module; OpenAI and Claude OAuth sign-in works end to end once when the user signs in.
+**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; on main `0f4e2018d`, `ToolBackend` has 136 and `begin_public_operation` 44 occurrences across crates (including tests).
 
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
 - Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
@@ -259,12 +251,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - P3-23 proposed, page 02: Rebuilt 4294967406; Picker loaded 30064771989, dark 30064771922, empty search 30064771863, keyboard focus 30064771803, selected and pending 30064771740, discovery failed 30064771665, not connected 30064771606, loading 30064771239, long list 30064772086; /skill list 30064772278, filtered 30064772359, no match 30064772437, inserted 30064772512, dark 30064772541; page 00 Dropdown 64424519432, Dropdown / Option 64424515401.
 - P3-24 approved (thread 55834574917), page 01: Transcript views 60129542594; page 00 Transcript / Tool activity 64424511008 (Running 64424510987, Collapsed 64424510994, Expanded 64424511001). Proposed generic fallback: Working 64424518431, Progress / Hull spinner 64424518416, page 01 working between actions 64424518445. Obsolete, never build: the hidden compaction summary 60129542613 and its toggle 60129542959 (owner direction 55834574860); the Compaction divider 60129542612 stays.
 
-**P3-03 Answer questions in the thread that asked them**, blocker, rewrite, M
-- Merges: UX-04.
-- Evidence: Hull and project-seat transcripts render the shared inline `DecisionsView` for questions (`transcript/questions.rs`). Mounted scripted journeys in `seat_view/tests/live_questions.rs` answer in each chat and observe automatic continuation. The Inbox remains the aggregate view.
-- Boundary: native clean-install answering and continuation with a real model remain unverified in both chats.
-- How: verify the existing inline answer and continuation path on a clean install with a real model. Preserve the shared decision command and Inbox aggregate.
-- Depends on: P2-09.
+**P3-03 Inline questions**: verify manual inline answering and continuation with a real model on a clean install in both Hull and project-seat chats (2 journeys); the shared view and scripted journeys exist, and Inbox remains the aggregate.
 
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Remaining: Resolve seat-symbol assignment and collisions, capture the running-seat dot, and compare the 760 overlay against live FigCraft; one shared seat-symbol implementation remains.
@@ -312,10 +299,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: create a project with a lead, two seats, a pod and a mission; the file appears in the folder with those definitions and no runtime state; delete the app's data folder, reopen the same folder, and the same project, pod, seats and mission are back; editing a seat name in the file shows after reopen; a broken file shows its path and error and the app still opens.
 - Depends on: none. The seat and mission DTOs already exist in hull-core.
 
-**P3-34 Make project results and evidence understandable**, high, simplify, M
-- Evidence: Tayo reports that result screens are confusing (FigCraft thread 81604423873). Project Home shows page counts and ordinal evidence references; the evidence viewer exposes byte ranges and UTF-8 boundaries. Generated evidence is serialized Message JSON but the viewer shows its raw bytes as text. Separate evidence items lack useful human labels.
-- How: follow the live FigCraft result journey. Show readable result and evidence content with meaningful labels and a simple continuation, not transport details. Keep every artifact discoverable, with a plain safe action for unavailable or unsupported content. Remove duplicate App page-shape checks only after public Runtime contract tests guarantee the same properties; retain current-item and stale-request binding.
-- Accept: a completed result with multiple distinct artifacts can be opened, identified, read and continued without exposing JSON, byte offsets or cursors as user-facing machinery; unavailable and non-text evidence have an honest safe path. Tests cover bounded continuation, authorization, revision binding, project and symlink confinement, proof verification and stale responses. Accepting work remains explicit; reading never reruns work.
+**P3-34 Project results and evidence**: follow live FigCraft to make multiple artifacts readable and meaningfully labelled, including unsupported content and continuation; byte-boundary details were hidden in `ca1762ab9`, but raw UTF-8 evidence rendering and 8 App `WorkEvidenceArtifactCursor` occurrences remain, with authorization and stale-response safety to preserve.
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
 - Remaining: Finish the shared expand-row and scroll migration and compare merged states with live FigCraft; 18 direct scroll calls remain across App source.
