@@ -661,8 +661,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectListMissions { project } = &registration.backend {
-            team_composition::list_project_missions(self, *project, cancellation).await
         } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
             crate::tools::routine::create_routine(self, tool_execution_context, &call, cancellation)
                 .await

@@ -168,8 +168,9 @@ pub struct ToolFailure;
 pub struct ToolRegistrationError;
 
 /// The durable identities and scope for one authorized tool invocation.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ToolExecutionContext {
+    pub(crate) runtime: crate::Runtime,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -353,9 +354,6 @@ pub(crate) enum ToolBackend {
     ProjectReadWorkOutcome {
         project: ProjectId,
     },
-    ProjectListMissions {
-        project: ProjectId,
-    },
     ProjectCreateMission {
         project: ProjectId,
     },
@@ -435,7 +433,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectReadTaskResult { project }
             | ToolBackend::ProjectReadWorkOutcome { project }
-            | ToolBackend::ProjectListMissions { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::ProjectCreateRoutine { project }
