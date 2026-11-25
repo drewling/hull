@@ -164,8 +164,8 @@ pub(super) async fn run_bounded_process_with_output(
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stdin setup failed");
             }
             return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: "process stdin could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
+                code: "process_io_unavailable".into(),
+                message: "process stdin could not be established".into(),
             };
         };
         let stdout = child.stdout.take();
@@ -176,8 +176,8 @@ pub(super) async fn run_bounded_process_with_output(
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stdout setup failed");
             }
             return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: "process stdout could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
+                code: "process_io_unavailable".into(),
+                message: "process stdout could not be established".into(),
             };
         };
         let Some(stderr) = stderr else {
@@ -186,8 +186,8 @@ pub(super) async fn run_bounded_process_with_output(
                 tracing::warn!(kind = ?error.kind(), "could not reap process after stderr setup failed");
             }
             return ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: "process stderr could not be established; outcome unknown; it may have partly run. Inspect state before retrying.".into(),
+                code: "process_io_unavailable".into(),
+                message: "process stderr could not be established".into(),
             };
         };
         let mut stdin_task = tokio::spawn(async move {
