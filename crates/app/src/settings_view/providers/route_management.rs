@@ -273,10 +273,6 @@ impl RouteManagement {
         let Some(data) = self.data.clone() else {
             return;
         };
-        let Some(snapshot) = self.snapshot.as_ref() else {
-            return;
-        };
-        let revision = snapshot.revision.clone();
         let Some(flow) = self.flow.as_mut() else {
             return;
         };
@@ -314,7 +310,7 @@ impl RouteManagement {
         let task_cancellation = cancellation.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = data
-                .preview_provider_route_models(revision, input, task_cancellation)
+                .preview_provider_route_models(input, task_cancellation)
                 .await;
             this.update(cx, |view, cx| {
                 view.provider_profiles
@@ -333,7 +329,6 @@ impl RouteManagement {
         cx: &mut Context<SettingsView>,
     ) {
         self.preview_cancellation = None;
-        let stale = matches!(&result, Ok(ProviderRoutePreviewOutcome::Stale { .. }));
         let Some(flow) = &mut self.flow else {
             return;
         };
@@ -356,17 +351,10 @@ impl RouteManagement {
                 }
                 flow.preview = Some(preview);
             }
-            Ok(ProviderRoutePreviewOutcome::Stale { .. }) => {
-                flow.message = Some("Provider settings changed. Check models again before adding.");
-                flow.message_is_error = true;
-            }
             Ok(ProviderRoutePreviewOutcome::Failed) | Err(_) => {
                 flow.message = Some("Could not check models. Review the server URL and API key.");
                 flow.message_is_error = true;
             }
-        }
-        if stale {
-            self.reload_after_stale(cx);
         }
         cx.notify();
     }

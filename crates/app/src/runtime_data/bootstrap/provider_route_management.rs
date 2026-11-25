@@ -32,11 +32,9 @@ impl RuntimeHostData {
     /// Previews a route's models without persisting its endpoint or credentials.
     pub(crate) async fn preview_provider_route_models(
         &self,
-        expected_revision: Option<hull_core::SourceRevision>,
         input: ProviderRouteSetupInput,
         cancellation: CancellationToken,
     ) -> Result<ProviderRoutePreviewOutcome, ProviderConnectionError> {
-        let data_dir = provider_data_dir(self)?;
         let guard = self
             .tracker
             .begin_operation()
@@ -46,12 +44,7 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .preview_provider_route_models(
-                        &data_dir,
-                        expected_revision,
-                        input,
-                        cancellation,
-                    )
+                    .preview_provider_route_models(input, cancellation)
                     .await
             })
             .await
@@ -59,7 +52,7 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
-    /// Adds exactly the selected model from a revision-bound preview.
+    /// Adds exactly the selected model from the preview.
     pub(crate) async fn add_provider_route(
         &self,
         draft: ProviderRouteDraftHandle,
