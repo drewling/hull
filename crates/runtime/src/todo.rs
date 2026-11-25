@@ -37,7 +37,7 @@ impl Runtime {
     /// continue; the Store rejects cursors from another plan or revision.
     ///
     /// # Errors
-    /// Returns authorization, cursor, revision, malformed-data, or shutdown errors.
+    /// Returns authorization, cursor, revision, or malformed-data errors.
     pub async fn seat_todo_plan_page_for_user(
         &self,
         context: &DecisionReadContext,
@@ -45,7 +45,6 @@ impl Runtime {
         seat: hull_core::SeatId,
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         if project.is_none() && (!context.include_host || seat != self.hull_seat_id()) {
             return Err(RuntimeError::Store(StoreError::TodoNotAuthorized));
         }
