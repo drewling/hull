@@ -348,10 +348,8 @@ impl DecisionsView {
                     }) {
                         this.interrupted_decisions.insert(decision);
                     }
-                    let refreshed = result.as_ref().is_ok_and(Option::is_some);
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
-                        this.finish_triage_refresh(decision, refreshed);
                         if this.state.selected != selected {
                             this.sync_answer_editor(window, cx);
                         }
