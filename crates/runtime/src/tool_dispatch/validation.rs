@@ -93,8 +93,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectReadWorkOutcome { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project }
-        | ToolBackend::ProjectCreateRoutine { project }
-        | ToolBackend::ProjectCreateOwnRoutine { project } => {
+        | ToolBackend::ProjectCreateRoutine { project } => {
             if scoped(*project) {
                 Ok(())
             } else {
@@ -227,7 +226,7 @@ mod validation_tests {
         };
         let call = ToolCall::new(ToolCallId::new(), "project.create_own_routine", json!({}))
             .expect("valid own-routine tool call");
-        let backend = ToolBackend::ProjectCreateOwnRoutine { project };
+        let backend = crate::tools::ToolRegistration::project_create_own_routine(project).backend;
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
 
