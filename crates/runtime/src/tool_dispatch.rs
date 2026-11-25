@@ -571,8 +571,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectSendMessage { .. } = &registration.backend {
-            crate::tools::messaging::send_message(self, tool_execution_context, &call).await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             if call.arguments().get("project_id").is_some() {
                 team_composition::list_seats_of_project(
