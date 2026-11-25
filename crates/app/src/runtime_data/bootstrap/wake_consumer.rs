@@ -1,8 +1,8 @@
 use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
-use hull_core::{ProjectId, Timestamp, WakeId};
+use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId};
 use hull_runtime::{
     MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
-    WakeFailure, WakeRetryDecision,
+    WakeRetryDecision,
 };
 use std::time::Duration;
 use tokio::sync::oneshot;

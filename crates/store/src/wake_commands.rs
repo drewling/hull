@@ -1,17 +1,6 @@
 use super::{ProjectId, SeatId, Store, StoreError, Timestamp, WakeId, parse_id};
+pub use hull_core::{WakeFailure, WakeStopReason};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WakeFailure {
-    Transient,
-    TargetUnavailable,
-    StaleOwner,
-    Cancelled,
-}
-
-pub use hull_core::WakeStopReason;
 
 impl Store {
     /// Records a failed wake delivery while keeping the wake pending for retry.
