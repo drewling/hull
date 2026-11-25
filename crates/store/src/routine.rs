@@ -24,15 +24,15 @@ pub(super) fn occurrence_delivered(
     wake: WakeId,
     at: Timestamp,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+            "SELECT occurrence_id,occurrence_json FROM routine_occurrences
              WHERE project_id=?1 AND json_extract(occurrence_json,'$.wake')=?2",
             params![project.to_string(), wake.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((id, json, prior_label)) = row else {
+    let Some((id, json)) = row else {
         return Ok(());
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
@@ -45,7 +45,7 @@ pub(super) fn occurrence_delivered(
     }
     occurrence.delivered_at.get_or_insert(at);
     occurrence.disposition = OccurrenceDisposition::Delivered;
-    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+    persist_occurrence_transition(transaction, &id, &occurrence)
 }
 
 pub(super) fn occurrence_started(
@@ -55,15 +55,15 @@ pub(super) fn occurrence_started(
     run: RunId,
     at: Timestamp,
 ) -> Result<Option<RoutineId>, StoreError> {
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+            "SELECT occurrence_id,occurrence_json FROM routine_occurrences
              WHERE project_id=?1 AND json_extract(occurrence_json,'$.task')=?2",
             params![project.to_string(), task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((id, json, prior_label)) = row else {
+    let Some((id, json)) = row else {
         return Ok(None);
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
@@ -84,7 +84,7 @@ pub(super) fn occurrence_started(
     occurrence.delivered_at.get_or_insert(at);
     occurrence.started_at.get_or_insert(at);
     occurrence.disposition = OccurrenceDisposition::Running;
-    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)?;
+    persist_occurrence_transition(transaction, &id, &occurrence)?;
     Ok(Some(occurrence.routine))
 }
 
@@ -95,15 +95,15 @@ pub(super) fn occurrence_run_transition(
     state: RunState,
     at: Timestamp,
 ) -> Result<(), StoreError> {
-    let row: Option<(String, String, String)> = transaction
+    let row: Option<(String, String)> = transaction
         .query_row(
-            "SELECT occurrence_id,occurrence_json,disposition FROM routine_occurrences
+            "SELECT occurrence_id,occurrence_json FROM routine_occurrences
              WHERE project_id=?1 AND json_extract(occurrence_json,'$.run')=?2",
             params![project.to_string(), run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((id, json, prior_label)) = row else {
+    let Some((id, json)) = row else {
         return Ok(());
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
@@ -128,13 +128,12 @@ pub(super) fn occurrence_run_transition(
             };
         }
     }
-    persist_occurrence_transition(transaction, &id, &prior_label, &occurrence)
+    persist_occurrence_transition(transaction, &id, &occurrence)
 }
 
 fn persist_occurrence_transition(
     transaction: &Transaction<'_>,
     occurrence_id: &str,
-    expected_label: &str,
     occurrence: &Occurrence,
 ) -> Result<(), StoreError> {
     occurrence
@@ -143,12 +142,11 @@ fn persist_occurrence_transition(
     let next_label = occurrence_disposition_label(&occurrence.disposition);
     let changed = transaction.execute(
         "UPDATE routine_occurrences SET disposition=?2,occurrence_json=?3
-         WHERE occurrence_id=?1 AND disposition=?4",
+         WHERE occurrence_id=?1",
         params![
             occurrence_id,
             next_label,
             serde_json::to_string(occurrence)?,
-            expected_label,
         ],
     )?;
     if changed == 1 {
