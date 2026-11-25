@@ -59,18 +59,6 @@ pub(super) fn validate_tool_backend(
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
-        ToolBackend::ProjectFileRead { project, .. } => {
-            if !scoped(*project)
-                || call
-                    .arguments()
-                    .get("path")
-                    .and_then(serde_json::Value::as_str)
-                    .is_none()
-            {
-                return Err(RuntimeError::InvalidToolArguments);
-            }
-            Ok(())
-        }
         ToolBackend::ProjectEdit { project, .. } => {
             if !scoped(*project)
                 || call
