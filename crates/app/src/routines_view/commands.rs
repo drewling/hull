@@ -223,7 +223,6 @@ impl RoutinesView {
                     next_due: None,
                 };
                 let input = CreateRoutineInput {
-                    command_id: CommandId::new(),
                     scheduled_at: Timestamp::now(),
                     definition,
                 };
@@ -249,7 +248,7 @@ impl RoutinesView {
         reason = "Keeps command dispatch and matching completion handling together."
     )]
     pub(super) fn submit_command(&mut self, command: PendingCommand, cx: &mut Context<Self>) {
-        if !self.can_submit_command(command.command_id()) {
+        if !self.can_submit_command(&command) {
             return;
         }
 
@@ -276,38 +275,32 @@ impl RoutinesView {
         };
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
-            let (outcome_selection, command_id, result) = match command {
+            let submitted = command.clone();
+            let (outcome_selection, result) = match command {
                 PendingCommand::Pause(input) => {
                     let outcome = data.set_routine_paused(selection, input).await;
-                    (outcome.selection, outcome.command_id, outcome.result)
+                    (outcome.selection, outcome.result)
                 }
                 PendingCommand::Delete(input) => {
                     let outcome = data.delete_routine(selection, input).await;
-                    (outcome.selection, outcome.command_id, outcome.result)
+                    (outcome.selection, outcome.result)
                 }
                 PendingCommand::RunNow(input) => {
                     let outcome = data.run_routine_now(selection, input).await;
-                    (
-                        outcome.selection,
-                        outcome.command_id,
-                        outcome.result.map(|_| ()),
-                    )
+                    (outcome.selection, outcome.result.map(|_| ()))
                 }
                 PendingCommand::Create(input) => {
                     let outcome = data.create_routine(selection, input).await;
-                    (outcome.selection, outcome.command_id, outcome.result)
+                    (outcome.selection, outcome.result)
                 }
                 PendingCommand::Edit(input) => {
                     let outcome = data.edit_routine(selection, input).await;
-                    (outcome.selection, outcome.command_id, outcome.result)
+                    (outcome.selection, outcome.result)
                 }
             };
             // The view or window may already be closed.
             this.update(cx, move |view, cx| {
-                let matches_pending = view
-                    .pending_command
-                    .as_ref()
-                    .is_some_and(|pending| pending.command_id() == command_id);
+                let matches_pending = view.pending_command.as_ref() == Some(&submitted);
                 if view.selection != outcome_selection || !matches_pending {
                     return;
                 }

@@ -1,4 +1,4 @@
-use crate::{CommandId, ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
+use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
     ArtifactRef, CreateRoutineInput, MessageId, MissedRunPolicy, NextDue,
     NominalScheduledOccurrenceKey, PausedRange, PinnedRoutineWork, Recurrence, RoutineDefinition,
@@ -294,7 +294,6 @@ pub(crate) async fn create_routine(
         next_due: None,
     };
     let input = CreateRoutineInput {
-        command_id: CommandId::from_uuid(call_uuid),
         scheduled_at: Timestamp::now(),
         definition,
     };
@@ -381,7 +380,6 @@ pub(crate) async fn create_own_routine(
             next_due: None,
         };
         let input = CreateRoutineInput {
-            command_id: CommandId::from_uuid(call_uuid),
             scheduled_at: Timestamp::now(),
             definition,
         };

@@ -1,5 +1,5 @@
 use hull_core::{
-    CommandId, CreateRoutineInput, MissedRunPolicy, OccurrenceDisposition, OccurrenceResolution,
+    CreateRoutineInput, MissedRunPolicy, OccurrenceDisposition, OccurrenceResolution,
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, SkipReason, Timestamp, ValidatedZone,
 };
@@ -57,7 +57,6 @@ impl Fixture {
         let id = RoutineId::new();
         self.runtime
             .create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: start,
                 definition: RoutineDefinition {
                     id,

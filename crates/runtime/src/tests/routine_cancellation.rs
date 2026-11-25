@@ -46,12 +46,10 @@ async fn seat_can_cancel_only_its_routine_without_dispatching_or_leaking_foreign
     runtime
         .store_call(move |store| {
             store.create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
                 definition: own_definition,
             })?;
             store.create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
                 definition: foreign_definition,
             })?;
@@ -129,7 +127,6 @@ async fn admitted_routine_tools_finish_during_drain() {
     runtime
         .store_call(move |store| {
             store.create_routine(CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
                 definition,
             })
