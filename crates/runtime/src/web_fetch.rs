@@ -3,7 +3,7 @@ use crate::{
     tools::{RuntimeTool, tool_error},
 };
 use futures_util::StreamExt;
-use hull_core::{ContentBlock, ContentHash, Timestamp, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentHash, Timestamp, ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -138,9 +138,7 @@ impl RuntimeTool for WebFetchTool {
                 .await
             {
                 Ok(output) => match serde_json::to_string(&output) {
-                    Ok(text) => Ok(ToolOutcome::Success {
-                        content: vec![ContentBlock::Text { text }],
-                    }),
+                    Ok(text) => Ok(crate::tools::tool_success(text)),
                     Err(_) => Err(ToolFailure),
                 },
                 Err(error) if error.code == "cancelled" => Ok(ToolOutcome::Cancelled),
