@@ -47,18 +47,18 @@ pub async fn capture_login_shell_environment(
     cancellation: CancellationToken,
 ) -> Result<ShellEnvironment, RuntimeError> {
     let fallback = crate::project_shell_environment(inherited.clone());
-    match tokio::time::timeout(
-        std::time::Duration::from_secs(4),
-        capture_login_shell_environment_inner(shell, inherited, cancellation),
-    )
-    .await
-    {
-        Ok(Ok(environment)) => Ok(environment),
-        Ok(Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds"))) | Err(_) => {
+    let result =
+        capture_login_shell_environment_inner(shell, inherited, cancellation.clone()).await;
+    match result {
+        Ok(environment) => Ok(environment),
+        Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")) => {
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+            }
             tracing::warn!("login shell environment timed out; using inherited environment");
             shell_environment(fallback)
         }
-        Ok(Err(error)) => Err(error),
+        Err(error) => Err(error),
     }
 }
 
@@ -156,13 +156,21 @@ async fn capture_login_output(
     };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     let status = tokio::select! {
-        status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
+        biased;
         () = cancellation.cancelled() => {
-            terminate_process_group(&mut child, group).await;
+            if !terminate_process_group(&mut child, group).await {
+                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
+            }
             return Err(RuntimeError::LoginShellEnvironment("cancelled"));
         }
+        status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
         () = tokio::time::sleep_until(deadline) => {
-            terminate_process_group(&mut child, group).await;
+            if !terminate_process_group(&mut child, group).await {
+                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
+            }
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+            }
             return Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds"));
         }
     };
