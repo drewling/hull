@@ -34,12 +34,6 @@ fn profile_change_error_copy(error: ProfileChangeError, forgotten: bool) -> Stri
 }
 
 #[derive(Clone, Copy)]
-enum Confirmation {
-    Forget(EventId),
-    Reset,
-}
-
-#[derive(Clone, Copy)]
 enum FocusAfterChange {
     Forget { evidence: EventId, index: usize },
     Reset,
@@ -52,7 +46,7 @@ pub(crate) struct UserModelView {
     loading: bool,
     busy: bool,
     notice: Option<String>,
-    confirmation: Option<Confirmation>,
+    confirmation: bool,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
     confirm_focus: FocusHandle,
@@ -60,8 +54,6 @@ pub(crate) struct UserModelView {
     reset_focus: FocusHandle,
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
-    /// The Forget button to focus once it is drawn again after its confirmation was cancelled.
-    restore_forget_focus: Option<EventId>,
     /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
     reload_error: Option<String>,
 }
@@ -79,7 +71,7 @@ impl UserModelView {
             loading: false,
             busy: false,
             notice: None,
-            confirmation: None,
+            confirmation: false,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
             confirm_focus: cx.focus_handle().tab_stop(true),
@@ -87,7 +79,6 @@ impl UserModelView {
             reset_focus: cx.focus_handle().tab_stop(true),
             load_task: None,
             change_task: None,
-            restore_forget_focus: None,
             reload_error: None,
         };
         view.reload(None, cx);
@@ -98,7 +89,7 @@ impl UserModelView {
         if self.data.data_dir() != data.data_dir() {
             self.data = data;
             self.profile = None;
-            self.confirmation = None;
+            self.confirmation = false;
             self.reload(None, cx);
         }
     }
@@ -190,14 +181,11 @@ impl UserModelView {
         };
         let mut order = Vec::new();
         for evidence in &profile.evidence {
-            if matches!(self.confirmation, Some(Confirmation::Forget(id)) if id == evidence.id) {
-                order.push(self.confirm_focus.clone());
-                order.push(self.cancel_focus.clone());
-            } else if let Some(focus) = self.evidence_focus.get(&evidence.id) {
+            if let Some(focus) = self.evidence_focus.get(&evidence.id) {
                 order.push(focus.clone());
             }
         }
-        if matches!(self.confirmation, Some(Confirmation::Reset)) {
+        if self.confirmation {
             order.push(self.confirm_focus.clone());
             order.push(self.cancel_focus.clone());
         }
@@ -219,13 +207,16 @@ impl UserModelView {
         true
     }
 
-    fn begin_confirmation(
-        &mut self,
-        confirmation: Confirmation,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirmation = Some(confirmation);
+    fn forget(&mut self, evidence: EventId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(profile) = &self.profile {
+            let revision = profile.revision;
+            self.focus.focus(window, cx);
+            self.change(ProfileChange::Forget { revision, evidence }, cx);
+        }
+    }
+
+    fn begin_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirmation = true;
         cx.on_next_frame(window, |this, window, cx| {
             this.confirm_focus.focus(window, cx)
         });
@@ -233,46 +224,38 @@ impl UserModelView {
     }
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.confirmation.take();
-        match previous {
-            // The Forget button is drawn again only by the render this cancel triggers; `render` then
-            // focuses it one frame later, because a handle no element tracks yet cannot take focus.
-            Some(Confirmation::Forget(id)) => self.restore_forget_focus = Some(id),
-            Some(Confirmation::Reset) => {
-                cx.on_next_frame(window, |this, window, cx| {
-                    this.reset_focus.focus(window, cx)
-                });
-            }
-            None => {}
-        }
+        self.confirmation = false;
+        cx.on_next_frame(window, |this, window, cx| {
+            this.reset_focus.focus(window, cx)
+        });
         cx.notify();
     }
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
-        let (Some(confirmation), Some(profile)) = (self.confirmation, self.profile.as_ref()) else {
-            return;
-        };
-        let revision = profile.revision;
-        self.change(
-            match confirmation {
-                Confirmation::Forget(evidence) => ProfileChange::Forget { revision, evidence },
-                Confirmation::Reset => ProfileChange::Reset { revision },
-            },
-            cx,
-        );
+        if let (true, Some(profile)) = (self.confirmation, self.profile.as_ref()) {
+            self.change(
+                ProfileChange::Reset {
+                    revision: profile.revision,
+                },
+                cx,
+            );
+        }
     }
 
     fn change(&mut self, change: ProfileChange, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let focus_after = match (self.confirmation, self.profile.as_ref()) {
-            (Some(Confirmation::Forget(evidence)), Some(profile)) => profile
+        let focus_after = match (&change, self.profile.as_ref()) {
+            (ProfileChange::Forget { evidence, .. }, Some(profile)) => profile
                 .evidence
                 .iter()
-                .position(|item| item.id == evidence)
-                .map(|index| FocusAfterChange::Forget { evidence, index }),
-            (Some(Confirmation::Reset), _) => Some(FocusAfterChange::Reset),
+                .position(|item| item.id == *evidence)
+                .map(|index| FocusAfterChange::Forget {
+                    evidence: *evidence,
+                    index,
+                }),
+            (ProfileChange::Reset { .. }, _) => Some(FocusAfterChange::Reset),
             _ => None,
         };
         if matches!(
@@ -284,7 +267,7 @@ impl UserModelView {
         }
         self.busy = true;
         self.notice = None;
-        self.confirmation = None;
+        self.confirmation = false;
         let data = self.data.clone();
         let forgotten = matches!(change, ProfileChange::Forget { .. });
         self.change_task = Some(cx.spawn(async move |this, cx| {

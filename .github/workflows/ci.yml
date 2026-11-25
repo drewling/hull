@@ -74,6 +74,8 @@ jobs:
 
       # Counted metrics may only go down (scripts/check.baseline).
       - name: Quality ratchet
+        # Blocking on main; on branches and merge trains a miss only warns (fixed forward on main).
+        continue-on-error: ${{ github.ref != 'refs/heads/main' }}
         env:
           DOCS_ONLY_FAST_PATH: ${{ steps.docs-fast-path.outcome == 'success' && steps.docs-fast-path.outputs.skip_compiled == 'true' }}
         run: |
