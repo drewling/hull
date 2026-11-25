@@ -96,9 +96,6 @@ impl ModelPicker {
     }
 
     pub fn choices(&self) -> Vec<ModelPickerChoice> {
-        if self.include_catalog && self.loading {
-            return Vec::new();
-        }
         let mut choices =
             match self.menu_notice.as_ref() {
                 Some(ModelMenuNotice::SelectionUnavailableNoRoutes) => vec![ModelPickerChoice {
@@ -214,6 +211,10 @@ impl ModelPicker {
     pub fn menu_status(&self) -> Option<ModelMenuNotice> {
         self.menu_notice
             .clone()
+            .or_else(|| {
+                (self.discovery_cancellation.is_some() && !self.discovered_models.is_empty())
+                    .then_some(ModelMenuNotice::Refreshing)
+            })
             .or_else(|| self.status.clone().map(ModelMenuNotice::Text))
     }
 
