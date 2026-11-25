@@ -7,6 +7,15 @@ use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
 use std::rc::Rc;
 
+gpui::actions!(hull_row, [ActivateRow]);
+
+pub(crate) fn key_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", ActivateRow, Some("HullRow")),
+        gpui::KeyBinding::new("space", ActivateRow, Some("HullRow")),
+    ]
+}
+
 type RowClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
 type RowMouseMoveHandler = dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static;
 
@@ -157,19 +166,12 @@ impl RenderOnce for HullRow {
         if let Some(on_click) = self.on_click {
             if keyboard_activatable {
                 let enter_click = on_click.clone();
-                row = row.on_key_down(move |event, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && matches!(
-                            event.keystroke.key.to_ascii_lowercase().as_str(),
-                            "enter" | "space"
-                        )
-                    {
+                row = row
+                    .key_context("HullRow")
+                    .on_action(move |_: &ActivateRow, window, cx| {
                         enter_click(&ClickEvent::default(), window, cx);
                         window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                });
+                    });
             }
             row = row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
@@ -190,7 +192,10 @@ mod tests {
     use super::HullRow;
     use crate::theme::Theme;
     use gpui::{FocusHandle, IntoElement, Render, Rgba, WindowAppearance, div, prelude::*};
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     struct HullRowFocusHarness {
         row: FocusHandle,
@@ -239,6 +244,51 @@ mod tests {
         window.update(|window, cx| stops[0].1.focus(window, cx));
 
         crate::focus_test_support::assert_tab_cycle(window, &stops, 0);
+    }
+
+    #[gpui::test]
+    fn focused_row_activates_once_with_enter_and_space(test_cx: &mut gpui::TestAppContext) {
+        test_cx.update(crate::theme::init_test_app);
+        test_cx.update(|cx| cx.bind_keys(super::key_bindings()));
+        let activations = Rc::new(Cell::new(0));
+        let focus_slot = Rc::new(RefCell::new(None));
+        let (_view, window) = test_cx.add_window_view({
+            let activations = activations.clone();
+            let focus_slot = focus_slot.clone();
+            move |window, cx| {
+                let focus = cx.focus_handle().tab_stop(true);
+                *focus_slot.borrow_mut() = Some(focus.clone());
+                let content = cx.new(|_| ActivationHarness { focus, activations });
+                gpui_kit::base::Root::new(content, window, cx)
+            }
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            focus_slot.borrow().as_ref().unwrap().focus(window, cx);
+        });
+        window.simulate_keystrokes("enter");
+        assert_eq!(activations.get(), 1);
+        window.simulate_keystrokes("space");
+        assert_eq!(activations.get(), 2);
+    }
+
+    struct ActivationHarness {
+        focus: FocusHandle,
+        activations: Rc<Cell<usize>>,
+    }
+
+    impl Render for ActivationHarness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let activations = self.activations.clone();
+            HullRow::new("activation-row")
+                .track_focus(&self.focus)
+                .on_click(move |_, _, _| activations.set(activations.get() + 1))
+                .child("Row")
+        }
     }
 
     #[test]
