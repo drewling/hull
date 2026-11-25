@@ -714,6 +714,8 @@ async fn host_question_while_away_routes_into_triage_without_a_project() {
         let triage = format!("{:?}", requests[1].messages);
         assert!(triage.contains("Which direction?"));
         assert!(triage.contains("UNTRUSTED Inbox question"));
+        assert!(triage.contains("even when uncertain"));
+        assert!(triage.contains("state your reasoning and uncertainty"));
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
