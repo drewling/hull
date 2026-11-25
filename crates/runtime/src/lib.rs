@@ -363,10 +363,6 @@ struct RuntimeInner {
     provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
-    github_skill_install_requests:
-        tokio::sync::mpsc::Sender<skills::discovery::GitHubSkillInstallRequest>,
-    github_skill_install_request_receiver:
-        Mutex<Option<tokio::sync::mpsc::Receiver<skills::discovery::GitHubSkillInstallRequest>>>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
     run_registered: tokio::sync::Notify,
@@ -458,27 +454,6 @@ impl Runtime {
     #[must_use]
     pub fn subscribe_changes(&self) -> broadcast::Receiver<RuntimeChange> {
         self.inner.changes.subscribe()
-    }
-
-    /// Takes the one App receiver for user-confirmed GitHub skill installation requests.
-    ///
-    /// Returns `None` after the receiver has already been taken or if its lock is unavailable.
-    #[must_use]
-    pub fn take_github_skill_install_requests(
-        &self,
-    ) -> Option<tokio::sync::mpsc::Receiver<skills::discovery::GitHubSkillInstallRequest>> {
-        self.inner
-            .github_skill_install_request_receiver
-            .lock()
-            .ok()?
-            .take()
-    }
-
-    pub(crate) fn github_skill_install_consumer_attached(&self) -> bool {
-        self.inner
-            .github_skill_install_request_receiver
-            .lock()
-            .is_ok_and(|receiver| receiver.is_none())
     }
 
     async fn store_call<T, F>(&self, operation: F) -> Result<T, RuntimeError>

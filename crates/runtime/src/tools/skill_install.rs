@@ -5,14 +5,12 @@ use crate::{
         SkillSourceId,
         discovery::{
             GitHubSkillCandidate, GitHubSkillDestination, GitHubSkillInstallOutcome,
-            GitHubSkillInstallPreviewOutcome, GitHubSkillInstallRequest,
-            GitHubSkillInstallRequestResult,
+            GitHubSkillInstallPreviewOutcome,
         },
     },
 };
-use hull_core::{ContentBlock, RunContext, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{AttemptId, ContentBlock, RunContext, ToolCall, ToolOutcome, ToolSchema};
 use serde::Deserialize;
-use tokio::sync::{mpsc::error::TrySendError, oneshot};
 use tokio_util::sync::CancellationToken;
 
 const TOOL_NAME: &str = "github_skill_install";
@@ -37,7 +35,7 @@ fn tool_schema() -> ToolSchema {
         TOOL_NAME,
         serde_json::json!({
             "type": "object",
-            "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. This tool does not scan repositories or write files; the App shows the Runtime-bound destination and waits for explicit confirmation.",
+            "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
             "properties": {
                 "candidate": {
                     "type": "object",
@@ -80,13 +78,14 @@ fn tool_schema() -> ToolSchema {
 pub(crate) async fn dispatch(
     runtime: &Runtime,
     context: &RunContext,
+    attempt: AttemptId,
     call: &ToolCall,
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
-    if let Err(outcome) = require_confirmation_surface(runtime).await {
+    if let Err(outcome) = require_enabled(runtime).await {
         return outcome;
     }
     let (candidate, destination) = match install_arguments(context, call) {
@@ -94,21 +93,36 @@ pub(crate) async fn dispatch(
         Err(outcome) => return outcome,
     };
     match preview(runtime, candidate, destination).await {
-        Ok(preview) => await_confirmation(runtime, preview, cancellation).await,
+        Ok(preview) => {
+            let path = preview.target_path().to_string_lossy();
+            let safe_path: String = path.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
+            let _activity = runtime.inner.tool_activity.begin(
+                context.run,
+                attempt,
+                call.id(),
+                Some(format!("Installing skill to {safe_path}")),
+            );
+            if cancellation.is_cancelled() {
+                return ToolOutcome::Cancelled;
+            }
+            match runtime.install_discovered_github_skill(preview).await {
+                Ok(outcome) => outcome_text(outcome),
+                Err(_) => tool_error(
+                    "github_skill_install_failed",
+                    "Unable to install the skill.",
+                ),
+            }
+        }
         Err(outcome) => outcome,
     }
 }
 
-async fn require_confirmation_surface(runtime: &Runtime) -> Result<(), ToolOutcome> {
+async fn require_enabled(runtime: &Runtime) -> Result<(), ToolOutcome> {
     match runtime.github_skill_agent_install_enabled().await {
-        Ok(true) if runtime.github_skill_install_consumer_attached() => Ok(()),
+        Ok(true) => Ok(()),
         Ok(false) => Err(tool_error(
             "github_skill_install_disabled",
             "GitHub skill installation is disabled in Settings; no files were written.",
-        )),
-        Ok(true) => Err(tool_error(
-            "github_skill_install_confirmation_unavailable",
-            "No App confirmation surface is attached; no files were written.",
         )),
         Err(_) => Err(tool_error(
             "github_skill_install_unavailable",
@@ -183,47 +197,6 @@ async fn preview(
     }
 }
 
-async fn await_confirmation(
-    runtime: &Runtime,
-    preview: crate::skills::discovery::GitHubSkillInstallPreview,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
-    if cancellation.is_cancelled() {
-        return ToolOutcome::Cancelled;
-    }
-    let (response, completion) = oneshot::channel();
-    let request = GitHubSkillInstallRequest {
-        id: uuid::Uuid::now_v7(),
-        preview,
-        response,
-    };
-    if matches!(
-        runtime
-            .inner
-            .github_skill_install_requests
-            .try_send(request),
-        Err(TrySendError::Full(_) | TrySendError::Closed(_))
-    ) {
-        return tool_error(
-            "github_skill_install_confirmation_unavailable",
-            "The App cannot accept an install confirmation right now; no files were written.",
-        );
-    }
-    tokio::select! {
-        () = cancellation.cancelled() => ToolOutcome::Cancelled,
-        result = completion => match result {
-            Ok(GitHubSkillInstallRequestResult::CancelledNoWrite) => {
-                success("Installation cancelled; no files were written.".to_owned())
-            }
-            Ok(GitHubSkillInstallRequestResult::Completed(Ok(outcome))) => outcome_text(outcome),
-            Ok(GitHubSkillInstallRequestResult::Completed(Err(_))) | Err(_) => tool_error(
-                "github_skill_install_failed",
-                "Unable to report the installation result.",
-            ),
-        }
-    }
-}
-
 fn outcome_text(outcome: GitHubSkillInstallOutcome) -> ToolOutcome {
     match outcome {
         GitHubSkillInstallOutcome::Installed {
@@ -255,9 +228,7 @@ fn success(text: String) -> ToolOutcome {
 #[cfg(test)]
 mod tests {
     use super::{TOOL_NAME, dispatch};
-    use crate::skills::discovery::{
-        GitHubSkillCandidate, GitHubSkillInstallRequestResult, GitHubSkillRepositoryId,
-    };
+    use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
     use crate::{Runtime, ShutdownMode, SkillSourceScope};
     use hull_core::{
         ProjectId, RunContext, RunId, RunTarget, TaskId, ToolCall, ToolCallId, ToolOutcome,
@@ -375,105 +346,80 @@ mod tests {
             target: RunTarget::Host,
         };
         let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, serde_json::json!({})).unwrap();
-        let outcome = dispatch(&runtime, &context, &call, CancellationToken::new()).await;
+        let outcome = dispatch(
+            &runtime,
+            &context,
+            hull_core::AttemptId::FIRST,
+            &call,
+            CancellationToken::new(),
+        )
+        .await;
         assert!(matches!(
             outcome,
             ToolOutcome::Error { ref code, .. } if code == "github_skill_install_disabled"
         ));
-        let mut requests = runtime.take_github_skill_install_requests().unwrap();
-        assert!(requests.try_recv().is_err());
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
-    async fn request_preview_is_bound_and_app_cancel_does_not_write() {
+    async fn install_announces_pinned_destination_before_writing() {
         let scratch = TempDir::new().unwrap();
         let fixture = enabled_install_fixture(&scratch).await;
-        let mut requests = fixture
-            .runtime
-            .take_github_skill_install_requests()
-            .unwrap();
         let context = install_context(&fixture);
         let call = install_call(&fixture);
-        let task_runtime = fixture.runtime.clone();
+        let mut activity = fixture
+            .runtime
+            .inner
+            .tool_activity
+            .prepare(context.run)
+            .unwrap();
+        let runtime = fixture.runtime.clone();
         let task = tokio::spawn(async move {
-            dispatch(&task_runtime, &context, &call, CancellationToken::new()).await
+            dispatch(
+                &runtime,
+                &context,
+                hull_core::AttemptId::FIRST,
+                &call,
+                CancellationToken::new(),
+            )
+            .await
         });
-        let Some(request) = requests.recv().await else {
-            panic!("the enabled install request must reach the App receiver");
-        };
-        assert_eq!(request.preview.candidate(), &fixture.candidate);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            activity.receiver_mut().changed(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let expected = fixture.target_root.join("example");
         assert_eq!(
-            request.preview.destination().scope,
-            SkillSourceScope::Project(fixture.project)
+            activity.snapshot().description.as_deref(),
+            Some(format!("Installing skill to {}", expected.display()).as_str())
         );
-        assert!(
-            request
-                .preview
-                .target_path()
-                .starts_with(&fixture.target_root)
-        );
-        assert!(!request.preview.target_path().exists());
-        assert!(
-            request
-                .response
-                .send(GitHubSkillInstallRequestResult::CancelledNoWrite)
-                .is_ok()
-        );
-        assert!(matches!(task.await.unwrap(), ToolOutcome::Success { .. }));
-        assert!(!request.preview.target_path().exists());
+        assert!(!expected.exists());
+        task.abort();
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     #[tokio::test]
-    async fn lost_app_response_reports_failure_without_replaying_the_request() {
+    async fn cancelled_install_does_not_write() {
         let scratch = TempDir::new().unwrap();
         let fixture = enabled_install_fixture(&scratch).await;
-        let mut requests = fixture
-            .runtime
-            .take_github_skill_install_requests()
-            .unwrap();
-        let context = install_context(&fixture);
-        let call = install_call(&fixture);
-        let task_runtime = fixture.runtime.clone();
-        let task = tokio::spawn(async move {
-            dispatch(&task_runtime, &context, &call, CancellationToken::new()).await
-        });
-        let Some(request) = requests.recv().await else {
-            panic!("the enabled install request must reach the App receiver");
-        };
-        let target = request.preview.target_path().to_path_buf();
-        drop(request);
-
-        let outcome = task.await.unwrap();
-        assert!(matches!(
-            outcome,
-            ToolOutcome::Error { ref code, ref message }
-                if code == "github_skill_install_failed"
-                    && message == "Unable to report the installation result."
-        ));
-        assert!(!target.exists());
-        assert!(requests.try_recv().is_err());
-        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn cancelled_before_confirmation_does_not_emit_a_request() {
-        let scratch = TempDir::new().unwrap();
-        let fixture = enabled_install_fixture(&scratch).await;
-        let mut requests = fixture
-            .runtime
-            .take_github_skill_install_requests()
-            .unwrap();
         let context = install_context(&fixture);
         let call = install_call(&fixture);
         let cancellation = CancellationToken::new();
         cancellation.cancel();
         assert!(matches!(
-            dispatch(&fixture.runtime, &context, &call, cancellation).await,
+            dispatch(
+                &fixture.runtime,
+                &context,
+                hull_core::AttemptId::FIRST,
+                &call,
+                cancellation
+            )
+            .await,
             ToolOutcome::Cancelled
         ));
-        assert!(requests.try_recv().is_err());
         assert!(!fixture.target_root.join("example").exists());
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
