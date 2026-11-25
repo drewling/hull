@@ -3,7 +3,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Disableable, Sizable, h_flex, switch::Switch};
 use hull_core::UserProfileSnapshot;
 
-use super::{Confirmation, ProfileChange, UserModelView};
+use super::{ProfileChange, UserModelView};
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, META_SIZE, SURFACE_RADIUS,
     learned_layout, spacing,
@@ -27,13 +27,6 @@ fn heading(text: &'static str) -> gpui::Div {
 impl Render for UserModelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        if let Some(id) = self.restore_forget_focus.take() {
-            cx.on_next_frame(window, move |this, window, cx| {
-                if let Some(focus) = this.evidence_focus.get(&id) {
-                    focus.focus(window, cx);
-                }
-            });
-        }
         let mut content = div()
             .w_full()
             .flex_1()
@@ -102,7 +95,7 @@ impl Render for UserModelView {
                     && !event.is_held
                     && !event.keystroke.modifiers.modified()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && this.confirmation.is_some()
+                    && this.confirmation
                 {
                     this.cancel_confirmation(window, cx);
                     window.prevent_default();
@@ -116,22 +109,22 @@ impl Render for UserModelView {
                 {
                     return;
                 }
-                if this.confirm_focus.is_focused(window) && this.confirmation.is_some() {
+                if this.confirm_focus.is_focused(window) && this.confirmation {
                     this.confirm(cx);
-                } else if this.cancel_focus.is_focused(window) && this.confirmation.is_some() {
+                } else if this.cancel_focus.is_focused(window) && this.confirmation {
                     this.cancel_confirmation(window, cx);
                 } else if this.reset_focus.is_focused(window)
                     && this.profile.as_ref().is_some_and(|profile| {
                         !profile.text.is_empty() || !profile.evidence.is_empty()
                     })
                 {
-                    this.begin_confirmation(Confirmation::Reset, window, cx);
+                    this.begin_confirmation(window, cx);
                 } else if let Some(id) = this
                     .evidence_focus
                     .iter()
                     .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
                 {
-                    this.begin_confirmation(Confirmation::Forget(id), window, cx);
+                    this.forget(id, window, cx);
                 } else {
                     return;
                 }
@@ -195,8 +188,8 @@ impl UserModelView {
             .flex_col()
             .child(body)
             .child(self.render_reset(profile, window, cx));
-        if matches!(self.confirmation, Some(Confirmation::Reset)) {
-            content = content.child(self.render_confirmation(Confirmation::Reset, window, cx));
+        if self.confirmation {
+            content = content.child(self.render_confirmation(window, cx));
         }
         content
     }
@@ -353,9 +346,7 @@ impl UserModelView {
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
                 reset_weak
-                    .update(cx, |view, cx| {
-                        view.begin_confirmation(Confirmation::Reset, window, cx)
-                    })
+                    .update(cx, |view, cx| view.begin_confirmation(window, cx))
                     .ok();
             });
         let reset = if reset_disabled {
@@ -461,7 +452,7 @@ impl UserModelView {
             )
     }
 
-    /// One evidence row: its text and either a Forget button or, while confirming, the confirmation.
+    /// One evidence row and its direct Forget action.
     fn render_evidence_row(
         &self,
         evidence: &hull_core::ProfileEvidence,
@@ -489,10 +480,7 @@ impl UserModelView {
                     .text_size(px(BODY_SIZE))
                     .child(format_evidence_text(&evidence.text)),
             );
-        if matches!(self.confirmation, Some(Confirmation::Forget(id)) if id == evidence_id) {
-            row =
-                row.child(self.render_confirmation(Confirmation::Forget(evidence_id), window, cx));
-        } else if let Some(focus) = self.evidence_focus.get(&evidence_id) {
+        if let Some(focus) = self.evidence_focus.get(&evidence_id) {
             let button = Button::new(format!("profile-forget-{evidence_id}"))
                 .label("Forget")
                 .small()
@@ -500,31 +488,22 @@ impl UserModelView {
                 .tab_stop(false)
                 .disabled(self.busy)
                 .on_click(move |_, window, cx| {
-                    weak.update(cx, |view, cx| {
-                        view.begin_confirmation(Confirmation::Forget(evidence_id), window, cx)
-                    })
-                    .ok();
+                    weak.update(cx, |view, cx| view.forget(evidence_id, window, cx))
+                        .ok();
                 });
             row = row.child(crate::theme::focus_ring(button, focus, window, cx));
         }
         row
     }
 
-    fn render_confirmation(
-        &self,
-        confirmation: Confirmation,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_confirmation(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let confirm_weak = cx.weak_entity();
         let cancel_weak = cx.weak_entity();
         div()
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
-            .when(matches!(confirmation, Confirmation::Reset), |view| {
-                view.child("Reset the profile and forget all evidence?")
-            })
+            .child("Reset the profile and forget all evidence?")
             .child(
                 h_flex()
                     .gap(px(spacing::SM))
