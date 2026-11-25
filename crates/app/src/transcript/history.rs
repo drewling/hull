@@ -688,8 +688,8 @@ impl TranscriptView {
     }
 
     pub(super) fn follow_latest(&mut self, cx: &mut Context<Self>) {
-        self.list.scroll_to_end();
-        self.list.set_follow_mode(FollowMode::Tail);
+        let scroll_motion = self.scroll_motion.clone();
+        scroll_motion.follow_latest(self, cx);
         self.rebuild_find(cx);
         cx.notify();
     }

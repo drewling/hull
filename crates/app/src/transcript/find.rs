@@ -221,20 +221,22 @@ impl TranscriptView {
         }
     }
 
-    fn reveal_find_match(&self, cx: &mut Context<Self>) {
+    fn reveal_find_match(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &self.find else { return };
         let Some(selected) = find.results.matches.get(find.results.selected) else {
             return;
         };
-        self.list.scroll_to_reveal_item(selected.row);
-        if let Some(rich) = find
-            .results
-            .segments
-            .get(&selected.segment)
+        let (row, segment_key, range) = (selected.row, selected.segment, selected.range.clone());
+        let scroll_motion = self.scroll_motion.clone();
+        scroll_motion.reveal_item(self, row, cx);
+        if let Some(rich) = self
+            .find
+            .as_ref()
+            .and_then(|find| find.results.segments.get(&segment_key))
             .and_then(|segment| segment.rich.as_ref())
         {
             rich.update(cx, |state, cx| {
-                if let Err(error) = state.reveal_range(selected.range.clone(), cx) {
+                if let Err(error) = state.reveal_range(range, cx) {
                     tracing::warn!(?error, "Could not reveal transcript search match");
                 }
             });
