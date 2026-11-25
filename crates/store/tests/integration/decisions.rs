@@ -294,7 +294,6 @@ fn historical_briefing_keeps_question_open_after_later_answer() {
     for (revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
         store
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::User,
                 expected_revision: AwayPolicyRevision::new(revision).unwrap(),
                 mode,
@@ -364,7 +363,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -400,7 +398,6 @@ fn briefing_shows_answer_not_waiting_when_question_is_answered_while_away() {
         .unwrap();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(2).unwrap(),
             mode: PresenceMode::Present,

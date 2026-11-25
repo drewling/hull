@@ -1,5 +1,7 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
+pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
+
 use crate::view_model::AppSeatStatus;
 
 pub(crate) fn focus_ring(
@@ -249,6 +251,9 @@ impl Theme {
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
+            kit.notification.width = px(320.);
+            kit.notification.placement = gpui::Anchor::BottomRight;
+            kit.notification.margins.bottom = px(spacing::LG);
         });
     }
 
@@ -295,6 +300,11 @@ pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+/// P3-20 shortcut field geometry from the live FigCraft values sheet.
+pub const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
+pub const SHORTCUT_FIELD_LINE_HEIGHT: f32 = 16.0;
+pub const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
+pub const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
 pub const COMPOSER_RADIUS: f32 = 12.0;
@@ -313,6 +323,8 @@ pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 /// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
 pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
+pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
+pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;

@@ -2,8 +2,8 @@ use gpui::{AnyElement, AppContext, Context, Entity, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     ModelListCompleteness, ProviderConnectionError, ProviderRouteAddOutcome,
-    ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
-    ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
+    ProviderRouteDraftHandle, ProviderRouteModelPreview, ProviderRoutePreviewOutcome,
+    ProviderRouteSetupInput, ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -28,9 +28,8 @@ pub(super) struct RouteManagement {
     preview_task: Option<Task<()>>,
     operation: RouteOperation,
     add_task: Option<Task<()>>,
-    refresh_task: Option<Task<()>>,
+    retry_add: Option<(ProviderRouteDraftHandle, String)>,
     notice: Option<RouteNotice>,
-    recovery_notice: Option<RouteNotice>,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -38,7 +37,6 @@ enum RouteOperation {
     #[default]
     Idle,
     Adding,
-    RefreshingRuntime,
 }
 
 struct AddFlow {
@@ -78,6 +76,7 @@ impl RouteManagement {
     ) {
         self.cancel_preview();
         self.flow = None;
+        self.retry_add = None;
         self.data.clone_from(&data);
         self.snapshot = None;
         self.loading = false;
@@ -112,16 +111,8 @@ impl RouteManagement {
         self.operation == RouteOperation::Adding
     }
 
-    fn is_refreshing_runtime(&self) -> bool {
-        self.operation == RouteOperation::RefreshingRuntime
-    }
-
     fn can_add_route(&self) -> bool {
-        self.data.is_some()
-            && self.snapshot.is_some()
-            && !self.is_loading()
-            && !self.is_adding()
-            && !self.is_refreshing_runtime()
+        self.data.is_some() && self.snapshot.is_some() && !self.is_loading() && !self.is_adding()
     }
 
     pub(super) fn render_add_dialog(&self, cx: &mut Context<SettingsView>) -> AnyElement {
@@ -415,6 +406,7 @@ impl RouteManagement {
         };
         clear_inputs(&flow, window, cx);
         let draft = preview.handle;
+        self.retry_add = Some((draft.clone(), selected_model_id.clone()));
         self.operation = RouteOperation::Adding;
         self.notice = Some(RouteNotice {
             message: "Adding provider…",
@@ -434,6 +426,33 @@ impl RouteManagement {
         true
     }
 
+    fn retry_add(&mut self, cx: &mut Context<SettingsView>) {
+        if self.operation != RouteOperation::Idle {
+            return;
+        }
+        let (Some((draft, selected_model_id)), Some(data)) =
+            (self.retry_add.clone(), self.data.clone())
+        else {
+            return;
+        };
+        self.operation = RouteOperation::Adding;
+        self.notice = Some(RouteNotice {
+            message: "Saving provider…",
+            is_error: false,
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = data.add_provider_route(draft, selected_model_id).await;
+            this.update(cx, |view, cx| {
+                view.provider_profiles
+                    .route_management
+                    .apply_add_result(result, cx);
+            })
+            .ok();
+        });
+        self.add_task = Some(task);
+        cx.notify();
+    }
+
     fn close_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.cancel_preview();
         if let Some(flow) = self.flow.take() {
@@ -451,7 +470,7 @@ impl RouteManagement {
         match result {
             Ok(ProviderRouteAddOutcome::Added { snapshot }) => {
                 self.snapshot = Some(snapshot);
-                self.recovery_notice = None;
+                self.retry_add = None;
                 self.notice = Some(RouteNotice {
                     message: "Provider added. Availability is checked when a request runs.",
                     is_error: false,
@@ -459,82 +478,16 @@ impl RouteManagement {
                 cx.emit(SettingsEvent::ProviderChanged);
             }
             Ok(ProviderRouteAddOutcome::Stale { .. }) => {
+                self.retry_add = None;
                 self.notice = Some(RouteNotice {
-                    message: "Provider settings changed before Add. Review the refreshed list and check models again.",
+                    message: "Provider settings changed. Check models again before adding.",
                     is_error: true,
                 });
                 self.reload_after_stale(cx);
             }
-            Ok(ProviderRouteAddOutcome::NotApplied) => {
-                self.notice = Some(RouteNotice {
-                    message: "Provider was not added. No changes were applied. Check provider settings before trying again.",
-                    is_error: true,
-                });
-                self.retry_load(cx);
-            }
-            Ok(ProviderRouteAddOutcome::Partial { snapshot }) => {
-                self.snapshot = Some(snapshot);
-                self.notice = None;
-                self.recovery_notice = Some(RouteNotice {
-                    message: "Provider was saved, but Runtime routes were not refreshed.",
-                    is_error: true,
-                });
-            }
-            Ok(ProviderRouteAddOutcome::Unknown { .. }) | Err(_) => {
-                self.notice = None;
-                self.recovery_notice = Some(RouteNotice {
-                    message: "Add status is uncertain. Review the refreshed list before trying again.",
-                    is_error: true,
-                });
-                self.retry_load(cx);
-            }
-        }
-        cx.notify();
-    }
-
-    fn refresh_runtime_routes(&mut self, cx: &mut Context<SettingsView>) {
-        if self.operation != RouteOperation::Idle {
-            return;
-        }
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        self.operation = RouteOperation::RefreshingRuntime;
-        let task = cx.spawn(async move |this, cx| {
-            let result = match data.refresh_provider_routes().await {
-                Ok(_) => data.provider_route_snapshot().await,
-                Err(error) => Err(error),
-            };
-            this.update(cx, |view, cx| {
-                view.provider_profiles
-                    .route_management
-                    .apply_runtime_refresh(result, cx);
-            })
-            .ok();
-        });
-        self.refresh_task = Some(task);
-        cx.notify();
-    }
-
-    fn apply_runtime_refresh(
-        &mut self,
-        result: Result<ProviderRouteSnapshot, ProviderConnectionError>,
-        cx: &mut Context<SettingsView>,
-    ) {
-        self.operation = RouteOperation::Idle;
-        match result {
-            Ok(snapshot) => {
-                self.snapshot = Some(snapshot);
-                self.recovery_notice = None;
-                self.notice = Some(RouteNotice {
-                    message: "Provider routes refreshed.",
-                    is_error: false,
-                });
-                cx.emit(SettingsEvent::ProviderChanged);
-            }
             Err(_) => {
                 self.notice = Some(RouteNotice {
-                    message: "Hull could not refresh provider routes. Try again.",
+                    message: "Could not save provider. Try again.",
                     is_error: true,
                 });
             }

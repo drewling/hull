@@ -165,7 +165,6 @@ async fn away_nudge_cannot_claim_a_question_during_its_post_hook() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: hull_core::Actor::User,
             expected_revision: policy.revision,
             mode: hull_core::PresenceMode::Away,

@@ -428,13 +428,12 @@ fn plan_test_target(
 
 fn save_hull_plan(
     store: &Store,
-    project: hull_core::ProjectId,
-    task: hull_core::TaskId,
-    seat: hull_core::SeatId,
+    target: (hull_core::ProjectId, hull_core::TaskId, hull_core::SeatId),
     expected_revision: u64,
     title_prefix: &str,
     item_count: usize,
 ) {
+    let (project, task, seat) = target;
     let run = RunId::new();
     store
         .begin_run(&hull_runtime::NewRun {
@@ -492,7 +491,7 @@ async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
         crate::runtime_data::test_support::decision_runtime_fixture();
     let project = data.project();
     let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
-    save_hull_plan(&store, project, task, target.seat, 0, "Page step", 10);
+    save_hull_plan(&store, (project, task, target.seat), 0, "Page step", 10);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
@@ -537,7 +536,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
         crate::runtime_data::test_support::decision_runtime_fixture();
     let project = data.project();
     let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
-    save_hull_plan(&store, project, task, target.seat, 0, "Old step", 10);
+    save_hull_plan(&store, (project, task, target.seat), 0, "Old step", 10);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
@@ -549,7 +548,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
                     && plan.revision == 1)
         })
         .await;
-    save_hull_plan(&store, project, task, target.seat, 1, "New step", 10);
+    save_hull_plan(&store, (project, task, target.seat), 1, "New step", 10);
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.load_more(window, cx));
     });

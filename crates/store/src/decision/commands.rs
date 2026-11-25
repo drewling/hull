@@ -48,11 +48,6 @@ impl Store {
                 || request.route.first().is_none_or(|hop| {
                     hop.state != DecisionHopState::Current || hop.holder != Actor::User
                 })
-                || request
-                    .route
-                    .iter()
-                    .skip(1)
-                    .any(|hop| hop.state != DecisionHopState::Waiting)
                 || request.question_kind != DecisionQuestionKind::Choose
                 || request.origin.task.is_some()
                 || request.origin.requester != input.owner

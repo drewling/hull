@@ -590,17 +590,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectRenameSeat { project } = &registration.backend {
-            team_composition::rename_seat(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectSendMessage { .. } = &registration.backend {
             crate::tools::messaging::send_message(self, tool_execution_context, &call).await
         } else if let ToolBackend::ProjectCompleteWork { .. } = &registration.backend {

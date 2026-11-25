@@ -57,21 +57,13 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
     LEFT JOIN json_each(a.summary_json) AS reason ON reason.key='reason'
     LEFT JOIN json_each(a.summary_json) AS truncated ON truncated.key='truncated'
     WHERE a.project_id IN (SELECT value FROM json_each(?1))
-      AND a.id>?4 AND a.id<=?5 AND a.kind='work_completed'
-    UNION ALL
-    SELECT 'activity/'||a.id,a.at,'work',a.id,a.project_id,a.ref_id,a.kind,
-           NULL,NULL,NULL,reason.value,COALESCE(truncated.value,0)
-    FROM activity a INDEXED BY activity_by_project_id
-    LEFT JOIN json_each(a.summary_json) AS reason ON reason.key='reason'
-    LEFT JOIN json_each(a.summary_json) AS truncated ON truncated.key='truncated'
-    WHERE a.project_id IN (SELECT value FROM json_each(?1))
-      AND a.id>?4 AND a.id<=?5 AND a.kind='work_blocked'
-      AND NOT EXISTS (
+      AND a.id>?4 AND a.id<=?5 AND a.kind IN ('work_completed','work_blocked')
+      AND (a.kind='work_completed' OR NOT EXISTS (
           SELECT 1 FROM activity newer INDEXED BY activity_by_project_reference
           WHERE newer.project_id=a.project_id AND newer.ref_id=a.ref_id
             AND newer.id>a.id AND newer.id<=?5
             AND newer.kind IN ('work_blocked','work_unblocked','work_completed')
-      )
+      ))
     UNION ALL
     SELECT 'activity/'||a.id,a.at,'decision',a.id,a.project_id,a.ref_id,a.kind,
            NULL,NULL,NULL,NULL,NULL

@@ -4,9 +4,7 @@ use std::{
     time::Duration,
 };
 
-use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
@@ -170,7 +168,6 @@ fn project_shell_message(
     run: RunId,
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat,
         message: Message::new(
             MessageId::new(),
@@ -607,7 +604,6 @@ async fn shell_output_storage_failure_is_reported_without_replaying_the_command(
 
 fn shell_message(runtime: &Runtime, run: RunId, route: &str) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat: runtime.hull_seat_id(),
         message: Message::new(
             MessageId::new(),

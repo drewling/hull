@@ -535,11 +535,6 @@ impl RuntimeHostData {
 }
 
 impl RuntimeProjectData {
-    #[cfg(test)]
-    async fn start_work(&self, plan: WorkStartPlan) -> Result<StartedRun, String> {
-        self.start_work_with_progress(plan, None).await
-    }
-
     pub(crate) async fn start_work_with_progress(
         &self,
         plan: WorkStartPlan,

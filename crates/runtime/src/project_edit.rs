@@ -53,9 +53,18 @@ impl ReadLedger {
         edit_round: u64,
         path: &str,
     ) -> Option<ReadReceipt> {
-        let preceding_round = edit_round.checked_sub(1).filter(|round| *round > 0);
-        let eligible_key =
-            preceding_round.map(|round| (project, seat, run, round, path.to_owned()));
+        let eligible_key = self
+            .receipts
+            .keys()
+            .filter(|key| {
+                key.0 == project
+                    && key.1 == seat
+                    && key.2 == run
+                    && key.3 < edit_round
+                    && key.4 == path
+            })
+            .max_by_key(|key| key.3)
+            .cloned();
         let eligible = eligible_key
             .as_ref()
             .and_then(|key| self.receipts.remove(key));
@@ -76,16 +85,7 @@ impl ReadLedger {
     }
 }
 
-pub(super) fn record_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    tool_round: u64,
-    path: &str,
-    receipt: ReadReceipt,
-) {
-    let key = (project, seat, run, tool_round, path.to_owned());
+pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
     runtime
         .inner
         .project_file_reads
@@ -737,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_receipt_is_one_shot_and_scoped_to_the_immediately_following_round_and_run() {
+    fn edit_receipt_survives_intervening_rounds_but_is_scoped_to_run() {
         let project = ProjectId::new();
         let seat = SeatId::new();
         let run = RunId::new();
@@ -759,7 +759,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(
-            ledger.take_for_edit(project, seat, run, 2, "src/lib.rs"),
+            ledger.take_for_edit(project, seat, run, 4, "src/lib.rs"),
             Some(ReadReceipt {
                 hash,
                 page_range: None,

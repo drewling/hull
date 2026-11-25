@@ -1,6 +1,6 @@
 use super::{ToolBackend, ToolRegistration, schema, tool_error};
 use crate::{
-    CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
+    ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
     ToolExecutionContext,
 };
 use hull_core::CreateWorkInput;
@@ -13,31 +13,15 @@ use serde::Deserialize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum SendMessageFailure {
-    BeforePersistence,
-    PersistenceUnknown,
+    Failed,
     SelfTarget,
-}
-
-impl SendMessageFailure {
-    fn from_persistence(error: &RuntimeError, named: bool) -> Self {
-        match error {
-            RuntimeError::Store(StoreError::SeatNotFound) if named => Self::BeforePersistence,
-            RuntimeError::ShuttingDown | RuntimeError::StoreWorkerAdmissionFailed => {
-                Self::BeforePersistence
-            }
-            _ => Self::PersistenceUnknown,
-        }
-    }
 }
 
 impl From<RuntimeError> for SendMessageFailure {
     fn from(_: RuntimeError) -> Self {
-        Self::BeforePersistence
+        Self::Failed
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +47,7 @@ pub(crate) fn tool_schema() -> ToolSchema {
         "send_message",
         serde_json::json!({
             "type": "object",
-            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Never resend if the send outcome is unknown.",
+            "description": "Send a message to another seat. When you receive delegated work from a seat, send the named sender a concise result or blocker once before ending or completing the work. Casual messages do not always need a reply. Use to for a teammate or Hull. To contact a project's designated lead, provide project_id alone; it is created if not yet initialized. To contact a specific project seat, add either to (the seat name) or seat_id, but not both. Successful calls create new messages; wait for a reply rather than resending. Do not automatically resend a failed call.",
             "properties": {
                 "to": {"type": "string", "description": "A teammate, Hull, or `<project name> lead`."},
                 "project_id": {"type": "string", "description": "Target project ID. Alone, addresses its designated lead; optionally add to or seat_id for a specific seat."},
@@ -187,16 +171,13 @@ pub(crate) async fn send_message(
             "unknown_recipient",
             format!("No unique recipient matches `{to}`."),
         ),
-        Err(SendMessageFailure::BeforePersistence) => {
-            tool_error("send_failed", "The message was not saved.")
-        }
+        Err(SendMessageFailure::Failed) => tool_error(
+            "send_failed",
+            "Message sending did not complete. Do not automatically resend.",
+        ),
         Err(SendMessageFailure::SelfTarget) => {
             tool_error("self_message", "A seat cannot send a message to itself.")
         }
-        Err(SendMessageFailure::PersistenceUnknown) => tool_error(
-            "send_outcome_unknown",
-            "The message may or may not have been saved. Check the recipient's seat before resending.",
-        ),
     }
 }
 
@@ -253,7 +234,7 @@ impl Runtime {
             return Err(SendMessageFailure::SelfTarget);
         }
         if expected_name.is_some() && run.is_none() {
-            return Err(SendMessageFailure::BeforePersistence);
+            return Err(SendMessageFailure::Failed);
         }
         let message = PendingMessage {
             id: MessageId::new(),
@@ -286,7 +267,6 @@ impl Runtime {
             None
         };
         let stored = message.clone();
-        let named = expected_name.is_some();
         self.store_change(project, None, move |store| {
             if let Some(run) = run {
                 store.insert_pending_message_for_run(
@@ -300,7 +280,7 @@ impl Runtime {
             }
         })
         .await
-        .map_err(|error| SendMessageFailure::from_persistence(&error, named))?;
+        .map_err(SendMessageFailure::from)?;
         let task = message.work.map(|(_, task)| task);
         self.spawn_delivery(message);
         Ok(Some((seat, task)))
@@ -412,7 +392,6 @@ impl Runtime {
             None => self.hull_lead_execution(run)?,
         };
         let input = DeliverSeatMessageInput {
-            command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             seat,
             message: initial_message,
             execution,

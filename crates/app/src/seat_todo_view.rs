@@ -16,7 +16,9 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, LABEL_SIZE, META_SIZE, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
+    },
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
@@ -301,7 +303,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     let (title, reason) = plan_item_copy(item, needs_restart);
     let status_icon = if item.blocked_reason.is_some() {
         Icon::new(IconName::TriangleAlert)
-            .size(px(ICON_SIZE_SM))
+            .size(px(INLINE_ICON_SIZE))
             .text_color(theme.status_waiting)
             .into_any_element()
     } else {
