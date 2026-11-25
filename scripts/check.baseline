@@ -27,7 +27,7 @@ runtime_reexports_store 1
 schema_tables 22
 schema_tables_without_goal 19
 source_revision_new 8
-store_error_variants 74
+store_error_variants 72
 store_fs_io 6
 store_json_extract 11
 test_targets 0

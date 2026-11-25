@@ -2,7 +2,6 @@
 
 mod attachment;
 mod command_suggestions;
-mod first_run;
 mod header;
 mod presentation;
 mod provider_recovery;
@@ -109,7 +108,6 @@ impl EventEmitter<SeatViewEvent> for SeatView {}
 pub(crate) struct SeatView {
     show_open_folder: bool,
     loaded_project_count: Option<usize>,
-    first_run_dismissed: bool,
     data: RuntimeHostData,
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
     current_run: Result<Option<RunId>, ViewError>,
@@ -398,7 +396,6 @@ impl SeatView {
         let mut view = Self {
             show_open_folder: false,
             loaded_project_count: None,
-            first_run_dismissed: false,
             data,
             project_seat,
             current_run,

@@ -16,11 +16,16 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, META_SIZE, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
+    },
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
-const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 28.0;
+const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 20.0;
+const TODO_PLAN_ITEM_HEIGHT: f32 = 40.0;
+const TODO_PLAN_ICON_COLUMN_WIDTH: f32 = 19.0;
+const TODO_PLAN_ICON_GAP: f32 = 5.0;
 const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
 const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
@@ -112,20 +117,42 @@ impl SeatTodoView {
     fn render_popover_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .w_full()
-            .h(px(crate::theme::CONTROL_HEIGHT))
-            .items_center()
+            .items_start()
             .justify_between()
             .px(px(spacing::MD))
-            .mt(px(spacing::XS))
-            .mb(px(spacing::SM))
+            .pt(px(spacing::SM))
+            .pb(px(spacing::SM))
+            .border_b_1()
+            .border_color(cx.hull_theme().border)
             .child(
                 div()
-                    .id("seat-work-plan-heading")
-                    .text_size(px(BODY_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(cx.hull_theme().text)
-                    .child("Work plan")
-                    .test_support(),
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("seat-work-plan-heading")
+                            .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(cx.hull_theme().text)
+                            .child("Work plan")
+                            .test_support(),
+                    )
+                    .when_some(
+                        match &self.state {
+                            TodoPlanLoadState::Ready(plan) if !plan.items.is_empty() => {
+                                Some(plan_summary(plan))
+                            }
+                            _ => None,
+                        },
+                        |header, summary| {
+                            header.child(
+                                div()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(cx.hull_theme().text_muted)
+                                    .child(summary),
+                            )
+                        },
+                    ),
             )
             .child(
                 Button::new("close-seat-work-plan")
@@ -225,19 +252,7 @@ impl Render for SeatTodoView {
                 panel.child(self.render_plan_error(cx))
             }
             TodoPlanLoadState::Ready(plan) if plan.items.is_empty() => panel,
-            TodoPlanLoadState::Ready(plan) => {
-                let summary = plan_summary(plan);
-                panel
-                    .child(
-                        div()
-                            .px(px(spacing::MD))
-                            .pb(px(spacing::XS))
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(summary),
-                    )
-                    .child(self.render_expanded_plan(cx))
-            }
+            TodoPlanLoadState::Ready(_) => panel.child(self.render_expanded_plan(cx)),
         };
         panel
     }
@@ -346,7 +361,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         div()
             .id(format!("seat-plan-item-status-{}", item.id))
             .w_full()
-            .text_size(px(META_SIZE))
+            .text_size(px(LABEL_SIZE))
             .text_color(if item.blocked_reason.is_some() {
                 theme.status_waiting
             } else if item.status == TodoStatus::InProgress {
@@ -359,11 +374,19 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     );
     div()
         .w_full()
+        .min_h(px(TODO_PLAN_ITEM_HEIGHT))
         .flex()
         .items_start()
-        .gap(px(spacing::XS))
+        .px(px(spacing::MD))
+        .gap(px(TODO_PLAN_ICON_GAP))
         .id(format!("seat-plan-item-{}", item.id))
-        .child(status_icon)
+        .child(
+            div()
+                .w(px(TODO_PLAN_ICON_COLUMN_WIDTH))
+                .flex()
+                .justify_end()
+                .child(status_icon),
+        )
         .child(details)
 }
 
