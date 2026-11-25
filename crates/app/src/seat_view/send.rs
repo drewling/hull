@@ -258,10 +258,8 @@ impl SeatView {
                         if !view.persist_draft("", cx) {
                             return false;
                         }
-                        if view.schedule_selected == pending.schedule {
-                            view.schedule_selected = false;
-                            cx.notify();
-                        }
+                        view.schedule_selected = false;
+                        cx.notify();
                         true
                     });
                     if persisted {
