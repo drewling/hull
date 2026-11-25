@@ -12,7 +12,6 @@ use gpui_component::input::TextareaState;
 use hull_core::SeatModelTarget;
 
 use crate::keymap::{self, ActionId, KeymapState};
-use crate::theme::spacing;
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
 pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
@@ -125,6 +124,9 @@ pub(crate) struct ComposerPillFocusHandles {
     pub voice_stop: FocusHandle,
     pub voice_discard: FocusHandle,
     pub send: FocusHandle,
+    pub attach_file: FocusHandle,
+    pub remove_attachment: FocusHandle,
+    pub attachment_retry: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
@@ -156,6 +158,8 @@ pub(crate) enum ComposerEvent {
     Send,
     Stop,
     OpenFolder,
+    AttachFile,
+    RemoveAttachment,
     RoutineIntent(bool),
     Retry,
     ModelMenuOpen(bool),
@@ -203,6 +207,10 @@ pub(crate) struct ComposerStatus {
     pub show_open_folder: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
+    pub attachment_name: Option<String>,
+    pub attachment_busy: bool,
+    pub attachment_error: Option<String>,
+    pub attachment_error_retry: bool,
     pub routine_selected: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,
@@ -246,26 +254,27 @@ struct ComposerPillPresentation {
     send_accessibility_label: String,
 }
 
-fn presentation(
-    ask: &str,
-    sending: bool,
-    voice_busy: bool,
-    disabled_reason: Option<&str>,
-) -> ComposerPillPresentation {
+fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
     let lines = ask
         .lines()
         .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
         .sum::<usize>()
         .max(1)
         .clamp(MIN_LINES, MAX_LINES);
-    let ask_is_empty = ask.trim().is_empty();
-    let send_disabled = sending || voice_busy || ask_is_empty || disabled_reason.is_some();
-    let send_accessibility_label = if sending {
+    let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
+    let send_disabled = status.sending
+        || voice_busy
+        || status.attachment_busy
+        || ask_is_empty
+        || status.send_disabled_reason.is_some();
+    let send_accessibility_label = if status.sending {
         "Sending message".to_owned()
     } else if voice_busy {
         "Send message unavailable: voice capture or transcription is in progress".to_owned()
-    } else if let Some(reason) = disabled_reason {
+    } else if let Some(reason) = &status.send_disabled_reason {
         format!("Send message unavailable: {reason}")
+    } else if status.attachment_busy {
+        "Send message unavailable: Attaching file".to_owned()
     } else if ask_is_empty {
         "Send message unavailable: Write a message first".to_owned()
     } else {
@@ -299,6 +308,9 @@ impl Composer {
             voice_stop: cx.focus_handle(),
             voice_discard: cx.focus_handle(),
             send: cx.focus_handle(),
+            attach_file: cx.focus_handle(),
+            remove_attachment: cx.focus_handle(),
+            attachment_retry: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
             recovery_actions: Vec::new(),
@@ -338,6 +350,9 @@ impl Composer {
             &focus.model,
             &focus.voice,
             &focus.send,
+            &focus.attach_file,
+            &focus.remove_attachment,
+            &focus.attachment_retry,
             &focus.routine,
             &focus.schedule,
         ]
@@ -397,7 +412,7 @@ impl Composer {
             format!("Sending {}", config.send_label.to_lowercase())
         } else if let Some(reason) = status.send_disabled_reason.as_deref() {
             format!("{} unavailable: {reason}", config.send_label)
-        } else if ask.trim().is_empty() {
+        } else if ask.trim().is_empty() && status.attachment_name.is_none() {
             config.empty_send_label.to_owned()
         } else if presentation.send_disabled {
             format!("{} unavailable", config.send_label)
@@ -413,21 +428,14 @@ impl Render for Composer {
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
         let editor_focused = editor.focus_handle(cx).is_focused(window);
-        let rendered_voice_state = self.voice_state(cx);
-        let voice_busy = rendered_voice_state.is_busy();
+        let voice_busy = self.voice_state(cx).is_busy();
         let status = &self.status;
-        let mut presentation = presentation(
-            &ask,
-            status.sending,
-            voice_busy,
-            status.send_disabled_reason.as_deref(),
-        );
+        let mut presentation = presentation(&ask, status, voice_busy);
         if status.stop_active {
             presentation.send_disabled = status.stop_disabled;
         }
         self.configure_send_accessibility_label(&ask, &mut presentation);
-        let editor_height =
-            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
+        let editor_height = px(LINE_HEIGHT * presentation.lines as f32 + 12.0);
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
@@ -438,6 +446,8 @@ impl Render for Composer {
             self.focus_order(&presentation, cx)
         };
         let status_messages = self.status_messages(window, cx);
+        let attachment_tray = self.attachment_tray(window, cx);
+        let attachment_error = self.attachment_error_element(window, cx);
         let turn_failure = self
             .status
             .error_action
@@ -455,6 +465,7 @@ impl Render for Composer {
                 outline::GlowLevel::of(self.status.glow, editor_focused),
                 voice_busy,
                 status_messages,
+                attachment_tray,
                 cx,
             )
             .when(keyboard_ring, |pill| {
@@ -467,6 +478,7 @@ impl Render for Composer {
             .flatten();
         let composer = self
             .container(recovery_notice, open_folder, pill)
+            .children(attachment_error)
             .children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
@@ -538,26 +550,25 @@ mod tests {
 
     #[test]
     fn empty_ask_disables_send_until_work_is_described() {
-        let empty = presentation("  ", false, false, None);
+        let empty = presentation("  ", &ComposerStatus::default(), false);
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
             "Send message unavailable: Write a message first"
         );
 
-        let filled = presentation("Ship the feature", false, false, None);
+        let filled = presentation("Ship the feature", &ComposerStatus::default(), false);
         assert!(!filled.send_disabled);
         assert_eq!(filled.send_accessibility_label, "Send message");
     }
 
     #[test]
     fn seats_loading_disables_send_without_an_inline_warning() {
-        let state = presentation(
-            "Ship the feature",
-            false,
-            false,
-            Some("Available seats are still loading."),
-        );
+        let status = ComposerStatus {
+            send_disabled_reason: Some("Available seats are still loading.".to_owned()),
+            ..Default::default()
+        };
+        let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert!(
             state
@@ -568,8 +579,31 @@ mod tests {
 
     #[test]
     fn sending_state_disables_send_and_announces_progress() {
-        let state = presentation("Ship the feature", true, false, None);
+        let status = ComposerStatus {
+            sending: true,
+            ..Default::default()
+        };
+        let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending message");
+    }
+
+    #[test]
+    fn attachment_alone_is_sendable_and_file_reading_disables_send() {
+        let mut status = ComposerStatus {
+            attachment_name: Some("notes.txt".to_owned()),
+            ..Default::default()
+        };
+        let ready = presentation("", &status, false);
+        assert!(!ready.send_disabled);
+        assert_eq!(ready.send_accessibility_label, "Send message");
+
+        status.attachment_busy = true;
+        let reading = presentation("", &status, false);
+        assert!(reading.send_disabled);
+        assert_eq!(
+            reading.send_accessibility_label,
+            "Send message unavailable: Attaching file"
+        );
     }
 }

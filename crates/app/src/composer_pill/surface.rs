@@ -1,7 +1,15 @@
 use super::*;
-use crate::theme::COMPOSER_RADIUS;
+use crate::theme::{
+    COMPOSER_ATTACHMENT_CHIP_WIDTH, COMPOSER_RADIUS, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE,
+    META_SIZE, spacing,
+};
 use gpui::AnyElement;
-use gpui_component::input::Textarea;
+use gpui_component::{
+    Disableable, Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::Textarea,
+    tooltip::Tooltip,
+};
 use gpui_kit::TestSupportExt;
 
 impl Composer {
@@ -44,12 +52,145 @@ impl Composer {
         )
     }
 
+    pub(super) fn attachment_tray(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let name = self.status.attachment_name.clone()?;
+        let theme = cx.hull_theme();
+        let chip = self.attachment_chip(&name, window, cx);
+        let disclosure = div()
+            .id(format!("{}.attachment-disclosure", self.config.id_prefix))
+            .text_size(px(LABEL_SIZE))
+            .text_color(theme.text_muted)
+            .child("The full text is sent to your provider and saved in this chat when you send.")
+            .test_support();
+        Some(
+            div()
+                .id(format!("{}.attachment-tray", self.config.id_prefix))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(chip)
+                .child(disclosure)
+                .into_any_element(),
+        )
+    }
+
+    fn attachment_chip(&self, name: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.hull_theme();
+        let id = format!("{}.attachment-remove", self.config.id_prefix);
+        let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
+        let click_handler = listener.clone();
+        let button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label("Remove attachment")
+            .tooltip("Remove file")
+            .icon(IconName::Close)
+            .size(px(super::COMPOSER_ACTION_SIZE))
+            .rounded_full()
+            .ghost()
+            .disabled(self.status.attachment_busy || self.status.sending)
+            .tab_stop(false)
+            .on_click(move |event, window, cx| click_handler(event, window, cx))
+            .into_any_element();
+        let remove_control =
+            Self::focusable_control(button, &self.focus.remove_attachment, window, &listener, cx);
+        let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
+        let remove = div()
+            .debug_selector(move || remove_selector.clone())
+            .child(remove_control)
+            .into_any_element();
+        let tooltip_name = name.to_owned();
+        let label = div()
+            .id(format!("{}.attachment-name", self.config.id_prefix))
+            .min_w_0()
+            .flex_1()
+            .overflow_hidden()
+            .text_ellipsis()
+            .text_size(px(META_SIZE))
+            .text_color(theme.text_muted)
+            .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
+            .child(name.to_owned())
+            .test_support();
+        div()
+            .id(format!("{}.attachment-chip", self.config.id_prefix))
+            .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
+            .h(px(super::COMPOSER_ACTION_SIZE))
+            .flex()
+            .items_center()
+            .gap(px(spacing::XS))
+            .px(px(spacing::XS))
+            .rounded(px(CONTROL_RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .aria_label(format!("Attached file: {name}"))
+            .child(Icon::new(IconName::FileText).with_size(px(INLINE_ICON_SIZE)))
+            .child(label)
+            .child(remove)
+            .into_any_element()
+    }
+
+    pub(super) fn attachment_error_element(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let message = self.status.attachment_error.clone()?;
+        let theme = cx.hull_theme();
+        let mut row = div()
+            .id(format!("{}.attachment-error", self.config.id_prefix))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(spacing::SM))
+            .child(
+                div()
+                    .id(format!(
+                        "{}.attachment-error.message",
+                        self.config.id_prefix
+                    ))
+                    .role(gpui::Role::Status)
+                    .aria_label(message.clone())
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(message)
+                    .test_support(),
+            );
+        if self.status.attachment_error_retry {
+            let id = format!("{}.attachment-error.retry", self.config.id_prefix);
+            let listener = Self::emit(cx, ComposerEvent::AttachFile);
+            let click_handler = listener.clone();
+            let button = Button::new(id.clone())
+                .accessibility_id(id.clone())
+                .accessibility_label("Retry")
+                .label("Retry")
+                .small()
+                .primary()
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .into_any_element();
+            let retry = Self::focusable_control(
+                button,
+                &self.focus.attachment_retry,
+                window,
+                &listener,
+                cx,
+            );
+            row = row.child(div().debug_selector(move || id.clone()).child(retry));
+        }
+        Some(row.into_any_element())
+    }
+
     pub(super) fn surface(
         &self,
         editor_height: gpui::Pixels,
         glow: super::outline::GlowLevel,
         voice_busy: bool,
         status_messages: Vec<gpui::AnyElement>,
+        attachment_tray: Option<AnyElement>,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -93,6 +234,7 @@ impl Composer {
                     .accessibility_id(format!("{}.input", self.config.id_prefix))
                     .aria_label(self.status.input_label.clone()),
             )
+            .children(attachment_tray)
             .children(
                 self.status
                     .recovery_notice

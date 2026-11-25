@@ -1,4 +1,6 @@
-use super::{ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData};
+use super::{
+    ComposerAttachments, ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData,
+};
 use hull_core::ProjectId;
 use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
 use std::{path::PathBuf, sync::Arc};
@@ -42,6 +44,7 @@ pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> Runti
         route_settings,
         tracker: Arc::new(ReadTracker::new()),
         user_root: None,
+        composer_attachments: ComposerAttachments::default(),
     }
 }
 
@@ -281,6 +284,7 @@ impl RuntimeHostData {
             executor,
             route_settings,
             tracker: Arc::new(ReadTracker::new()),
+            composer_attachments: ComposerAttachments::default(),
             user_root: None,
         }
     }
