@@ -255,30 +255,26 @@ struct ComposerPillPresentation {
     send_accessibility_label: String,
 }
 
-fn presentation(
-    ask: &str,
-    has_attachment: bool,
-    attachment_busy: bool,
-    sending: bool,
-    voice_busy: bool,
-    disabled_reason: Option<&str>,
-) -> ComposerPillPresentation {
+fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
     let lines = ask
         .lines()
         .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
         .sum::<usize>()
         .max(1)
         .clamp(MIN_LINES, MAX_LINES);
-    let ask_is_empty = ask.trim().is_empty() && !has_attachment;
-    let send_disabled =
-        sending || voice_busy || attachment_busy || ask_is_empty || disabled_reason.is_some();
-    let send_accessibility_label = if sending {
+    let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
+    let send_disabled = status.sending
+        || voice_busy
+        || status.attachment_busy
+        || ask_is_empty
+        || status.send_disabled_reason.is_some();
+    let send_accessibility_label = if status.sending {
         "Sending message".to_owned()
     } else if voice_busy {
         "Send message unavailable: voice capture or transcription is in progress".to_owned()
-    } else if let Some(reason) = disabled_reason {
+    } else if let Some(reason) = &status.send_disabled_reason {
         format!("Send message unavailable: {reason}")
-    } else if attachment_busy {
+    } else if status.attachment_busy {
         "Send message unavailable: Attaching file".to_owned()
     } else if ask_is_empty {
         "Send message unavailable: Write a message first".to_owned()
@@ -436,14 +432,7 @@ impl Render for Composer {
         let rendered_voice_state = self.voice_state(cx);
         let voice_busy = rendered_voice_state.is_busy();
         let status = &self.status;
-        let mut presentation = presentation(
-            &ask,
-            status.attachment_name.is_some(),
-            status.attachment_busy,
-            status.sending,
-            voice_busy,
-            status.send_disabled_reason.as_deref(),
-        );
+        let mut presentation = presentation(&ask, status, voice_busy);
         if status.stop_active {
             presentation.send_disabled = status.stop_disabled;
         }
@@ -564,28 +553,25 @@ mod tests {
 
     #[test]
     fn empty_ask_disables_send_until_work_is_described() {
-        let empty = presentation("  ", false, false, false, false, None);
+        let empty = presentation("  ", &ComposerStatus::default(), false);
         assert!(empty.send_disabled);
         assert_eq!(
             empty.send_accessibility_label,
             "Send message unavailable: Write a message first"
         );
 
-        let filled = presentation("Ship the feature", false, false, false, false, None);
+        let filled = presentation("Ship the feature", &ComposerStatus::default(), false);
         assert!(!filled.send_disabled);
         assert_eq!(filled.send_accessibility_label, "Send message");
     }
 
     #[test]
     fn seats_loading_disables_send_without_an_inline_warning() {
-        let state = presentation(
-            "Ship the feature",
-            false,
-            false,
-            false,
-            false,
-            Some("Available seats are still loading."),
-        );
+        let status = ComposerStatus {
+            send_disabled_reason: Some("Available seats are still loading.".to_owned()),
+            ..Default::default()
+        };
+        let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert!(
             state
@@ -596,18 +582,27 @@ mod tests {
 
     #[test]
     fn sending_state_disables_send_and_announces_progress() {
-        let state = presentation("Ship the feature", false, false, true, false, None);
+        let status = ComposerStatus {
+            sending: true,
+            ..Default::default()
+        };
+        let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending message");
     }
 
     #[test]
     fn attachment_alone_is_sendable_and_file_reading_disables_send() {
-        let ready = presentation("", true, false, false, false, None);
+        let mut status = ComposerStatus {
+            attachment_name: Some("notes.txt".to_owned()),
+            ..Default::default()
+        };
+        let ready = presentation("", &status, false);
         assert!(!ready.send_disabled);
         assert_eq!(ready.send_accessibility_label, "Send message");
 
-        let reading = presentation("", true, true, false, false, None);
+        status.attachment_busy = true;
+        let reading = presentation("", &status, false);
         assert!(reading.send_disabled);
         assert_eq!(
             reading.send_accessibility_label,
