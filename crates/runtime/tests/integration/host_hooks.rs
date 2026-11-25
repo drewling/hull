@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, ToolOutcome};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunId, ToolOutcome};
 use hull_providers::RouteId;
 use hull_runtime::{
     DeliverSeatMessageInput, SeatMessageExecution, ShutdownMode, open_project_free_host_runtime,
