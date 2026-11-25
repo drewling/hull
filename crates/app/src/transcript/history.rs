@@ -605,7 +605,13 @@ impl TranscriptView {
         }
         let run = page.run;
         let next_cursor = page.next_cursor;
-        let blocks = page.blocks;
+        let blocks: Vec<_> = page
+            .blocks
+            .into_iter()
+            .filter(|block| {
+                block.message.role() != Role::System || block.message.covered_up_to().is_some()
+            })
+            .collect();
         let count = blocks.len();
         self.prepare_code_scroll_controls(run, &blocks, cx);
         let rows = blocks

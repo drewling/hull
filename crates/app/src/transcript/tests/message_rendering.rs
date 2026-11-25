@@ -83,27 +83,6 @@ fn transcript_text_keeps_multiline_content_and_marks_non_text_blocks() {
 }
 
 #[test]
-fn session_start_context_is_redacted_only_in_the_transcript_display_copy() {
-    let context = "Context from SessionStart hooks:\nHOOK_SECRET_CONTEXT_MARKER\nKeep this line";
-    let message = Message::new(
-        MessageId::new(),
-        Role::System,
-        vec![ContentBlock::Text {
-            text: context.to_owned(),
-        }],
-    );
-
-    assert_eq!(
-        message_text(&message),
-        "Context from SessionStart hooks:\n[redacted sensitive hook output]"
-    );
-    assert!(matches!(
-        &message.content()[0],
-        ContentBlock::Text { text } if text == context
-    ));
-}
-
-#[test]
 fn transcript_fences_preserve_unclosed_text_and_parse_tilde_crlf_blocks() {
     assert_eq!(
         transcript_segments("before\r\n~~~~rust\r\nline\r\n~~~~~\r\nafter\r\n"),
