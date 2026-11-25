@@ -15,7 +15,6 @@ impl Runtime {
         project: ProjectId,
         by: hull_core::UsageBy,
     ) -> Result<Vec<hull_core::UsageTotals>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.usage_totals(project, by))
             .await
     }
@@ -28,7 +27,6 @@ impl Runtime {
         project: Option<ProjectId>,
         run: RunId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.run_record(project, run))
             .await
     }
@@ -43,7 +41,6 @@ impl Runtime {
         project: ProjectId,
         tasks: Vec<TaskId>,
     ) -> Result<Vec<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_runs_for_tasks(project, &tasks))
             .await
     }
@@ -57,7 +54,6 @@ impl Runtime {
         project: ProjectId,
         task: TaskId,
     ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_run_for_task(project, task))
             .await
     }
@@ -75,7 +71,6 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Option<RunId>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.latest_run_for_seat(project, seat))
             .await
     }
@@ -89,7 +84,6 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Option<(RunId, hull_core::RunState)>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| {
             let Some(run) = store.latest_run_for_seat(project, seat)? else {
                 return Ok(None);
@@ -164,7 +158,6 @@ impl Runtime {
         offset: usize,
         limit: usize,
     ) -> Result<ProjectListPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.list_projects(offset, limit))
             .await
     }
@@ -182,7 +175,6 @@ impl Runtime {
         after_id: Option<DecisionId>,
         limit: usize,
     ) -> Result<DecisionInboxPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         self.store_call(move |store| {
@@ -213,7 +205,6 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
     ) -> Result<Option<hull_core::DecisionRecord>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         let project = project.into();
@@ -244,7 +235,6 @@ impl Runtime {
         before_id: Option<u64>,
         limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         let project = project.into();
@@ -271,7 +261,6 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectMissionSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_mission_snapshot(project))
             .await
     }
