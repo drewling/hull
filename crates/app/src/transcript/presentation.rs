@@ -373,17 +373,21 @@ impl TranscriptView {
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
-        let terminal_notices: HashMap<_, _> = self.loaded_runs.iter().filter_map(|loaded| {
-            if Some(loaded.metadata.run) == self.live_failure {
-                return None;
-            }
-            let notice = match loaded.metadata.state {
-                Some(hull_core::RunState::Failed) => "Response failed.",
-                Some(hull_core::RunState::Interrupted) => "Response interrupted. An in-flight action may have completed; check the transcript before sending again.",
-                _ => return None,
-            };
-            Some((loaded.metadata.run, notice))
-        }).collect();
+        let terminal_notices: HashMap<_, _> = self
+            .loaded_runs
+            .iter()
+            .filter_map(|loaded| {
+                if Some(loaded.metadata.run) == self.live_failure {
+                    return None;
+                }
+                let notice = match loaded.metadata.state {
+                    Some(hull_core::RunState::Failed) => ("Response failed.", false),
+                    Some(hull_core::RunState::Interrupted) => ("Response interrupted.", true),
+                    _ => return None,
+                };
+                Some((loaded.metadata.run, notice))
+            })
+            .collect();
         let question_answers = self.question_answers.clone();
         let visibility_owner = weak.clone();
         let find_results = self.find.as_ref().map(|find| find.results.clone());
@@ -460,7 +464,7 @@ impl TranscriptView {
                                         .any(|next| {
                                             transcript_message_for_display(next.message()).is_some()
                                         });
-                                    let message = if let Some(notice) =
+                                    let message = if let Some((notice, interrupted)) =
                                         terminal_notices.get(&row.run).filter(|_| last_visible)
                                     {
                                         div()
@@ -470,11 +474,29 @@ impl TranscriptView {
                                                     .id(format!("run-failure-{}", row.run))
                                                     .role(gpui::Role::Status)
                                                     .aria_label(*notice)
-                                                    .px(px(crate::theme::spacing::MD))
+                                                    .when(*interrupted, |notice| {
+                                                        notice
+                                                            .h(px(crate::theme::CONTROL_HEIGHT))
+                                                            .flex()
+                                                            .items_center()
+                                                            .text_color(
+                                                                render_context
+                                                                    .cx
+                                                                    .hull_theme()
+                                                                    .text_muted,
+                                                            )
+                                                    })
+                                                    .when(!*interrupted, |notice| {
+                                                        notice
+                                                            .px(px(crate::theme::spacing::MD))
+                                                            .text_color(
+                                                                render_context
+                                                                    .cx
+                                                                    .hull_theme()
+                                                                    .status_error,
+                                                            )
+                                                    })
                                                     .text_size(px(crate::theme::META_SIZE))
-                                                    .text_color(
-                                                        render_context.cx.hull_theme().status_error,
-                                                    )
                                                     .child(*notice)
                                                     .test_support(),
                                             )
