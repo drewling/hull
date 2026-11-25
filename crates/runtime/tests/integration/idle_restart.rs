@@ -35,9 +35,7 @@ fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>
             name: "Scripted".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_set_working_directory(
-            project, root,
-        )],
+        vec![ToolRegistration::project_set_working_directory(project)],
         None,
     )
     .unwrap();

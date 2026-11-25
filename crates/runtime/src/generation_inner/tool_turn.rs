@@ -129,6 +129,7 @@ pub(super) async fn run(
                 .dispatch_tool(
                     crate::ToolExecutionContext {
                         runtime: runtime.clone(),
+                        project_root: None,
                         run: context.clone(),
                         attempt,
                         assistant_message: assistant_message_id,
