@@ -1,7 +1,5 @@
 #[cfg(test)]
 use crate::view_model::SeatRoster;
-#[cfg(test)]
-use crate::view_model::{CaptureState, fixture_snapshot};
 use std::{
     env,
     ffi::OsString,
@@ -21,8 +19,6 @@ pub struct AppLaunch {
 impl AppLaunch {
     pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
         let mut args = args.into_iter();
-        #[cfg(test)]
-        let mut fixture = None;
         let mut data_dir = None;
 
         while let Some(argument) = args.next() {
@@ -30,11 +26,6 @@ impl AppLaunch {
                 .into_string()
                 .map_err(|_| "Command-line options must be valid UTF-8".to_owned())?;
             match argument.as_str() {
-                #[cfg(test)]
-                "--capture-fixture" => {
-                    let state = next_value(&mut args, "--capture-fixture")?;
-                    fixture = Some(parse_screen(&state)?);
-                }
                 "--data-dir" => {
                     if data_dir.is_some() {
                         return Err("--data-dir may be specified only once".to_owned());
@@ -51,24 +42,15 @@ impl AppLaunch {
             }
         }
 
-        #[cfg(test)]
-        let fixture_mode = fixture.is_some();
-        #[cfg(not(test))]
-        let fixture_mode = false;
         if let Some(data_dir) = &data_dir {
-            validate_scratch_dir(data_dir, fixture_mode)?;
+            validate_scratch_dir(data_dir)?;
         }
-        if fixture_mode && data_dir.is_none() {
-            return Err("--capture-fixture requires --data-dir".to_owned());
-        }
-        #[cfg(test)]
-        let fixture = fixture.map(fixture_snapshot);
         Ok(Self {
             data_dir,
             shell_path: None,
             inherited_shell_environment: Vec::new(),
             #[cfg(test)]
-            fixture,
+            fixture: None,
         })
     }
 }
@@ -80,26 +62,11 @@ fn next_value(args: &mut impl Iterator<Item = OsString>, option: &str) -> Result
         .map_err(|_| format!("{option} value must be valid UTF-8"))
 }
 
-#[cfg(test)]
-fn parse_screen(value: &str) -> Result<CaptureState, String> {
-    match value {
-        "populated" => Ok(CaptureState::Populated),
-        "no-project" => Ok(CaptureState::NoProject),
-        "no-seats" => Ok(CaptureState::NoSeats),
-        "loading" => Ok(CaptureState::Loading),
-        "error" => Ok(CaptureState::LoadError),
-        _ => Err(format!("invalid --capture-fixture state: {value}")),
-    }
-}
-
-fn validate_scratch_dir(path: &Path, fixture_mode: bool) -> Result<(), String> {
+fn validate_scratch_dir(path: &Path) -> Result<(), String> {
     let resolved = resolve_path(path)?;
     let owner_data = resolve_path(&owner_data_dir()?)?;
     if paths_overlap(&resolved, &owner_data) {
         return Err("--data-dir must not overlap Application Support/Hull".to_owned());
-    }
-    if fixture_mode && !resolved.is_dir() {
-        return Err("capture --data-dir must be an existing scratch directory".to_owned());
     }
     Ok(())
 }
@@ -153,46 +120,16 @@ fn resolve_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn usage() -> &'static str {
-    #[cfg(test)]
-    {
-        "Usage: hull [--data-dir PATH] [--capture-fixture populated|no-project|no-seats|loading|error]"
-    }
-    #[cfg(not(test))]
-    {
-        "Usage: hull [--data-dir PATH]"
-    }
+    "Usage: hull [--data-dir PATH]"
 }
 
 #[cfg(test)]
 mod tests {
     use super::AppLaunch;
-    use std::{ffi::OsString, fs, path::PathBuf};
-    use uuid::Uuid;
+    use std::{ffi::OsString, path::PathBuf};
 
     fn parse(args: &[&str]) -> Result<AppLaunch, String> {
         AppLaunch::parse(args.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn capture_fixture_accepts_an_existing_isolated_data_dir() {
-        let scratch = std::env::temp_dir().join(format!("hull-capture-{}", Uuid::now_v7()));
-        fs::create_dir_all(&scratch).expect("create test scratch directory");
-        let launch = parse(&[
-            "--capture-fixture",
-            "populated",
-            "--data-dir",
-            scratch.to_str().expect("UTF-8 temp path"),
-        ])
-        .expect("valid fixture launch");
-        let snapshot = launch.fixture.expect("fixture snapshot");
-        assert!(!snapshot.seats.is_empty());
-        fs::remove_dir_all(scratch).expect("remove test scratch directory");
-    }
-
-    #[test]
-    fn fixture_options_validate_state_and_data_dir() {
-        assert!(parse(&["--capture-fixture", "loading"]).is_err());
-        assert!(parse(&["--capture-fixture", "missing", "--data-dir", "."]).is_err());
     }
 
     #[test]
@@ -209,14 +146,6 @@ mod tests {
         let home = std::env::var_os("HOME").expect("HOME exists");
         let owner_data = PathBuf::from(home).join("Library/Application Support/Hull");
         let child = owner_data.join("capture");
-        assert!(
-            parse(&[
-                "--capture-fixture",
-                "error",
-                "--data-dir",
-                child.to_str().expect("UTF-8 owner path"),
-            ])
-            .is_err()
-        );
+        assert!(parse(&["--data-dir", child.to_str().expect("UTF-8 owner path"),]).is_err());
     }
 }
