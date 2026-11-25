@@ -2,7 +2,7 @@ use crate::{
     NativeSearchContext, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
     tools::{RuntimeTool, tool_error},
 };
-use hull_core::{ContentBlock, ContentHash, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentHash, ToolCall, ToolOutcome, ToolSchema};
 use hull_providers::ProviderError;
 use reqwest::{Client, Response, StatusCode};
 use serde::Deserialize;
@@ -532,9 +532,7 @@ impl WebSearchTool {
                 .await
             {
                 Ok(output) => match serde_json::to_string(&output) {
-                    Ok(text) => Ok(ToolOutcome::Success {
-                        content: vec![ContentBlock::Text { text }],
-                    }),
+                    Ok(text) => Ok(crate::tools::tool_success(text)),
                     Err(_) => Err(ToolFailure),
                 },
                 Err(SearchFailure::Cancelled) => Ok(ToolOutcome::Cancelled),
