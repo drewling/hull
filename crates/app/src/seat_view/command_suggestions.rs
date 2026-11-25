@@ -301,11 +301,16 @@ impl SeatView {
             .map_or_else(Vec::new, |registry| {
                 command_suggestion_indices(registry, &query)
             });
-        if indices.is_empty() {
-            return false;
-        }
         match action {
-            CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown => {
+            CommandSuggestionKeyAction::Escape => {
+                self.command_dismissed = Some(text);
+                self.command_selected_index = None;
+                cx.notify();
+                true
+            }
+            CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown
+                if !indices.is_empty() =>
+            {
                 self.step_command_selection(
                     matches!(action, CommandSuggestionKeyAction::MoveDown),
                     &query,
@@ -313,13 +318,7 @@ impl SeatView {
                 );
                 true
             }
-            CommandSuggestionKeyAction::Escape => {
-                self.command_dismissed = Some(text);
-                self.command_selected_index = None;
-                cx.notify();
-                true
-            }
-            CommandSuggestionKeyAction::Enter { secondary, shift } => {
+            CommandSuggestionKeyAction::Enter { secondary, shift } if !indices.is_empty() => {
                 if secondary || shift {
                     return false;
                 }
@@ -342,6 +341,7 @@ impl SeatView {
                 self.select_command_suggestion(&format!("/{name} "), window, cx);
                 true
             }
+            _ => false,
         }
     }
 
