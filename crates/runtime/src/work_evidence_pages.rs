@@ -14,7 +14,7 @@ pub(super) use merkle::{MerkleAccumulator, create_integrity_index};
 const MAX_EVIDENCE_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Runtime {
-    /// Reads and authenticates a completed-work message and returns its conversation text.
+    /// Reads and authenticates a completed-work message, returning its sender label and text.
     ///
     /// # Errors
     /// Returns an error if access is denied, the evidence is unavailable or invalid, or the
@@ -23,7 +23,7 @@ impl Runtime {
         &self,
         context: &DecisionReadContext,
         selection: WorkEvidenceArtifactSelection,
-    ) -> Result<String, RuntimeError> {
+    ) -> Result<(Option<String>, String), RuntimeError> {
         let mut bytes = Vec::new();
         let mut cursor = None;
         loop {
@@ -63,7 +63,7 @@ impl Runtime {
         if text.is_empty() {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
         }
-        Ok(text)
+        Ok((message.sender_label().map(str::to_owned), text))
     }
 
     /// Reads one authenticated page of an outcome's evidence for a local user.
