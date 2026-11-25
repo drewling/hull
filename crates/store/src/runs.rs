@@ -87,13 +87,6 @@ pub(crate) fn load_run(connection: &Connection, run: RunId) -> Result<RunRecord,
         .and_then(parse_run)
 }
 
-pub(crate) fn load_run_context(
-    connection: &Connection,
-    run: RunId,
-) -> Result<RunContext, StoreError> {
-    load_run(connection, run).map(|record| record.context)
-}
-
 pub(crate) fn run_state_text(state: RunState) -> &'static str {
     match state {
         RunState::Running => "running",
