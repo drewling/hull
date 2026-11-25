@@ -602,16 +602,6 @@ impl Runtime {
                 )
                 .await
             }
-        } else if let ToolBackend::ProjectReadTaskResult { project } = &registration.backend {
-            team_composition::read_project_task_result(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                &call,
-                cancellation,
-            )
-            .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             let authority = if targeted_project.is_some() {
                 super::bounded_process::ProcessAuthority::TargetedProject {
