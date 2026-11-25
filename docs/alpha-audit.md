@@ -40,7 +40,7 @@ Page builds that delete states: Routines, Project Home, Seat header, Providers, 
 **Wave 4: prove it and ship** (QA, Design, lead)
 Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
 
-**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+**Later (not for alpha unless the lead moves it up):** P2-43 shell split beyond what P3-36 needs (an XL refactor that conflicts with every UI PR in flight), P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
 
 ## 1. Verdict
 
