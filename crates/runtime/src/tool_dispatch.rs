@@ -167,7 +167,9 @@ impl Runtime {
                 Err(error) => return Err(error),
             })
         };
-        let stored_root = if targeted_project.is_some() && root_independent_file_tool {
+        let stored_root = if root_independent_file_tool
+            && (targeted_project.is_some() || call.name() == "project.write_file")
+        {
             Some(self.project_roster_internal(project, 1).await?.project.root)
         } else {
             None
@@ -273,16 +275,17 @@ impl Runtime {
             Some(root) => root.path().to_path_buf(),
             None => match &registration.backend {
                 ToolBackend::ProjectFileRead { root, .. }
-                | ToolBackend::ProjectFileWrite { root, .. }
                 | ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. } => root.clone(),
+                ToolBackend::Host(_) if call.name() == "project.write_file" => stored_root
+                    .clone()
+                    .ok_or(RuntimeError::ProjectRootChanged)?,
                 _ => return Err(RuntimeError::ProjectRootChanged),
             },
         };
         if bound_project_root.is_some() {
             match &mut registration.backend {
                 ToolBackend::ProjectFileRead { root, .. }
-                | ToolBackend::ProjectFileWrite { root, .. }
                 | ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
                 ToolBackend::Skill {
@@ -352,9 +355,11 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectFileWrite { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
-                    || (matches!(call.name(), "project.glob" | "project.grep")
-                        && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
+                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
+                    || (matches!(
+                        call.name(),
+                        "project.glob" | "project.grep" | "project.write_file"
+                    ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
                     || matches!(&registration.backend, ToolBackend::ProjectShell)))
         {
             return not_dispatched(
@@ -408,13 +413,15 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
-            let description = if !matches!(call.name(), "project.glob" | "project.grep")
-                && matches!(
-                    &registration.backend,
-                    ToolBackend::Host(_)
-                        | ToolBackend::BuiltinWeb(_)
-                        | ToolBackend::BoundedProcess { .. }
-                ) {
+            let description = if !matches!(
+                call.name(),
+                "project.glob" | "project.grep" | "project.write_file"
+            ) && matches!(
+                &registration.backend,
+                ToolBackend::Host(_)
+                    | ToolBackend::BuiltinWeb(_)
+                    | ToolBackend::BoundedProcess { .. }
+            ) {
                 None
             } else {
                 crate::tool_activity::description(call.name())
@@ -448,9 +455,6 @@ impl Runtime {
                     message: "project file could not be read".into(),
                 },
             }
-        } else if let ToolBackend::ProjectFileWrite { project, root } = &registration.backend {
-            self.project_file_write(*project, root.clone(), context, &call, cancellation)
-                .await
         } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
             project_edit::edit(
                 self,
@@ -646,7 +650,7 @@ impl Runtime {
         Ok((call, hull_core::ToolResult::new(call_id, outcome)))
     }
 
-    async fn project_file_write(
+    pub(super) async fn project_file_write(
         &self,
         project: ProjectId,
         root: PathBuf,
@@ -702,10 +706,8 @@ impl Runtime {
             }
             Err(_) => {
                 return ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message:
-                        "file path resolution did not complete; inspect the target before retrying"
-                            .into(),
+                    code: "path_resolution_failed".into(),
+                    message: "file path resolution worker failed before writing".into(),
                 };
             }
         };
