@@ -85,7 +85,7 @@ fn build_page(
     declaration: &Declaration,
     cursor: Option<&WorkOutcomeCursor>,
 ) -> Result<WorkOutcomePage, StoreError> {
-    let (text_offset, evidence_offset) = cursor_offsets(cursor, project, task, declaration)?;
+    let (text_offset, evidence_offset) = cursor_offsets(cursor, declaration)?;
     let (text, text_length) = load_text_page(
         transaction,
         task,
@@ -198,9 +198,6 @@ fn declaration_identity(
 ) -> Result<Option<(WorkOutcomeKind, u64)>, StoreError> {
     let completion = header.completion_revision.is_some();
     let cancellation = header.cancellation_revision.is_some();
-    if completion && cancellation {
-        return Err(StoreError::MalformedRecord);
-    }
     let (kind, revision) = match (completion, cancellation) {
         (false, false) => {
             if header.completion_flags.has_fields || header.cancellation_flags.has_fields {
@@ -303,19 +300,11 @@ fn validate_cursor_scope(
 
 fn cursor_offsets(
     cursor: Option<&WorkOutcomeCursor>,
-    project: ProjectId,
-    task: TaskId,
     declaration: &Declaration,
 ) -> Result<(u64, u64), StoreError> {
     let Some(cursor) = cursor else {
         return Ok((0, 0));
     };
-    if cursor.kind != declaration.kind || cursor.outcome_revision != declaration.revision {
-        return Err(StoreError::RevisionConflict);
-    }
-    if cursor.project != project || cursor.task != task {
-        return Err(StoreError::InvalidCursor);
-    }
     let evidence_count = u64::try_from(declaration.evidence.len())
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     if cursor.text_offset > declaration.text_bytes
