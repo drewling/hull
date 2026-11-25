@@ -85,7 +85,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectListSeats { project }
         | ToolBackend::ProjectListActiveWork { project }
         | ToolBackend::ProjectReadTaskResult { project }
-        | ToolBackend::ProjectReadWorkOutcome { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project } => {
             if scoped(*project) {
@@ -255,7 +254,7 @@ mod validation_tests {
             json!({"task_id": TaskId::new().to_string()}),
         )
         .expect("valid work-outcome tool call");
-        let backend = ToolBackend::ProjectReadWorkOutcome { project };
+        let backend = crate::tools::ToolRegistration::project_read_work_outcome(project).backend;
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
 
