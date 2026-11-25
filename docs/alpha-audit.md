@@ -247,7 +247,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Migrate remaining interaction motion to the shared timing set and verify reduced motion; 1 source file calls `interaction_motion`.
 
 **P3-31 File/upload entry in the composer**, medium, build, M
-- Remaining: Verify PNG sending in Hull and seat chats against FigCraft and a real provider; add JPEG and support for other image providers with clear unsupported errors. One shared composer attachment tray exists.
+- Remaining: Verify image sending in Hull and seat chats against FigCraft and a real provider; support other image providers with clear unsupported errors. One shared composer attachment tray exists.
 
 **P3-32 Message sender labels name the real sender in every seat chat**, medium, fix, S
 - Remaining: Correct and verify true sender labels and single delivery in Hull, lead and teammate chats against FigCraft; 1 shared transcript presentation path remains.
