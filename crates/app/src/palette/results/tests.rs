@@ -141,6 +141,7 @@ fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
                 &item.id,
                 PaletteResultId::Command(
                     PaletteCommandId::ToggleSidebar
+                        | PaletteCommandId::OpenProject
                         | PaletteCommandId::OpenProjectSwitcher
                         | PaletteCommandId::NewWork
                         | PaletteCommandId::OpenInbox
@@ -160,7 +161,7 @@ fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
         .iter()
         .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
         .expect("Open folder remains registered without a project");
-    assert_eq!(open_folder.label, "Open folder");
+    assert_eq!(open_folder.label, "Open project folder");
     assert_eq!(open_folder.availability, Availability::Available);
 
     for command in [
@@ -200,6 +201,24 @@ fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
 }
 
 #[test]
+fn empty_palette_shows_core_navigation_with_or_without_a_project() {
+    for state in [CaptureState::NoProject, CaptureState::Populated] {
+        let results = app_palette_results(&fixture_snapshot(state), None);
+        let visible = visible_results(&results, "", &[]);
+        let ids = visible.iter().map(|item| &item.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                &PaletteResultId::Command(PaletteCommandId::OpenProject),
+                &PaletteResultId::Command(PaletteCommandId::OpenInbox),
+                &PaletteResultId::Command(PaletteCommandId::OpenSettings),
+                &PaletteResultId::Command(PaletteCommandId::ToggleSidebar),
+            ]
+        );
+    }
+}
+
+#[test]
 fn lead_chat_action_is_available_without_a_project() {
     let results = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
     let lead = results
@@ -229,7 +248,7 @@ fn open_folder_palette_action_is_executable() {
         .iter()
         .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::OpenProject))
         .expect("Open folder remains discoverable");
-    assert_eq!(open_project.label, "Open folder");
+    assert_eq!(open_project.label, "Open project folder");
     assert_eq!(open_project.availability, Availability::Available);
 }
 
