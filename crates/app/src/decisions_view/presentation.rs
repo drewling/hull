@@ -119,37 +119,6 @@ impl DecisionsView {
         }
         tabs.child(segments)
     }
-
-    pub(super) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
-        let mut groups: Vec<(Option<ProjectId>, String, Vec<DecisionId>)> = Vec::new();
-        for row in &self.state.rows {
-            let project = row.request.scope.project();
-            let name = project.map_or_else(
-                || "Hull".to_owned(),
-                |project| {
-                    self.state
-                        .project_names
-                        .get(&project)
-                        .cloned()
-                        .unwrap_or_else(|| project.to_string())
-                },
-            );
-            if let Some((_, _, ids)) = groups.iter_mut().find(|(id, _, _)| *id == project) {
-                ids.push(row.request.id);
-            } else {
-                groups.push((project, name, vec![row.request.id]));
-            }
-        }
-        groups.sort_by(|(left_id, left, _), (right_id, right, _)| {
-            left.to_lowercase()
-                .cmp(&right.to_lowercase())
-                .then_with(|| left_id.cmp(right_id))
-        });
-        groups
-            .into_iter()
-            .map(|(_, name, ids)| (name, ids))
-            .collect()
-    }
 }
 
 fn waiting_tab_label(state: &InboxState) -> String {
