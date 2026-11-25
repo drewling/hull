@@ -1,0 +1,301 @@
+use super::*;
+
+fn card(
+    test_cx: &mut gpui::TestAppContext,
+    root: PathBuf,
+) -> (
+    gpui::Entity<VoiceInstall>,
+    &mut gpui::VisualTestContext,
+    tokio::runtime::Runtime,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let handle = runtime.handle().clone();
+    let (view, window) = test_cx.add_window_view(|_, cx| VoiceInstall::new(root, handle, cx));
+    (view, window, runtime)
+}
+
+/// The notice Hull writes beside every model it installs; the card treats a partial folder as
+/// Hull's own only when this exact text is there (kept in step with `hull_voice`'s attribution).
+const HULL_NOTICE: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
+
+fn model_files(root: &std::path::Path) -> PathBuf {
+    let directory = hull_voice::model_directory(root);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+fn labels(window: &mut gpui::VisualTestContext) -> Vec<String> {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .filter_map(|item| item.label().map(str::to_owned))
+            .collect()
+    })
+}
+
+#[gpui::test]
+async fn an_incomplete_model_offers_download_again_and_is_left_alone_until_then(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = model_files(root.path());
+    std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+    std::fs::write(directory.join("NOTICE.txt"), HULL_NOTICE).unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Incomplete));
+    let shown = labels(window);
+    assert!(
+        shown.iter().any(|label| label == "Download again"),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|label| label == "Download voice model"),
+        "{shown:?}"
+    );
+    // Opening or drawing the page never touches the files.
+    assert_eq!(
+        std::fs::read(directory.join("tokens.txt")).unwrap(),
+        b"partial"
+    );
+}
+
+#[gpui::test]
+async fn model_named_files_with_no_hull_notice_show_as_untouched_from_the_start(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = model_files(root.path());
+    std::fs::write(directory.join("tokens.txt"), b"mine").unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
+    let shown = labels(window);
+    assert!(
+        !shown.iter().any(|label| label.contains("Download")),
+        "{shown:?}"
+    );
+    assert_eq!(
+        std::fs::read(directory.join("tokens.txt")).unwrap(),
+        b"mine"
+    );
+}
+
+#[gpui::test]
+async fn a_stopped_replacement_leaves_the_incomplete_model_and_its_card_as_they_were(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = model_files(root.path());
+    std::fs::write(directory.join("tokens.txt"), b"partial").unwrap();
+    std::fs::write(directory.join("NOTICE.txt"), HULL_NOTICE).unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+        });
+        assert_eq!(view.read(cx).state, InstallState::Incomplete);
+    });
+    assert_eq!(
+        std::fs::read(directory.join("tokens.txt")).unwrap(),
+        b"partial"
+    );
+}
+
+#[gpui::test]
+async fn a_plain_file_where_the_model_belongs_is_left_alone_and_says_so(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = hull_voice::model_directory(root.path());
+    std::fs::create_dir_all(directory.parent().unwrap()).unwrap();
+    std::fs::write(&directory, b"not a folder").unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    // Hull cannot show it wrote a plain file, so the card says so on first render and offers no
+    // action; the installer's own refusal is covered in hull-voice.
+    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Blocked));
+    assert_eq!(std::fs::read(&directory).unwrap(), b"not a folder");
+    let shown = labels(window);
+    window.update(|_, cx| {
+        let (status, _, action) = view.read(cx).copy();
+        assert_eq!(status, "Model folder left untouched");
+        assert_eq!(
+            action, None,
+            "no action for a location Hull must not replace"
+        );
+    });
+    assert!(
+        !shown.iter().any(|label| label.contains("Download")),
+        "no action is offered for a location Hull must not replace"
+    );
+}
+
+#[gpui::test]
+async fn a_complete_model_shows_ready_and_offers_no_action(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let directory = model_files(root.path());
+    for name in [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt",
+    ] {
+        std::fs::write(directory.join(name), b"x").unwrap();
+    }
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Installed));
+    assert!(
+        !labels(window)
+            .iter()
+            .any(|label| label.contains("Download"))
+    );
+}
+
+#[gpui::test]
+async fn tab_reaches_download_and_cancelling_is_not_an_error(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    assert!(
+        labels(window)
+            .iter()
+            .any(|label| label == "Download voice model")
+    );
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Download voice model")
+                    && item.focused() == Some(true)),
+            "Tab reaches the Download action"
+        );
+    });
+    // A stop reported by the installer returns the card to where it began, with no error text.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+        });
+        assert_eq!(view.read(cx).state, InstallState::NotInstalled);
+    });
+}
+
+#[gpui::test]
+async fn enter_cancels_an_install_and_escape_does_not(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    let cancellation = CancellationToken::new();
+    // The state a running install is in, without starting a download in a test.
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.cancellation = Some(cancellation.clone());
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    let press = |window: &mut gpui::VisualTestContext, key: &str| {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
+    };
+    press(window, "escape");
+    assert!(
+        !cancellation.is_cancelled(),
+        "Escape never stops an install"
+    );
+    press(window, "enter");
+    assert!(cancellation.is_cancelled());
+    window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Cancelling));
+}
+
+#[gpui::test]
+async fn install_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+        });
+        assert_eq!(view.read(cx).copy().2, Some("Retry"));
+    });
+}
+
+#[gpui::test]
+async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.cancellation = Some(CancellationToken::new());
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    // While cancelling there is no button, so focus has nowhere to stay.
+    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    labels(window);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+        });
+    });
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Download voice model")
+                    && item.focused() == Some(true)),
+            "focus is back on the Download button"
+        );
+    });
+}
+
+#[gpui::test]
+async fn a_pointer_cancel_does_not_pull_focus_onto_the_button(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.cancellation = Some(CancellationToken::new());
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    labels(window);
+    // Nothing in the card has keyboard focus, as after a mouse click on Cancel.
+    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    labels(window);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx);
+        });
+    });
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, _| {
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Download voice model")
+                    && item.focused() == Some(true)),
+            "focus stays where the user left it"
+        );
+    });
+}
