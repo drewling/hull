@@ -177,8 +177,6 @@ impl Runtime {
         }
         let runtime = self.clone();
         let data_dir = data_dir.to_path_buf();
-        let source_route = request.source_route.clone();
-        let model = request.model.clone();
         let route = tokio::task::spawn_blocking(move || {
             let _guard = runtime
                 .inner
@@ -186,11 +184,12 @@ impl Runtime {
                 .lock()
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             let current = runtime.route_registry_snapshot()?;
-            let route_source = revalidate_catalog_source(&registry, &current, &source_route)?;
+            let route_source =
+                revalidate_catalog_source(&registry, &current, &request.source_route)?;
             let route = crate::host_config::ensure_catalog_route(
                 &data_dir,
-                &source_route,
-                &model,
+                &request.source_route,
+                &request.model,
                 &route_source,
             )
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
