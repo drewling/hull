@@ -312,6 +312,21 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
         })
         .await;
     assert_status(window, "No commands or skills match ‘definitely-no-match’");
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("No commands or skills match")))
+        );
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "/definitely-no-match"
+        );
+    });
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);
