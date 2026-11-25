@@ -31,6 +31,55 @@ fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
 }
 
 #[gpui::test]
+async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    for text in ["older message", "newer message"] {
+        append_finished_host_run(&store, RunId::new(), text);
+    }
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    observed.await.unwrap();
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+        })
+        .await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
+    window
+        .condition(&view, |view, _| view.error.is_some())
+        .await;
+    drop(guards);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).is_hull_history_unresolved());
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry")),
+            "failed initial page must retain a visible retry"
+        );
+        assert_eq!(
+            view.read(cx).older_run_load_state,
+            super::super::OlderRunLoadState::Idle,
+            "do not replace the initial-page error by starting an older page"
+        );
+    });
+}
+
+#[gpui::test]
 async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
     test_cx: &mut gpui::TestAppContext,
 ) {
