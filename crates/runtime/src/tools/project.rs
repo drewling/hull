@@ -519,10 +519,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectReadTaskResult { project },
+        Self::new(std::sync::Arc::new(super::ReadTaskResultTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers the current project's mission and slice tree.
