@@ -934,6 +934,24 @@ pub(super) fn transcript_display_message(message: &Message) -> Option<(&'static 
         ));
     }
     let text = message_text(message);
+    if message.role() == Role::User
+        && let Some(context) = text.strip_prefix("The user answered your earlier question for this task. Use this structured response to continue the same work:\n")
+        && let Ok(context) = serde_json::from_str::<serde_json::Value>(context)
+        && let Some(response) = context.get("response")
+        && let Ok(response) = serde_json::from_value::<hull_core::DecisionResponsePayload>(response.clone())
+    {
+        let selected = context.get("selected_option").and_then(serde_json::Value::as_str).unwrap_or("Answer");
+        let answer = match response {
+            hull_core::DecisionResponsePayload::Choose { value: hull_core::DecisionValue::Text(value) } => value,
+            hull_core::DecisionResponsePayload::ResolveBlock { answer } => answer,
+            hull_core::DecisionResponsePayload::Reject { reason: Some(reason) } => reason,
+            hull_core::DecisionResponsePayload::Defer { until: Some(until) } => format!("{selected}: {until}"),
+            _ => selected.to_owned(),
+        };
+        let note = context.get("note").and_then(serde_json::Value::as_str).filter(|note| !note.trim().is_empty());
+        let display = note.map_or(answer.clone(), |note| format!("{answer}\n{note}"));
+        return Some(("You", without_control_and_bidi(&display)));
+    }
     if message.role() == Role::HookNote
         && let Some(summary) = hook_diagnostic_summary(&text)
     {
