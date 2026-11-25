@@ -18,8 +18,7 @@ pub(super) fn validate_run_now_occurrence(
     let OccurrenceKey::RunNow { command } = occurrence.key else {
         return Err(StoreError::InvalidRoutine);
     };
-    if occurrence.routine_revision != input.expected_revision
-        || occurrence.disposition != OccurrenceDisposition::Pending
+    if occurrence.disposition != OccurrenceDisposition::Pending
         || occurrence.task.is_none()
         || occurrence.wake.is_none()
         || occurrence.run.is_some()
