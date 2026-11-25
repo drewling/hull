@@ -8,6 +8,42 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+#[test]
+fn user_image_is_sent_with_native_base64_source() {
+    let bytes = b"image bytes".to_vec();
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("images/test.jpg").unwrap(),
+        content_hash: hull_core::ContentHash::sha256(&bytes),
+        media_type: Some("image/jpeg".into()),
+        integrity_commitment: None,
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Image {
+            artifact: artifact.clone(),
+        }],
+    );
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("anthropic"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let request = ProviderRequest::new(route, vec![message], vec![], None)
+        .with_images(vec![(artifact, bytes)]);
+    let body = super::request_body(&request).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"][0]["source"]["media_type"],
+        "image/jpeg"
+    );
+    assert_eq!(
+        body["messages"][0]["content"][0]["source"]["data"],
+        "aW1hZ2UgYnl0ZXM="
+    );
+}
+
 struct FixtureCredentials;
 
 impl CredentialSource for FixtureCredentials {

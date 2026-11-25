@@ -1,3 +1,5 @@
+use base64::Engine as _;
+
 use super::{
     BTreeMap, BTreeSet, ContentBlock, ProviderError, ProviderRequest, Role, Value, json,
     tool_result_text, wire_tool_name, wire_tool_names,
@@ -76,7 +78,17 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                         "content": text,
                     }));
                 }
-                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                ContentBlock::Image { artifact } => {
+                    if message.role() != Role::User {
+                        return Err(ProviderError::UnsupportedCapability);
+                    }
+                    let (media_type, bytes) = request.image(artifact)?;
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    input.push(json!({
+                        "role": "user",
+                        "content": [{"type": "input_image", "image_url": format!("data:{media_type};base64,{data}")}],
+                    }));
+                }
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);
