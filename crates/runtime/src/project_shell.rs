@@ -440,20 +440,18 @@ fn shell_task_outcome(
                 .to_string(),
             }],
         },
-        Err(shell::ShellTaskAccessError::Missing) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "shell task handle is unavailable; execution state is uncertain and it was not restarted".into(),
-        },
         Err(shell::ShellTaskAccessError::Denied) => ToolOutcome::Denied {
             reason: "shell task belongs to a different project or seat generation".into(),
         },
         Err(shell::ShellTaskAccessError::OutputUnavailable) => ToolOutcome::Error {
             code: "shell_output_unavailable".into(),
-            message: "shell output storage failed; output is incomplete and the command outcome may be unknown; do not retry without inspection".into(),
+            message: "shell output is incomplete; do not rerun the command".into(),
         },
-        Err(shell::ShellTaskAccessError::Unavailable) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "shell task state could not be read; outcome unknown; inspect before retrying".into(),
-        },
+        Err(shell::ShellTaskAccessError::Missing | shell::ShellTaskAccessError::Unavailable) => {
+            ToolOutcome::Error {
+                code: "shell_task_unavailable".into(),
+                message: "shell task state could not be read".into(),
+            }
+        }
     }
 }
