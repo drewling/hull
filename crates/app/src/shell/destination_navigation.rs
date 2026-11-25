@@ -84,7 +84,6 @@ impl AppShell {
             }
             self.pending_lead_chat = None;
             self.pending_lead_command = None;
-            self.destination_generation = self.destination_generation.wrapping_add(1);
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
