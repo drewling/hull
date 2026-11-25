@@ -243,10 +243,7 @@ pub(crate) async fn create_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<CreateRoutineArguments>(call.arguments().clone())
     else {
@@ -333,10 +330,7 @@ pub(crate) async fn create_own_routine(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) =
         serde_json::from_value::<CreateOwnRoutineArguments>(call.arguments().clone())
