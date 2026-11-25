@@ -788,7 +788,24 @@ async fn verify_provider_keyboard(
             Some(true)
         );
     });
-    window.simulate_keystrokes("shift-tab shift-tab");
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    let mut provider_focused = false;
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        provider_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    matches!(item.label(), Some("Connect" | "Connect a provider"))
+                        && item.focused() == Some(true)
+                })
+        });
+        if provider_focused {
+            break;
+        }
+    }
+    assert!(provider_focused, "Connect action is reachable by keyboard");
     window.simulate_keystrokes("enter");
     window.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
