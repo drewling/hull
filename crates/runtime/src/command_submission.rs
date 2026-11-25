@@ -11,7 +11,6 @@ impl Runtime {
     /// # Errors
     /// Returns the authoritative answer error or an error if Runtime is shutting down.
     pub async fn answer_decision(&self, input: AnswerDecisionInput) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let decision = input.answer.decision;
         self.store_change(None, Some(decision), move |store| {
             store.answer_decision(input)
@@ -30,7 +29,6 @@ impl Runtime {
         project: Option<hull_core::ProjectId>,
         correction: hull_core::user_profile::UserCorrection,
     ) -> Result<hull_core::user_profile::UserCorrectionOutcome, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         let decision = correction.decision;
@@ -62,7 +60,6 @@ impl Runtime {
         title: String,
         owner: SeatId,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_change(Some(project), None, move |store| {
             store.create_task(project, task, &title, owner)
         })
@@ -207,7 +204,6 @@ impl Runtime {
         project: ProjectId,
         archived: bool,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
             store.set_project_archived(project, archived)
         })
