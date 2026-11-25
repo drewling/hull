@@ -2,5 +2,7 @@
 # Use Xcode's newer linker for Apple Silicon.
 [target.aarch64-apple-darwin]
 rustflags = ["-C", "link-arg=-Wl,-ld_new"]
+# Sign hull-app after linking (stable identity => Keychain Always Allow survives rebuilds, for every seat).
+linker = "scripts/sign-linker"
 # Sign `cargo run` binaries so Keychain and microphone permissions survive rebuilds.
 runner = "scripts/sign-dev-run"

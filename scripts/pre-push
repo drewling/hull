@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# One command before pushing: fmt, clippy and tests for only the crates your branch changed.
+# Usage: scripts/pre-push   (set CARGO_TARGET_DIR to your seat's target dir first)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+base=$(git merge-base origin/main HEAD)
+crates=$(git diff --name-only "$base" HEAD | sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u)
+cargo fmt --all -- --check
+[ -z "$crates" ] && { echo "no crate changes"; exit 0; }
+pkgs=(); for c in $crates; do pkgs+=(-p "hull-$c"); done
+echo "checking: $crates"
+nice -n 10 cargo clippy --locked "${pkgs[@]}" --all-targets -- -D warnings
+nice -n 10 cargo nextest run --locked "${pkgs[@]}" --profile ci

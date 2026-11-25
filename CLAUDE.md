@@ -33,3 +33,4 @@
 - GPUI tests: scroll with `simulate_event(ScrollWheelEvent)`, measure with `debug_bounds` on a `debug_selector` element, and mutate state through `window.update` while a `VisualTestContext` is live.
 - Runtime: when adding a `ToolBackend` variant, update the exhaustive dispatch validator in the same change; check `supported_host_tool_schema` before adding JSON Schema keywords.
 - Don't raise a ratchet to hide an avoidable regression.
+- Before pushing run `scripts/pre-push` (fmt, clippy and tests for only the crates you changed). CI runs on merge trains, not on every push.
