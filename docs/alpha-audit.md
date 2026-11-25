@@ -522,13 +522,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 ## 5. Alpha release checklist
 
 **Build and distribution**
-- [ ] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements.
+- [x] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements. (QA verified checksum and signature of dev-000315 against its source SHA and CI; ad-hoc signed, not notarized, macOS 26+, Apple Silicon.)
 - [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
-- [ ] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly.
+- [x] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly. (Gatekeeper blocks the first open; the dialog's default button is Move to Bin, so the steps say: choose Done, then Privacy & Security -> Open Anyway. Done by the owner and by QA.)
 - [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
-- [ ] The README quick start works for someone outside the team.
+- [x] The README quick start works for someone outside the team. (QA followed it from a scratch clone, fixed the path in #3817; provider sign-in is the owner's one-time step.)
 
 **Data safety and restart**
 - [x] Killing the app mid-tool and relaunching marks the run interrupted. The next provider request is well-formed, and the tool is not re-run.
