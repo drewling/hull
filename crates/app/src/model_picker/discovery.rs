@@ -10,7 +10,7 @@ use hull_runtime::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{LOADING_MODEL_STATUS, ModelMenuNotice, ModelPicker, pending_failure_message};
+use super::{ModelMenuNotice, ModelPicker, pending_failure_message};
 use crate::runtime_data::RuntimeModelData;
 
 #[cfg(test)]
@@ -58,7 +58,6 @@ impl ModelPicker {
             return;
         };
         self.loading = true;
-        self.status = Some(super::LOADING_MODEL_STATUS.to_owned());
         self.menu_notice = None;
         self.sync_open_menu(cx);
         let settings = self.data.model_route_settings();
@@ -111,10 +110,10 @@ async fn run_reload(
     request: ReloadRequest,
     settings: Result<HostProviderRouteSettings, String>,
 ) {
-    let selection = load_selection(&request.data, request.seat, cx).await;
+    let selection = request.data.seat_model_selection(request.seat).await;
     let selection_loaded = this
         .update(cx, |this, cx| {
-            update_selection(this, &request, selection, settings, cx)
+            update_selection(this, selection, settings, cx)
         })
         .ok()
         .is_some_and(|loaded| loaded);
@@ -130,25 +129,8 @@ async fn run_reload(
     }
 }
 
-async fn load_selection(
-    data: &RuntimeModelData,
-    seat: SeatId,
-    cx: &mut AsyncApp,
-) -> Result<SeatModelSelectionView, String> {
-    match complete_before_timeout(
-        data.seat_model_selection(seat),
-        cx.background_executor().timer(Duration::from_secs(10)),
-    )
-    .await
-    {
-        Ok(selection) => selection,
-        Err(()) => Err("Could not load the saved model selection. Try again.".to_owned()),
-    }
-}
-
 fn update_selection(
     this: &mut ModelPicker,
-    request: &ReloadRequest,
     selection: Result<SeatModelSelectionView, String>,
     settings: Result<HostProviderRouteSettings, String>,
     cx: &mut Context<ModelPicker>,
@@ -183,14 +165,6 @@ fn update_selection(
             false
         }
     };
-    if request.discover_models
-        && this.open
-        && !request.discovery_cancellation.is_cancelled()
-        && !request.discovery_routes.is_empty()
-        && selection_loaded
-    {
-        this.status = Some(LOADING_MODEL_STATUS.to_owned());
-    }
     this.sync_open_menu(cx);
     cx.notify();
     selection_loaded

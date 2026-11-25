@@ -8,7 +8,7 @@ use gpui_component::{
 };
 use gpui_kit::TestSupportExt;
 
-use super::rows::{self, choice_accessible_label, loading_status, provider_mark};
+use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
     MODEL_ACTION_ICON_SIZE, MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET,
     MODEL_ICON_SIZE, MODEL_MENU_MAX_WIDTH, MODEL_MENU_PADDING, MODEL_ROW_GAP, MODEL_ROW_HEIGHT,
@@ -142,11 +142,6 @@ impl Render for ModelMenu {
                     })
                     .when_some(self.status.clone(), |menu, status| match status {
                         ModelMenuNotice::SelectionUnavailableWithRoutes => menu,
-                        ModelMenuNotice::Text(status)
-                            if status == crate::model_picker::LOADING_MODEL_STATUS =>
-                        {
-                            menu.child(loading_status(cx))
-                        }
                         ModelMenuNotice::Text(status)
                             if status == crate::model_picker::MODEL_DISCOVERY_FAILED
                                 || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT =>
