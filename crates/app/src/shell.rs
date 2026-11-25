@@ -338,6 +338,15 @@ impl AppShell {
         let capture_mode = launch.fixture.is_some();
         let project_items = Vec::new();
         let destination = initial_destination(&launch);
+        #[cfg(target_os = "macos")]
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                cx.set_reduce_motion(
+                    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
+                );
+            }
+        })
+        .detach();
         let appearance_subscription =
             cx.observe_window_appearance(window, |shell, _window, cx| shell.apply_theme(cx));
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
