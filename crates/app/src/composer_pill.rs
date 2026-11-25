@@ -429,16 +429,14 @@ impl Render for Composer {
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
         let editor_focused = editor.focus_handle(cx).is_focused(window);
-        let rendered_voice_state = self.voice_state(cx);
-        let voice_busy = rendered_voice_state.is_busy();
+        let voice_busy = self.voice_state(cx).is_busy();
         let status = &self.status;
         let mut presentation = presentation(&ask, status, voice_busy);
         if status.stop_active {
             presentation.send_disabled = status.stop_disabled;
         }
         self.configure_send_accessibility_label(&ask, &mut presentation);
-        let editor_height =
-            px(std::iter::repeat_n(LINE_HEIGHT, presentation.lines).sum::<f32>() + 12.0);
+        let editor_height = px(LINE_HEIGHT * presentation.lines as f32 + 12.0);
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));

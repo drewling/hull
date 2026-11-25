@@ -298,42 +298,7 @@ impl SeatView {
                 cx.notify();
             }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
-            ComposerEvent::Retry => {
-                if let Some((failed, _)) = self.failed_sent_drafts.first() {
-                    if self.editor.read(cx).value().is_empty()
-                        && self
-                            .data
-                            .composer_attachments()
-                            .get(self.target.project, self.target.seat)
-                            .is_none()
-                    {
-                        let text = failed.text.clone();
-                        let attachment = failed.attachment.clone();
-                        self.schedule_selected = failed.schedule;
-                        self.attachment = attachment.clone();
-                        if let Some(attachment) = attachment {
-                            self.data.composer_attachments().set(
-                                self.target.project,
-                                self.target.seat,
-                                attachment,
-                            );
-                        }
-                        self.persist_draft(&text, cx);
-                        self.failed_sent_drafts.remove(0);
-                        let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
-                        self.editor
-                            .update(cx, |editor, cx| editor.set_value(text, window, cx));
-                        self.transcript.update(cx, |transcript, cx| {
-                            transcript.live_failure = shown;
-                            cx.notify();
-                        });
-                        self.focus_composer(window, cx);
-                    } else {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(failed.text.clone()));
-                    }
-                    cx.notify();
-                }
-            }
+            ComposerEvent::Retry => self.restore_failed_draft(window, cx),
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, cx));
@@ -356,6 +321,43 @@ impl SeatView {
 }
 
 impl SeatView {
+    fn restore_failed_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((failed, _)) = self.failed_sent_drafts.first() {
+            if self.editor.read(cx).value().is_empty()
+                && self
+                    .data
+                    .composer_attachments()
+                    .get(self.target.project, self.target.seat)
+                    .is_none()
+            {
+                let text = failed.text.clone();
+                let attachment = failed.attachment.clone();
+                self.schedule_selected = failed.schedule;
+                self.attachment = attachment.clone();
+                if let Some(attachment) = attachment {
+                    self.data.composer_attachments().set(
+                        self.target.project,
+                        self.target.seat,
+                        attachment,
+                    );
+                }
+                self.persist_draft(&text, cx);
+                self.failed_sent_drafts.remove(0);
+                let shown = self.failed_sent_drafts.first().map(|(draft, _)| draft.run);
+                self.editor
+                    .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                self.transcript.update(cx, |transcript, cx| {
+                    transcript.live_failure = shown;
+                    cx.notify();
+                });
+                self.focus_composer(window, cx);
+            } else {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(failed.text.clone()));
+            }
+            cx.notify();
+        }
+    }
+
     /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
     fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let send_blocked = !super::unknown_run_blocks_send(&self.current_run)

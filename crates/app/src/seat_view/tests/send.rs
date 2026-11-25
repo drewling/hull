@@ -849,6 +849,49 @@ struct HullChatResponseFixture {
 }
 
 impl HullChatResponseFixture {
+    fn project_seat(
+        &self,
+        name: &str,
+    ) -> (SeatViewTarget, RuntimeProjectData, hull_core::SeatView) {
+        let project = hull_core::ProjectId::new();
+        let seat_id = hull_core::SeatId::new();
+        self.executor
+            .block_on(self.runtime.create_project(
+                project,
+                name.into(),
+                self.root.path().to_owned(),
+            ))
+            .unwrap();
+        self.executor
+            .block_on(self.runtime.create_seat(
+                project,
+                seat_id,
+                "Builder".into(),
+                "implementer".into(),
+            ))
+            .unwrap();
+        let seat = self
+            .executor
+            .block_on(self.runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .remove(0);
+        let data = RuntimeProjectData::for_test(
+            self.runtime.clone(),
+            self.executor.handle().clone(),
+            project,
+            name,
+        );
+        (
+            SeatViewTarget {
+                project: Some(project),
+                seat: seat_id,
+            },
+            data,
+            seat,
+        )
+    }
+
     fn new() -> Self {
         Self::with_provider_input_tokens(None)
     }
@@ -1194,41 +1237,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
         })
         .await;
 
-    let project = hull_core::ProjectId::new();
-    let seat_id = hull_core::SeatId::new();
-    fixture
-        .executor
-        .block_on(fixture.runtime.create_project(
-            project,
-            "Attachment draft project".into(),
-            fixture.root.path().to_owned(),
-        ))
-        .unwrap();
-    fixture
-        .executor
-        .block_on(fixture.runtime.create_seat(
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
-        .unwrap();
-    let seat = fixture
-        .executor
-        .block_on(fixture.runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .remove(0);
-    let project_data = RuntimeProjectData::for_test(
-        fixture.runtime.clone(),
-        fixture.executor.handle().clone(),
-        project,
-        "Attachment draft project",
-    );
-    let other_target = SeatViewTarget {
-        project: Some(project),
-        seat: seat_id,
-    };
+    let (other_target, project_data, seat) = fixture.project_seat("Attachment draft project");
     let host_data = fixture.data.clone();
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -1585,41 +1594,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
 async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui::TestAppContext) {
     crate::theme::prepare_test_app_context(test_cx);
     let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
-    let project = hull_core::ProjectId::new();
-    let seat_id = hull_core::SeatId::new();
-    fixture
-        .executor
-        .block_on(fixture.runtime.create_project(
-            project,
-            "Attachment seat project".into(),
-            fixture.root.path().to_owned(),
-        ))
-        .unwrap();
-    fixture
-        .executor
-        .block_on(fixture.runtime.create_seat(
-            project,
-            seat_id,
-            "Builder".into(),
-            "implementer".into(),
-        ))
-        .unwrap();
-    let seat = fixture
-        .executor
-        .block_on(fixture.runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .remove(0);
-    let project_data = RuntimeProjectData::for_test(
-        fixture.runtime.clone(),
-        fixture.executor.handle().clone(),
-        project,
-        "Attachment seat project",
-    );
-    let target = SeatViewTarget {
-        project: Some(project),
-        seat: seat_id,
-    };
+    let (target, project_data, seat) = fixture.project_seat("Attachment seat project");
     let host_data = fixture.data.clone();
     let draft_path = fixture.root.path().join("seat-composer-draft.json");
     let (harness, window) = test_cx.add_window_view(move |window, cx| {
