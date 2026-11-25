@@ -182,12 +182,7 @@ fn render_tool_call_card(
                 .get("text")
                 .and_then(serde_json::Value::as_str)
         {
-            let text = bounded_text(text, MAX_HOOK_TOOL_RESULT_CHARS);
-            let text = text
-                .lines()
-                .map(|line| clean_tool_text(line, MAX_HOOK_TOOL_RESULT_CHARS))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let text = clean_tool_output(text);
             if !text.is_empty() {
                 details = if details.is_empty() {
                     text
@@ -328,7 +323,11 @@ pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult
             hull_core::ToolOutcome::Cancelled => "Tool call was cancelled.".to_owned(),
         }
     };
-    let clean = details
+    clean_tool_output(&details)
+}
+
+fn clean_tool_output(text: &str) -> String {
+    let clean = text
         .split('\n')
         .map(super::without_control_and_bidi)
         .collect::<Vec<_>>()
@@ -615,7 +614,14 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::{collapsed_success_preview, collapsed_success_title};
+    use super::{clean_tool_output, collapsed_success_preview, collapsed_success_title};
+
+    #[test]
+    fn expanded_message_masks_credentials_and_preserves_lines() {
+        let text = clean_tool_output("First line\nsk-proj-fixture-token");
+        assert!(text.contains("First line\n"));
+        assert!(!text.contains("sk-proj-fixture-token"));
+    }
 
     #[test]
     fn collapsed_success_titles_include_only_authoritative_list_counts() {
