@@ -14,14 +14,14 @@ use objc2_app_kit::NSWorkspace;
 
 use hull_core::{CommandId, ProjectId};
 
-use crate::components::DIALOG_WIDTH;
 use crate::sidebar::{SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE,
-        META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing,
+        META_SIZE, PROJECT_RENAME_DIALOG_WIDTH, PROJECT_RENAME_RETRY_WIDTH, SURFACE_RADIUS,
+        TITLE_SIZE, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };
@@ -30,6 +30,8 @@ use crate::keymap::{self, ActionId, KeymapState};
 use crate::project_home::{
     ProjectCostSummary, ProjectHomeModel, ProjectHomeRow, ProjectHomeSection,
 };
+
+const PROJECT_RENAME_SAVE_ERROR: &str = "Couldn’t rename project.";
 
 pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
 
@@ -360,9 +362,9 @@ impl AppShell {
         let overlay_focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
-        let rename_subscription = cx.subscribe(&rename_input, |_shell, input, event, cx| {
+        let rename_subscription = cx.subscribe(&rename_input, |shell, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                let _ = input.read(cx).value();
+                shell.project_notice = None;
                 cx.notify();
             }
         });

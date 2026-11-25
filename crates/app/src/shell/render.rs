@@ -121,6 +121,8 @@ impl Render for AppShell {
             root = root.child(project_rename_overlay(
                 &self.rename_input,
                 cx.entity().downgrade(),
+                self.project_notice.as_deref(),
+                self.project_command_task.is_some(),
                 cx,
             ));
         }
