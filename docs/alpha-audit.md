@@ -527,7 +527,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **Install and first run**
 - [x] A downloaded zip installs and opens using the documented ad-hoc macOS steps; report any Gatekeeper interaction honestly. (Gatekeeper blocks the first open; the dialog's default button is Move to Bin, so the steps say: choose Done, then Privacy & Security -> Open Anyway. Done by the owner and by QA.)
-- [ ] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02).
+- [x] First run reaches Hull chat, connects a provider, sends and continues without requiring a project; Open folder remains available (P3-01, P3-02). (QA: signed main `12b72e96b`, fresh setup with real provider auth: GPT-6 Luna answered twice in Hull chat with no project; Open folder visible. A real-data copy also opened to Hull chat and continued. Evidence: `/Users/light/.openrig/evidence/hull/p4-03-current-main-20261125`.)
 - [x] The README quick start works for someone outside the team. (QA followed it from a scratch clone, fixed the path in #3817; provider sign-in is the owner's one-time step.)
 
 **Data safety and restart**
