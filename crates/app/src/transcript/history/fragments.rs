@@ -47,7 +47,7 @@ impl TranscriptView {
         {
             return Err(INVALID);
         }
-        self.accept_page(run, page, cx)
+        self.accept_page(run, page, requested_cursor.is_none(), cx)
             .then_some(())
             .ok_or(MISMATCH)
     }
@@ -100,7 +100,7 @@ impl TranscriptView {
             self.restore_failed_final_fragment(run, rollback_state);
             return Err(INVALID);
         };
-        if !self.accept_page(run, completed_page, cx) {
+        if !self.accept_page(run, completed_page, assembly.starts_at_beginning(), cx) {
             self.restore_failed_final_fragment(run, rollback_state);
             return Err(MISMATCH);
         }
