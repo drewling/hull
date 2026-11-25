@@ -2,7 +2,7 @@ use crate::{
     ProjectId, Runtime, RuntimeError, StoreError, TaskId, ToolCall, ToolExecutionContext,
     ToolOutcome,
 };
-use hull_core::{ContentBlock, WorkOutcomeCursor, WorkOutcomePage};
+use hull_core::{WorkOutcomeCursor, WorkOutcomePage};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -73,9 +73,7 @@ async fn load_page(
 
 fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
     match serde_json::to_string(&page) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
+        Ok(text) => crate::tools::tool_success(text),
         Err(_) => tool_error(
             "work_outcome_read_failed",
             "The work outcome page could not be encoded; no outcome was changed.",

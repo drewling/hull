@@ -263,9 +263,7 @@ async fn list_project_missions(
         return ToolOutcome::Cancelled;
     }
     match serde_json::to_string(&snapshot) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
+        Ok(text) => crate::tools::tool_success(text),
         Err(_) => ToolOutcome::Error {
             code: "project_missions_unavailable".into(),
             message: "the current project missions could not be encoded".into(),
