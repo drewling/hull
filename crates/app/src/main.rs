@@ -177,6 +177,11 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            #[cfg(target_os = "macos")]
+            cx.set_reduce_motion(
+                objc2_app_kit::NSWorkspace::sharedWorkspace()
+                    .accessibilityDisplayShouldReduceMotion(),
+            );
             if let Some(startup_trace) = startup_trace.take() {
                 cx.set_global(startup_trace);
             }
