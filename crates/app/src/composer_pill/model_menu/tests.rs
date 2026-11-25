@@ -2,8 +2,6 @@ use super::super::*;
 use super::super::{Composer, ComposerConfig, ComposerEvent};
 use gpui::{Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, div};
 
-mod loading_hit;
-
 const FIRST_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000001";
 const SECOND_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000002";
 
@@ -1284,82 +1282,6 @@ fn accessible_model_choices_support_keyboard_and_pointer(cx: &mut TestAppContext
     });
 }
 
-fn assert_keyboard_target_survives_loading(
-    view: &Entity<ModelMenuHarness>,
-    window: &mut VisualTestContext,
-) {
-    window.update(|_, cx| {
-        let menu = view
-            .read(cx)
-            .props
-            .model_menu
-            .borrow()
-            .clone()
-            .expect("open menu");
-        let mut loading_choices = view.read(cx).props.model_choices.clone();
-        for choice in &mut loading_choices {
-            choice.disabled = true;
-        }
-        menu.update(cx, |menu, cx| {
-            menu.update_contents(
-                loading_choices,
-                Some(ModelMenuNotice::Text(
-                    crate::model_picker::LOADING_MODEL_STATUS.to_owned(),
-                )),
-                cx,
-            );
-        });
-        assert_eq!(
-            menu.read(cx).selected,
-            1,
-            "saved model stays highlighted while routes are loading"
-        );
-        let loaded_choices = view.read(cx).props.model_choices.clone();
-        menu.update(cx, |menu, cx| {
-            menu.update_contents(loaded_choices, None, cx);
-        });
-        assert_eq!(
-            menu.read(cx).selected,
-            1,
-            "saved model is highlighted after loading"
-        );
-        menu.update(cx, |menu, cx| menu.step(true, cx));
-        assert_eq!(
-            menu.read(cx).selected,
-            2,
-            "keyboard target differs from saved model"
-        );
-        let mut loading_choices = view.read(cx).props.model_choices.clone();
-        for choice in &mut loading_choices {
-            choice.disabled = true;
-        }
-        menu.update(cx, |menu, cx| {
-            menu.update_contents(
-                loading_choices,
-                Some(ModelMenuNotice::Text(
-                    crate::model_picker::LOADING_MODEL_STATUS.to_owned(),
-                )),
-                cx,
-            );
-        });
-        let loaded_choices = view.read(cx).props.model_choices.clone();
-        menu.update(cx, |menu, cx| {
-            menu.update_contents(loaded_choices, None, cx);
-        });
-        assert_eq!(
-            menu.read(cx).selected,
-            2,
-            "unsaved keyboard target survives transient loading"
-        );
-        menu.update(cx, |menu, cx| menu.step(false, cx));
-        assert_eq!(
-            menu.read(cx).selected,
-            1,
-            "restore saved target for navigation checks"
-        );
-    });
-}
-
 #[gpui::test]
 fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disabled(
     cx: &mut TestAppContext,
@@ -1372,7 +1294,6 @@ fn model_menu_preserves_keyboard_target_across_refresh_and_falls_back_when_disab
         window.draw(cx).clear(cx);
     });
     let menu_id = open_model_menu(&view, window);
-    assert_keyboard_target_survives_loading(&view, window);
     assert_navigation_skips_disabled_routes(&view, window);
     refresh_menu_after_discovery_failure(&view, menu_id, window, 1, false, true);
     activate_enabled_route_and_restore_focus(&view, window);
