@@ -166,6 +166,9 @@ fn install_selection(
     this.status = None;
     this.saved_notice_pending &=
         selection.selection.pending.is_some() && !selection.selection.pending_failed;
+    if this.saved_notice_pending {
+        this.status = Some(super::MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
+    }
     if selection.selection.pending_failed {
         this.saved_notice_pending = false;
         this.menu_notice = Some(ModelMenuNotice::PendingModelFailed(Some(
