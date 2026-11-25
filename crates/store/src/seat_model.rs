@@ -257,7 +257,7 @@ fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn seat_has_active_work(
+pub(super) fn seat_has_active_work(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,
