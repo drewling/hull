@@ -276,6 +276,45 @@ pub trait RuntimeTool: Send + Sync {
     }
 }
 
+struct RenamePodTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for RenamePodTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            Ok(crate::team_composition::rename_pod(
+                &context.runtime,
+                self.project,
+                context.run.owner,
+                context.run.run,
+                context.run.owner,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct RoutineListTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -440,9 +479,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSeat {
         project: ProjectId,
     },
-    ProjectRenamePod {
-        project: ProjectId,
-    },
     ProjectRenameSeat {
         project: ProjectId,
     },
@@ -533,7 +569,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectGlob { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
-            | ToolBackend::ProjectRenamePod { project }
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
