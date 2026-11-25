@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema};
+use super::{ToolRegistration, schema};
 use hull_core::ProjectId;
 
 impl ToolRegistration {
@@ -31,9 +31,9 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectReadWorkOutcome { project },
+        Self::new(std::sync::Arc::new(super::super::ReadWorkOutcomeTool {
+            project,
             schema,
-        }
+        }))
     }
 }
