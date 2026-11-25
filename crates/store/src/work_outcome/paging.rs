@@ -2,6 +2,7 @@ mod evidence_artifact;
 mod outcome;
 
 pub use evidence_artifact::WorkEvidenceArtifactPageAuthorization;
+pub(crate) use outcome::decode_text_page;
 
 use super::Store;
 use crate::{ProjectId, StoreError, validate_project_exists, validate_run_attempt_owner};
