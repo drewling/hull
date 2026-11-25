@@ -672,14 +672,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectListOwnRoutines { .. } = &registration.backend {
-            crate::tools::routine::list_own_routines(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectCancelOwnRoutine { .. } = &registration.backend {
             crate::tools::routine::cancel_own_routine(
                 self,
