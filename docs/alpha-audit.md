@@ -514,7 +514,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] Per-tool-call overhead: a scripted project glob at `b077d47b8` made two Store calls, one to persist the assistant tool-call message and one to persist its result; dispatch and post-tool hooks made zero with no hooks configured. No write-ahead ledger calls. Other tools and configured hooks can make their own Store calls.
 
 **Capabilities (GOAL acceptance)**
-- [ ] Hull chat delegates, shows delegation rows and answers questions inline (P3-03).
+- [x] Hull chat delegates, shows delegation rows and answers questions inline (P3-03). (QA, signed shared build 9c275c96 on a copy of real data: delegation row 'Messaged QA helper', inline question, answer and continuation verified.)
 - [x] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing. Signed `69c731416`, real-data copy: Inbox answer Hi reached Hull; Away chose Brief with reasoning and showed it in the return briefing (exit queue row `qitem-20261124033647-f0c71ca352036d88`).
 - [x] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
