@@ -276,10 +276,7 @@ impl ToolRegistration {
 
     /// Registers an updater for the invoking seat's portable instruction source.
     #[must_use]
-    pub fn project_update_lead_seat_instructions(
-        project: ProjectId,
-        root: impl Into<PathBuf>,
-    ) -> Self {
+    pub fn project_update_lead_seat_instructions(project: ProjectId) -> Self {
         let schema = schema(
             "project.update_lead_seat_instructions",
             serde_json::json!({
@@ -291,13 +288,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectUpdateLeadSeatInstructions {
-                project,
-                root: root.into(),
-            },
+        Self::new(std::sync::Arc::new(super::UpdateInstructionsTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers the self-only project working-directory preference command.

@@ -94,7 +94,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_cancel_own_routine(project));
     tools.push(ToolRegistration::project_update_lead_seat_instructions(
         project,
-        project_root,
     ));
     tools
 }
@@ -172,6 +171,7 @@ pub struct ToolRegistrationError;
 pub struct ToolExecutionContext {
     pub(crate) runtime: crate::Runtime,
     pub(crate) project_root: Option<PathBuf>,
+    pub(crate) tool_round: u64,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -571,6 +571,46 @@ impl RuntimeTool for RenamePodTool {
     }
 }
 
+struct UpdateInstructionsTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for UpdateInstructionsTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            Ok(crate::portable_instruction_update::update(
+                &context.runtime,
+                self.project,
+                root,
+                &context.run,
+                context.tool_round,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct SetWorkingDirectoryTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -777,10 +817,6 @@ pub(crate) enum ToolBackend {
     ProjectRenameSeat {
         project: ProjectId,
     },
-    ProjectUpdateLeadSeatInstructions {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectListActiveWork {
         project: ProjectId,
     },
@@ -840,7 +876,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
-            | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
@@ -1121,10 +1156,7 @@ mod tests {
     #[test]
     fn lead_instruction_update_is_project_scoped_and_accepts_only_replacement_text() {
         let project = ProjectId::new();
-        let registration = ToolRegistration::project_update_lead_seat_instructions(
-            project,
-            PathBuf::from("/fixture/project"),
-        );
+        let registration = ToolRegistration::project_update_lead_seat_instructions(project);
 
         assert_eq!(
             registration.schema().name,

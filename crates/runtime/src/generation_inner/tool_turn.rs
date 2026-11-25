@@ -130,6 +130,7 @@ pub(super) async fn run(
                     crate::ToolExecutionContext {
                         runtime: runtime.clone(),
                         project_root: None,
+                        tool_round,
                         run: context.clone(),
                         attempt,
                         assistant_message: assistant_message_id,

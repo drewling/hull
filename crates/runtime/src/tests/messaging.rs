@@ -19,6 +19,7 @@ async fn send_message_reports_failure_without_resending() {
         attempt: hull_core::AttemptId::from_number(1).unwrap(),
         assistant_message: hull_core::MessageId::new(),
         project_root: None,
+        tool_round: 0,
     };
     let call = hull_core::ToolCall::new(
         hull_core::ToolCallId::new(),
