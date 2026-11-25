@@ -268,10 +268,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectSetSeatPod { project },
+        Self::new(std::sync::Arc::new(super::SetSeatPodTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers an updater for the invoking seat's portable instruction source.
