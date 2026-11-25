@@ -182,7 +182,7 @@ impl ToolRegistration {
 
     /// Registers newest-first project path globbing.
     #[must_use]
-    pub fn project_glob(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_glob(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.glob",
             serde_json::json!({
@@ -198,13 +198,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectGlob {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(super::GlobTool { project, schema }))
     }
 
     /// Registers a patch-application tool bound to one project root.

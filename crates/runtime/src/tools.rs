@@ -611,6 +611,66 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+struct GlobTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for GlobTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let args = call.arguments();
+        let target = args
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let pattern = args.get("pattern").and_then(serde_json::Value::as_str);
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && args.get("path").is_none_or(|path| path.as_str().is_some())
+            && pattern.is_some_and(|pattern| {
+                !pattern.is_empty()
+                    && !Path::new(pattern).is_absolute()
+                    && !pattern.split('/').any(|part| part == "..")
+                    && pattern.len() <= 1024
+            })
+            && args
+                .get("head_limit")
+                .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=250).contains(&n)))
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context
+                .runtime
+                .bound_project_root(self.project)
+                .await
+                .map_err(|_| ToolFailure)?;
+            let target = call
+                .arguments()
+                .get("project_id")
+                .and_then(|value| serde_json::from_value(value.clone()).ok());
+            let search = crate::project_search::ProjectSearchContext::from_dispatch(
+                self.project,
+                root,
+                context.run.project(),
+                target,
+            );
+            Ok(crate::project_search::glob(search, &call, cancellation).await)
+        })
+    }
+}
+
 struct SetWorkingDirectoryTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -803,10 +863,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectGlob {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectApplyPatch {
         project: ProjectId,
         root: PathBuf,
@@ -872,7 +928,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::ProjectEdit { project, .. }
             | ToolBackend::ProjectGrep { project, .. }
-            | ToolBackend::ProjectGlob { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
