@@ -167,11 +167,7 @@ impl SeatTodoView {
     }
 
     fn render_plan_error(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let message = match &self.state {
-            TodoPlanLoadState::Failed(_) => "Couldn't load the work plan.",
-            TodoPlanLoadState::Changed => "The saved plan changed. Load it again.",
-            _ => "",
-        };
+        let message = "Couldn’t load the work plan.";
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
@@ -200,10 +196,6 @@ impl SeatTodoView {
                     .accessibility_label("Retry loading the work plan")
                     .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
             )
-    }
-
-    fn render_expanded_plan(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        presentation::render_expanded_plan(self, cx)
     }
 }
 
@@ -248,11 +240,11 @@ impl Render for SeatTodoView {
                     .text_color(theme.text_muted)
                     .child("Loading work plan…"),
             ),
-            TodoPlanLoadState::Failed(_) | TodoPlanLoadState::Changed => {
-                panel.child(self.render_plan_error(cx))
-            }
+            TodoPlanLoadState::Failed => panel.child(self.render_plan_error(cx)),
             TodoPlanLoadState::Ready(plan) if plan.items.is_empty() => panel,
-            TodoPlanLoadState::Ready(_) => panel.child(self.render_expanded_plan(cx)),
+            TodoPlanLoadState::Ready(plan) => {
+                panel.child(presentation::render_expanded_plan(self, plan, cx))
+            }
         };
         panel
     }
