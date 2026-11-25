@@ -56,7 +56,6 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
     let delivery = executor
         .block_on(runtime.send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: SeatId::HULL_LEAD,
                 message: Message::new(
                     MessageId::new(),

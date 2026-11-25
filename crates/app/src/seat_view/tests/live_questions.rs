@@ -194,7 +194,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
         let delivery = executor
             .block_on(runtime.send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: target.seat,
                     message: original,
                     execution,
