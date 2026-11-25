@@ -22,6 +22,9 @@ const SIDEBAR_COMPACT_SWITCHER_WIDTH: f32 = 45.0;
 const SIDEBAR_MARK_BOX_SIZE: f32 = 20.0;
 const SIDEBAR_MARK_GLYPH_SIZE: f32 = 12.0;
 const SIDEBAR_WORDMARK_SIZE: f32 = 13.0;
+const PROJECT_MENU_ACTION_ROW_HEIGHT: f32 = 29.0;
+const PROJECT_MENU_DIVIDER_TOP_PADDING: f32 = 2.0;
+const PROJECT_MENU_CONTENT_PADDING: f32 = 8.0;
 
 impl Sidebar {
     pub(super) fn switcher(
@@ -194,17 +197,38 @@ pub(super) fn project_actions_menu(
                 .ok();
             })
     };
+    // The toolkit separator is 2px; the design uses a 1px line above the last action.
+    let archive_label = if active { "Archive" } else { "Restore" };
+    let archive_weak = weak.clone();
+    let archive = PopupMenuItem::element(move |_, cx| {
+        h_flex()
+            .w_full()
+            .h(px(PROJECT_MENU_ACTION_ROW_HEIGHT))
+            .mx(px(-PROJECT_MENU_CONTENT_PADDING))
+            .pt(px(PROJECT_MENU_DIVIDER_TOP_PADDING))
+            .pl(px(PROJECT_MENU_CONTENT_PADDING))
+            .items_center()
+            .border_t_1()
+            .border_color(cx.hull_theme().border)
+            .child(archive_label)
+    })
+    .disabled(busy)
+    .on_click(move |_, _, cx| {
+        // The view or window may already be closed.
+        archive_weak
+            .update(cx, |sidebar, cx| {
+                sidebar.menu_project = None;
+                cx.emit(SidebarEvent::ArchiveProject {
+                    id,
+                    archived: active,
+                });
+            })
+            .ok();
+    });
     popup
         .item(item("Routines", |id, _| SidebarEvent::OpenRoutines(id)).disabled(busy || !active))
         .item(item("Rename", |id, _| SidebarEvent::RenameProject(id)))
-        .item(PopupMenuItem::separator())
-        .item(item(
-            if active { "Archive" } else { "Restore" },
-            |id, active| SidebarEvent::ArchiveProject {
-                id,
-                archived: active,
-            },
-        ))
+        .item(archive)
         .min_w(px(160.))
 }
 
