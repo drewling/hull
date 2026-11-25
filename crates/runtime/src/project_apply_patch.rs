@@ -176,9 +176,9 @@ impl Runtime {
                     }
                     Err(ProjectFileWriteError::Io) => {
                         return Ok(patch_error(
-                            "outcome_unknown",
+                            "patch_install_failed",
                             &format!(
-                                "installation of {} may have occurred; inspect the file before retrying. Confirmed installed files: {}",
+                                "could not complete patch for {}. Confirmed installed files: {}",
                                 change.path,
                                 confirmed_patch_paths(&applied)
                             ),
@@ -192,12 +192,7 @@ impl Runtime {
                 }],
             })
         }).await;
-        result.unwrap_or_else(|_| {
-            patch_error(
-                "outcome_unknown",
-                "patch outcome is unknown; inspect all affected files before retrying",
-            )
-        })
+        result.unwrap_or_else(|_| patch_error("patch_install_failed", "patch worker failed"))
     }
 }
 
