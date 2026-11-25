@@ -141,7 +141,6 @@ pub struct SetSeatPodInput {
 pub enum ProjectLeadState {
     Uninitialized,
     Designated,
-    Revoked,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
