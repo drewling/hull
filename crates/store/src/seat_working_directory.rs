@@ -5,12 +5,6 @@ use super::{
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-struct WorkingDirectoryChange {
-    project: ProjectId,
-    seat: SeatId,
-    path: Option<ProjectRelativePath>,
-}
-
 /// Changes a seat's working directory on behalf of one active run attempt.
 ///
 /// The project and owner seat are explicit, so callers cannot
@@ -53,60 +47,37 @@ impl Store {
         &self,
         input: SetSeatWorkingDirectoryForRunInput,
     ) -> Result<SeatWorkingDirectory, StoreError> {
-        let project = input.project;
-        let seat = input.owner;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_working_directory_run(&transaction, &input, project)?;
-
-            set_working_directory_in_transaction(
-                transaction,
-                WorkingDirectoryChange {
-                    project,
-                    seat,
-                    path: input.path,
-                },
-            )
+            let record = crate::load_run(&transaction, input.run)?;
+            if record.context.project() != Some(input.project) {
+                return Err(StoreError::ProjectNotFound);
+            }
+            crate::runs::validate_live_run(&transaction, &record, input.owner)?;
+            if record.attempt != input.attempt {
+                return Err(StoreError::WrongOwner);
+            }
+            let changed = transaction.execute(
+                "UPDATE seats SET working_directory_path=?3 WHERE project_id=?1 AND id=?2",
+                params![
+                    input.project.to_string(),
+                    input.owner.to_string(),
+                    input.path.as_ref().map(ProjectRelativePath::as_str),
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError::SeatNotFound);
+            }
+            let working_directory = SeatWorkingDirectory {
+                project: input.project,
+                seat: input.owner,
+                path: input.path,
+            };
+            transaction.commit()?;
+            Ok(working_directory)
         })
     }
-}
-
-fn validate_working_directory_run(
-    transaction: &rusqlite::Transaction<'_>,
-    input: &SetSeatWorkingDirectoryForRunInput,
-    project: ProjectId,
-) -> Result<(), StoreError> {
-    // Authorization must precede mutation. A different owner cannot change it.
-    crate::runs::validate_run_project(transaction, input.run, project)?;
-    crate::validate_run_attempt_owner(transaction, input.run, input.attempt, input.owner)?;
-    Ok(())
-}
-
-fn set_working_directory_in_transaction(
-    transaction: rusqlite::Transaction<'_>,
-    change: WorkingDirectoryChange,
-) -> Result<SeatWorkingDirectory, StoreError> {
-    let path_text = change.path.as_ref().map(ProjectRelativePath::as_str);
-    let changed = transaction.execute(
-        "UPDATE seats SET working_directory_path=?3 WHERE project_id=?1 AND id=?2",
-        params![
-            change.project.to_string(),
-            change.seat.to_string(),
-            path_text
-        ],
-    )?;
-    if changed != 1 {
-        return Err(StoreError::SeatNotFound);
-    }
-
-    let working_directory = SeatWorkingDirectory {
-        project: change.project,
-        seat: change.seat,
-        path: change.path,
-    };
-    transaction.commit()?;
-    Ok(working_directory)
 }
 
 fn load_working_directory(
