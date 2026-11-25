@@ -1159,10 +1159,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
     let details_bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for expected in [
-            "Hull couldn't start its agents.",
-            "If Retry keeps failing, quit and reopen Hull. Show details explains what went wrong.",
-        ] {
+        for expected in ["Hull couldn't start its agents.", "Retry", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
                 "the collapsed page shows: {expected}"
@@ -1170,12 +1167,12 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         }
         assert!(!snapshots.iter().any(|item| {
             item.label().is_some_and(|label| {
-                label.contains("login shell environment") || label.contains("private-shell-output")
+                label.contains("prepare your environment") || label.contains("private-shell-output")
             })
         }));
         snapshots
             .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Show details"))
+            .find(|item| item.label().is_some_and(|label| label == "Details"))
             .expect("collapsed details action")
             .bounds()
     });
@@ -1186,12 +1183,12 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| {
             item.label()
-                .is_some_and(|label| label == "Hull could not load your login shell environment.")
+                .is_some_and(|label| label == "Hull couldn't prepare your environment. Check your account settings, then retry.")
         }));
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Hide details"))
+                .any(|item| item.label().is_some_and(|label| label == "Details"))
         );
         assert!(!snapshots.iter().any(|item| {
             item.label()
@@ -1219,7 +1216,7 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Show details"))
+            .find(|item| item.label().is_some_and(|label| label == "Details"))
             .expect("collapsed details action")
             .bounds()
     });
@@ -1244,11 +1241,11 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Show details"))
+                .any(|item| item.label().is_some_and(|label| label == "Details"))
         );
         assert!(!snapshots.iter().any(|item| {
             item.label()
-                .is_some_and(|label| label.contains("login shell environment"))
+                .is_some_and(|label| label.contains("prepare your environment"))
         }));
     });
 }
