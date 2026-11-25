@@ -229,7 +229,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Retire `HostDefault` compatibility on an independently required schema change and verify explicit seat selections across restart; 11 `HostDefault` matches remain under model-picker sources.
 
 **P3-20 Settings redesign from the approved FigCraft Settings page**, medium, restructure, L
-- Remaining: Finish Settings parity for connected/error provider, Learned evidence, shortcut recording and Voice states; 4 principal pages exist (Providers, Learned, Shortcuts, Voice).
+- Remaining: Move per-provider model selection and search into the main Providers page, keeping credentials in the dialog, default selection and plain save/Retry; populated Learned capture is unobserved, not a gate.
 
 **P3-21 Composer focus and glow states as approved**, medium, fix, S
 - Remaining: Verify the 2 composer focus treatments in native light and dark, including keyboard versus pointer focus and reduced-motion behavior.
