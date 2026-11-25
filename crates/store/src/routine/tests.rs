@@ -62,7 +62,6 @@ fn fixture() -> Fixture {
     };
     store
         .create_routine(CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at: Timestamp::now(),
             definition: definition.clone(),
         })
@@ -193,7 +192,6 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         resolved_at: Some(at),
     });
     let input = CreateRoutineInput {
-        command_id: CommandId::new(),
         scheduled_at: Timestamp::now(),
         definition: definition.clone(),
     };
@@ -225,7 +223,6 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         *routine = foreign_definition.id;
     }
     let other_input = CreateRoutineInput {
-        command_id: CommandId::new(),
         scheduled_at: Timestamp::now(),
         definition: foreign_definition,
     };
@@ -252,7 +249,6 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     assert!(matches!(
         fixture.store.create_routine_for_seat(
             CreateRoutineInput {
-                command_id: CommandId::new(),
                 scheduled_at: Timestamp::now(),
                 definition: definition.clone(),
             },

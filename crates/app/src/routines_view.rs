@@ -133,12 +133,9 @@ fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static s
 fn command_submission_allowed(
     mutation_busy: bool,
     author_pending: bool,
-    pending_command: Option<CommandId>,
-    incoming_command: CommandId,
+    pending_matches: bool,
 ) -> bool {
-    !mutation_busy
-        && !author_pending
-        && pending_command.is_none_or(|pending| pending == incoming_command)
+    !mutation_busy && !author_pending && pending_matches
 }
 
 enum EditorReturnTarget {
@@ -258,7 +255,7 @@ struct ConflictDraft {
     time: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum PendingCommand {
     Pause(SetRoutinePausedInput),
     Delete(DeleteRoutineInput),
@@ -279,31 +276,18 @@ struct PendingAuthor {
     weekly: bool,
 }
 
-impl PendingCommand {
-    fn command_id(&self) -> CommandId {
-        match self {
-            Self::Pause(input) => input.command_id,
-            Self::Delete(input) => input.command_id,
-            Self::RunNow(input) => input.command_id,
-            Self::Create(input) => input.command_id,
-            Self::Edit(input) => input.command_id,
-        }
-    }
-}
-
 impl RoutinesView {
     fn commands_blocked(&self) -> bool {
         self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
     }
 
-    fn can_submit_command(&self, command_id: CommandId) -> bool {
+    fn can_submit_command(&self, command: &PendingCommand) -> bool {
         command_submission_allowed(
             self.mutation_busy,
             self.pending_author.is_some(),
             self.pending_command
                 .as_ref()
-                .map(PendingCommand::command_id),
-            command_id,
+                .is_none_or(|pending| pending == command),
         )
     }
 
