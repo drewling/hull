@@ -53,7 +53,7 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Away,
             interval: Some(AwayIntervalId::new()),
         }),
-        Err(StoreError::AwayPolicyConflict)
+        Err(StoreError::Conflict(_))
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {
@@ -102,7 +102,7 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Present,
             interval: Some(interval),
         }),
-        Err(StoreError::AwayPolicyConflict)
+        Err(StoreError::Conflict(_))
     ));
     drop(store);
 
@@ -117,7 +117,7 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Away,
             interval: Some(interval),
         }),
-        Err(StoreError::AwayPolicyConflict)
+        Err(StoreError::Conflict(_))
     ));
 }
 

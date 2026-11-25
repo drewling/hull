@@ -39,16 +39,16 @@ impl Store {
                 (PresenceMode::Present, PresenceMode::Present) if input.interval.is_none() => None,
                 (PresenceMode::Away, PresenceMode::Away) if input.interval == current.active_interval => None,
                 (PresenceMode::Present, PresenceMode::Away) => {
-                    let id = input.interval.ok_or(StoreError::AwayPolicyConflict)?;
-                    if requested.is_some() { return Err(StoreError::AwayPolicyConflict); }
+                    let id = input.interval.ok_or(StoreError::Conflict("away policy transition conflicts with the current state"))?;
+                    if requested.is_some() { return Err(StoreError::Conflict("away policy transition conflicts with the current state")); }
                     Some((id, true))
                 }
                 (PresenceMode::Away, PresenceMode::Present) => {
                     let id = current.active_interval.ok_or(StoreError::MalformedRecord)?;
-                    if input.interval != Some(id) { return Err(StoreError::AwayPolicyConflict); }
+                    if input.interval != Some(id) { return Err(StoreError::Conflict("away policy transition conflicts with the current state")); }
                     Some((id, false))
                 }
-                _ => return Err(StoreError::AwayPolicyConflict),
+                _ => return Err(StoreError::Conflict("away policy transition conflicts with the current state")),
             };
             let Some((interval, starting)) = transition else {
                 transaction.commit()?;
