@@ -69,6 +69,41 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
+async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(hull_runtime::host_provider_routes_path(root.path()), r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","model":"model-b"}]}"#).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model B");
+    wait_for_route_management_state(&mut window, &settings, "default model saves", |view| {
+        !view.provider_profiles.default_saving
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "b")
+    })
+    .await;
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved["default_route"], "b");
+    assert_eq!(saved["routes"].as_array().unwrap().len(), 2);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let before = route_snapshot(&settings, &mut window);
