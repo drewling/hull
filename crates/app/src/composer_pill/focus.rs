@@ -68,6 +68,10 @@ fn dismiss_focused_model_menu(menu: &ModelMenuState, window: &mut Window, cx: &m
 }
 
 impl Composer {
+    pub(crate) fn focus_attachment_button(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.attach_file.focus(window, cx);
+    }
+
     pub(super) fn unavailable_picker_policy(&self) -> UnavailablePickerPolicy {
         if self.status.model_chip_state == ModelChipState::Unavailable
             && self.status.recovery_notice.as_ref().is_some_and(|notice| {
@@ -110,6 +114,12 @@ impl Composer {
             order.push(handles.open_folder.clone());
         }
         order.push(self.editor.read(cx).focus_handle(cx));
+        if status.attachment_name.is_some() && !status.attachment_busy && !status.sending {
+            order.push(handles.remove_attachment.clone());
+        }
+        if !status.attachment_busy && !status.sending {
+            order.push(handles.attach_file.clone());
+        }
         if config.reserve_model_status_line
             && status.model_chip_state == ModelChipState::Unavailable
         {
@@ -163,6 +173,9 @@ impl Composer {
         }
         if !presentation.send_disabled {
             order.push(handles.send.clone());
+        }
+        if status.attachment_error_retry {
+            order.push(handles.attachment_retry.clone());
         }
         order
     }

@@ -29,12 +29,8 @@ fn press(window: &mut gpui::VisualTestContext, key: &str) {
     window.run_until_parked();
 }
 
-#[gpui::test]
-fn the_microphone_without_a_model_is_one_tab_from_the_message_and_enter_opens_voice_settings(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+impl Harness {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let (dictation, _microphone) = recording_fixture(editor.clone(), window, cx);
         dictation.update(cx, |dictation, _| dictation.model_missing = true);
@@ -58,12 +54,20 @@ fn the_microphone_without_a_model_is_one_tab_from_the_message_and_enter_opens_vo
                 cx,
             )
         });
-        Harness {
+        Self {
             composer,
             editor,
             opened_voice_settings: false,
         }
-    });
+    }
+}
+
+#[gpui::test]
+fn the_microphone_without_a_model_follows_attach_file_in_tab_order_and_opens_voice_settings(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(Harness::new);
     window.update(|window, cx| {
         harness
             .read(cx)
@@ -75,14 +79,37 @@ fn the_microphone_without_a_model_is_one_tab_from_the_message_and_enter_opens_vo
     });
     press(window, "tab");
     window.update(|window, cx| {
-        let editor = harness.read(cx).editor.read(cx).focus_handle(cx);
+        let harness = harness.read(cx);
+        let editor = harness.editor.read(cx).focus_handle(cx);
         assert!(!editor.is_focused(window), "Tab leaves the message");
+        assert!(
+            harness
+                .composer
+                .read(cx)
+                .focus
+                .attach_file
+                .is_focused(window),
+            "the new file control is the next Tab stop"
+        );
+    });
+    press(window, "tab");
+    window.update(|window, cx| {
+        assert!(
+            harness
+                .read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .voice
+                .is_focused(window),
+            "the microphone remains reachable after Attach file"
+        );
     });
     press(window, "enter");
     window.update(|_, cx| {
         assert!(
             harness.read(cx).opened_voice_settings,
-            "Tab from the message reaches the microphone and Enter opens Settings > Voice"
+            "the microphone opens Settings > Voice after the file control"
         );
     });
 }

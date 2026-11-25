@@ -1,7 +1,7 @@
 use super::ProjectRuntimeContexts;
 use super::{
-    Arc, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime, RuntimeHostData,
-    RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
+    Arc, ComposerAttachments, HostProviderRouteSettings, PathBuf, ProjectId, ReadTracker, Runtime,
+    RuntimeHostData, RuntimeProjectData, mpsc, oneshot, open_project_free_host_runtime,
 };
 use std::{fs, path::Path, thread};
 use uuid::Uuid;
@@ -134,6 +134,7 @@ impl RuntimeHost {
                     tracker: tracker.clone(),
                     user_root,
                     route_settings,
+                    composer_attachments: ComposerAttachments::default(),
                 };
                 let wake_consumer = tokio.spawn(super::wake_consumer::run(
                     project_contexts.clone(),

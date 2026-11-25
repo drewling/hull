@@ -59,7 +59,7 @@ impl Composer {
         Self::focusable_control(button, focus, window, handler, cx).into_any_element()
     }
 
-    fn focusable_control(
+    pub(super) fn focusable_control(
         child: AnyElement,
         focus: &FocusHandle,
         window: &Window,
@@ -208,7 +208,8 @@ impl Composer {
             .items_center()
             .gap(px(spacing::ICON_GAP))
             .flex_1()
-            .min_w(px(0.0));
+            .min_w(px(0.0))
+            .child(self.attachment_button(window, cx));
         if self.config.show_model_chip && self.status.model_chip_state != ModelChipState::Hidden {
             selectors = selectors.child(self.model_chip(window, cx));
         }
@@ -223,6 +224,31 @@ impl Composer {
             .gap(px(spacing::ICON_GAP))
             .child(selectors)
             .child(actions)
+            .into_any_element()
+    }
+
+    fn attachment_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let id = format!("{}.attach-file", self.config.id_prefix);
+        let listener = Self::emit(cx, ComposerEvent::AttachFile);
+        let click_handler = listener.clone();
+        let button = Button::new(id.clone())
+            .accessibility_id(id)
+            .accessibility_label("Attach file")
+            .tooltip("Attach file")
+            .icon(IconName::Plus)
+            .size(px(COMPOSER_ACTION_SIZE))
+            .rounded_full()
+            .ghost()
+            .disabled(self.status.attachment_busy || self.status.sending)
+            .tab_stop(false)
+            .on_click(move |event, window, cx| click_handler(event, window, cx))
+            .into_any_element();
+        let control =
+            Self::focusable_control(button, &self.focus.attach_file, window, &listener, cx);
+        let selector = format!("{}.attach-file", self.config.id_prefix);
+        div()
+            .debug_selector(move || selector.clone())
+            .child(control)
             .into_any_element()
     }
 
