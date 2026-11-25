@@ -331,14 +331,15 @@ fn send_message_summary(
 ) -> Option<(String, Option<String>)> {
     let recipient = arguments
         .get("to")
-        .and_then(|value| clean_tool_text(value, 48))
+        .and_then(serde_json::Value::as_str)
+        .map(|value| clean_tool_text(value, 48))
         .or_else(|| {
             let message = success?.as_str()?;
             let name = message
                 .strip_prefix("Message accepted for delivery to ")?
                 .rsplit_once(" (seat ")?
                 .0;
-            clean_tool_text(&serde_json::Value::String(name.to_owned()), 48)
+            Some(clean_tool_text(name, 48))
         })?;
     let state = match (failure, success) {
         (Some(reason), _) => Some(format!("Couldn't send: {reason}")),
@@ -354,7 +355,8 @@ fn send_message_summary(
     };
     let excerpt = arguments
         .get("text")
-        .and_then(|value| clean_tool_text(value, 60))
+        .and_then(serde_json::Value::as_str)
+        .map(|value| clean_tool_text(value, 60))
         .map(|excerpt| format!("\"{excerpt}\""));
     let preview = [state, excerpt]
         .into_iter()
@@ -369,13 +371,13 @@ fn send_message_summary(
 
 /// Text from a tool call a person can read: control and bidi characters dropped, URLs redacted,
 /// bounded.
-fn clean_tool_text(value: &serde_json::Value, limit: usize) -> Option<String> {
-    let clean = super::without_control_and_bidi(value.as_str()?);
+fn clean_tool_text(value: &str, limit: usize) -> String {
+    let clean = super::without_control_and_bidi(value);
     let clean = redact_embedded_urls(clean.trim());
-    Some(bounded_text(
+    bounded_text(
         &super::credential_redaction::redact_tool_text(&clean),
         limit,
-    ))
+    )
 }
 
 /// The text of a successful result (parsed as JSON when it is JSON) or a bounded error line.
