@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema, tool_error};
+use super::{ToolBackend, ToolRegistration, schema, tool_error, tool_success as success};
 use crate::{
     Runtime, SkillSourceScope,
     skills::{
@@ -230,12 +230,6 @@ fn outcome_text(outcome: GitHubSkillInstallOutcome) -> ToolOutcome {
             "github_skill_install_rejected",
             format!("Installation was rejected ({issue:?}); no files were written."),
         ),
-    }
-}
-
-fn success(text: String) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
     }
 }
 

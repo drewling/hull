@@ -145,6 +145,12 @@ impl crate::Runtime {
 pub type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
 
+pub(crate) fn tool_success(text: String) -> ToolOutcome {
+    ToolOutcome::Success {
+        content: vec![hull_core::ContentBlock::Text { text }],
+    }
+}
+
 pub(crate) fn tool_error(code: &str, message: impl Into<String>) -> ToolOutcome {
     ToolOutcome::Error {
         code: code.to_owned(),

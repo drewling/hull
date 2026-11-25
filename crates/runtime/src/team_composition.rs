@@ -1,4 +1,5 @@
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
+use crate::tools::tool_success as success;
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
     RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput,
@@ -604,12 +605,6 @@ pub(super) async fn rename_seat(
     {
         Ok(_) => success(format!("Renamed seat {seat}.")),
         Err(error) => command_failure(error),
-    }
-}
-
-fn success(text: String) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
     }
 }
 
