@@ -46,7 +46,7 @@ impl Runtime {
                         .store_call(move |store| store.run_record(project, id))
                         .await?;
                     if record.is_some_and(|record| record.state == RunState::Running) {
-                        self.wait_for_store_calls().await;
+                        self.inner.store_workers.wait().await;
                         return Err(RuntimeError::StoreWorkerFailed);
                     }
                 }
@@ -58,7 +58,7 @@ impl Runtime {
                 () = &mut registered => {}
             }
         }
-        self.wait_for_store_calls().await;
+        self.inner.store_workers.wait().await;
         self.inner.shell_tasks.shutdown().await;
         self.close_host_mcp_sessions().await?;
         let store = self
@@ -101,7 +101,7 @@ impl Runtime {
             .ok_or(RuntimeError::RunNotActive)?;
         active.cancellation.cancel();
         active.done.cancelled().await;
-        self.wait_for_store_calls().await;
+        self.inner.store_workers.wait().await;
         let project = active.project;
         let record = self
             .store_call(move |store| store.run_record(project, run))
@@ -123,67 +123,5 @@ impl Runtime {
             return Err(RuntimeError::ShuttingDown);
         }
         Ok(self.inner.operations.token())
-    }
-
-    async fn wait_for_store_calls(&self) {
-        loop {
-            self.inner.store_workers.wait().await;
-            // A new worker may start after the tracker became empty but before this waiter resumed.
-            if self.inner.store_workers.is_empty() {
-                return;
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    #[tokio::test]
-    async fn store_idle_barrier_waits_for_worker_started_before_waiter_resumes() {
-        let root = tempfile::tempdir().unwrap();
-        let runtime = Runtime::new(
-            hull_store::Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-        )
-        .unwrap();
-        let tracker = runtime.inner.store_workers.clone();
-        let (started_a, started_a_rx) = std::sync::mpsc::channel();
-        let (release_a, release_a_rx) = std::sync::mpsc::channel();
-        tracker.spawn_blocking(move || {
-            started_a.send(()).unwrap();
-            release_a_rx.recv().unwrap();
-        });
-        started_a_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let runtime_for_wait = runtime.clone();
-        let waiter = tokio::spawn(async move { runtime_for_wait.wait_for_store_calls().await });
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished());
-        release_a.send(()).unwrap();
-        // Keep this current-thread executor from polling the woken waiter until B is tracked.
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !tracker.is_empty() {
-            assert!(Instant::now() < deadline, "first worker did not exit");
-            std::thread::yield_now();
-        }
-        let (started_b, started_b_rx) = std::sync::mpsc::channel();
-        let (release_b, release_b_rx) = std::sync::mpsc::channel();
-        tracker.spawn_blocking(move || {
-            started_b.send(()).unwrap();
-            release_b_rx.recv().unwrap();
-        });
-        started_b_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished(), "barrier must also wait for B");
-        release_b.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), waiter)
-            .await
-            .unwrap()
-            .unwrap();
-        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
     }
 }
