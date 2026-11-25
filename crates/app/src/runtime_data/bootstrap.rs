@@ -606,64 +606,21 @@ impl RuntimeProjectData {
             .tracker
             .begin_operation()
             .ok_or_else(|| String::from("Hull is shutting down. Reopen the project to retry."))?;
-        self.persist_start_work(&runtime, &dispatch_plan).await?;
-        self.dispatch_start_run(runtime, dispatch_plan, guard).await
-    }
-
-    async fn persist_start_work(
-        &self,
-        runtime: &Runtime,
-        plan: &WorkStartPlan,
-    ) -> Result<(), String> {
-        let project = self.project;
-        let create = plan.create.clone();
-        let task = plan.create.task;
-        let runtime_for_create = runtime.clone();
+        let runtime_for_work = runtime.clone();
+        let create = dispatch_plan.create.clone();
+        let message = dispatch_plan.authored_message.clone();
         execute_work_start_operation(
             &self.executor,
-            "The work could not be saved. Retry to check the same request.",
+            "The work or its request could not be saved. Retry the same request.",
             "Hull stopped before saving this work.",
-            async move { runtime_for_create.create_work(create).await },
+            async move {
+                runtime_for_work
+                    .create_work_with_message(create, message)
+                    .await
+            },
         )
         .await?;
-
-        // The snapshot confirms the requested task was persisted now that submit returns no receipt.
-        let runtime_for_work = runtime.clone();
-        let work = execute_work_start_operation(
-            &self.executor,
-            "The saved work could not be confirmed. Retry the same request.",
-            "Hull stopped before confirming the saved work.",
-            async move { runtime_for_work.work_snapshot(project, task, 100).await },
-        )
-        .await?;
-        if work.execution_input.is_none() {
-            let runtime_for_artifact = runtime.clone();
-            let authored_message = plan.authored_message.clone();
-            let artifact = execute_work_start_operation(
-                &self.executor,
-                "The authored request could not be saved for the run.",
-                "The authored request could not be saved for the run.",
-                async move {
-                    runtime_for_artifact
-                        .write_work_execution_input_artifact(project, task, vec![authored_message])
-                        .await
-                },
-            )
-            .await?;
-            let runtime_for_pin = runtime.clone();
-            execute_work_start_operation(
-                &self.executor,
-                "The authored request could not be attached to this work.",
-                "The authored request could not be attached to this work.",
-                async move {
-                    runtime_for_pin
-                        .set_work_execution_input(project, task, 0, artifact)
-                        .await
-                },
-            )
-            .await?;
-        }
-        Ok(())
+        self.dispatch_start_run(runtime, dispatch_plan, guard).await
     }
 
     async fn dispatch_start_run(
