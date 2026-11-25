@@ -4,6 +4,15 @@ use crate::theme::ActiveHullTheme as _;
 mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
+
+gpui::actions!(hull_away_footer, [OpenBriefing]);
+
+pub(crate) fn key_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", OpenBriefing, Some("AwayBriefing")),
+        gpui::KeyBinding::new("space", OpenBriefing, Some("AwayBriefing")),
+    ]
+}
 use gpui_component::switch::Switch;
 use gpui_component::{Disableable, Icon, IconName, Sizable};
 
@@ -109,6 +118,7 @@ pub(crate) fn render(
             let keyboard_open = on_open.clone();
             footer.child(
                 Button::new("away-briefing-reopen")
+                    .key_context("AwayBriefing")
                     .small()
                     .ghost()
                     .w_full()
@@ -137,15 +147,9 @@ pub(crate) fn render(
                             .child(briefing_label),
                     )
                     .on_click(move |_, window, cx| on_open(window, cx))
-                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                        if !event.is_held
-                            && !event.keystroke.modifiers.modified()
-                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            keyboard_open(window, cx);
-                        }
+                    .on_action(move |_: &OpenBriefing, window, cx| {
+                        window.prevent_default();
+                        keyboard_open(window, cx);
                     }),
             )
         })

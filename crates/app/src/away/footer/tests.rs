@@ -27,6 +27,7 @@ impl Render for FooterHarness {
 #[gpui::test]
 fn reopening_briefing_does_not_toggle_away(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
+    cx.update(|cx| cx.bind_keys(key_bindings()));
     let opened = Rc::new(Cell::new(0));
     let toggled = Rc::new(Cell::new(0));
     let (_view, window) = cx.add_window_view({
