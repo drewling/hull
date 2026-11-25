@@ -151,6 +151,14 @@ pub(crate) fn record_decision_evidence(
         at: Timestamp::now(),
     };
     insert_evidence(transaction, &evidence)?;
+    transaction.execute(
+        "DELETE FROM user_profile_evidence WHERE id IN (
+            SELECT id FROM user_profile_evidence
+            ORDER BY rowid
+            LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
+        )",
+        [i64::try_from(USER_PROFILE_MAX_EVIDENCE).map_err(|_| StoreError::LimitExceeded)?],
+    )?;
     loop {
         match check_budget(transaction) {
             Ok(()) => break,
@@ -190,15 +198,7 @@ pub(crate) fn record_explicit_correction(
         text: text.to_owned(),
         at: Timestamp::now(),
     };
-    transaction.execute(
-        "INSERT INTO user_profile_evidence(id,source_json,text,at) VALUES(?1,?2,?3,?4)",
-        params![
-            evidence.id.to_string(),
-            serde_json::to_string(&evidence.source)?,
-            evidence.text,
-            crate::seat_view::timestamp_text(evidence.at)
-        ],
-    )?;
+    insert_evidence(transaction, &evidence)?;
     let count: i64 =
         transaction.query_row("SELECT COUNT(*) FROM user_profile_evidence", [], |row| {
             row.get(0)
@@ -263,14 +263,6 @@ fn insert_evidence(
             evidence.text,
             crate::seat_view::timestamp_text(evidence.at)
         ],
-    )?;
-    transaction.execute(
-        "DELETE FROM user_profile_evidence WHERE id IN (
-            SELECT id FROM user_profile_evidence
-            ORDER BY rowid
-            LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
-        )",
-        [i64::try_from(USER_PROFILE_MAX_EVIDENCE).map_err(|_| StoreError::LimitExceeded)?],
     )?;
     Ok(())
 }
