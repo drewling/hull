@@ -105,20 +105,6 @@ pub(crate) struct ConnectedMcpServer {
     pub(crate) catalog: McpToolCatalog,
 }
 
-struct McpConnectionFailure {
-    error: McpError,
-    cleanup_unconfirmed: bool,
-}
-
-impl From<McpError> for McpConnectionFailure {
-    fn from(error: McpError) -> Self {
-        Self {
-            error,
-            cleanup_unconfirmed: false,
-        }
-    }
-}
-
 pub(crate) async fn connect_mcp_servers(
     registrations: Vec<McpServerRegistration>,
     shell_environment: Option<&crate::ShellEnvironment>,
@@ -135,21 +121,17 @@ pub(crate) async fn connect_mcp_servers(
         let result = if seen.insert(registration.key.clone()) {
             connect_one(registration, shell_environment).await
         } else {
-            Err(McpConnectionFailure::from(McpError::Connection(
-                "duplicate MCP server".into(),
-            )))
+            Err(McpError::Connection("duplicate MCP server".into()))
         };
         match result {
             Ok(entry) => connected.push(entry),
-            Err(cause) => {
-                let reason = if cause.cleanup_unconfirmed {
-                    "MCP server discovery failed and candidate cleanup could not be confirmed"
-                        .to_owned()
-                } else {
-                    cause.error.to_string()
-                };
-                failures.push((project, McpServerFailure { server, reason }));
-            }
+            Err(error) => failures.push((
+                project,
+                McpServerFailure {
+                    server,
+                    reason: error.to_string(),
+                },
+            )),
         }
     }
     (connected, failures)
@@ -158,7 +140,7 @@ pub(crate) async fn connect_mcp_servers(
 async fn connect_one(
     registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
-) -> Result<ConnectedMcpServer, McpConnectionFailure> {
+) -> Result<ConnectedMcpServer, McpError> {
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => {
             McpSession::connect_stdio(
@@ -185,34 +167,19 @@ async fn connect_one(
         }
     };
     let session = Arc::new(session);
-    match session.discover_tools().await {
+    let error = match session.discover_tools().await {
         Ok(catalog)
             if catalog.tools.iter().all(|schema| {
                 !schema.name.trim().is_empty() && schema.version > 0 && schema.schema.is_object()
             }) =>
         {
-            Ok(ConnectedMcpServer { session, catalog })
+            return Ok(ConnectedMcpServer { session, catalog });
         }
-        Ok(_) => Err(close_after_discovery_failure(
-            &session,
-            McpError::Discovery("MCP server exposed an invalid tool schema".into()),
-        )
-        .await),
-        Err(error) => Err(close_after_discovery_failure(&session, error).await),
-    }
-}
-
-async fn close_after_discovery_failure(
-    session: &Arc<McpSession>,
-    error: McpError,
-) -> McpConnectionFailure {
-    let cleanup_unconfirmed = crate::close_mcp_sessions(std::slice::from_ref(session))
-        .await
-        .is_err();
-    McpConnectionFailure {
-        error,
-        cleanup_unconfirmed,
-    }
+        Ok(_) => McpError::Discovery("MCP server exposed an invalid tool schema".into()),
+        Err(error) => error,
+    };
+    close_logged(std::slice::from_ref(&session)).await;
+    Err(error)
 }
 
 /// Close sessions during cleanup, where the caller already has a more important error.

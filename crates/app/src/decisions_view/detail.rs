@@ -26,6 +26,14 @@ impl DecisionsView {
             .on_action(cx.listener(|this, _: &FocusInboxChoices, window, cx| {
                 this.focus_inbox_choices(window, cx);
             }))
+            .on_action(|_: &FocusNextInboxControl, window, cx| {
+                window.focus_next(cx);
+                window.prevent_default();
+            })
+            .on_action(|_: &FocusPreviousInboxControl, window, cx| {
+                window.focus_prev(cx);
+                window.prevent_default();
+            })
             .capture_key_down(cx.listener(|this, event, window, cx| {
                 if this.handle_inbox_key(event, window, cx) {
                     cx.stop_propagation();

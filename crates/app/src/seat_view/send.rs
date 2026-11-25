@@ -204,7 +204,8 @@ impl SeatView {
                     Some("Context cleared. Transcript history and work are unchanged.".to_owned());
             }
             Err(error) => {
-                self.discard_pending_sent_draft(run);
+                self.pending_sent_drafts
+                    .retain(|pending| pending.run != run);
                 self.composer_error = Some(error);
             }
         }
@@ -241,11 +242,6 @@ impl SeatView {
             self.attachment = None;
             self.attachment_error = None;
         }
-    }
-
-    fn discard_pending_sent_draft(&mut self, run: RunId) {
-        self.pending_sent_drafts
-            .retain(|pending| pending.run != run);
     }
 
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
