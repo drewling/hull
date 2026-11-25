@@ -135,7 +135,6 @@ pub(super) fn validate_scheduled_occurrence_input(
     };
     if occurrence.routine != input.routine
         || occurrence.routine_revision != input.expected_revision
-        || (key != &input.expected_due.nominal && input.history.is_empty())
         || occurrence.run.is_some()
         || input.history.len() > MAX_SCHEDULED_HISTORY_ROWS
     {
