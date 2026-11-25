@@ -7,7 +7,6 @@ use crate::{
     CredentialRef, FailureKind, Provider, ProviderError, ProviderFuture, ProviderId,
     ProviderRequest, ProviderSearchResult, ProviderStream, RateLimitWindowKind, Route,
 };
-use base64::Engine as _;
 use hull_core::{ContentBlock, Role, ToolOutcome};
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
@@ -482,16 +481,7 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
         for block in message.content() {
             match block {
                 ContentBlock::Text { text } => content.push(json!({"type":"text", "text":text})),
-                ContentBlock::Image { artifact } => {
-                    if message.role() != Role::User {
-                        return Err(ProviderError::UnsupportedCapability);
-                    }
-                    let (media_type, bytes) = request.image(artifact)?;
-                    content.push(json!({"type":"image", "source": {
-                        "type":"base64", "media_type":media_type,
-                        "data":base64::engine::general_purpose::STANDARD.encode(bytes)
-                    }}));
-                }
+                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);

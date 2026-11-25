@@ -13,7 +13,6 @@ use crate::{
     FailureKind, Provider, ProviderError, ProviderEvent, ProviderFuture, ProviderId,
     ProviderRequest, ProviderStream,
 };
-use base64::Engine as _;
 use hull_core::{ContentBlock, ProviderCallId, Role, TokenUsage};
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -219,24 +218,11 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     let mut messages = Vec::new();
     for message in request.messages() {
         let mut text = Vec::new();
-        let mut content = Vec::new();
-        let mut has_image = false;
         let mut tool_calls = Vec::new();
         for block in message.content() {
             match block {
-                ContentBlock::Text { text: part } => {
-                    text.push(part.as_str());
-                    content.push(json!({"type":"text", "text":part}));
-                }
-                ContentBlock::Image { artifact } => {
-                    if message.role() != Role::User {
-                        return Err(ProviderError::UnsupportedCapability);
-                    }
-                    let (media_type, bytes) = request.image(artifact)?;
-                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-                    content.push(json!({"type":"image_url", "image_url":{"url":format!("data:{media_type};base64,{data}")}}));
-                    has_image = true;
-                }
+                ContentBlock::Text { text: part } => text.push(part.as_str()),
+                ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);
@@ -277,10 +263,10 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
             Role::Tool if text.is_empty() => continue,
             Role::Tool => return Err(ProviderError::InvalidRequest),
         };
-        if text.is_empty() && tool_calls.is_empty() && !has_image {
+        if text.is_empty() && tool_calls.is_empty() {
             continue;
         }
-        let mut wire = json!({ "role": role, "content": if has_image { json!(content) } else { json!(text.join("\n")) } });
+        let mut wire = json!({ "role": role, "content": text.join("\n") });
         if !tool_calls.is_empty() {
             wire["tool_calls"] = Value::Array(tool_calls);
         }
