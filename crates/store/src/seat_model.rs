@@ -136,38 +136,31 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let current = load_selection(&transaction, project, seat)?;
-            if current.revision != expected_revision
-                || current.pending.as_ref() != Some(target)
-                || current.pending_failed
+            let mut selection = load_selection(&transaction, project, seat)?;
+            if selection.revision != expected_revision
+                || selection.pending.as_ref() != Some(target)
+                || selection.pending_failed
                 || seat_has_active_work(&transaction, project, seat)?
             {
                 transaction.commit()?;
                 return Ok(None);
             }
-            let revision = current
+            selection.revision = selection
                 .revision
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
+            selection.pending_failed = true;
             persist_selection(
                 &transaction,
                 project,
                 seat,
-                revision,
-                &current.current,
-                Some(target),
+                selection.revision,
+                &selection.current,
+                selection.pending.as_ref(),
                 true,
             )?;
-            let failed = SeatModelSelection {
-                project,
-                seat,
-                revision,
-                current: current.current,
-                pending: Some(target.clone()),
-                pending_failed: true,
-            };
             transaction.commit()?;
-            Ok(Some(failed))
+            Ok(Some(selection))
         })
     }
 }
