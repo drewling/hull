@@ -66,7 +66,7 @@ pub(super) fn host_task_result_schema() -> hull_core::ToolSchema {
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]
-    pub fn project_file_read(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_file_read(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.read_file",
             serde_json::json!({
@@ -83,13 +83,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectFileRead {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(super::FileReadTool { project, schema }))
     }
 
     /// Registers an atomic project-file write tool bound to one project root.

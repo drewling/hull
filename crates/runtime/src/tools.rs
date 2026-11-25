@@ -617,6 +617,59 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+struct FileReadTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for FileReadTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && call
+                .arguments()
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            Ok(context
+                .runtime
+                .project_file_read(
+                    (self.project, call.arguments().get("project_id").is_some()),
+                    root,
+                    &context.run,
+                    context.tool_round,
+                    &call,
+                    cancellation,
+                )
+                .await
+                .unwrap_or_else(|_| {
+                    tool_error("file_read_failed", "project file could not be read")
+                }))
+        })
+    }
+}
+
 struct FileWriteTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -966,10 +1019,6 @@ pub(crate) enum ToolBackend {
     BuiltinWeb(Arc<dyn RuntimeTool>),
     GitHubSkillInstall,
     ProjectShell,
-    ProjectFileRead {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectEdit {
         project: ProjectId,
         root: PathBuf,
@@ -1032,8 +1081,7 @@ impl ToolRegistration {
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
-            ToolBackend::ProjectFileRead { project, .. }
-            | ToolBackend::ProjectEdit { project, .. }
+            ToolBackend::ProjectEdit { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
