@@ -133,8 +133,8 @@ pub use provider_connection::{
 };
 pub use provider_route_management::{
     ProviderRouteAddOutcome, ProviderRouteCredentialMode, ProviderRouteDraftHandle,
-    ProviderRouteHandle, ProviderRouteModelPreview, ProviderRoutePreviewOutcome,
-    ProviderRouteSetupInput, ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
+    ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
+    ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
