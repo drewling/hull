@@ -11,8 +11,8 @@ gpui::actions!(hull_row, [ActivateRow]);
 
 pub(crate) fn key_bindings() -> [gpui::KeyBinding; 2] {
     [
-        gpui::KeyBinding::new("enter", ActivateRow, Some("HullRow")),
-        gpui::KeyBinding::new("space", ActivateRow, Some("HullRow")),
+        gpui::KeyBinding::new("enter", ActivateRow, Some("HullRow && !Inbox")),
+        gpui::KeyBinding::new("space", ActivateRow, Some("HullRow && !Inbox")),
     ]
 }
 

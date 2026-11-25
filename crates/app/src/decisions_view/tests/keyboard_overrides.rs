@@ -11,9 +11,13 @@ async fn inbox_row_respects_remapped_and_unbound_shortcuts(test_cx: &mut gpui::T
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let mut keymap = KeymapState::with_path(root.path().join("keymap.json"));
+    keymap.set(ActionId::AcceptInbox, None).unwrap();
     keymap.set(ActionId::NextInbox, Some("n".into())).unwrap();
     keymap.set(ActionId::AnswerInbox, Some("j".into())).unwrap();
-    test_cx.update(|cx| cx.set_global(keymap));
+    test_cx.update(|cx| {
+        cx.bind_keys(crate::hull_row::key_bindings());
+        cx.set_global(keymap);
+    });
     let mut host =
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = crate::runtime_data::test_support::create_host_project(&host);
@@ -44,6 +48,12 @@ async fn inbox_row_respects_remapped_and_unbound_shortcuts(test_cx: &mut gpui::T
             view.row_focus_handle.focus(window, cx);
             ids
         })
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(!view.detail_open, "unbound Enter must not activate the row");
+        assert!(!view.state.answer_in_flight);
     });
     window.simulate_keystrokes("j");
     window.update(|_, cx| {
