@@ -559,7 +559,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Docs and repo hygiene**
 - [x] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
 - [ ] README screenshots are recaptured from the release SHA (P3-13).
-- [ ] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze.
+- [x] CI green with PR tests, the ratchet script and the lint denies, and ratchet baselines no worse than at freeze. (Verified by review-code: main Rust CI run 45571739602 green on da138e03, fmt, clippy, ratchet, tests; no baseline counter worse than at the freeze, e.g. store_error_variants 107->70, too_many_lines 466->305.)
 
 ---
 
