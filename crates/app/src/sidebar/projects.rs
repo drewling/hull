@@ -139,26 +139,26 @@ async fn refresh_list(
     this: &gpui::WeakEntity<Sidebar>,
     cx: &mut gpui::AsyncApp,
 ) -> Refresh {
-    let target = loop {
-        let started = this.update(cx, |sidebar, cx| {
-            if sidebar.page_task.is_none() && !sidebar.refreshing {
-                sidebar.refreshing = true;
-                sidebar.loading = true;
-                cx.notify();
-                Some(sidebar.projects.len().max(PROJECT_PAGE_SIZE))
-            } else {
-                None
-            }
-        });
-        match started {
-            Ok(Some(target)) => break target,
-            Err(_) => return Refresh::Stale,
-            Ok(None) => {
-                if data.wait_for_project_event_retry().await.is_err() {
-                    return Refresh::Stale;
-                }
-            }
-        }
+    let Ok((target, first_page_in_flight)) = this.update(cx, |sidebar, cx| {
+        let first_page_in_flight = sidebar.loading_offset == Some(0);
+        let requested_count = sidebar
+            .loading_offset
+            .map_or(0, |offset| offset.saturating_add(PROJECT_PAGE_SIZE));
+        drop(sidebar.page_task.take());
+        sidebar.loading_offset = None;
+        sidebar.refreshing = true;
+        sidebar.loading = true;
+        cx.notify();
+        (
+            sidebar
+                .projects
+                .len()
+                .max(PROJECT_PAGE_SIZE)
+                .max(requested_count),
+            first_page_in_flight,
+        )
+    }) else {
+        return Refresh::Stale;
     };
     let window = load_consistent_project_window(data, Some(target)).await;
     let applied = this.update(cx, |sidebar, cx| {
@@ -168,6 +168,9 @@ async fn refresh_list(
         if let Ok(window) = window {
             sidebar.projects = window.projects;
             sidebar.next_offset = window.next_offset;
+            if first_page_in_flight {
+                cx.emit(SidebarEvent::ProjectListLoaded);
+            }
         } else {
             cx.emit(SidebarEvent::ProjectListFailed);
         }
@@ -312,6 +315,40 @@ mod tests {
                 item.role() == Some(gpui::Role::Button) && item.label() == Some("Add project")
             }));
         });
+    }
+
+    #[gpui::test]
+    async fn change_during_initial_page_load_refreshes_without_a_timer(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        crate::theme::prepare_test_app_context(test_cx);
+        let (_root, _store, runtime, executor, data) =
+            crate::runtime_data::test_support::decision_runtime_fixture();
+        let (sidebar, window) = test_cx.add_window_view(|_, _| Sidebar::new(Vec::new()));
+        let held = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+        window
+            .update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(data.host_data(), cx)));
+        let added = ProjectId::new();
+        executor
+            .block_on(runtime.create_project(
+                added,
+                "Added while loading".to_owned(),
+                std::env::temp_dir(),
+            ))
+            .expect("project is created");
+        window
+            .condition(&sidebar, |sidebar, _| sidebar.refreshing)
+            .await;
+        drop(held);
+        window
+            .condition(&sidebar, |sidebar, _| {
+                !sidebar.loading && sidebar.projects().iter().any(|project| project.id == added)
+            })
+            .await;
+        executor
+            .block_on(runtime.shutdown(ShutdownMode::Drain))
+            .expect("Runtime drains");
     }
 
     #[gpui::test]
