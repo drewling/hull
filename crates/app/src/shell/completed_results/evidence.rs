@@ -24,7 +24,6 @@ struct EvidenceRequestBinding {
     task: hull_core::TaskId,
     task_revision: u64,
     selection: WorkEvidenceArtifactSelection,
-    expected_offset: u64,
 }
 
 impl CompletedResults {
@@ -118,7 +117,6 @@ impl CompletedResults {
             task: item.task,
             task_revision: item.task_revision,
             selection,
-            expected_offset: cursor.as_ref().map_or(0, |cursor| cursor.byte_offset),
         };
         let expected_cursor = cursor.clone();
         let data = self.data.clone();
@@ -165,14 +163,9 @@ impl CompletedResults {
         }
         state.loading = false;
         match result {
-            Ok(hull_runtime::WorkEvidenceArtifactRead::Page(page)) => apply_evidence_page(
-                state,
-                page,
-                binding.selection,
-                binding.expected_offset,
-                expected_cursor,
-                utf8_carry,
-            ),
+            Ok(hull_runtime::WorkEvidenceArtifactRead::Page(page)) => {
+                apply_evidence_page(state, page, binding.selection, expected_cursor, utf8_carry)
+            }
             Ok(hull_runtime::WorkEvidenceArtifactRead::Unavailable(reason)) => {
                 clear_evidence_unavailable(state, reason)
             }
@@ -401,13 +394,10 @@ fn apply_evidence_page(
     state: &mut EvidenceArtifactContinuation,
     page: WorkEvidenceArtifactPage,
     selection: WorkEvidenceArtifactSelection,
-    expected_offset: u64,
     input_cursor: &Option<hull_core::WorkEvidenceArtifactCursor>,
     utf8_carry: Vec<u8>,
 ) {
-    if utf8_carry.len() > 3
-        || !evidence_page_is_consistent(state, &page, selection, expected_offset, input_cursor)
-    {
+    if utf8_carry.len() > 3 || !evidence_page_is_consistent(state, &page, selection, input_cursor) {
         clear_evidence_state(state, ContinuationError::Changed);
         return;
     }
@@ -480,7 +470,6 @@ fn evidence_page_is_consistent(
     state: &EvidenceArtifactContinuation,
     page: &WorkEvidenceArtifactPage,
     selection: WorkEvidenceArtifactSelection,
-    expected_offset: u64,
     input_cursor: &Option<hull_core::WorkEvidenceArtifactCursor>,
 ) -> bool {
     let Ok(page_len) = u64::try_from(page.bytes.len()) else {
@@ -490,7 +479,7 @@ fn evidence_page_is_consistent(
         return false;
     };
     page.selection == selection
-        && page.byte_offset == expected_offset
+        && page.byte_offset == input_cursor.as_ref().map_or(0, |cursor| cursor.byte_offset)
         && page.bytes.len() <= WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES as usize
         && state
             .total_bytes
