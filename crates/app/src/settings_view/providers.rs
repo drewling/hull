@@ -1,5 +1,5 @@
 use crate::theme::ActiveHullTheme as _;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, FocusHandle, ParentElement, Styled, Task, div, px};
 use gpui_component::button::Button;
@@ -28,8 +28,7 @@ use hull_runtime::{
 pub(super) struct ProviderProfiles {
     data: Option<RuntimeHostData>,
     rows: Vec<ProviderProfileRow>,
-    active_actions: HashMap<String, u64>,
-    next_action_id: u64,
+    active_actions: HashSet<String>,
     load_error: bool,
     route_management: RouteManagement,
 }
@@ -166,25 +165,7 @@ impl ProviderProfiles {
     }
 
     fn action_is_busy(&self, route_id: &str) -> bool {
-        self.active_actions.contains_key(route_id)
-    }
-
-    fn begin_action(&mut self, route_id: &str) -> Option<u64> {
-        if self.action_is_busy(route_id) {
-            return None;
-        }
-        self.next_action_id = self.next_action_id.wrapping_add(1).max(1);
-        let action_id = self.next_action_id;
-        self.active_actions.insert(route_id.to_owned(), action_id);
-        Some(action_id)
-    }
-
-    fn finish_action(&mut self, route_id: &str, action_id: u64) -> bool {
-        if self.active_actions.get(route_id) != Some(&action_id) {
-            return false;
-        }
-        self.active_actions.remove(route_id);
-        true
+        self.active_actions.contains(route_id)
     }
 
     fn render_runtime_unavailable(
@@ -358,11 +339,11 @@ impl ProviderProfiles {
         }
         let route_id = row.option.route_id.clone();
         let route_retry_focus = row.route_retry_focus.clone();
-        let Some(action_id) = self.begin_action(route_id.as_str()) else {
+        if !self.active_actions.insert(route_id.as_str().to_owned()) {
             return;
-        };
+        }
         let Some(row) = self.rows.get_mut(index) else {
-            self.finish_action(route_id.as_str(), action_id);
+            self.active_actions.remove(route_id.as_str());
             return;
         };
         row.busy = true;
@@ -375,7 +356,7 @@ impl ProviderProfiles {
             let observe_status = outcome.observe_status;
             let updated = this.update(cx, |view, cx| {
                 let profiles = &mut view.provider_profiles;
-                if !profiles.finish_action(route_id.as_str(), action_id) {
+                if !profiles.active_actions.remove(route_id.as_str()) {
                     return false;
                 }
                 let Some(index) = profiles
