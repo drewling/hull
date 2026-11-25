@@ -157,7 +157,7 @@ impl Runtime {
     /// The returned handle binds Add to the returned model list.
     ///
     /// # Errors
-    /// Returns an error when Runtime cannot admit the request or route settings cannot be read.
+    /// Returns an error when cancelled or route settings cannot be read.
     pub async fn preview_provider_route_models(
         &self,
         data_dir: &Path,
@@ -165,9 +165,6 @@ impl Runtime {
         input: ProviderRouteSetupInput,
         cancellation: CancellationToken,
     ) -> Result<ProviderRoutePreviewOutcome, HostProviderConfigError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
         if cancellation.is_cancelled() {
             return Err(HostProviderConfigError::Runtime(RuntimeError::Provider(
                 ProviderError::Cancelled,
