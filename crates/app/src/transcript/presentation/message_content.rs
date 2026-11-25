@@ -8,6 +8,27 @@ use gpui::prelude::*;
 use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
+gpui::actions!(
+    hull_code_view,
+    [ScrollLeft, ScrollRight, ScrollStart, ScrollEnd]
+);
+
+enum CodeScroll {
+    Left,
+    Right,
+    Start,
+    End,
+}
+
+pub(crate) fn code_scroll_bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("left", ScrollLeft, Some("TranscriptCode")),
+        gpui::KeyBinding::new("right", ScrollRight, Some("TranscriptCode")),
+        gpui::KeyBinding::new("home", ScrollStart, Some("TranscriptCode")),
+        gpui::KeyBinding::new("end", ScrollEnd, Some("TranscriptCode")),
+    ]
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::transcript) enum TranscriptSegment {
     Text(String),
@@ -290,8 +311,12 @@ fn render_code_viewport(
         } else {
             context.cx.hull_theme().border
         };
-        let scroll_handle = control.scroll.clone();
+        let left = control.scroll.clone();
+        let right = control.scroll.clone();
+        let start = control.scroll.clone();
+        let end = control.scroll.clone();
         viewport
+            .key_context("TranscriptCode")
             .track_scroll(&control.scroll)
             .track_focus(focus)
             .tab_stop(true)
@@ -301,8 +326,17 @@ fn render_code_viewport(
             .test_support()
             .border_1()
             .border_color(border_color)
-            .on_key_down(move |event, window, cx| {
-                scroll_code_viewport(event, &scroll_handle, window, cx);
+            .on_action(move |_: &ScrollLeft, window, cx| {
+                scroll_code_viewport(&left, CodeScroll::Left, window, cx);
+            })
+            .on_action(move |_: &ScrollRight, window, cx| {
+                scroll_code_viewport(&right, CodeScroll::Right, window, cx);
+            })
+            .on_action(move |_: &ScrollStart, window, cx| {
+                scroll_code_viewport(&start, CodeScroll::Start, window, cx);
+            })
+            .on_action(move |_: &ScrollEnd, window, cx| {
+                scroll_code_viewport(&end, CodeScroll::End, window, cx);
             })
             .child(code)
             .into_any_element()
@@ -313,48 +347,46 @@ fn render_code_viewport(
 }
 
 fn scroll_code_viewport(
-    event: &gpui::KeyDownEvent,
     scroll: &ScrollHandle,
+    direction: CodeScroll,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
     let max_offset = scroll.max_offset().x;
     if max_offset <= px(0.) {
+        cx.propagate();
         return;
     }
     let current = scroll.offset();
-    let Some(next_x) = next_code_scroll_offset(
-        event.keystroke.key.as_str(),
+    let next_x = next_code_scroll_offset(
+        direction,
         current.x,
         max_offset,
         px(crate::theme::BODY_SIZE * 4.),
-    ) else {
-        return;
-    };
+    );
     scroll.set_offset(point(next_x, current.y));
     window.prevent_default();
     cx.stop_propagation();
 }
 
 fn next_code_scroll_offset(
-    key: &str,
+    direction: CodeScroll,
     current: gpui::Pixels,
     max_offset: gpui::Pixels,
     step: gpui::Pixels,
-) -> Option<gpui::Pixels> {
+) -> gpui::Pixels {
     let leftmost = -max_offset;
-    match key {
-        "left" => {
+    match direction {
+        CodeScroll::Left => {
             let next = current + step;
-            Some(if next > px(0.) { px(0.) } else { next })
+            if next > px(0.) { px(0.) } else { next }
         }
-        "right" => {
+        CodeScroll::Right => {
             let next = current - step;
-            Some(if next < leftmost { leftmost } else { next })
+            if next < leftmost { leftmost } else { next }
         }
-        "home" => Some(px(0.)),
-        "end" => Some(leftmost),
-        _ => None,
+        CodeScroll::Start => px(0.),
+        CodeScroll::End => leftmost,
     }
 }
 

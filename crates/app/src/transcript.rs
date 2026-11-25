@@ -36,6 +36,7 @@ use std::{
 use tokio::sync::broadcast;
 
 pub(crate) use self::navigator::navigator_bindings;
+pub(crate) use self::presentation::code_scroll_bindings;
 use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
