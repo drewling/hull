@@ -26,7 +26,6 @@ impl Runtime {
         selection: WorkEvidenceArtifactSelection,
         cursor: Option<WorkEvidenceArtifactCursor>,
     ) -> Result<WorkEvidenceArtifactRead, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let authorized_projects = context.authorized_projects.clone();
         let authorization = self
             .store_call(move |store| {

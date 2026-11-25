@@ -2839,10 +2839,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         let shutdown = runtime.shutdown(ShutdownMode::Drain);
         tokio::pin!(shutdown);
         assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-        assert!(matches!(
-            runtime.away_policy().await,
-            Err(hull_runtime::RuntimeError::ShuttingDown)
-        ));
         release.notify_one();
         turn.await.unwrap().unwrap();
         shutdown.await.unwrap();
@@ -2959,10 +2955,6 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-    assert!(matches!(
-        runtime.away_policy().await,
-        Err(hull_runtime::RuntimeError::ShuttingDown)
-    ));
     transition.await.unwrap();
     shutdown.await.unwrap();
     drop(store);

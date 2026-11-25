@@ -70,7 +70,6 @@ impl Runtime {
         if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
             return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
         }
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.project_completed_work(project, limit, offset))
             .await
     }
@@ -87,7 +86,6 @@ impl Runtime {
         &self,
         project: ProjectId,
     ) -> Result<ProjectActiveWorkSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.project_active_work_snapshot_admitted(project).await
     }
 
