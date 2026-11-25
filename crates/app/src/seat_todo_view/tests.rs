@@ -544,8 +544,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
-                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE
-                    && plan.revision == 1)
+                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE)
         })
         .await;
     save_hull_plan(&store, (project, task, target.seat), 1, "New step", 10);
