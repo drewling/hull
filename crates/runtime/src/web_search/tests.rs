@@ -1,6 +1,12 @@
-use super::{DEFAULT_COOLDOWN, WebSearchTool, provider_rate_limit_delay, retry_after, tool_schema};
+use super::{
+    DEFAULT_COOLDOWN, ProviderKind, SearchFailure, SearchProvider, WebSearchTool,
+    provider_rate_limit_delay, retry_after, tool_schema,
+};
 use hull_core::{ContentHash, ToolSchema};
-use hull_providers::ProviderError;
+use hull_providers::{
+    Provider, ProviderError, ProviderFuture, ProviderRequest, ProviderSearchResult, ProviderStream,
+    Route,
+};
 use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
 use std::{
     collections::HashMap,
@@ -8,6 +14,66 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+struct RefusingProvider;
+
+impl Provider for RefusingProvider {
+    fn native_web_search_provider(&self, _: &Route) -> Option<&'static str> {
+        Some("refusing")
+    }
+
+    fn native_web_search(
+        &self,
+        _: &Route,
+        _: &str,
+        _: usize,
+        _: CancellationToken,
+    ) -> ProviderFuture<'_, Result<Vec<ProviderSearchResult>, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Refused) })
+    }
+
+    fn stream(
+        &self,
+        _: ProviderRequest,
+        _: CancellationToken,
+    ) -> ProviderFuture<'_, Result<ProviderStream, ProviderError>> {
+        Box::pin(async { Err(ProviderError::Refused) })
+    }
+}
+
+#[tokio::test]
+async fn native_refusal_stops_search_before_fallback() {
+    let schema = tool_schema();
+    let tool = WebSearchTool {
+        schema: ToolSchema {
+            name: "web_search".into(),
+            version: 1,
+            schema_hash: ContentHash::sha256(schema.to_string().as_bytes()),
+            schema,
+        },
+        client: reqwest::Client::builder().build(),
+        providers: vec![SearchProvider {
+            kind: ProviderKind::Exa,
+            key: None,
+        }],
+        configuration_error: false,
+        cooldowns: Arc::new(Mutex::new(HashMap::new())),
+    };
+    let route = Route::new(
+        "test".into(),
+        "test".into(),
+        "https://example.invalid",
+        "test",
+        None,
+    );
+    let native = crate::NativeSearchContext::new(Arc::new(RefusingProvider), route).unwrap();
+    assert!(matches!(
+        tool.search_routes("query", 8, &CancellationToken::new(), Some(&native))
+            .await,
+        Err(SearchFailure::Refused)
+    ));
+}
 
 #[test]
 fn retry_after_preserves_numeric_and_date_delays_and_defaults_invalid_values() {
