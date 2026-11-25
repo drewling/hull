@@ -1271,7 +1271,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
                 && view
                     .attachment
                     .as_ref()
-                    .is_some_and(|attachment| attachment.contents == "keep this draft")
+                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == "keep this draft"))
         })
         .await;
     assert!(
@@ -1349,7 +1349,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         let attachment = view.attachment.as_ref().expect("selected file");
         assert_eq!(attachment.display_name, "notes.rs");
-        assert_eq!(attachment.contents, file_text);
+        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1410,10 +1410,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(!view.attachment_error_retry);
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1437,12 +1434,9 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         assert_eq!(
             view.attachment_error.as_deref(),
-            Some("File must be UTF-8 text.")
+            Some("Choose a UTF-8 text file or a PNG image.")
         );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1460,10 +1454,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             view.attachment_error.as_deref(),
             Some("Couldn't read file. Try again.")
         );
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1475,10 +1466,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert_eq!(
-            view.attachment.as_ref().map(|file| file.contents.as_str()),
-            Some(file_text)
-        );
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1544,6 +1532,85 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     assert!(!user_messages[0].contains(file_path.to_string_lossy().as_ref()));
     fixture.assert_provider_received_attachment(&file_path, user_messages[0]);
     assert_eq!(std::fs::read_to_string(&file_path).unwrap(), file_text);
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (target, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    let path = fixture.root.path().join("image.png");
+    let bytes = b"\x89PNG\r\n\x1a\nimage";
+    std::fs::write(&path, bytes).unwrap();
+    select_attachment_path(window, Some(path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    assert!(fixture.provider.requests(|requests| requests.is_empty()));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("image enables Send");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            !view.composer_sending && view.attachment.is_none()
+        })
+        .await;
+    window
+        .condition(&view, |_, _| fixture.provider.request_count() > 0)
+        .await;
+    let artifact = fixture
+        .provider
+        .requests(|requests| {
+            requests
+                .iter()
+                .flat_map(|request| &request.messages)
+                .flat_map(|message| message.content())
+                .find_map(|block| match block {
+                    hull_core::ContentBlock::Image { artifact } => Some(artifact.clone()),
+                    _ => None,
+                })
+        })
+        .expect("provider received image reference");
+    assert_eq!(artifact.media_type.as_deref(), Some("image/png"));
+    assert_eq!(
+        std::fs::read(
+            fixture
+                .root
+                .path()
+                .join("artifacts")
+                .join(artifact.path.as_str())
+        )
+        .unwrap(),
+        bytes
+    );
+    assert_eq!(
+        fixture
+            .executor
+            .block_on(fixture.data.load_seat_transcript_runs(target))
+            .unwrap()
+            .len(),
+        1
+    );
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

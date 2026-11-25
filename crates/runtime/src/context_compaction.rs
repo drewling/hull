@@ -72,6 +72,7 @@ pub(super) struct CountRequest {
     pub tools: Vec<ToolSchema>,
     pub max_output_tokens: Option<u32>,
     pub effort: Option<ProviderEffort>,
+    pub images: Vec<(hull_core::ArtifactRef, Vec<u8>)>,
 }
 
 /// Uses the adapter's provider-side counter for the exact submitted request shape. Unsupported or
@@ -87,7 +88,8 @@ pub(super) async fn count_request_input(
         count.tools,
         count.max_output_tokens,
     )
-    .with_effort(count.effort);
+    .with_effort(count.effort)
+    .with_images(count.images);
     let result = tokio::select! {
         () = cancellation.cancelled() => return Err(RuntimeError::Provider(ProviderError::Cancelled)),
         result = count.adapter.count_input_tokens(request, cancellation.clone()) => result,
@@ -335,6 +337,10 @@ impl Runtime {
         } = request;
         let request_messages = build_summary_request(&older, what_to_keep.as_deref())
             .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
+        let images = self
+            .load_image_attachments(&request_messages)
+            .await
+            .map_err(|error| Box::new(SummaryFailure { error, usage: None }))?;
         let Some(request_tokens) = count_request_input(
             CountRequest {
                 adapter: adapter.clone(),
@@ -343,6 +349,7 @@ impl Runtime {
                 tools: Vec::new(),
                 max_output_tokens: Some(limits.summary_output.min(limits.max_output)),
                 effort,
+                images,
             },
             cancellation.clone(),
         )
@@ -434,11 +441,13 @@ fn build_summary_request(
             text: summary_instruction(what_to_keep),
         }],
     );
-    let source = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text { text: history }],
+    let mut content = vec![ContentBlock::Text { text: history }];
+    content.extend(
+        crate::transcript_artifacts::image_artifacts(older)
+            .into_iter()
+            .map(|artifact| ContentBlock::Image { artifact }),
     );
+    let source = Message::new(MessageId::new(), Role::User, content);
     Ok(vec![instruction, source])
 }
 

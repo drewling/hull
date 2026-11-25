@@ -205,6 +205,13 @@ impl SeatView {
             attachment_name: attachment
                 .as_ref()
                 .map(|attachment| attachment.display_name.clone()),
+            attachment_disclosure: attachment.as_ref().and_then(|attachment| {
+                matches!(
+                    &attachment.contents,
+                    crate::runtime_data::AttachmentContent::Image { .. }
+                )
+                .then_some("Images up to 5 MiB are sent to your provider when you send.")
+            }),
             attachment_busy: self.attachment_task.is_some(),
             attachment_error: self.attachment_error.clone(),
             attachment_error_retry: self.attachment_error_retry,

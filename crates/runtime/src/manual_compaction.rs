@@ -156,6 +156,7 @@ impl Runtime {
         &self,
         input: CompactionPrefixInput<'_>,
     ) -> Result<Vec<Message>, RuntimeError> {
+        let images = self.load_image_attachments(&input.history).await?;
         let (older, _) = split_for_compaction(
             SplitRequest {
                 count: CountRequest {
@@ -167,6 +168,7 @@ impl Runtime {
                         input.limits.summary_output.min(input.limits.max_output),
                     ),
                     effort: input.effort,
+                    images,
                 },
                 protected_context: Vec::new(),
                 history: input.history.clone(),

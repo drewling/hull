@@ -9,11 +9,71 @@ use hull_store::ChatHistory;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     path::Path,
 };
 
 impl Runtime {
+    /// Stores a PNG attachment for a user message.
+    ///
+    /// # Errors
+    /// Returns an error if the image is invalid, exceeds 5 MiB, or cannot be stored.
+    pub async fn write_image_attachment(
+        &self,
+        bytes: Vec<u8>,
+        media_type: String,
+    ) -> Result<ArtifactRef, RuntimeError> {
+        let valid = media_type == "image/png" && bytes.starts_with(b"\x89PNG\r\n\x1a\n");
+        if !valid || bytes.len() > 5 * 1024 * 1024 {
+            return Err(RuntimeError::ArtifactWrite);
+        }
+        let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
+            .map_err(artifact_write_cause)?;
+        let content_hash = ContentHash::sha256(&bytes);
+        let full_path = self.inner.artifact_root.join(path.as_str());
+        self.blocking_call(move || write_artifact(&full_path, &bytes))
+            .await?;
+        Ok(ArtifactRef {
+            path,
+            content_hash,
+            media_type: Some(media_type),
+            integrity_commitment: None,
+        })
+    }
+
+    pub(super) async fn load_image_attachments(
+        &self,
+        messages: &[Message],
+    ) -> Result<Vec<(ArtifactRef, Vec<u8>)>, RuntimeError> {
+        let artifacts = image_artifacts(messages);
+        if artifacts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            artifacts
+                .into_iter()
+                .map(|artifact| {
+                    if artifact.media_type.as_deref() != Some("image/png") {
+                        return Err(RuntimeError::ArtifactWrite);
+                    }
+                    let file = crate::workflows::open_artifact_file(&root, &artifact)?;
+                    let mut bytes = Vec::new();
+                    file.take((5 * 1024 * 1024 + 1) as u64)
+                        .read_to_end(&mut bytes)
+                        .map_err(artifact_write_cause)?;
+                    if bytes.len() > 5 * 1024 * 1024
+                        || ContentHash::sha256(&bytes) != artifact.content_hash
+                    {
+                        return Err(RuntimeError::ArtifactWrite);
+                    }
+                    Ok((artifact, bytes))
+                })
+                .collect()
+        })
+        .await
+    }
+
     pub(super) async fn load_completed_chat_history(
         &self,
         project: ProjectId,
@@ -183,9 +243,7 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
                 ContentBlock::Text { .. } | ContentBlock::ToolCall(_) => None,
             };
             if let Some(artifact) = artifact
-                && !artifacts.iter().any(|existing| {
-                    existing.path == artifact.path && existing.content_hash == artifact.content_hash
-                })
+                && !artifacts.contains(artifact)
             {
                 artifacts.push(artifact.clone());
             }

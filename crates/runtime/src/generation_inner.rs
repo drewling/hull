@@ -230,6 +230,7 @@ impl Runtime {
                         todo_nudge.as_ref(),
                     );
                     conversation.clone_from(&full_projection);
+                    let images = self.load_image_attachments(&conversation).await?;
                     let has_existing_summary = prompt_history
                         .iter()
                         .any(|message| message.covered_up_to().is_some());
@@ -241,6 +242,7 @@ impl Runtime {
                             tools: call_tools.clone(),
                             max_output_tokens: call_output_tokens,
                             effort,
+                            images: images.clone(),
                         },
                         cancellation.clone(),
                     )
@@ -265,6 +267,7 @@ impl Runtime {
                                         tools: call_tools.clone(),
                                         max_output_tokens: call_output_tokens,
                                         effort,
+                                        images: images.clone(),
                                     },
                                     protected_context: protected_context.clone(),
                                     history: compaction_history.clone(),
@@ -359,6 +362,7 @@ impl Runtime {
                                     tools: call_tools.clone(),
                                     max_output_tokens: call_output_tokens,
                                     effort,
+                                    images: images.clone(),
                                 },
                                 cancellation.clone(),
                             )

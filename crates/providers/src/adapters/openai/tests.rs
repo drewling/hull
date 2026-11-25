@@ -272,6 +272,31 @@ async fn streams_text_usage_and_bearer_auth_from_local_fixture() {
 }
 
 #[test]
+fn user_image_is_sent_as_a_data_url() {
+    let bytes = b"image bytes".to_vec();
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("images/test.png").unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("image/png".into()),
+        integrity_commitment: None,
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Image {
+            artifact: artifact.clone(),
+        }],
+    );
+    let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
+        .with_images(vec![(artifact, bytes)]);
+    let body = super::request_body(&request, false).unwrap();
+    assert_eq!(
+        body["input"][0]["content"][0]["image_url"],
+        "data:image/png;base64,aW1hZ2UgYnl0ZXM="
+    );
+}
+
+#[test]
 fn tool_result_reuses_the_native_provider_call_id() {
     let internal_id = ToolCallId::new();
     let native_id = ProviderCallId::new("call_native_123").expect("valid provider call ID");
