@@ -2,7 +2,7 @@ use super::{
     RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
 };
 use hull_core::{Message, MessageId, Role, RunId, ViewError};
-use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
+use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
 use tokio::sync::oneshot;
 
 type StartedSeatMessage =
@@ -164,8 +164,7 @@ impl super::RuntimeHostData {
                     .send_to_seat_with_cancellation(input, cancellation.clone())
                     .await
                 {
-                    Ok(SeatMessageDelivery::Submitted { handle, .. })
-                    | Ok(SeatMessageDelivery::Queued { handle, .. }) => (
+                    Ok(handle) => (
                         handle.admitted,
                         handle.completion,
                         RunProvisionalReceiver::PerRun(handle.deltas),

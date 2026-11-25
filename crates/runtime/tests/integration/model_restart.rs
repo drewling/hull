@@ -7,8 +7,7 @@ use hull_core::{
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, HostProviderRouteSettings, ProviderRegistration, Runtime,
-    SeatMessageDelivery, SeatMessageExecution, ShutdownMode, ToolRegistration,
-    testing::ScriptedProvider,
+    SeatMessageExecution, ShutdownMode, ToolRegistration, testing::ScriptedProvider,
 };
 use hull_store::Store;
 use tokio::sync::Notify;
@@ -134,10 +133,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         )
         .await
         .unwrap();
-    let duplicate_started = match duplicate {
-        hull_runtime::SeatMessageDelivery::Submitted { handle, .. }
-        | hull_runtime::SeatMessageDelivery::Queued { handle, .. } => handle.admitted.await,
-    };
+    let duplicate_started = duplicate.admitted.await;
     assert!(
         matches!(
             duplicate_started,
@@ -169,10 +165,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         )
         .await
         .unwrap();
-    let next_started = match next_delivery {
-        hull_runtime::SeatMessageDelivery::Submitted { handle, .. }
-        | hull_runtime::SeatMessageDelivery::Queued { handle, .. } => handle.admitted.await,
-    };
+    let next_started = next_delivery.admitted.await;
     next_started.unwrap().unwrap();
     assert_eq!(
         reopened
@@ -588,16 +581,10 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
         )
         .await
         .unwrap();
-    let SeatMessageDelivery::Queued { handle, .. } = queued else {
-        panic!("second message must be queued");
-    };
-    let admitted = handle.admitted;
-    let completion = handle.completion;
+    let admitted = queued.admitted;
+    let completion = queued.completion;
     release.notify_one();
-    assert!(matches!(
-        first.await.unwrap().unwrap(),
-        SeatMessageDelivery::Submitted { .. }
-    ));
+    let _first_handle = first.await.unwrap().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), admitted)
         .await
         .unwrap()
@@ -1181,11 +1168,8 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         )
         .await
         .unwrap();
-    let SeatMessageDelivery::Queued { handle, .. } = queued else {
-        panic!("message should queue behind active turn");
-    };
-    let queued_started = handle.admitted;
-    let mut completion = handle.completion;
+    let queued_started = queued.admitted;
+    let mut completion = queued.completion;
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
