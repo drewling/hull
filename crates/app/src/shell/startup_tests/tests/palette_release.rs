@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, SetPresenceInput};
+use hull_core::{Actor, AnswerOrigin, AwayIntervalId, PresenceMode, SetPresenceInput};
 use hull_runtime::ShutdownMode;
 
 #[gpui::test]
@@ -18,7 +18,6 @@ async fn palette_selection_release_does_not_consume_a_later_correction_enter(
         let policy = runtime.away_policy().await.unwrap();
         runtime
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::System,
                 expected_revision: policy.revision,
                 mode: PresenceMode::Away,

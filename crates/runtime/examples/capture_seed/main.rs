@@ -9,7 +9,7 @@ mod root_preflight;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AttemptId, AwayIntervalId, BlockedWorkContext, CommandId, ContentBlock, ContentHash,
+    Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, ContentHash,
     CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
     DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
@@ -373,7 +373,6 @@ fn set_presence(
 ) -> Result<AwayIntervalId, Box<dyn std::error::Error>> {
     let interval = interval.unwrap_or_else(AwayIntervalId::new);
     store.set_presence(SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::User,
         expected_revision: store.away_policy()?.revision,
         mode,

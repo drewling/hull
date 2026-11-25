@@ -527,7 +527,6 @@ async fn project_chat_question_is_answered_and_continued_once_while_away() {
     garden
         .runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,

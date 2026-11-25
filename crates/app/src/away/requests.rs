@@ -2,7 +2,7 @@ use super::*;
 #[cfg(feature = "offscreen-capture")]
 use gpui::BorrowAppContext as _;
 use gpui::{AsyncApp, WeakEntity};
-use hull_core::{Actor, AwayBriefing, CommandId, SetPresenceInput};
+use hull_core::{Actor, AwayBriefing, SetPresenceInput};
 
 /// Where a read chain starts; each stage hands the next one its input.
 pub(super) enum Stage {
@@ -57,7 +57,6 @@ impl AwayView {
             return;
         };
         let input = SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,
