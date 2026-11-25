@@ -44,21 +44,12 @@ impl RuntimeHostData {
     }
 
     pub async fn load_away_policy(&self) -> Result<AwayPolicy, AwayDataError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.away_policy().await
-            })
-            .await
-            .map_err(|error| {
-                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
-            })?
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
+        Ok(self
+            .run_on_executor(
+                async move { runtime.away_policy().await.map_err(ProjectLoadError::from) },
+            )
+            .await?)
     }
 
     pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), AwayDataError> {
@@ -82,21 +73,15 @@ impl RuntimeHostData {
     pub async fn load_latest_returned_away_interval(
         &self,
     ) -> Result<Option<AwayInterval>, AwayDataError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.latest_returned_away_interval().await
+        Ok(self
+            .run_on_executor(async move {
+                runtime
+                    .latest_returned_away_interval()
+                    .await
+                    .map_err(ProjectLoadError::from)
             })
-            .await
-            .map_err(|error| {
-                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
-            })?
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
+            .await?)
     }
 
     pub async fn load_away_briefing(
@@ -104,21 +89,15 @@ impl RuntimeHostData {
         context: DecisionReadContext,
         interval: hull_core::AwayIntervalId,
     ) -> Result<AwayBriefing, AwayDataError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.away_briefing(&context, interval).await
+        Ok(self
+            .run_on_executor(async move {
+                runtime
+                    .away_briefing(&context, interval)
+                    .await
+                    .map_err(ProjectLoadError::from)
             })
-            .await
-            .map_err(|error| {
-                AwayDataError::ProjectData(ProjectLoadError::TaskFailed(Arc::new(error)))
-            })?
-            .map_err(|error| AwayDataError::ProjectData(ProjectLoadError::from(error)))
+            .await?)
     }
 
     pub async fn load_away_decision_context(&self) -> Result<DecisionReadContext, AwayDataError> {
