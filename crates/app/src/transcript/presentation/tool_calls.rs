@@ -329,7 +329,17 @@ fn send_message_summary(
     success: Option<&serde_json::Value>,
     failure: Option<&str>,
 ) -> Option<(String, Option<String>)> {
-    let recipient = clean_tool_text(arguments.get("to")?, 48)?;
+    let recipient = arguments
+        .get("to")
+        .and_then(|value| clean_tool_text(value, 48))
+        .or_else(|| {
+            let message = success?.as_str()?;
+            let name = message
+                .strip_prefix("Message accepted for delivery to ")?
+                .split_once(" (seat ")?
+                .0;
+            clean_tool_text(&serde_json::Value::String(name.to_owned()), 48)
+        })?;
     let state = match (failure, success) {
         (Some(reason), _) => Some(format!("Couldn't send: {reason}")),
         (None, Some(serde_json::Value::String(message))) => Some(
