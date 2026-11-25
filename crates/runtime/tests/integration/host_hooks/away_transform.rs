@@ -96,7 +96,6 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),

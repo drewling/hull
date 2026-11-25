@@ -59,7 +59,6 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: garden.lead,
                 message: message("Create one pod, then pause"),
                 execution: execution(source_run),
@@ -136,7 +135,6 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: garden.lead,
                 message: message("Continue with the remaining work"),
                 execution: execution(next_run),
@@ -223,7 +221,6 @@ async fn ask_from_project_chat(garden: &Garden, task: TaskId) -> hull_core::Deci
         .runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: garden.lead,
                 message: Message::new(
                     MessageId::new(),

@@ -1,6 +1,6 @@
 use super::{ToolBackend, ToolRegistration, schema, tool_error};
 use crate::{
-    CommandId, ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
+    ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
     ToolExecutionContext,
 };
 use hull_core::CreateWorkInput;
@@ -412,7 +412,6 @@ impl Runtime {
             None => self.hull_lead_execution(run)?,
         };
         let input = DeliverSeatMessageInput {
-            command_id: CommandId::from_uuid(uuid::Uuid::new_v5(&id.as_uuid(), b"deliver")),
             seat,
             message: initial_message,
             execution,

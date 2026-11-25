@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId, TaskId,
 };
 use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -58,7 +57,6 @@ fn runtime(
 
 fn message(run: RunId, seat: SeatId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat,
         message: Message::new(
             MessageId::new(),

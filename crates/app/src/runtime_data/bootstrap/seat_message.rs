@@ -1,7 +1,7 @@
 use super::{
     RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
 };
-use hull_core::{AttemptId, CommandId, Message, MessageId, Role, RunId, ViewError};
+use hull_core::{AttemptId, Message, MessageId, Role, RunId, ViewError};
 use hull_runtime::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
 use tokio::sync::oneshot;
 
@@ -59,7 +59,6 @@ impl RuntimeProjectData {
             .map_err(|_| "Hull stopped before the message could be prepared.".to_owned())?
             .map_err(|_| "The seat task could not be loaded. Refresh and try again.".to_owned())?;
         let input = DeliverSeatMessageInput {
-            command_id: CommandId::new(),
             seat: seat.seat,
             message,
             execution: SeatMessageExecution {
@@ -99,7 +98,6 @@ impl super::RuntimeHostData {
                     .resolve_seat_route(target.seat)
                     .await?;
                 self.dispatch_seat_message(DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: target.seat,
                     message: Message::new(MessageId::new(), Role::User, message_blocks(None, text)),
                     execution: SeatMessageExecution {

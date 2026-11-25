@@ -76,7 +76,6 @@ async fn ask_while_away(runtime: &hull_runtime::Runtime) -> DecisionId {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
