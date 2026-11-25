@@ -7,6 +7,7 @@ mod history;
 mod navigator;
 mod presentation;
 mod questions;
+mod scroll_motion;
 #[cfg(test)]
 mod scroll_tests;
 mod toolbar;
@@ -73,6 +74,7 @@ pub(crate) struct TranscriptView {
     pending_run_refresh: Option<RunId>,
     history_reload_pending: bool,
     list: ListState,
+    scroll_motion: scroll_motion::ScrollMotion,
     navigator: navigator::NavigatorState,
     load_task: Option<Task<()>>,
     error: Option<&'static str>,
@@ -485,6 +487,7 @@ impl TranscriptView {
             pending_run_refresh: None,
             history_reload_pending: false,
             list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            scroll_motion: scroll_motion::ScrollMotion::default(),
             navigator: navigator::NavigatorState::new(cx),
             load_task: None,
             error: (!selection_matches)
@@ -506,7 +509,9 @@ impl TranscriptView {
         };
         view.list.set_follow_mode(FollowMode::Tail);
         let weak = cx.entity().downgrade();
+        let scroll_motion = view.scroll_motion.clone();
         view.list.set_scroll_handler(move |_, _, cx| {
+            scroll_motion.cancel();
             // The callback holds the list borrow and reports the pre-scroll visible range.
             // Read the updated top after it returns before loading older history.
             let weak = weak.clone();
@@ -545,6 +550,7 @@ impl TranscriptView {
             return;
         }
 
+        self.scroll_motion.cancel();
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -642,6 +648,7 @@ impl TranscriptView {
         initial_attempt: AttemptId,
         cx: &mut Context<Self>,
     ) {
+        self.scroll_motion.cancel();
         self.load_task = None;
         let canceled_first_pages: Vec<_> = self
             .loaded_runs
