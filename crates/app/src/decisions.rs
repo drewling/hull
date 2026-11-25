@@ -650,31 +650,6 @@ impl InboxState {
         Some(input)
     }
 
-    pub fn finish_retry_check_failed(
-        &mut self,
-        decision: DecisionId,
-        request: CommandId,
-        command: CommandId,
-        status: String,
-    ) -> bool {
-        if self.reconciling != Some((decision, request)) {
-            return false;
-        }
-        self.reconciling = None;
-        self.reconciliation_unknown.remove(&decision);
-        self.preserve_selected_load = None;
-        self.finish_answer_with_status(command, status)
-    }
-
-    pub fn cancel_pending_answer(&mut self, command: CommandId, status: String) -> bool {
-        let Some(decision) = self.finish_answer_attempt(command) else {
-            return false;
-        };
-        self.pending_answer = None;
-        self.pending_answer_receipt = None;
-        self.set_answer_status(decision, status);
-        true
-    }
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
     /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
     pub fn finish_rejected_answer(&mut self, command: CommandId, reason: AnswerRejection) -> bool {
