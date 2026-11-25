@@ -41,6 +41,29 @@ impl Runtime {
         Ok(())
     }
 
+    /// Creates work and pins its authored message before it can be started.
+    ///
+    /// # Errors
+    /// Returns an error if work or its execution input cannot be saved.
+    pub async fn create_work_with_message(
+        &self,
+        input: hull_core::CreateWorkInput,
+        message: Message,
+    ) -> Result<(), RuntimeError> {
+        let project = input.scope.project();
+        let task = input.task;
+        self.create_work(input).await?;
+        let work = self.work_snapshot(project, task, 100).await?;
+        if work.execution_input.is_none() {
+            let artifact = self
+                .write_work_execution_input_artifact(project, task, vec![message])
+                .await?;
+            self.set_work_execution_input(project, task, 0, artifact)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Reads a bounded live page of project tasks and coherent total/pending counts.
     ///
     /// Pages are independent snapshots; concurrent writes may change later pages.
