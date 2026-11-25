@@ -25,6 +25,16 @@ pub struct CreateProjectLeadWorkInput {
     pub wake: WakeId,
 }
 
+/// Failure reported when a durable wake cannot be delivered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeFailure {
+    Transient,
+    TargetUnavailable,
+    StaleOwner,
+    Cancelled,
+}
+
 /// Why a durable continuation cannot be dispatched.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
