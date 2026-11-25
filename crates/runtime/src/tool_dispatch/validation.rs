@@ -18,18 +18,6 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
-        ToolBackend::BoundedProcess {
-            project,
-            max_input_bytes,
-            ..
-        } => {
-            let input = call.arguments()["input"].as_str();
-            if scoped(*project) && input.is_some_and(|value| value.len() <= *max_input_bytes) {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
-        }
         ToolBackend::Mcp { project, .. }
         | ToolBackend::ProjectCreateSeat { project }
         | ToolBackend::ProjectRenameSeat { project }
