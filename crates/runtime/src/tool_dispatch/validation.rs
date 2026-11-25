@@ -79,7 +79,6 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::Mcp { project, .. }
         | ToolBackend::ProjectCreateSeat { project }
-        | ToolBackend::ProjectRenamePod { project }
         | ToolBackend::ProjectRenameSeat { project }
         | ToolBackend::ProjectSetSeatPod { project }
         | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }

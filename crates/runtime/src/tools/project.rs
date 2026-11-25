@@ -338,10 +338,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectRenamePod { project },
+        Self::new(std::sync::Arc::new(super::RenamePodTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers the project-scoped team command for renaming a seat.
