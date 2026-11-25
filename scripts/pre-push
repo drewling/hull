@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# One command before pushing: fmt, clippy and tests for only the crates your branch changed.
+# Fast pre-push: fmt + cargo check for only the crates your branch changed. Clippy, nextest and the full test
+# compile run once on the merge train's CI, so seats don't duplicate them (the shared Mac is the bottleneck).
+# Run a single test you care about yourself: cargo nextest run -p hull-<crate> <filter>
 # Usage: scripts/pre-push   (set CARGO_TARGET_DIR to your seat's target dir first)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,5 +11,4 @@ cargo fmt --all -- --check
 [ -z "$crates" ] && { echo "no crate changes"; exit 0; }
 pkgs=(); for c in $crates; do pkgs+=(-p "hull-$c"); done
 echo "checking: $crates"
-nice -n 10 cargo clippy --locked "${pkgs[@]}" --all-targets -- -D warnings
-nice -n 10 cargo nextest run --locked "${pkgs[@]}" --profile ci
+nice -n 10 cargo check --locked "${pkgs[@]}" --all-targets
