@@ -467,7 +467,7 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
             ToolRegistration::project_file_write(project, &root),
             ToolRegistration::project_apply_patch(project, &root),
             ToolRegistration::project_file_read(project, &root),
-            ToolRegistration::project_shell(),
+            ToolRegistration::project_shell(project),
             ToolRegistration::project_grep(project, &root),
             ToolRegistration::project_glob(project, &root),
         ],
