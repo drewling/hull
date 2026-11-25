@@ -44,7 +44,7 @@ fn text_attachments_reject_non_utf8_and_non_files() {
 }
 
 #[test]
-fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
+fn image_attachments_accept_png_with_a_five_mib_limit() {
     let directory = tempfile::tempdir().unwrap();
     let png = directory.path().join("image.png");
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -58,8 +58,9 @@ fn image_attachments_accept_png_and_jpeg_with_a_five_mib_limit() {
     assert_eq!(read_attachment(&png), Err(AttachmentError::ImageTooLarge));
     let jpeg = directory.path().join("image.jpg");
     std::fs::write(&jpeg, [0xff, 0xd8, 0xff, 0]).unwrap();
-    assert!(
-        matches!(read_attachment(&jpeg).unwrap().contents, AttachmentContent::Image { media_type, .. } if media_type == "image/jpeg")
+    assert_eq!(
+        read_attachment(&jpeg),
+        Err(AttachmentError::UnsupportedFile)
     );
 }
 

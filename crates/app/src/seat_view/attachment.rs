@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 use gpui::{Context, PathPromptOptions, Window};
 
@@ -16,7 +16,7 @@ pub(super) enum AttachmentError {
 impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::UnsupportedFile => "Choose a UTF-8 text file or a PNG or JPEG image.",
+            Self::UnsupportedFile => "Choose a UTF-8 text file or a PNG image.",
             Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
             Self::ReadFailed => "Couldn't read file. Try again.",
         }
@@ -24,29 +24,33 @@ impl AttachmentError {
 }
 
 pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
-    if !std::fs::metadata(path)
+    let mut file = File::open(path).map_err(|_| AttachmentError::ReadFailed)?;
+    if !file
+        .metadata()
         .map_err(|_| AttachmentError::ReadFailed)?
         .is_file()
     {
         return Err(AttachmentError::ReadFailed);
     }
-    let bytes = std::fs::read(path).map_err(|_| AttachmentError::ReadFailed)?;
-    let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some("image/jpeg")
-    } else {
-        None
-    };
-    let contents = if let Some(media_type) = media_type {
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(8)
+        .read_to_end(&mut bytes)
+        .map_err(|_| AttachmentError::ReadFailed)?;
+    let contents = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        file.take((5 * 1024 * 1024 - 8 + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| AttachmentError::ReadFailed)?;
         if bytes.len() > 5 * 1024 * 1024 {
             return Err(AttachmentError::ImageTooLarge);
         }
         AttachmentContent::Image {
-            media_type: media_type.to_owned(),
+            media_type: "image/png".to_owned(),
             bytes,
         }
     } else {
+        file.read_to_end(&mut bytes)
+            .map_err(|_| AttachmentError::ReadFailed)?;
         let text = String::from_utf8(bytes).map_err(|_| AttachmentError::UnsupportedFile)?;
         if text.contains('\0') {
             return Err(AttachmentError::UnsupportedFile);
@@ -120,7 +124,7 @@ impl SeatView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Attach text or PNG/JPEG (images up to 5 MiB)".into()),
+            prompt: Some("Attach text or PNG (images up to 5 MiB)".into()),
         });
         let background = cx.background_executor().clone();
         let target = self.target;
