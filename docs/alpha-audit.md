@@ -545,7 +545,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] Idle CPU is near zero: five-sample medians at 1, 5 and 20 seats were 0.397%, 0.394% and 0.396% on `5139f930`.
 - [x] No 250ms polling (P2-13). The sidebar refresh retry loop is gone (#3834); a source grep on main 00607c0 leaves only voice timing and a test timeout. (dev-cleanup, QA)
 - [x] At 50k events: the first transcript page and chat history page load in under 20 ms (measured 0.3-0.7 ms), and the Away briefing in under 100 ms (measured 65 ms, down from 160 ms). Loading all 50k messages at once (156 ms) is not a user path. No store call holds the mutex over 100 ms in debug. (Measured by dev-store on main 00607c019; targets set by the product owner on 25 Nov.)
-- [ ] Per-tool-call overhead has no extra DB round trips.
+- [x] Per-tool-call overhead: a scripted project glob at `b077d47b8` made two Store calls, one to persist the assistant tool-call message and one to persist its result; dispatch and post-tool hooks made zero with no hooks configured. No write-ahead ledger calls. Other tools and configured hooks can make their own Store calls.
 
 **Capabilities (GOAL acceptance)**
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P3-03).
