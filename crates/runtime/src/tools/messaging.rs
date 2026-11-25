@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema, tool_error};
+use super::{ToolRegistration, schema, tool_error};
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
     ToolExecutionContext,
@@ -65,10 +65,10 @@ impl ToolRegistration {
     #[must_use]
     pub fn project_send_message(project: ProjectId) -> Self {
         let schema = tool_schema();
-        Self {
-            backend: ToolBackend::ProjectSendMessage { project },
+        Self::new(std::sync::Arc::new(super::SendMessageTool {
+            project,
             schema,
-        }
+        }))
     }
 }
 
