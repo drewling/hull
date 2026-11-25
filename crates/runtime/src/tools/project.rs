@@ -485,10 +485,10 @@ impl ToolRegistration {
     /// Registers local active work and bounded explicit-project inspection.
     #[must_use]
     pub fn project_list_active_work(project: ProjectId) -> Self {
-        Self {
-            backend: ToolBackend::ProjectListActiveWork { project },
+        Self::new(std::sync::Arc::new(super::ListActiveWorkTool {
+            project,
             schema: active_work_schema(),
-        }
+        }))
     }
 
     /// Registers a read-only lookup of a task's latest run result.
