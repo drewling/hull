@@ -1,18 +1,9 @@
 use super::{
     Actor, ArtifactRef, AttemptId, ProjectId, RunId, SeatId, Store, StoreError, TaskId, Timestamp,
-    increment_work_revision, parse_id, timestamp_text, validate_evidence_obligation,
-    validate_run_attempt_owner, work_scope,
+    WorkOutcomeDeclaration, increment_work_revision, timestamp_text, validate_active_declaration,
+    work_scope,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-
-struct WorkCancellationDeclaration {
-    task: TaskId,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
-    reason: String,
-    evidence: Vec<ArtifactRef>,
-}
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Records an owner-attributed cancellation declaration for active work.
@@ -40,12 +31,12 @@ impl Store {
         evidence: Vec<ArtifactRef>,
     ) -> Result<(), StoreError> {
         super::validate_result(&reason, &evidence)?;
-        let declaration = WorkCancellationDeclaration {
+        let declaration = WorkOutcomeDeclaration {
             task,
             run,
             attempt,
             owner,
-            reason,
+            result: reason,
             evidence,
         };
         self.with_connection(|connection| {
@@ -63,44 +54,10 @@ impl Store {
 
 fn validate_declaration(
     transaction: &Transaction<'_>,
-    declaration: &WorkCancellationDeclaration,
+    declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    let run_project = validate_run_attempt_owner(
-        transaction,
-        declaration.run,
-        declaration.attempt,
-        declaration.owner,
-    )?;
-    if project != run_project {
-        return Err(StoreError::ProjectNotFound);
-    }
-    validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
-    let source: Option<(String, String, i64, String)> = transaction
-        .query_row(
-            "SELECT task_id,source_task_id,attempt,state FROM runs WHERE id=?1",
-            [declaration.run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
-    let Some((source_task, source_task_id, current_attempt, run_state)) = source else {
-        return Err(StoreError::RunNotFound);
-    };
-    if parse_id::<TaskId>(&source_task)? != declaration.task
-        || source_task_id != declaration.task.to_string()
-        || current_attempt != i64::from(declaration.attempt.get())
-        || run_state != "running"
-    {
-        return Err(StoreError::WrongOwner);
-    }
-    let pending_count: i64 = transaction.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE id=?1 AND owner IS NOT NULL AND state='pending'",
-        [declaration.task.to_string()],
-        |row| row.get(0),
-    )?;
-    if pending_count != 1 {
-        return Err(StoreError::WorkIncomplete);
-    }
+    validate_active_declaration(transaction, declaration, project)?;
     let already_declared: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND (outcome_revision IS NOT NULL OR cancellation_revision IS NOT NULL))",
         [declaration.task.to_string()],
@@ -120,7 +77,7 @@ fn validate_declaration(
 
 fn persist_declaration(
     transaction: &Transaction<'_>,
-    declaration: &WorkCancellationDeclaration,
+    declaration: &WorkOutcomeDeclaration,
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
@@ -132,7 +89,7 @@ fn persist_declaration(
             declaration.run.to_string(),
             declaration.attempt.get(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            declaration.reason,
+            declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
             serde_json::to_string(&declaration.evidence)?,
