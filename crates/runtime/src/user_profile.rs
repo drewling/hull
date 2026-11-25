@@ -69,7 +69,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error if Runtime is shutting down or the Store read fails.
     pub async fn user_profile(&self) -> Result<UserProfileSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.user_profile()).await
     }
 

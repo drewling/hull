@@ -13,7 +13,6 @@ impl Runtime {
         task: TaskId,
         cursor: Option<ProjectTaskTitleCursor>,
     ) -> Result<ProjectTaskTitlePage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let authorized_projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.get_project_task_title_page_for_user(&authorized_projects, project, task, cursor)
@@ -29,7 +28,6 @@ impl Runtime {
         task: TaskId,
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let authorized_projects = context.authorized_projects.clone();
         self.store_call(move |store| {
             store.get_work_outcome_page_for_user(&authorized_projects, project, task, cursor)
