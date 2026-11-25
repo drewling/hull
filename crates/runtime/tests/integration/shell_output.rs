@@ -191,7 +191,7 @@ async fn submit_project_shell_run(
     seat: SeatId,
     task: TaskId,
     run: RunId,
-) -> hull_runtime::SeatMessageDelivery {
+) -> hull_runtime::RunHandle {
     runtime
         .send_to_seat_with_cancellation(
             project_shell_message(seat, project, task, run),
@@ -497,14 +497,7 @@ async fn another_project_seat_is_denied_a_live_shell_task_handle() {
 
     let owner_delivery =
         submit_project_shell_run(&runtime, project, owner, owner_task, owner_run).await;
-    let (started, completion) = match owner_delivery {
-        hull_runtime::SeatMessageDelivery::Submitted { handle, .. } => {
-            (handle.admitted, handle.completion)
-        }
-        hull_runtime::SeatMessageDelivery::Queued { .. } => {
-            panic!("a new project seat run should be submitted immediately")
-        }
-    };
+    let (started, completion) = (owner_delivery.admitted, owner_delivery.completion);
     started.await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(10), gate_started.notified())
         .await
