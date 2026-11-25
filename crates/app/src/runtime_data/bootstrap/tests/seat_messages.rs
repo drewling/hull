@@ -95,7 +95,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
         let authored_context = "Earlier grocery planning details. ".repeat(1_000);
         let started = fixture
             .data
-            .start_work(fixture.plan(&authored_context))
+            .start_work_with_progress(fixture.plan(&authored_context), None)
             .await
             .expect("New Work starts through the app facade");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
@@ -337,7 +337,7 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
     fixture.executor.block_on(async {
         let initial = fixture
             .data
-            .start_work(fixture.plan("Create a task for the follow-up"))
+            .start_work_with_progress(fixture.plan("Create a task for the follow-up"), None)
             .await
             .expect("the initial work starts");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())

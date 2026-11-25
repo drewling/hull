@@ -228,27 +228,30 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     let task = TaskId::new();
     let run = RunId::new();
     let started = data
-        .start_work(WorkStartPlan {
-            create: CreateWorkInput {
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Use the app tool flow".into(),
-                outcome: "Read, update, search, list, run, and finish the plan".into(),
-                done_condition: "The file is updated and both plan items are complete".into(),
-                owner: candidate_seat,
-                source_revision: None,
+        .start_work_with_progress(
+            WorkStartPlan {
+                create: CreateWorkInput {
+                    task,
+                    scope: Scope::new(project, None, None).unwrap(),
+                    title: "Use the app tool flow".into(),
+                    outcome: "Read, update, search, list, run, and finish the plan".into(),
+                    done_condition: "The file is updated and both plan items are complete".into(),
+                    owner: candidate_seat,
+                    source_revision: None,
+                },
+                seat_request_id: CommandId::new(),
+                explicit_seat: None,
+                authored_message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Complete the saved plan using the project tools.".into(),
+                    }],
+                ),
+                run,
             },
-            seat_request_id: CommandId::new(),
-            explicit_seat: None,
-            authored_message: Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Complete the saved plan using the project tools.".into(),
-                }],
-            ),
-            run,
-        })
+            None,
+        )
         .await
         .unwrap();
     started.completion.await.unwrap().unwrap();
@@ -515,7 +518,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     };
 
     let mut started_a = data
-        .start_work(make_plan(seat_a, "Run the long shell fixture"))
+        .start_work_with_progress(make_plan(seat_a, "Run the long shell fixture"), None)
         .await
         .unwrap();
     let activity = started_a
@@ -540,7 +543,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
             .unwrap();
 
     let started_b = data
-        .start_work(make_plan(seat_b, "Start independent work"))
+        .start_work_with_progress(make_plan(seat_b, "Start independent work"), None)
         .await
         .unwrap_or_else(|error| {
             panic!("seat B must start while seat A's shell tool is active: {error}")
@@ -658,19 +661,22 @@ fn app_runtime_host_hook_veto_child_process() {
     runtime.block_on(async {
         let positive = mode == "positive";
         let started = data
-            .start_work(app_hook_work_plan(
-                project,
-                if positive {
-                    "Verify loopback provider control"
-                } else {
-                    "Verify App hook veto"
-                },
-                if positive {
-                    "Reach the local loopback control endpoint."
-                } else {
-                    "Do not send this prompt to the provider."
-                },
-            ))
+            .start_work_with_progress(
+                app_hook_work_plan(
+                    project,
+                    if positive {
+                        "Verify loopback provider control"
+                    } else {
+                        "Verify App hook veto"
+                    },
+                    if positive {
+                        "Reach the local loopback control endpoint."
+                    } else {
+                        "Do not send this prompt to the provider."
+                    },
+                ),
+                None,
+            )
             .await
             .unwrap();
         let run = started.run;
