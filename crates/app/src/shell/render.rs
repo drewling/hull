@@ -639,15 +639,17 @@ impl AppShell {
         div()
             .flex_1()
             .h_full()
-            .p_6()
+            .px(px(spacing::LG))
+            .pt(px(crate::theme::CONTROL_HEIGHT))
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(spacing::SM))
             .child(
                 div()
                     .id("runtime-bootstrap-error-summary")
                     .role(gpui::Role::Label)
+                    .text_color(theme.status_error)
+                    .line_height(px(spacing::MD))
                     .aria_label(RUNTIME_STARTUP_SUMMARY)
                     .child(RUNTIME_STARTUP_SUMMARY)
                     .test_support(),
@@ -656,7 +658,12 @@ impl AppShell {
                 Button::new("runtime-bootstrap-retry")
                     .label("Retry")
                     .small()
-                    .outline()
+                    .primary()
+                    .bg(theme.accent)
+                    .text_color(theme.on_accent)
+                    .w(px(crate::theme::BRIEFING_RETRY_WIDTH))
+                    .h(px(crate::theme::CONTROL_HEIGHT))
+                    .mt(px(spacing::SM))
                     .disabled(self.runtime_bootstrap_task.is_some())
                     .debug_selector(|| "runtime-bootstrap-retry".into())
                     .on_click(move |_, _, app| {
@@ -668,14 +675,31 @@ impl AppShell {
             )
             .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
-                    .label("Details")
-                    .icon(if details_expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .small()
+                    .accessibility_label("Details")
                     .ghost()
+                    .w(px(crate::theme::STARTUP_DETAILS_ROW_WIDTH))
+                    .max_w_full()
+                    .h(px(crate::theme::LIST_ROW_HEIGHT))
+                    .px_2()
+                    .mt(px(spacing::XS))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Details")
+                            .child(
+                                Icon::new(if details_expanded {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(crate::theme::ICON_SIZE)),
+                            ),
+                    )
                     .on_click(move |_, _, app| {
                         // The view or window may already be closed.
                         details_shell
@@ -692,8 +716,11 @@ impl AppShell {
                     div()
                         .id("runtime-bootstrap-error-detail")
                         .role(gpui::Role::Label)
+                        .w(px(crate::theme::STARTUP_DETAILS_WIDTH))
                         .max_w_full()
-                        .text_size(px(META_SIZE))
+                        .ml(px(spacing::XS))
+                        .mt(px(spacing::XS))
+                        .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
                         .aria_label(error.clone())
                         .child(error)
