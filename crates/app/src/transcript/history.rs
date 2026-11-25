@@ -521,18 +521,6 @@ impl TranscriptView {
             self.pending_run_refresh = Some(run);
             return;
         }
-        let mut start = None;
-        let mut end = None;
-        for (index, row) in self.rows.iter().enumerate() {
-            if row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)) {
-                start.get_or_insert(index);
-                end = Some(index + 1);
-            }
-        }
-        if let (Some(start), Some(end)) = (start, end) {
-            self.rows.drain(start..end);
-            self.list.splice(start..end, 0);
-        }
         self.code_scroll_controls
             .retain(|target, _| target.run() != run);
         self.expanded_message_details.retain(|key| key.run() != run);
@@ -592,6 +580,7 @@ impl TranscriptView {
         &mut self,
         requested_run: RunId,
         page: TranscriptContentPage,
+        replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         if page.project != self.target.project
@@ -621,11 +610,23 @@ impl TranscriptView {
                 kind: TranscriptRowKind::Block(block),
             })
             .collect::<Vec<_>>();
-        let start = self.row_end_for_run(run);
-        self.rows.splice(start..start, rows);
-        if count > 0 {
-            self.list.splice(start..start, count);
-        }
+        let range =
+            if replace {
+                let start = self.rows.iter().position(|row| {
+                    row.run == run && matches!(row.kind, TranscriptRowKind::Block(_))
+                });
+                let end = self.rows.iter().rposition(|row| {
+                    row.run == run && matches!(row.kind, TranscriptRowKind::Block(_))
+                });
+                match (start, end) {
+                    (Some(start), Some(end)) => start..end + 1,
+                    _ => self.row_end_for_run(run)..self.row_end_for_run(run),
+                }
+            } else {
+                self.row_end_for_run(run)..self.row_end_for_run(run)
+            };
+        self.rows.splice(range.clone(), rows);
+        self.list.splice(range, count);
         if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
