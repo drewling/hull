@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema};
+use super::{ToolRegistration, schema};
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
 use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
@@ -46,10 +46,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCompleteWork { project },
+        Self::new(std::sync::Arc::new(super::CompleteWorkTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers a durable cancellation declaration for the whole active work item.
