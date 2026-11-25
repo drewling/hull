@@ -5,6 +5,13 @@ name: Dev build
 on:
   push:
     branches: [main]
+    # Docs, CI config and baselines don't change the app: no rebuild.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".config/**"
+      - ".github/**"
+      - "scripts/check.baseline"
   workflow_dispatch:
 
 permissions:

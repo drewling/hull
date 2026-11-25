@@ -2,14 +2,12 @@ use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::decisions_view::INBOX_DECISION_ROW_HEIGHT;
 use crate::{
-    components::{
-        empty_state, empty_state_note, error_state_with_debug_selector, loading_state, page_title,
-    },
+    components::{empty_state, empty_state_note, loading_state, page_title},
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{
-    IconName, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
 };
 use hull_core::BriefingKind;
@@ -71,12 +69,15 @@ impl AwayView {
                 .child(
                     Button::new("away-briefing-dismiss")
                         .label("Done")
+                        .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
                         .small()
-                        .ghost()
+                        .outline()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
                 ),
         );
-        if let Some(interval) = &self.interval {
+        if let Some(interval) = &self.interval
+            && (!self.items.is_empty() || self.briefing_loading || self.briefing_failed)
+        {
             let away_since = crate::format::local_month_day_time(interval.started_at);
             let label = match interval.ended {
                 Some(end) => format!(
@@ -95,21 +96,24 @@ impl AwayView {
         if let Some(error) = &self.status_error {
             content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
         }
-        content.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Only recorded activity is shown."),
-        )
+        content
     }
 
     fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity();
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .pt(px(spacing::LG));
         for item in &self.items {
             let project = item
                 .project
                 .and_then(|id| project_named(id, &self.projects));
-            content = content.child(briefing_item(item, &view, project, cx));
+            rows = rows.child(briefing_item(item, &view, project, cx));
+        }
+        if !self.items.is_empty() {
+            content = content.child(rows);
         }
         if self.briefing_failed {
             let message = if self.items.is_empty() {
@@ -119,17 +123,17 @@ impl AwayView {
             };
             content = content.child(self.render_retry(message, cx));
         } else if self.briefing_loading {
-            content = content.child(loading_state(
-                "Loading what happened while you were away…",
-                cx,
-            ));
+            content = content.child(loading_state("Loading…", cx));
         } else if self.items.is_empty() && self.context.is_some() {
-            content = content.child(empty_state(
-                IconName::Inbox,
-                "Nothing to show from your time away.",
-                "Hull lists what happened here after you step away and come back.",
-                cx,
-            ));
+            content = content.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::LG))
+                    .child(Icon::new(IconName::Inbox))
+                    .child("Nothing recorded while you were away."),
+            );
         }
         content
     }
@@ -145,10 +149,7 @@ impl AwayView {
                 "Turn on Away when you leave and Hull will brief you here.",
                 cx,
             )),
-            Returned::Loading => content.child(loading_state(
-                "Loading what happened while you were away…",
-                cx,
-            )),
+            Returned::Loading => content.child(loading_state("Loading…", cx)),
             Returned::Unchecked => content,
         }
     }
@@ -156,15 +157,29 @@ impl AwayView {
     fn render_retry(&self, message: &'static str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         if self.data.is_some() {
-            error_state_with_debug_selector(
-                "away-briefing-retry",
-                message,
-                self.briefing_loading,
-                cx.listener(|view, _, _, cx| view.retry(cx)),
-                "away-briefing-retry",
-                cx,
-            )
-            .into_any_element()
+            let retry = Button::new("away-briefing-retry")
+                .debug_selector(|| "away-briefing-retry".to_owned())
+                .label("Retry")
+                .small()
+                .disabled(self.briefing_loading)
+                .on_click(cx.listener(|view, _, _, cx| view.retry(cx)));
+            let retry = if self.items.is_empty() {
+                retry
+                    .w(px(crate::theme::BRIEFING_RETRY_WIDTH))
+                    .primary()
+                    .bg(theme.accent)
+                    .text_color(theme.on_accent)
+            } else {
+                retry.ghost()
+            };
+            div()
+                .flex()
+                .when(self.items.is_empty(), |row| row.flex_col().items_start())
+                .when(!self.items.is_empty(), |row| row.items_center())
+                .gap(px(spacing::SM))
+                .child(div().text_color(theme.status_error).child(message))
+                .child(retry)
+                .into_any_element()
         } else {
             div()
                 .text_color(theme.status_error)
@@ -199,13 +214,6 @@ fn briefing_item(
         },
         |project| format!("Project: {}", project.name),
     );
-    let marker_color = match item.kind {
-        BriefingKind::Failure => theme.status_error,
-        BriefingKind::Blocked | BriefingKind::Interrupted => theme.status_waiting,
-        BriefingKind::WorkCompleted | BriefingKind::DecisionAnswered | BriefingKind::Waiting => {
-            theme.text_faint
-        }
-    };
     let mut reference_labels = vec![project_reference];
     if item.task.is_some() {
         reference_labels.push("Task activity".to_owned());
@@ -234,17 +242,15 @@ fn briefing_item(
                 .flex_1()
                 .flex()
                 .items_center()
-                .gap(px(spacing::XS))
-                .text_size(px(BODY_SIZE))
+                .text_size(px(crate::theme::INLINE_ICON_SIZE))
                 .font_weight(FontWeight::MEDIUM)
                 .child(
                     div()
-                        .size(px(spacing::SM))
-                        .rounded_full()
-                        .bg(marker_color)
-                        .flex_shrink_0(),
-                )
-                .child(div().min_w_0().flex_1().truncate().child(kind)),
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(item.summary.clone().unwrap_or_else(|| kind.to_owned())),
+                ),
         );
     if let Some(actions) = briefing_item_actions(item, view, project) {
         heading = heading.child(actions);
@@ -252,13 +258,16 @@ fn briefing_item(
     div()
         .flex()
         .flex_col()
-        .gap(px(spacing::XS))
+        .gap(px(spacing::XXS))
         .w_full()
         .min_h(px(INBOX_DECISION_ROW_HEIGHT))
         .border_b_1()
         .border_color(theme.border)
-        .py(px(spacing::MD))
+        .pb(px(spacing::XXS))
         .child(heading)
+        .when(item.summary.is_some(), |row| {
+            row.child(div().text_size(px(BODY_SIZE)).child(kind))
+        })
         .child(briefing_facts(item, cx))
         .child(
             div()
@@ -297,9 +306,11 @@ fn briefing_item_actions(
         let item_id = &item.id;
         actions = actions.child(
             Button::new(format!("away-open-decision-{item_id}"))
-                .label("Open decision")
+                .label("Open")
+                .accessibility_label("Open decision")
+                .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
                 .small()
-                .secondary()
+                .outline()
                 .on_click(move |_, _, cx| {
                     view.update(cx, |_, cx| {
                         cx.emit(AwayEvent::OpenDecision { project, decision });
@@ -308,7 +319,9 @@ fn briefing_item_actions(
         );
         has_action = true;
     }
-    if let Some(project) = project {
+    if item.decision.is_none()
+        && let Some(project) = project
+    {
         let view = view.clone();
         let project_id = project.id;
         let project_name = project.name.clone();
@@ -316,9 +329,10 @@ fn briefing_item_actions(
         let item_id = &item.id;
         actions = actions.child(
             Button::new(format!("away-open-project-{item_id}"))
-                .label("Open project")
+                .label("Open")
+                .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
                 .small()
-                .ghost()
+                .outline()
                 .accessibility_label(project_context.clone())
                 .tooltip(project_context)
                 .on_click(move |_, _, cx| {
@@ -345,16 +359,6 @@ pub(super) fn project_named(
 fn briefing_facts(item: &BriefingItem, cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     let mut facts = div().w_full().flex().flex_col().gap(px(spacing::XXXS));
-    if let Some(summary) = &item.summary {
-        facts = facts.child(
-            div()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .text_size(px(BODY_SIZE))
-                .child(summary.clone()),
-        );
-    }
     if let Some(reason) = &item.reason {
         facts = facts.child(
             div()

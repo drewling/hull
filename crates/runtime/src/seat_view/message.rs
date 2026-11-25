@@ -1,6 +1,6 @@
 use super::RunHandle;
 use crate::{ProvisionalOutput, RunAdmitted, Runtime, RuntimeError};
-use hull_core::{CommandId, Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
+use hull_core::{Message, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_providers::RouteId;
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -19,7 +19,6 @@ pub struct SeatMessageExecution {
 /// User request to submit a message to a seat. Actor and source command are assigned by Runtime.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeliverSeatMessageInput {
-    pub command_id: CommandId,
     pub seat: SeatId,
     pub message: Message,
     pub execution: SeatMessageExecution,

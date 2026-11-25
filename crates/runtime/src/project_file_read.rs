@@ -78,11 +78,13 @@ impl Runtime {
             if let Some(identity) = identity.as_ref() {
                 crate::project_edit::record_read(
                     self,
-                    project,
-                    context.owner,
-                    context.run,
-                    tool_round,
-                    &path,
+                    (
+                        project,
+                        context.owner,
+                        context.run,
+                        tool_round,
+                        path.clone(),
+                    ),
                     crate::project_edit::ReadReceipt {
                         hash: page.version,
                         page_range: Some(page.offset..page.end_offset),
@@ -105,11 +107,13 @@ impl Runtime {
                 if let Some(identity) = identity.as_ref() {
                     crate::project_edit::record_read(
                         self,
-                        project,
-                        context.owner,
-                        context.run,
-                        tool_round,
-                        &path,
+                        (
+                            project,
+                            context.owner,
+                            context.run,
+                            tool_round,
+                            path.clone(),
+                        ),
                         crate::project_edit::ReadReceipt {
                             hash: page.version,
                             page_range: Some(page.offset..page.end_offset),
@@ -124,11 +128,13 @@ impl Runtime {
         if let Some(identity) = identity.as_ref() {
             crate::project_edit::record_read(
                 self,
-                project,
-                context.owner,
-                context.run,
-                tool_round,
-                &path,
+                (
+                    project,
+                    context.owner,
+                    context.run,
+                    tool_round,
+                    path.clone(),
+                ),
                 crate::project_edit::ReadReceipt {
                     hash: ContentHash::sha256(text.as_bytes()),
                     page_range: None,

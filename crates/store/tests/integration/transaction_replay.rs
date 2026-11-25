@@ -310,6 +310,16 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let (run, attempt) = start_attempt(&store, project, owner);
     let input = max_turns_stop_input(project, owner, run, attempt);
 
+    let mut extra_route = input.clone();
+    extra_route
+        .decision
+        .route
+        .push(extra_route.decision.route[0]);
+    assert!(matches!(
+        store.stop_run_with_decision(extra_route),
+        Err(StoreError::InvalidDecisionState)
+    ));
+
     let mut mismatched_scope = input.clone();
     mismatched_scope.decision.scope = hull_core::DecisionScope::Project(
         Scope::new(project, Some(MissionId::new()), None).unwrap(),

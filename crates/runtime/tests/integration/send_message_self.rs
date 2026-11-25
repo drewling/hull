@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute,
     SeatModelTarget, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
@@ -81,7 +81,6 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: lead,
                 message: Message::new(
                     caller_message,

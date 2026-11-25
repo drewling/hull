@@ -1,10 +1,12 @@
 name: Rust CI
 
-# Upstream pushes keep the exact-head check while GitHub computes PR mergeability.
 # No pull_request trigger: fork code must never reach the self-hosted runner.
 # Docs-only branches skip compiled checks only after matching a fully green main tree.
 on:
   push:
+    # Main only: a branch gets CI on demand (`gh workflow run ci.yml --ref <branch>`), once,
+    # right before merge. Seats run clippy and targeted tests locally first.
+    branches: [main]
     # Docs and image-only changes need no compiled checks or self-hosted runner time.
     paths-ignore:
       - "**/*.md"

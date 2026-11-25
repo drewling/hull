@@ -26,7 +26,6 @@ async fn generate_hull_response(
     let delivery = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: hull_core::Message::new(
                     MessageId::new(),

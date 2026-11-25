@@ -57,7 +57,7 @@ pub(super) fn project_scope_slices(
                         .min_w_0()
                         .items_center()
                         .justify_between()
-                        .gap(px(spacing::MD))
+                        .gap(px(spacing::XS))
                         .px(px(spacing::MD))
                         .child(
                             div()
@@ -74,7 +74,11 @@ pub(super) fn project_scope_slices(
                                     .text_color(theme.text_muted)
                                     .child(format!("{waiting} waiting on you")),
                             )
-                        }),
+                        })
+                        .child(
+                            Icon::new(IconName::ChevronRight)
+                                .size(px(crate::theme::INLINE_ICON_SIZE)),
+                        ),
                 )
                 .on_click(move |_, _, cx| {
                     // The view or window may already be closed.

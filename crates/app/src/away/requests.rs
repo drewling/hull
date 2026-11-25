@@ -2,7 +2,7 @@ use super::*;
 #[cfg(feature = "offscreen-capture")]
 use gpui::BorrowAppContext as _;
 use gpui::{AsyncApp, WeakEntity};
-use hull_core::{Actor, AwayBriefing, CommandId, SetPresenceInput};
+use hull_core::{Actor, AwayBriefing, SetPresenceInput};
 
 /// Where a read chain starts; each stage hands the next one its input.
 pub(super) enum Stage {
@@ -57,7 +57,6 @@ impl AwayView {
             return;
         };
         let input = SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,
@@ -72,16 +71,7 @@ impl AwayView {
             if let Err(error) = &result {
                 tracing::warn!(%error, "could not change Away mode; refreshing status");
             }
-            let returned = if result.is_ok() && mode == PresenceMode::Present {
-                data.load_latest_returned_away_interval()
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|returned| returned.id == interval && returned.ended.is_some())
-                    .map(|returned| returned.id)
-            } else {
-                None
-            };
+            let returned = (result.is_ok() && mode == PresenceMode::Present).then_some(interval);
             let failed = result.is_err();
             let next = Self::apply(&this, &data, cx, |view, _| {
                 if failed {

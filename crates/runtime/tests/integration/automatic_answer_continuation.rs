@@ -78,7 +78,6 @@ async fn deliver_host_message(runtime: &Runtime, route: &RouteId, prompt: &str) 
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -400,7 +399,6 @@ async fn enable_away(runtime: &Runtime) {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::System,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -1115,7 +1113,6 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
         running
             .send_to_seat_with_cancellation(
                 hull_runtime::DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: running.hull_seat_id(),
                     message: Message::new(
                         MessageId::new(),
@@ -1264,7 +1261,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -1415,7 +1411,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Present,
@@ -1445,7 +1440,6 @@ async fn set_presence_mode(runtime: &Runtime, mode: PresenceMode) {
     };
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode,

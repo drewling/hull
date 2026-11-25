@@ -339,8 +339,17 @@ impl TranscriptView {
                 .then_some(activity.description)
                 .flatten()
         });
-        let hull_chat =
-            self.target.project.is_none() && self.target.seat == self.data.hull_seat_id();
+        let assistant_name =
+            if self.target.project.is_none() && self.target.seat == self.data.hull_seat_id() {
+                "Hull".to_owned()
+            } else {
+                let name = without_control_and_bidi(&self.seat_name);
+                if name.trim().is_empty() {
+                    "Seat".to_owned()
+                } else {
+                    name
+                }
+            };
         if rows.is_empty() && !provisional_text.is_empty() {
             return div()
                 .flex_1()
@@ -352,7 +361,7 @@ impl TranscriptView {
                     chat_column()
                         .flex()
                         .flex_col()
-                        .child(render_provisional(&provisional_text, hull_chat, cx))
+                        .child(render_provisional(&provisional_text, &assistant_name, cx))
                         .when(activity_visible, |column| {
                             column.child(render_inline_activity(activity_description, cx))
                         }),
@@ -402,7 +411,7 @@ impl TranscriptView {
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
                                 tool_pairs: &tool_pairs,
-                                hull_chat,
+                                assistant_name: &assistant_name,
                                 find: find_results.as_ref(),
                                 window,
                             };
@@ -494,7 +503,7 @@ impl TranscriptView {
                                     .when(!provisional_text.is_empty(), |row| {
                                         row.child(render_provisional(
                                             &provisional_text,
-                                            hull_chat,
+                                            &assistant_name,
                                             render_context.cx,
                                         ))
                                     })
@@ -714,8 +723,8 @@ fn render_plain_message_row(
     };
     let sender = sender_display_label(message);
     let role = sender.as_deref().unwrap_or(role);
-    let display_role = if render_context.hull_chat && role == "Assistant" {
-        "Hull"
+    let display_role = if sender.is_none() && message.role() == Role::Assistant {
+        render_context.assistant_name
     } else {
         role
     };

@@ -168,7 +168,7 @@ fn sender_label(
         |row| row.get(0),
     )?;
     if is_hull_lead {
-        return Ok(("Hull, the Hull lead".to_owned(), "Hull".to_owned()));
+        return Ok(("Hull".to_owned(), "Hull".to_owned()));
     }
     let sender: Option<(String, Option<String>, Option<String>)> = connection.query_row(
         "SELECT seats.name, projects.id, projects.name FROM seats LEFT JOIN projects ON projects.id=seats.project_id WHERE seats.id=?1",

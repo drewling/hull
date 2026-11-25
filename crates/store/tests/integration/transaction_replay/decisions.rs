@@ -90,7 +90,6 @@ fn interrupted_source_after_result_does_not_become_ready_on_reopen() {
     let (directory, store, project, _, run, decision, source) = question_with_saved_result();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: hull_core::AwayPolicyRevision::FIRST,
             mode: hull_core::PresenceMode::Away,
@@ -233,7 +232,6 @@ fn away_claim_waits_for_the_exact_successful_question_and_hook_completion() {
     let (_directory, store, project, _owner, run, decision, source) = question_without_result();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: hull_core::AwayPolicyRevision::FIRST,
             mode: hull_core::PresenceMode::Away,
@@ -392,7 +390,6 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
     let interval = hull_core::AwayIntervalId::new();
     store
         .set_presence(hull_core::SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: hull_core::AwayPolicyRevision::FIRST,
             mode: hull_core::PresenceMode::Away,

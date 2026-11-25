@@ -61,7 +61,6 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
         }
         store
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::User,
                 expected_revision: AwayPolicyRevision::new(revision).unwrap(),
                 mode,

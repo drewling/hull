@@ -40,9 +40,6 @@ impl Composer {
                         .test_support(),
                 )
                 .child(button)
-                .when_some(self.status.open_folder_error.clone(), |row, error| {
-                    row.child(div().text_color(theme.status_error).child(error))
-                })
                 .into_any_element(),
         )
     }

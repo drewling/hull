@@ -534,8 +534,10 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] One plain message for runtime start failure, with expandable details. No internal vocabulary in user copy (P3-10).
 
 **Performance budgets** (targets in architecture.md, measured by the footprint example and a 50k-event store test)
-- [ ] Cold launch to first usable frame within the [architecture performance target](architecture.md#performance-budgets), measured by a tracing span.
-- [ ] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%. Idle CPU is near zero, with no 250ms polling (P2-13).
+- [x] Cold launch to first usable frame: five scratch launches of `e2e3b042` had a tracing-span median of 882.671ms, all under 2s; Welcome was observed without resizing. No startup stall was observed in this batch; the earlier intermittent stall's cause remains unknown.
+- [x] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%: `5139f930` measured 64.0 KiB at 5 and 56.4 KiB at 20 seats against a 320.4 KiB limit.
+- [x] Idle CPU is near zero: five-sample medians at 1, 5 and 20 seats were 0.397%, 0.394% and 0.396% on `5139f930`.
+- [ ] No 250ms polling (P2-13). A source grep found `wait_for_project_event_retry` in the sidebar refresh retry loop; see the associated PR.
 - [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
 - [ ] Per-tool-call overhead has no extra DB round trips.
 
@@ -544,7 +546,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [ ] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing.
 - [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
-- [ ] `hull -p` pipe mode works headless. Voice dictation works with the `voice` feature on.
+- [x] `hull -p` pipe mode works headless: 17 focused CLI tests passed on `23bdd6db`, including a local mock provider, piped context and a second turn.
+- [ ] Voice dictation works with the `voice` feature on. Missing-model and existing-model-no-network tests passed; actual microphone dictation was not exercised.
 - [ ] The manual pre-release `smoke.sh` passes against a real model (P4-03).
 
 **Docs and repo hygiene**

@@ -28,3 +28,5 @@ HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.j
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
 
 For the Away briefing, set `HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed` and use `away-briefing.scn`; it clicks the sidebar Briefing row.
+
+Set `HULL_CAPTURE_CONFIGURED_MODEL=1` with `dev.sh shot` to give the Hull chat composer a model chip and a Message box instead of the Connect prompt. Seat composers still show "Checking providers...".
