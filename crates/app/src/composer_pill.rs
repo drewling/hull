@@ -203,7 +203,6 @@ pub(crate) struct ComposerStatus {
     pub show_open_folder: bool,
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
-    pub open_folder_error: Option<String>,
     pub routine_selected: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,

@@ -207,7 +207,6 @@ impl SeatView {
             routine_selected: self.schedule_selected,
             show_open_folder: self.showing_open_folder(cx),
             glow: self.transcript.read(cx).composer_glow(),
-            open_folder_error: self.open_folder_error.clone(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: if self.first_run_owns_connect(cx) {
                 ModelChipState::Hidden
