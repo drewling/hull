@@ -70,8 +70,23 @@ actions!(
         MovePreviousInboxItem,
         ActivateInboxItem,
         FocusInboxChoices,
+        FocusNextInboxControl,
+        FocusPreviousInboxControl,
     ]
 );
+
+pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("tab", FocusNextInboxControl, Some("Inbox")),
+        gpui::KeyBinding::new("shift-tab", FocusPreviousInboxControl, Some("Inbox")),
+        gpui::KeyBinding::new("tab", FocusNextInboxControl, Some("Inbox > Input")),
+        gpui::KeyBinding::new(
+            "shift-tab",
+            FocusPreviousInboxControl,
+            Some("Inbox > Input"),
+        ),
+    ]
+}
 const INBOX_FILTER_ORDER: [&str; 2] = ["Needs you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
 const INBOX_LIST_WIDTH: f32 = 350.0;

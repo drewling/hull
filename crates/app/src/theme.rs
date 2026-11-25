@@ -450,6 +450,7 @@ pub fn effective_appearance(system: WindowAppearance, cx: &gpui::App) -> WindowA
 #[cfg(test)]
 pub(crate) fn init_test_app(cx: &mut gpui::App) {
     gpui_kit::init(cx);
+    cx.bind_keys(crate::decisions_view::tab_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 
