@@ -19,6 +19,7 @@ mod menu;
 mod projects;
 mod rail;
 mod rows;
+pub(crate) use rows::chat_row_bindings;
 
 #[cfg(test)]
 pub(crate) use projects::PROJECT_PAGE_SIZE;

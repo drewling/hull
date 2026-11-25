@@ -16,6 +16,16 @@ use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, META_SIZE, spacing,
 };
 
+gpui::actions!(hull_sidebar_chat, [OpenHullChat]);
+
+pub(crate) fn chat_row_bindings() -> [gpui::KeyBinding; 3] {
+    [
+        gpui::KeyBinding::new("enter", OpenHullChat, Some("HullChatRow")),
+        gpui::KeyBinding::new("return", OpenHullChat, Some("HullChatRow")),
+        gpui::KeyBinding::new("space", OpenHullChat, Some("HullChatRow")),
+    ]
+}
+
 pub(super) fn hull_chat_row(
     window: &mut Window,
     cx: &mut Context<Sidebar>,
@@ -53,18 +63,14 @@ pub(super) fn hull_chat_row(
     }
     div()
         .debug_selector(|| id.to_owned())
+        .key_context("HullChatRow")
         .w_full()
         .flex()
         .flex_shrink_0()
         .justify_center()
-        .on_key_down(move |event, window, cx| {
-            if !event.is_held
-                && matches!(event.keystroke.key.as_str(), "enter" | "return" | "space")
-            {
-                Sidebar::send(&keyboard, SidebarEvent::OpenHullChat, cx);
-                window.prevent_default();
-                cx.stop_propagation();
-            }
+        .on_action(move |_: &OpenHullChat, window, cx| {
+            Sidebar::send(&keyboard, SidebarEvent::OpenHullChat, cx);
+            window.prevent_default();
         })
         .child(row)
         .into_any_element()
