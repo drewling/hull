@@ -145,7 +145,7 @@ impl ProviderProfiles {
             let previous = previous_rows
                 .iter()
                 .find(|row| row.option.route_id == option.route_id);
-            let busy = self.action_is_busy(option.route_id.as_str());
+            let busy = self.active_actions.contains(option.route_id.as_str());
             self.rows.push(ProviderProfileRow {
                 option,
                 label,
@@ -168,10 +168,6 @@ impl ProviderProfiles {
             self.observe_row(index, cx);
         }
         cx.notify();
-    }
-
-    fn action_is_busy(&self, route_id: &str) -> bool {
-        self.active_actions.contains(route_id)
     }
 
     fn render_runtime_unavailable(
@@ -463,14 +459,6 @@ impl ProviderProfiles {
         }
     }
 
-    fn observe_row_from_action(&mut self, index: usize, cx: &mut Context<SettingsView>) {
-        if let Some(row) = self.rows.get_mut(index) {
-            row.feedback = None;
-        }
-        self.observe_row(index, cx);
-        cx.notify();
-    }
-
     fn apply_observation(
         &mut self,
         route_id: &hull_runtime::RouteId,
@@ -506,7 +494,7 @@ impl ProviderProfiles {
         let Some(data) = self.data.clone() else {
             return;
         };
-        let Some(row) = self.rows.get(index) else {
+        let Some(row) = self.rows.get_mut(index) else {
             return;
         };
         if row.busy {
@@ -517,10 +505,6 @@ impl ProviderProfiles {
         if !self.active_actions.insert(route_id.as_str().to_owned()) {
             return;
         }
-        let Some(row) = self.rows.get_mut(index) else {
-            self.active_actions.remove(route_id.as_str());
-            return;
-        };
         row.busy = true;
         row.feedback = None;
         cx.notify();
