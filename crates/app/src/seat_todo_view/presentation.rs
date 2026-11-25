@@ -148,7 +148,13 @@ fn render_plan(
     needs_restart: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
-    let mut content = div().w_full().flex().flex_col().gap(px(spacing::XXS));
+    let mut content = div()
+        .w_full()
+        .pt(px(spacing::MD))
+        .pb(px(spacing::SM))
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS));
     for item in items {
         content = content.child(todo_item_row(item, needs_restart, cx));
     }
