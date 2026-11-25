@@ -84,7 +84,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectSetWorkingDirectory { project, .. }
         | ToolBackend::ProjectSendMessage { project }
         | ToolBackend::ProjectCompleteWork { project }
-        | ToolBackend::ProjectCancelWork { project }
         | ToolBackend::ProjectListSeats { project }
         | ToolBackend::ProjectListActiveWork { project }
         | ToolBackend::ProjectReadTaskResult { project }
