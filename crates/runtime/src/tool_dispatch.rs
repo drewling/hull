@@ -661,9 +661,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectCreateRoutine { .. } = &registration.backend {
-            crate::tools::routine::create_routine(self, tool_execution_context, &call, cancellation)
-                .await
         } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
             let authority = if targeted_project.is_some() {
                 super::bounded_process::ProcessAuthority::TargetedProject {

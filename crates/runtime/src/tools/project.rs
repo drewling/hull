@@ -404,10 +404,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCreateRoutine { project },
+        Self::new(std::sync::Arc::new(super::RoutineCreateTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers creation of a one-off routine targeted only to the calling seat.

@@ -307,6 +307,37 @@ impl RuntimeTool for RoutineListTool {
     }
 }
 
+struct RoutineCreateTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for RoutineCreateTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let runtime = context.runtime.clone();
+            Ok(routine::create_routine(&runtime, context, &call, cancellation).await)
+        })
+    }
+}
+
 struct RoutineCreateOwnTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -453,9 +484,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSlice {
         project: ProjectId,
     },
-    ProjectCreateRoutine {
-        project: ProjectId,
-    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -519,7 +547,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectReadWorkOutcome { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
-            | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
