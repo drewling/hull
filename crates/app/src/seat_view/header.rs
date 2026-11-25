@@ -1,7 +1,7 @@
 use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
     IconName,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
@@ -15,6 +15,8 @@ use super::{RuntimeSeatView, SeatView};
 const HEADER_HEIGHT: f32 = 49.0;
 const HEADER_ACTION_SIZE: f32 = 32.0;
 const HEADER_ICON_SIZE: f32 = 14.0;
+const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 43.0;
+const WORK_PLAN_VERTICAL_GAP: f32 = 26.0;
 
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
@@ -144,7 +146,7 @@ impl SeatView {
             .w(px(HEADER_ACTION_SIZE))
             .h(px(HEADER_ACTION_SIZE))
             .rounded(px(crate::theme::CONTROL_RADIUS))
-            .ghost()
+            .custom(ButtonCustomVariant::new(cx).hover(cx.hull_theme().raised.into()))
             .child(
                 gpui::svg()
                     .path("icons/list-todo.svg")
@@ -156,6 +158,7 @@ impl SeatView {
                 .appearance(false)
                 .trigger(button)
                 .anchor(Anchor::TopRight)
+                .offset(px(WORK_PLAN_VERTICAL_GAP))
                 .open(open)
                 .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();
@@ -170,7 +173,10 @@ impl SeatView {
                             },
                         )
                         .detach();
-                    open_content.clone()
+                    div()
+                        .relative()
+                        .left(px(WORK_PLAN_HORIZONTAL_OFFSET))
+                        .child(open_content.clone())
                 })
                 .on_open_change(move |open, _, cx| {
                     drop(weak.update(cx, |this, cx| {
