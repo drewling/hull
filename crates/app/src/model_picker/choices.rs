@@ -31,12 +31,27 @@ pub(super) fn choices(
     });
     let selected_discovered =
         selected.and_then(|selected| selected_discovered_identity(settings, selected));
-    let discovered_identities = if include_catalog {
-        discovered_model_identities(settings, discovered_models)
-    } else {
-        HashSet::new()
-    };
     let route_display_names = route_display_names(settings);
+    let discovered = if include_catalog {
+        discovered_choices(
+            settings,
+            discovered_models,
+            selected_discovered.as_ref(),
+            &route_display_names,
+        )
+    } else {
+        Vec::new()
+    };
+    let discovered_identities = discovered
+        .iter()
+        .filter_map(|choice| match &choice.target {
+            Some(ModelChoiceTarget::Catalog {
+                source_route,
+                model,
+            }) => Some((source_route.as_str().to_owned(), model.clone())),
+            _ => None,
+        })
+        .collect();
     let mut choices = provider_choices(
         settings,
         selected,
@@ -44,14 +59,7 @@ pub(super) fn choices(
         &discovered_identities,
         &route_display_names,
     );
-    if include_catalog {
-        choices.extend(discovered_choices(
-            settings,
-            discovered_models,
-            selected_discovered.as_ref(),
-            &route_display_names,
-        ));
-    }
+    choices.extend(discovered);
     annotate_choices(&mut choices, settings, selection, selected, failed);
     if include_catalog {
         retain_latest_models(&mut choices, settings, selected);
@@ -215,23 +223,6 @@ fn selected_discovered_identity(
         .iter()
         .find(|route| route.id.as_str() == route_id)?;
     Some(model_identity(route, &route.model))
-}
-
-fn discovered_model_identities(
-    settings: &HostProviderRouteSettings,
-    models: &[(hull_runtime::RouteId, String)],
-) -> HashSet<ModelIdentity> {
-    models
-        .iter()
-        .filter_map(|(route_id, model)| {
-            let route = settings
-                .route_summaries
-                .iter()
-                .find(|route| route.id == *route_id)?;
-            (route.oauth_provider.is_none() || route.has_credential_metadata)
-                .then(|| model_identity(route, model))
-        })
-        .collect()
 }
 
 fn model_identity(route: &ConfiguredRouteSummary, model: &str) -> ModelIdentity {
