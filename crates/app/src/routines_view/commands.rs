@@ -3,7 +3,6 @@ use super::*;
 impl RoutinesView {
     pub(super) fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = SetRoutinePausedInput {
-            command_id: CommandId::new(),
             routine: routine.id,
             expected_revision: routine.revision,
             paused_at: Timestamp::now(),
@@ -14,7 +13,6 @@ impl RoutinesView {
 
     pub(super) fn delete(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = DeleteRoutineInput {
-            command_id: CommandId::new(),
             routine: routine.id,
             expected_revision: routine.revision,
             deleted_at: Timestamp::now(),
@@ -157,7 +155,6 @@ impl RoutinesView {
         definition.recurrence = recurrence;
         definition.next_due = None;
         let input = EditRoutineInput {
-            command_id: CommandId::new(),
             routine: original.id,
             expected_revision: original.revision,
             scheduled_at: Timestamp::now(),
