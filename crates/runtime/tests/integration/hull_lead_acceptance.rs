@@ -388,10 +388,6 @@ fn host_question_provider() -> Arc<ScriptedProvider> {
     ]))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This shared fixture creates and verifies the exact durable host-question context used by acceptance tests."
-)]
 async fn host_question_fixture() -> HostQuestionFixture {
     let root = tempfile::tempdir().unwrap();
     let provider = host_question_provider();
