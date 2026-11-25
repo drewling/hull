@@ -188,7 +188,6 @@ pub(crate) async fn cancel_own_routine(
         };
     }
     let input = hull_core::DeleteOwnRoutineInput {
-        command_id: CommandId::from_uuid(call.id().as_uuid()),
         project,
         seat,
         run: context.run.run,

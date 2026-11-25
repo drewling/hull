@@ -444,7 +444,6 @@ fn own_routine_deletion_is_seat_scoped() {
     let routine = item.definition.id;
     let expected_revision = item.definition.revision;
     let input = DeleteOwnRoutineInput {
-        command_id: CommandId::new(),
         project,
         seat,
         run,
@@ -482,7 +481,6 @@ fn own_routine_deletion_uses_run_owner_identity() {
         .unwrap()
         .unwrap();
     let input = DeleteOwnRoutineInput {
-        command_id: CommandId::new(),
         project,
         seat: item.definition.target,
         run,
