@@ -385,16 +385,16 @@ fn completed_chat_history_projection_returns_summary_target_and_uncovered_suffix
     let messages = [prefix, target.clone(), summary.clone(), suffix.clone()];
     complete_transcript_run(&fixture, fixture.task, run, &messages);
 
-    let projection = fixture
+    let (summary_id, covered_up_to, history) = fixture
         .store
         .completed_chat_history_projection(fixture.project, fixture.seat)
         .unwrap()
         .unwrap();
-    assert_eq!(projection.summary_id, summary.id());
-    assert_eq!(projection.covered_up_to, target.id());
-    assert_eq!(projection.history.len(), 1);
-    assert!(projection.history[0].0.is_none());
-    let projected_messages = projection.history[0]
+    assert_eq!(summary_id, summary.id());
+    assert_eq!(covered_up_to, target.id());
+    assert_eq!(history.len(), 1);
+    assert!(history[0].0.is_none());
+    let projected_messages = history[0]
         .1
         .iter()
         .map(|record| &record.message)
