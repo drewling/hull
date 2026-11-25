@@ -314,8 +314,8 @@ fn dispatch_without_admission_receipt_reports_prestart_failure() {
             .unwrap();
         plan.create.owner = seat;
         fixture
-            .data
-            .persist_start_work(&fixture.runtime, &plan)
+            .runtime
+            .create_work_with_message(plan.create.clone(), plan.authored_message.clone())
             .await
             .unwrap();
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
