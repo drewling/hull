@@ -9,7 +9,7 @@ use hull_core::SourceRevision;
 use hull_providers::{
     CredentialRef, DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT,
     DEFAULT_OPENROUTER_API_ENDPOINT, ModelListCompleteness, ProviderError, ProviderKind, RouteAuth,
-    RouteEntry, RouteFile, RouteId,
+    RouteEntry, RouteFile,
     adapters::{CredentialSource, DraftCredentialSource, KeychainCredentialStore, Secret},
     resolve_model_discovery_probe, valid_endpoint,
 };
@@ -19,21 +19,6 @@ use crate::{
     HostProviderConfigError, Runtime, RuntimeError,
     host_config::{read_host_provider_route_document, read_host_provider_route_file},
 };
-
-/// Opaque, revision-bound reference to a configured provider route.
-///
-/// The route identifier is private and deliberately omitted from diagnostics and UI data.
-#[derive(Clone, Eq, PartialEq)]
-pub struct ProviderRouteHandle {
-    route_id: RouteId,
-    source_revision: Option<SourceRevision>,
-}
-
-impl fmt::Debug for ProviderRouteHandle {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ProviderRouteHandle([REDACTED])")
-    }
-}
 
 /// Credential configuration supported by a route, without exposing secrets or environment names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,7 +111,6 @@ pub struct ProviderRouteSnapshot {
 /// Non-secret route details suitable for provider settings and confirmation surfaces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderRouteSummary {
-    pub handle: ProviderRouteHandle,
     pub provider_name: &'static str,
     pub display_name: String,
     pub model_id: String,
@@ -136,7 +120,6 @@ pub struct ProviderRouteSummary {
 
 impl Runtime {
     /// Lists configured routes without returning raw route IDs, provider IDs, endpoints, or keys.
-    /// The handles can be used only with the matching `revision`.
     ///
     /// # Errors
     /// Returns an error when provider settings cannot be read or are invalid.
@@ -463,10 +446,6 @@ fn snapshot_from_file(
             let credential_mode = credential_mode(&entry);
             let is_default = entry.id == default_route;
             Ok(ProviderRouteSummary {
-                handle: ProviderRouteHandle {
-                    route_id: RouteId::from(entry.id.as_str()),
-                    source_revision: revision.clone(),
-                },
                 provider_name,
                 display_name: format!("{provider_name} {ordinal}"),
                 model_id: entry.model,
@@ -537,7 +516,6 @@ mod tests {
         assert_eq!(route.model_id, model);
         assert!(route.is_default);
         assert_eq!(route.credential_mode, ProviderRouteCredentialMode::ApiKey);
-        assert_eq!(route.handle.source_revision, snapshot.revision);
         let diagnostic = format!("{snapshot:?}");
         assert!(!diagnostic.contains("private-route-ref"));
         assert!(!diagnostic.contains("private-provider-ref"));
@@ -715,7 +693,6 @@ mod tests {
         assert_eq!(added.display_name, "OpenAI-compatible 1");
         assert_eq!(added.model_id, "selected-model");
         assert_eq!(added.credential_mode, ProviderRouteCredentialMode::Keyless);
-        assert_eq!(added.handle.source_revision, snapshot.revision);
 
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
