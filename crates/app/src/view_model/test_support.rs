@@ -7,19 +7,13 @@ use hull_core::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CaptureState {
     NoProject,
-    Loading,
-    LoadError,
     NoSeats,
     Populated,
 }
 
 pub(crate) fn fixture_snapshot(state: CaptureState) -> SeatRoster {
     SeatRoster {
-        availability: match state {
-            CaptureState::Loading => RosterAvailability::Loading,
-            CaptureState::LoadError => RosterAvailability::Unavailable,
-            _ => RosterAvailability::Available,
-        },
+        availability: RosterAvailability::Available,
         project_name: (state != CaptureState::NoProject).then(|| "Atlas".to_owned()),
         seats: if state == CaptureState::Populated {
             realistic_fixture_seats()
