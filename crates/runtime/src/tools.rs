@@ -611,12 +611,12 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
-struct GlobTool {
+struct SearchTool {
     project: ProjectId,
     schema: ToolSchema,
 }
 
-impl RuntimeTool for GlobTool {
+impl RuntimeTool for SearchTool {
     fn schema(&self) -> &ToolSchema {
         &self.schema
     }
@@ -630,15 +630,24 @@ impl RuntimeTool for GlobTool {
         let target = args
             .get("project_id")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
-        let pattern = args.get("pattern").and_then(serde_json::Value::as_str);
+        let safe_pattern = |field: &str| {
+            args.get(field)
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|pattern| {
+                    !pattern.is_empty()
+                        && !Path::new(pattern).is_absolute()
+                        && !pattern.split('/').any(|part| part == "..")
+                        && pattern.len() <= 1024
+                })
+        };
         (context.project() == Some(self.project) || target == Some(self.project))
             && args.get("path").is_none_or(|path| path.as_str().is_some())
-            && pattern.is_some_and(|pattern| {
-                !pattern.is_empty()
-                    && !Path::new(pattern).is_absolute()
-                    && !pattern.split('/').any(|part| part == "..")
-                    && pattern.len() <= 1024
-            })
+            && safe_pattern("pattern")
+            && (self.schema.name != "project.grep"
+                || (args.get("glob").is_none_or(|_| safe_pattern("glob"))
+                    && args
+                        .get("context")
+                        .is_none_or(|value| value.as_u64().is_some_and(|n| n <= 10))))
             && args
                 .get("head_limit")
                 .is_none_or(|value| value.as_u64().is_some_and(|n| (1..=250).contains(&n)))
@@ -666,7 +675,11 @@ impl RuntimeTool for GlobTool {
                 context.run.project(),
                 target,
             );
-            Ok(crate::project_search::glob(search, &call, cancellation).await)
+            Ok(if self.schema.name == "project.grep" {
+                crate::project_search::grep(search, &call, cancellation).await
+            } else {
+                crate::project_search::glob(search, &call, cancellation).await
+            })
         })
     }
 }
@@ -907,10 +920,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectGrep {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectApplyPatch {
         project: ProjectId,
         root: PathBuf,
@@ -972,7 +981,6 @@ impl ToolRegistration {
             ToolBackend::ProjectFileRead { project, .. }
             | ToolBackend::ProjectFileWrite { project, .. }
             | ToolBackend::ProjectEdit { project, .. }
-            | ToolBackend::ProjectGrep { project, .. }
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
