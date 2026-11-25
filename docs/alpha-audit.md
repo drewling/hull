@@ -6,7 +6,7 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 
 ## 0. Work order (read this first)
 
-This is the order the remaining alpha work is done in, about 11 hours with parallel seats. An item that is not on this list does not start; it goes under "Later" at the end of this section. Deletions come first because they shrink the code, the tests and the builds that everything after them pays for. The lead keeps the status of each item on its row and marks it here in the PR that finishes it.
+Section 3 is the order of remaining alpha work, prioritized by user visibility. Work in parallel on independent items. An item not on that list does not start; put it under Later. The lead keeps status on queue rows.
 
 **Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
 1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
@@ -19,29 +19,9 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
 9. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
 
-**Wave 1: deletions and the blockers (start now, in parallel)**
-| Item | What | Owner |
-|---|---|---|
-| P2-75 | Revoked lead state, onboarding card, review-link confirmations, appearance submenu | Runtime, App, Cleanup, QA |
-| P2-70 | Unknown-outcome and no-replay machinery | Runtime, Store |
-| P2-57 | Provider settings: one error and Retry | Cleanup |
-| P2-45 | Generation and epoch counters | App |
-| P2-20 | StoreError to about 12 variants, with each table deletion | Store |
-| P3-19 | Mostly done: explicit routes and picker shipped; remaining journeys need verification | App |
-| P1-07 | Mostly done: cited old seams absent; remaining test hooks need removal | Cleanup |
-| P1-09 | Away answers like the user (blocker) | Runtime |
-| P3-03 | Mostly done: inline answers and scripted continuation exist; verify clean install | App |
+**Order:** Work down section 3 by user visibility, in parallel where independent. Verify the remaining exit checklist in section 5 as changes land; the microphone is user-dependent. Delete replaced machinery within the feature change, not as an independent audit hunt.
 
-**Wave 2: simplify the core under the kept features** (Runtime and Store; App follows each)
-P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
-
-**Wave 3: UI matches FigCraft** (App, Cleanup, FigCraft, Design)
-Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-36 (transcript polish with shared animation timing, P3-30), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
-
-**Wave 4: prove it and ship** (QA, Design, lead)
-Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
-
-**Later (not for alpha unless the lead moves it up):** P2-43 shell split beyond what P3-36 needs (an XL refactor that conflicts with every UI PR in flight), P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+**Later:** P2-53 work-size limits and per-seat footprint tuning beyond the budget.
 
 ## 1. Verdict
 
@@ -149,125 +129,30 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 ## 3. Complete change list
 
-Format for each item: **ID**, severity, kind, effort. Then the source findings it merges, the evidence, the fix, and its dependencies. Effort scale: S (hours to 1 day), M (2 to 4 days), L (1 to 2 weeks), XL (more than 2 weeks).
+Ordered by user visibility. Related items are grouped; keep every named capability. Verify each remaining item on current main before changing it.
 
-### Phase 0: freeze, rules and cheap blockers
-
-Do these first. Most are small, and several stop real damage now.
-
-### Phase 1: delete dead, reversed and test-only code
-
-These are small, low-risk PRs. Each one deletes its tests in the same PR.
-
-**P1-07** Remove remaining test-only fixture seams and replace hooks with public Runtime tests (P2-36).
-
-**P1-09** Verify real-account Away answers and continuation for task-backed, project-chat and Host sources, including decision basis in the briefing.
-
-### Phase 2: rewrite and collapse
-
-#### 2a. Store hot paths and store replacement
-
-**P2-09** Replace decision JSON snapshots and revision-pinned commands with one mutable decision row and plain activity paging; preserve validated answers, continuation and drafts.
-
-**P2-10** Simplify remaining seat state and pending-model persistence while preserving turn admission and visible current, next-turn and failed behavior.
-
-**P2-11** Replace wake and occurrence ledgers and separate wake loops with one flat routines table and one Runtime scheduler; preserve DST and catch-up.
-
-**P2-13** Replace admission, provisional-output and tool-activity paths with per-run handles and one coarse invalidation stream, preserving started, completion, cancellation and live activity behavior.
-
-**P2-14** Move App orchestration and slash expansion into intent-level Runtime APIs; reduce runtime_data and make spawned reads cancel on drop.
-
-**P2-15** Replace Runtime Store re-exports with Runtime DTOs and error kinds; remove direct Store use from App.
-
-**P2-16** Remove unnecessary CommandId and revision CAS; retain only real user-edit races and preserve composer drafts.
-
-**P2-17** Remove unnecessary per-method admission and simplify remaining project-registration and worker machinery without breaking shutdown or duplicate-child safety.
-
-**P2-20** Reduce StoreError variants alongside table changes while preserving public error classification.
-
-#### 2b. Harness engine
-
-**P2-23** Replace ToolBackend dispatch chain with one RuntimeTool dispatcher and simplify read-before-edit without losing hooks, target validation or atomic writes.
-
-**P2-57** Remove any remaining provider-save recovery machinery; preserve one error and Retry.
-
-**P2-51** Finish common tool catalog parity and the default-off project-folder file-tool limit, with on/off and target validation across seat types.
-
-**P2-53** Later: remove or justify remaining work-size limits with disclosed resource failures or continuation.
-
-**P2-24** Finish extracting the single agent loop and run lifecycle from lib.rs into a small Runtime facade.
-
-#### 2c. Tests
-
-#### 2d. App architecture
-
-**P2-43** Later: split the shell into destination entities beyond P3-36 needs.
-
-**P2-44** Replace raw keyboard handling with GPUI actions and contexts while keeping editable shortcuts and conflict handling.
-
-**P2-45** Delete remaining generation and epoch counters where owned tasks or another concrete cancellation mechanism preserve behavior.
-
-**P2-70** Remove remaining unknown-outcome and reconciliation production machinery; interrupted runs end as Interrupted with no automatic resume.
-
-**P2-71** Simplify missions, slices and pods around the project team file; remove excess state and bookkeeping.
-
-**P2-72** Remove the wake ledger, per-occurrence admission and remaining excess machinery under Inbox, Away, Learned and Routines; keep the live FigCraft journeys.
-
-**P2-73** Finish shared tool dispatch, run lifecycle and removal of per-operation admission under kept chat, provider and tool features.
-
-**P2-74** Match the command palette to live FigCraft and simplify its implementation while preserving editable shortcut recording, reset and conflicts.
-
-**P2-75** Remove remaining revoked lead state and verify removal of the walkthrough, Inbox review-link confirmations and per-project appearance controls end to end.
-
-### Phase 3: the UX core loop
-
-**Design source for P3-17, P3-18 and P3-20 to P3-24.** One file: `/Users/light/Documents/Hull-design/hull-composer-v2.figcraft` (title "Hull · Product design"), pages `00 · Design system`, `01 · App shell & chat`, `02 · Models & skills`, `03 · Settings`, `04 · References`, `05 · Onboarding`. Open it read-only in FigCraft (`~/.local/bin/figcraft-cli`, or the FigCraft app) and look nodes up by ID; a node is a design, never proof that code matches it. Tags: **approved** (owner wording in the named thread), **proposed** (requested or drafted, no explicit approval found), **obsolete** (do not build). Resolved against the live file on 2026-11-15.
-- P3-17 proposed, page 01: Sidebar parts and states 34359738369 (Rail buttons 34359738447, focus 34359738454); Shell collapsed rail light 30064772799, dark 34359738487; Narrow 760 rail 30064772867, dark 34359738555; overlay 30064772933, dark 34359738621.
-- P3-18 proposed, page 01: Shell expanded light 30064772623, dark 30064772711, plus the P3-17 frames; Project switcher states 34359738745; Dropdown / Project examples 64424512447. Page 00: App shell / Titlebar 64424516218; generic Rail / Seat 64424526011 and Sidebar / Seat 64424526022 (proposed, thread 55834574921; thread 55834574922 is Send/Stop icon-link feedback, not seat approval). Seat icon catalog 60129542206 is approved (thread 55834574909). The overlay shadow numbers are not approved.
-- P3-20 approved (thread 55834574894), page 03: Providers 64424512529, connected 64424513912; Learned sample 64424512742, empty 64424513795, Reset confirmation 64424514016; Shortcuts 64424512955, interactions 64424512086; Voice 64424513168 (approved for the existing dictation controls only; the install card inside it is a later proposal); page 00 Settings / Sidebar 64424517601. Voice install (thread 55834574918; implemented in #3543): page 00 Settings / Voice model 64424520814 (Not installed 64424520798, Downloading 64424520815, Verifying 64424520831, Failed 64424520847, Installed 64424520863); page 03 light cards 64424520903, 64424520938, 64424520973, 64424521008, 64424521043 and dark card frames 64424520919, 64424520954, 64424520989, 64424521024, 64424521059 (cards only, not full dark Settings).
-- P3-21 approved (thread 55834574901), page 01: Hull chat light rest 64424514072, focused 64424514099; dark rest 64424514126, focused 64424514153; seat and lead keyboard focus 24 (composer 27) and 249 (composer 252). Other composer states, parity unknown: Empty 2, Provider not connected 46 (superseded by first-run recovery), Running (Stop) 72, Failed send 103, Schedule 128, Model changed 150, Dark Empty 227.
-- P3-22: welcome Shell expanded 30064772623 and 30064772711 is adopted in this audit.
-- P3-23 proposed, page 02: Rebuilt 4294967406; Picker loaded 30064771989, dark 30064771922, empty search 30064771863, keyboard focus 30064771803, selected and pending 30064771740, discovery failed 30064771665, not connected 30064771606, loading 30064771239, long list 30064772086; /skill list 30064772278, filtered 30064772359, no match 30064772437, inserted 30064772512, dark 30064772541; page 00 Dropdown 64424519432, Dropdown / Option 64424515401.
-- P3-24 approved (thread 55834574917), page 01: Transcript views 60129542594; page 00 Transcript / Tool activity 64424511008 (Running 64424510987, Collapsed 64424510994, Expanded 64424511001). Proposed generic fallback: Working 64424518431, Progress / Hull spinner 64424518416, page 01 working between actions 64424518445. Obsolete, never build: the hidden compaction summary 60129542613 and its toggle 60129542959 (owner direction 55834574860); the Compaction divider 60129542612 stays.
-
-**P3-03** Verify the merged named-seat delegation row and inline-answer continuation on current main.
-
-**P3-18** Reconcile seat identity and symbol assignment, running-seat status and narrow shell details against live FigCraft.
-
-**P3-19** Verify explicit seat model selection across first run, agent-created seats, restarts, routines, Away and CLI; retire compatibility on the next schema bump.
-
-**P3-20** Match remaining Settings states and visible deviations to live FigCraft, preserving all functionality; report unobserved states.
-
-**P3-21** Verify native composer focus and glow states against live FigCraft in light and dark.
-
-**P3-23** Match composer model and skill menus to live FigCraft; verify real discovery, responsive cached results and keyboard selection.
-
-**P3-24** Verify transcript activity and sanitized expandable details against live FigCraft, including terminal states and reduced motion.
-
-**P3-25** Finish the default-off shared skill-install tool with pinned source and destination, conflict protection and pre-write disclosure; live CLI display remains a known gap in #3877.
-
-**P3-26** Match seat breadcrumb and work-plan bar to live FigCraft with project pod, model and usage data.
-
----
-
-**P3-27** Simplify OAuth sign-in using pi-rust and jcode as references while keeping OpenAI and Claude subscription sign-in.
-
-**P3-28** Verify configured OpenAI, Claude and OpenAI-compatible model discovery and display.
-
-**P3-29** Simplify the shared base tool and MCP call paths using pi-rust and jcode as references.
-
-**P3-30** Move remaining interaction animations to one shared timing set and respect reduced motion.
-
-**P3-31** Complete and verify the shared composer file entry for Hull and seat chats, including supported file behavior.
-
-**P3-32** Verify actual sender names and no duplicate or self-delivery across Hull, lead and seat chats.
-
-**P3-33** Verify and simplify project-folder team-file round trips, including edited definitions and invalid-file handling; keep runtime state in SQLite.
-
-**P3-34** Show readable project results and evidence with meaningful labels and safe continuation instead of transport details.
-
-**P3-36** Complete one current-main FigCraft polish pass and fix remaining shared expand, scroll, timing, spacing and internal-text differences.
-
+1. **P3-03 Delegation and answers.** Verify the merged named-seat delegation row and inline-answer continuation on current main.
+2. **P3-36, P3-30 Polish and motion.** Compare current main with live FigCraft; fix remaining expand, scroll, timing, spacing and visible internal-text differences through shared systems.
+3. **P3-25 Skill install.** Finish the default-off shared install tool with pinned source and destination, conflict protection and pre-write disclosure; live CLI display is a known gap in #3877.
+4. **P1-09 Away answers.** Verify real-account Away answers and continuation for task-backed, project-chat and Host sources, with the decision basis in the briefing.
+5. **P3-31 File attach.** Complete and verify the shared composer file entry for Hull and seat chats, including supported file behavior.
+6. **P3-32 Sender names.** Verify actual sender names and no duplicate or self-delivery across Hull, lead and seat chats.
+7. **P3-23, P3-19 Model and skill menus.** Match composer menus to live FigCraft; verify discovery, responsive cached results, keyboard selection and explicit seat models across restart and work paths.
+8. **P3-20, P2-57 Settings.** Match remaining Settings states to live FigCraft and preserve plain save errors with Retry.
+9. **P3-26 Seat header.** Match breadcrumb and work-plan bar to live FigCraft with pod, model and usage data.
+10. **P3-18 Shell.** Reconcile seat identity and symbols, running-seat status and narrow layout with live FigCraft.
+11. **P3-21 Composer focus.** Verify native focus and glow states against live FigCraft in light and dark.
+12. **P3-24 Transcript activity.** Verify activity and sanitized expandable details against live FigCraft, including terminal states and reduced motion.
+13. **P3-34 Project results.** Show readable results and evidence with meaningful labels and safe continuation instead of transport details.
+14. **P2-74, P2-44 Palette and shortcuts.** Match the command palette to live FigCraft; preserve editable shortcuts, recording, reset and conflicts.
+15. **P3-33, P2-71 Team definitions.** Verify project-folder team-file round trips and simplify missions, slices and pods, preserving editing and invalid-file handling.
+16. **P3-27, P3-28 Providers.** Keep OpenAI and Claude subscription sign-in simple and verify model discovery for configured providers.
+17. **P2-51 Common tools and file limit.** Finish common catalog parity and the default-off project-folder file-tool limit across seat types.
+18. **P2-70 Interrupted runs.** Remove remaining unknown-outcome and reconciliation machinery; interrupted runs end as Interrupted without automatic resume.
+19. **P2-72, P2-09, P2-11 Inbox, Away, Learned and Routines.** Preserve the FigCraft journeys and simplify their underlying decision, wake and occurrence machinery as needed to deliver them.
+20. **P2-23, P2-73, P3-29 Shared harness.** Simplify the shared tool and run paths under kept chat, provider, file and MCP capabilities without losing hooks, target validation or atomic writes.
+21. **P2-75 Removed controls.** Remove remaining revoked lead state and verify the walkthrough, Inbox review-link confirmations and per-project appearance controls are gone.
+22. **P2-53 Work-size limits (later).** Remove or justify remaining limits with disclosed resource failures or continuation.
 
 ## 4. What to keep
 
