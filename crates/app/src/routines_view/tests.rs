@@ -299,11 +299,11 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
 async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
+    use hull_core::{CreateRoutineInput, EditRoutineInput};
     use hull_core::{
-        CommandId, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
+        MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, ValidatedZone,
     };
-    use hull_core::{CreateRoutineInput, EditRoutineInput};
     use hull_runtime::{Runtime, Store};
 
     test_cx.executor().allow_parking();
@@ -375,7 +375,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     };
     executor
         .block_on(runtime.edit_routine(EditRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: RoutineRevision::FIRST,
             scheduled_at: Timestamp::now(),
@@ -418,7 +417,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             view.editor_open = false;
             view.submit_command(
                 super::PendingCommand::Edit(EditRoutineInput {
-                    command_id: CommandId::new(),
                     routine,
                     expected_revision: RoutineRevision::FIRST,
                     scheduled_at: Timestamp::now(),
@@ -514,7 +512,6 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     later_revision.work.outcome = "Latest concurrent update".to_owned();
     executor
         .block_on(runtime.edit_routine(EditRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: stale_pause.revision,
             scheduled_at: Timestamp::now(),

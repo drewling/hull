@@ -348,7 +348,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     fixture
         .store
         .set_routine_paused(SetRoutinePausedInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: RoutineRevision::FIRST,
             paused_at: Timestamp::now(),
@@ -363,7 +362,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     fixture
         .store
         .set_routine_paused(SetRoutinePausedInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: RoutineRevision::FIRST,
             paused_at: resumed_at,
@@ -384,7 +382,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     fixture
         .store
         .edit_routine(EditRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: RoutineRevision::FIRST,
             scheduled_at: Timestamp::now(),
@@ -402,7 +399,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     );
     assert!(matches!(
         fixture.store.edit_routine(EditRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: RoutineRevision::FIRST,
             scheduled_at: Timestamp::now(),
@@ -414,7 +410,6 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
     fixture
         .store
         .delete_routine(DeleteRoutineInput {
-            command_id: CommandId::new(),
             routine,
             expected_revision: revision.revision,
             deleted_at: Timestamp::now(),
