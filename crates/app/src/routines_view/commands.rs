@@ -56,7 +56,6 @@ impl RoutinesView {
             PendingCommand::RunNow(RunRoutineNowInput {
                 routine: routine.id,
                 expected_revision: routine.revision,
-                requested_at,
                 occurrence,
                 title: routine.work.outcome.clone(),
             }),
