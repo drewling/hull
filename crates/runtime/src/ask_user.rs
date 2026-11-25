@@ -1,8 +1,8 @@
 use hull_core::{
-    Actor, ArtifactRef, BlockedWorkContext, ContentBlock, ContentHash, DecisionHopState,
-    DecisionId, DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency,
-    ProjectRelativePath, ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
+    Actor, ArtifactRef, BlockedWorkContext, ContentHash, DecisionHopState, DecisionId,
+    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
+    DecisionResponseKind, DecisionRouteHop, DecisionState, DecisionUrgency, ProjectRelativePath,
+    ReviewLink, Timestamp, ToolCall, ToolCallId, ToolOutcome, ToolSchema,
 };
 use hull_store::{CreateDecisionForRunInput, Store, StoreError};
 use serde::Deserialize;
@@ -268,9 +268,7 @@ impl RuntimeTool for AskUserTool {
                         "outcome": "recorded"
                     }))
                     .map_err(|_| ToolFailure)?;
-                    Ok(ToolOutcome::Success {
-                        content: vec![ContentBlock::Text { text }],
-                    })
+                    Ok(crate::tools::tool_success(text))
                 }
                 Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
                 Err(RuntimeError::ShuttingDown) => Ok(tool_error(
