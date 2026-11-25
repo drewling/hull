@@ -9,7 +9,6 @@ use crate::theme::{
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
-use gpui_kit::TestSupportExt;
 
 mod list;
 
@@ -263,43 +262,6 @@ impl DecisionsView {
                     })),
                 ),
             );
-        }
-        if self.state.can_answer() {
-            let status = match snapshot.away_triage {
-                None => "Hull’s review of this question isn’t confirmed.",
-                Some(hull_core::AwayTriage::Ready) => {
-                    "Ready for Hull to review when Away; delivery can’t be confirmed."
-                }
-                Some(hull_core::AwayTriage::Claimed { .. }) => {
-                    "A request for Hull was recorded; progress can’t be confirmed."
-                }
-            };
-            content = content.child(
-                div()
-                    .id("triage-status")
-                    .debug_selector(|| "triage-status".to_owned())
-                    .role(gpui::Role::Status)
-                    .aria_label(status)
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(status)
-                    .test_support(),
-            );
-            if matches!(
-                snapshot.away_triage,
-                Some(hull_core::AwayTriage::Claimed { retry: Some(_), .. })
-            ) {
-                content = content.child(
-                    div()
-                        .id("triage-earlier-links")
-                        .role(gpui::Role::Status)
-                        .aria_label("Earlier requests aren’t shown here.")
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Earlier requests aren’t shown here.")
-                        .test_support(),
-                );
-            }
         }
         if !request.blocked.summary.trim().is_empty() {
             content = content.child(
