@@ -11,7 +11,7 @@ fn connect_reason(provider_name: &str) -> String {
 }
 
 impl RuntimeHostData {
-    pub(super) fn current_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
+    pub(crate) fn current_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
         if self.project_contexts.data_dir().is_none() {
             return Ok(self.route_settings.clone());
         }

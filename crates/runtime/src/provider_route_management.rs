@@ -115,6 +115,28 @@ pub struct ProviderRouteSummary {
 }
 
 impl Runtime {
+    /// Sets the default route while preserving the rest of the provider configuration.
+    ///
+    /// # Errors
+    /// Returns an error if the route cannot be saved or refreshed.
+    pub fn set_default_provider_route(
+        &self,
+        data_dir: &Path,
+        route: &hull_providers::RouteId,
+    ) -> Result<(), HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        crate::host_config::set_default_route(data_dir, route)?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
     /// Lists configured routes without returning raw route IDs, provider IDs, endpoints, or keys.
     ///
     /// # Errors
@@ -819,6 +841,48 @@ mod tests {
         assert!(!diagnostic.contains("example.invalid"));
         assert!(!diagnostic.contains("synthetic-private-key"));
         assert!(diagnostic.contains("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn changing_default_model_preserves_routes_and_refreshes_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = directory.path();
+        crate::initialize_host_provider_routes(data_dir).unwrap();
+        let runtime = new_runtime(data_dir);
+        let route = hull_providers::RouteId::from("anthropic_subscription_oauth");
+
+        runtime
+            .set_default_provider_route(data_dir, &route)
+            .unwrap();
+        let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
+        assert!(
+            snapshot
+                .routes
+                .iter()
+                .any(|item| item.is_default && item.provider_name == "Anthropic")
+        );
+        assert_eq!(
+            runtime
+                .active_host_provider_route_settings()
+                .unwrap()
+                .unwrap()
+                .default_route,
+            Some(route)
+        );
+        assert!(
+            runtime
+                .set_default_provider_route(data_dir, &hull_providers::RouteId::from("missing"))
+                .is_err()
+        );
+        assert!(
+            runtime
+                .provider_route_snapshot(data_dir)
+                .unwrap()
+                .routes
+                .iter()
+                .any(|item| item.is_default && item.provider_name == "Anthropic")
+        );
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
 
     async fn preview_keyless_compatible_route(runtime: &Runtime) -> ProviderRouteDraftHandle {
