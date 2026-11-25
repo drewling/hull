@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    ToolOutcome,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::{Provider, ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -50,7 +49,6 @@ async fn send(runtime: &Runtime, project: ProjectId, work: (SeatId, TaskId, RunI
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: work.0,
                 execution: SeatMessageExecution {
                     run: work.2,
@@ -483,7 +481,6 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
     let delivery = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: lead,
                 execution: SeatMessageExecution {
                     run,
