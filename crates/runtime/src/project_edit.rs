@@ -76,16 +76,7 @@ impl ReadLedger {
     }
 }
 
-pub(super) fn record_read(
-    runtime: &Runtime,
-    project: ProjectId,
-    seat: SeatId,
-    run: RunId,
-    tool_round: u64,
-    path: &str,
-    receipt: ReadReceipt,
-) {
-    let key = (project, seat, run, tool_round, path.to_owned());
+pub(super) fn record_read(runtime: &Runtime, key: ReadReceiptKey, receipt: ReadReceipt) {
     runtime
         .inner
         .project_file_reads
