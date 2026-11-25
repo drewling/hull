@@ -11,7 +11,7 @@ pub(super) enum Stage {
     Briefing(AwayIntervalId, Option<DecisionReadContext>),
 }
 
-type BriefingRead = Option<(Option<DecisionReadContext>, AwayBriefing)>;
+type BriefingRead = Option<(DecisionReadContext, AwayBriefing)>;
 
 impl AwayView {
     pub(super) fn start(&mut self, stage: Stage, cx: &mut Context<Self>) {
@@ -165,18 +165,15 @@ impl AwayView {
         context: Option<DecisionReadContext>,
     ) -> BriefingRead {
         let read = async {
-            let (context, fresh) = match context {
-                Some(context) => (context, false),
-                None => (
-                    data.load_away_decision_context().await.map_err(|_| ())?,
-                    true,
-                ),
+            let context = match context {
+                Some(context) => context,
+                None => data.load_away_decision_context().await.map_err(|_| ())?,
             };
             let briefing = data
                 .load_away_briefing(context.clone(), interval)
                 .await
                 .map_err(|_| ())?;
-            Ok::<_, ()>((fresh.then_some(context), briefing))
+            Ok::<_, ()>((context, briefing))
         };
         read.await
             .inspect_err(|_| tracing::warn!("could not load Away briefing"))
@@ -246,9 +243,7 @@ impl AwayView {
             self.briefing_failed = true;
             return;
         };
-        if context.is_some() {
-            self.context = context;
-        }
+        self.context = Some(context);
         self.items = briefing.items;
         self.briefing_failed = false;
         #[cfg(feature = "offscreen-capture")]
