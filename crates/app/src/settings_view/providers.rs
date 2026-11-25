@@ -42,7 +42,6 @@ struct ProviderProfileRow {
     route_retry_focus: FocusHandle,
     busy: bool,
     feedback: Option<ProfileFeedback>,
-    observation_revision: u64,
     observation_task: Option<Task<()>>,
 }
 
@@ -156,7 +155,6 @@ impl ProviderProfiles {
                 ),
                 busy,
                 feedback: None,
-                observation_revision: 0,
                 observation_task: None,
             });
         }
@@ -292,8 +290,6 @@ impl ProviderProfiles {
         };
         drop(row.observation_task.take());
         row.status = ProfileStatus::Checking;
-        row.observation_revision = row.observation_revision.wrapping_add(1);
-        let revision = row.observation_revision;
         let option = row.option.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = data
@@ -302,7 +298,7 @@ impl ProviderProfiles {
             // The view or window may already be closed.
             this.update(cx, |view, cx| {
                 view.provider_profiles
-                    .apply_observation(revision, &option.route_id, result, cx);
+                    .apply_observation(&option.route_id, result, cx);
             })
             .ok();
         });
@@ -321,7 +317,6 @@ impl ProviderProfiles {
 
     fn apply_observation(
         &mut self,
-        revision: u64,
         route_id: &hull_runtime::RouteId,
         result: Result<OAuthProfileCredentialObservation, hull_runtime::ProviderConnectionError>,
         cx: &mut Context<SettingsView>,
@@ -333,9 +328,6 @@ impl ProviderProfiles {
         else {
             return;
         };
-        if row.observation_revision != revision {
-            return;
-        }
         row.status = match result {
             Ok(observation) => ProfileStatus::Observed(observation.state),
             Err(_) => ProfileStatus::Unavailable,
