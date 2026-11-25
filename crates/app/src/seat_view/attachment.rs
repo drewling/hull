@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use gpui::{Context, PathPromptOptions, Window};
 
@@ -6,12 +6,8 @@ use crate::runtime_data::PendingAttachment;
 
 use super::SeatView;
 
-const MAX_FILE_BYTES: u64 = 64 * 1024;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AttachmentError {
-    UnsupportedExtension,
-    TooLarge,
     InvalidEncoding,
     ReadFailed,
 }
@@ -19,8 +15,6 @@ pub(super) enum AttachmentError {
 impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::UnsupportedExtension => "Choose a .txt or .md file.",
-            Self::TooLarge => "File exceeds 64 KiB. Choose a smaller file.",
             Self::InvalidEncoding => "File must be UTF-8 text.",
             Self::ReadFailed => "Couldn't read file. Try again.",
         }
@@ -28,34 +22,13 @@ impl AttachmentError {
 }
 
 pub(super) fn read_text_file(path: &Path) -> Result<PendingAttachment, AttachmentError> {
-    let supported_extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("txt") || extension.eq_ignore_ascii_case("md")
-        });
-    if !supported_extension {
-        return Err(AttachmentError::UnsupportedExtension);
-    }
-
-    let metadata = std::fs::metadata(path).map_err(|_| AttachmentError::ReadFailed)?;
-    if !metadata.is_file() {
+    if !std::fs::metadata(path)
+        .map_err(|_| AttachmentError::ReadFailed)?
+        .is_file()
+    {
         return Err(AttachmentError::ReadFailed);
     }
-    if metadata.len() > MAX_FILE_BYTES {
-        return Err(AttachmentError::TooLarge);
-    }
-
-    let file = File::open(path).map_err(|_| AttachmentError::ReadFailed)?;
-    let mut bytes = Vec::with_capacity(MAX_FILE_BYTES as usize + 1);
-    let mut reader = file.take(MAX_FILE_BYTES + 1);
-    reader
-        .read_to_end(&mut bytes)
-        .map_err(|_| AttachmentError::ReadFailed)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(AttachmentError::TooLarge);
-    }
-
+    let bytes = std::fs::read(path).map_err(|_| AttachmentError::ReadFailed)?;
     let contents = String::from_utf8(bytes).map_err(|_| AttachmentError::InvalidEncoding)?;
     let display_name = safe_basename(path);
     Ok(PendingAttachment {
