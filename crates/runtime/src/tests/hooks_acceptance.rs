@@ -42,7 +42,7 @@ async fn replaced_project_root_cannot_execute_pre_or_post_tool_hooks() {
         provider,
         vec![
             ToolRegistration::project_file_write(project, &root),
-            ToolRegistration::project_shell(),
+            ToolRegistration::project_shell(project),
         ],
     )
     .await;
