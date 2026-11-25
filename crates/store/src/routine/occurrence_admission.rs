@@ -9,7 +9,7 @@ use super::{
     validate_seat_membership,
 };
 use hull_core::{Occurrence, OccurrenceDisposition, RoutineDefinition};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 fn persist_routine_work(
     transaction: &Transaction<'_>,
@@ -154,26 +154,6 @@ impl Store {
                 return Err(StoreError::ProjectNotFound);
             }
             let key_json = serde_json::to_string(&input.occurrence.key)?;
-            let existing: Option<String> = transaction
-                .query_row(
-                    "SELECT occurrence_json FROM routine_occurrences
-                     WHERE project_id=?1 AND occurrence_key_json=?2",
-                    params![project.to_string(), key_json],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(occurrence_json) = existing {
-                let occurrence: hull_core::Occurrence = serde_json::from_str(&occurrence_json)?;
-                if occurrence.routine != input.routine
-                    || occurrence.routine_revision != input.expected_revision
-                    || occurrence.key != input.occurrence.key
-                {
-                    return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
-                }
-                transaction.commit()?;
-                return Ok(occurrence);
-            }
-
             let record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
