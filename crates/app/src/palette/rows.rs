@@ -15,7 +15,7 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
-use gpui_component::{Icon, IconName, IndexPath, Selectable, Sizable, h_flex};
+use gpui_component::{Icon, IconName, IndexPath, Selectable, Sizable};
 
 /// The list delegate: it owns the filtered results, grouped into list sections. The list owns the
 /// query input and the selection.
@@ -80,10 +80,6 @@ impl PaletteResults {
             &self.query,
             &self.recent_seats,
         ));
-    }
-
-    pub(super) fn result_count(&self) -> usize {
-        self.results.len() + self.seat_overflow
     }
 
     pub(super) fn seat_overflow_message(&self) -> Option<String> {
@@ -461,69 +457,17 @@ fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoEleme
         .child(StyledText::new(visible_label).with_highlights(highlights))
 }
 
-pub(super) fn footer(
-    selected: Option<&PaletteResult>,
-    diagnostics_expanded: bool,
-    result_count: usize,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let enter_action = selected.map(|result| {
-        let status = if matches!(&result.id, PaletteResultId::PromptCommandDiagnostics) {
-            if diagnostics_expanded {
-                "Hide"
-            } else {
-                "Details"
-            }
-        } else {
-            match &result.availability {
-                Availability::Unavailable(_) => "Unavailable",
-                Availability::Available => match &result.id {
-                    PaletteResultId::Seat(_)
-                    | PaletteResultId::Command(PaletteCommandId::OpenProject) => "Open",
-                    PaletteResultId::PromptCommand(_) => "Use",
-                    PaletteResultId::PromptCommandRetry => "Retry",
-                    PaletteResultId::PromptCommandEmpty
-                    | PaletteResultId::PromptCommandDiagnostics => "Unavailable",
-                    PaletteResultId::Command(_) => "Run",
-                },
-            }
-        };
-        h_flex()
-            .items_center()
-            .gap(px(spacing::XS))
-            .children(Keystroke::parse("enter").ok().map(Kbd::new))
-            .child(status)
-    });
-    let count_label = if result_count == 1 {
-        "1 result".to_owned()
-    } else {
-        format!("{result_count} results")
-    };
+pub(super) fn footer(cx: &App) -> impl IntoElement + use<> {
     div()
-        .h(px(32.0))
+        .h(px(LIST_ROW_HEIGHT))
         .flex_shrink_0()
         .w_full()
-        .px(px(11.0))
+        .px(px(spacing::MD + spacing::XXS))
         .flex()
         .items_center()
-        .justify_between()
-        .border_t_1()
-        .border_color(theme.border)
-        .text_size(px(LABEL_SIZE))
-        .text_color(theme.text_faint)
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(12.0))
-                .children(Keystroke::parse("up").ok().map(Kbd::new))
-                .children(Keystroke::parse("down").ok().map(Kbd::new))
-                .child("Navigate")
-                .children(enter_action)
-                .children(Keystroke::parse("esc").ok().map(Kbd::new))
-                .child("Close"),
-        )
-        .child(count_label)
+        .text_size(px(META_SIZE))
+        .text_color(cx.hull_theme().text_faint)
+        .child("↑ ↓ Navigate    ↵ Open    Esc Close")
 }
 
 pub(super) fn notice(notice: &str, cx: &App) -> impl IntoElement + use<> {
