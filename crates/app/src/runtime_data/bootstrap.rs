@@ -173,6 +173,15 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.builtin_tool_names().await })
+            .await
+            .map_err(|error| format!("Could not read built-in tools: {error}"))?
+            .map_err(|error| format!("Could not read built-in tools: {error}"))
+    }
+
     pub(crate) fn hull_seat_id(&self) -> SeatId {
         self.runtime.hull_seat_id()
     }
