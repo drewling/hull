@@ -9,7 +9,10 @@ use crate::{
         },
     },
 };
-use hull_core::{AttemptId, ContentBlock, RunContext, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{
+    AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolOutcome,
+    ToolSchema,
+};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -96,12 +99,29 @@ pub(crate) async fn dispatch(
         Ok(preview) => {
             let path = preview.target_path().to_string_lossy();
             let safe_path: String = path.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();
-            let _activity = runtime.inner.tool_activity.begin(
-                context.run,
-                attempt,
-                call.id(),
-                Some(format!("Installing skill to {safe_path}")),
+            let notice = format!("Installing skill to {safe_path}");
+            let message = Message::new(
+                MessageId::new(),
+                Role::HookNote,
+                vec![ContentBlock::Text {
+                    text: notice.clone(),
+                }],
             );
+            if runtime
+                .persist_transcript(context.run, attempt, message)
+                .await
+                .is_err()
+            {
+                return tool_error(
+                    "github_skill_install_unavailable",
+                    "The destination could not be recorded; no files were written.",
+                );
+            }
+            let _activity =
+                runtime
+                    .inner
+                    .tool_activity
+                    .begin(context.run, attempt, call.id(), Some(notice));
             if cancellation.is_cancelled() {
                 return ToolOutcome::Cancelled;
             }
@@ -366,6 +386,21 @@ mod tests {
         let scratch = TempDir::new().unwrap();
         let fixture = enabled_install_fixture(&scratch).await;
         let context = install_context(&fixture);
+        let run = context.run;
+        let owner = context.owner;
+        fixture
+            .runtime
+            .store_call(move |store| {
+                store.begin_run(&hull_store::NewRun {
+                    id: run,
+                    target: RunTarget::Host,
+                    seat: owner,
+                    route_id: "fixture".into(),
+                    model: "fixture".into(),
+                })
+            })
+            .await
+            .unwrap();
         let call = install_call(&fixture);
         let mut activity = fixture
             .runtime
@@ -397,6 +432,13 @@ mod tests {
             Some(format!("Installing skill to {}", expected.display()).as_str())
         );
         assert!(!expected.exists());
+        let run = activity.snapshot().run;
+        let records = fixture
+            .runtime
+            .store_call(move |store| store.transcripts_for_run(run))
+            .await
+            .unwrap();
+        assert!(records.iter().any(|record| record.message.content().iter().any(|block| matches!(block, hull_core::ContentBlock::Text { text } if text.contains(&expected.to_string_lossy().to_string())))));
         task.abort();
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     }
