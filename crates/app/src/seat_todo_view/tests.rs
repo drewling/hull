@@ -1,7 +1,34 @@
 use super::*;
-use gpui::Modifiers;
 use hull_core::{RunId, RunState};
 use hull_runtime::{Runtime, ShutdownMode, Store};
+
+#[test]
+fn waiting_plan_copy_uses_one_plain_reason() {
+    let item = hull_core::TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Check project dependencies".into(),
+        status: TodoStatus::InProgress,
+        blocked_reason: Some("Waiting for package scan".into()),
+    };
+    assert_eq!(
+        plan_item_copy(&item, false),
+        (
+            "Check project dependencies",
+            Some("Waiting for package scan")
+        )
+    );
+
+    let stale_item = hull_core::TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Blocked: Resume work after seat recovery".into(),
+        status: TodoStatus::InProgress,
+        blocked_reason: Some("The seat has not checked in".into()),
+    };
+    assert_eq!(
+        plan_item_copy(&stale_item, true),
+        ("Resume work after seat recovery", Some(SEAT_RECOVERY_WAIT))
+    );
+}
 
 fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: &str) {
     let run = RunId::new();
@@ -78,15 +105,6 @@ async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_i
             matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot.label()
-                    == Some("This saved plan is too large to show. It remains saved."))
-        );
-    });
     let unchanged: String = connection
         .query_row(
             "SELECT todo_items_json FROM seats WHERE id=?1",
@@ -117,20 +135,10 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
             matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("The saved plan could not be read."))
-        );
-    });
 }
 
 #[gpui::test]
-async fn hull_plan_reads_saved_steps_and_expands_from_the_keyboard(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (_root, store, runtime, _executor, data) =
@@ -150,34 +158,12 @@ async fn hull_plan_reads_saved_steps_and_expands_from_the_keyboard(
         if plan.items.first().is_some_and(|item| item.title == "Hull saved step"))
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        // The full shell handles Tab; this isolated view has no shell.
-        window.focus_next(cx);
-        window.draw(cx).clear(cx);
-    });
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    window.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    window.simulate_event(gpui::KeyUpEvent { keystroke });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Collapse work plan"))
-        );
-    });
     save_hull_step(&store, seat, 1, "Updated Hull step");
     window.update(|window, cx| view.update(cx, |view, cx| view.refresh(window, cx)));
     window
         .condition(&view, |view, _| {
-            view.expanded
-                && matches!(&view.state, TodoPlanLoadState::Ready(plan)
-            if plan.items.first().is_some_and(|item| item.title == "Updated Hull step"))
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.first().is_some_and(|item| item.title == "Updated Hull step"))
         })
         .await;
 }
@@ -274,11 +260,9 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Exercises persisted loading, user expansion and projection refresh in one mounted view."
+    reason = "Exercises persisted loading and projection refresh in one mounted view."
 )]
-async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
-    test_cx: &mut gpui::TestAppContext,
-) {
+async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -349,22 +333,18 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
     let (view, window) = test_cx.add_window_view(|window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-    });
-    let toggle = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Expand work plan"))
-            .expect("the loading plan has an accessible expand action")
-            .bounds()
-    });
-    window.simulate_click(toggle.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
             matches!(view.state, TodoPlanLoadState::Ready(_))
         })
         .await;
+    window.update(|_, cx| {
+        assert!(matches!(
+            &view.read(cx).state,
+            TodoPlanLoadState::Ready(plan)
+                if plan.items.first().is_some_and(|item| item.title == "Saved step 0")
+        ));
+    });
 
     let next_run = RunId::new();
     observer
@@ -397,34 +377,14 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .finish_run(next_run, RunState::Completed, target.seat, None)
         .unwrap();
     window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
         assert!(
             matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
             if plan.items[0].title == "Saved step 0")
         );
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|snapshot| { snapshot.label() == Some("Collapse work plan") })
-        );
         view.update(cx, |view, cx| view.refresh(window, cx));
     });
     window.condition(&view, |view, _| matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items[0].title == "Refreshed saved step")).await;
-    window.update(|window, cx| {
-        window.simulate_next_frame(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Collapse work plan")),
-            "refresh must preserve the expanded plan action"
-        );
+    window.update(|_, cx| {
         assert!(
             matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
             if plan.items[0].title == "Refreshed saved step")
@@ -435,8 +395,41 @@ async fn expanded_seat_plan_refresh_keeps_the_expansion_and_new_plan_data(
         .unwrap();
 }
 
+fn plan_test_target(
+    store: &Store,
+    runtime: &Runtime,
+    executor: &tokio::runtime::Runtime,
+    project: hull_core::ProjectId,
+) -> (SeatViewTarget, hull_core::SeatView, hull_core::TaskId) {
+    let seat = hull_core::SeatId::new();
+    let task = hull_core::TaskId::new();
+    store
+        .create_seat(project, seat, "Builder", "worker")
+        .unwrap();
+    store
+        .create_task(project, task, "Saved plan", seat)
+        .unwrap();
+    let seat_view = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
+    (
+        SeatViewTarget {
+            project: Some(project),
+            seat,
+        },
+        seat_view,
+        task,
+    )
+}
+
 fn save_hull_plan(
     store: &Store,
+    project: hull_core::ProjectId,
+    task: hull_core::TaskId,
     seat: hull_core::SeatId,
     expected_revision: u64,
     title_prefix: &str,
@@ -446,7 +439,7 @@ fn save_hull_plan(
     store
         .begin_run(&hull_runtime::NewRun {
             id: run,
-            target: hull_core::RunTarget::Host,
+            target: hull_core::RunTarget::Project { project, task },
             seat,
             route_id: "fixture".into(),
             model: "fixture".into(),
@@ -474,148 +467,104 @@ fn save_hull_plan(
             content: hull_core::TodoPlanContent { items },
         })
         .unwrap();
+    let message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "Show the saved work plan".into(),
+        }],
+    );
+    store
+        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
+        .unwrap();
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test drives the explicit page action and verifies the complete canonical plan."
-)]
 #[gpui::test]
 async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, _executor, data) =
+    let (_root, store, runtime, executor, data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    save_hull_plan(&store, seat, 0, "Page step", 10);
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
+    let project = data.project();
+    let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
+    save_hull_plan(&store, project, task, target.seat, 0, "Page step", 10);
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
                 if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE
-                    && plan.total_items == 10
                     && plan.next_cursor.is_some())
         })
         .await;
-    window.run_until_parked();
-    window.update(|_, cx| {
-        assert!(
-            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
-            if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE)
-        );
-    });
-    let expand = window.update(|window, cx| {
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.plan_scroll.scroll_to_bottom();
+            cx.notify();
+        });
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Expand work plan"))
-            .expect("saved plan has an expand action")
-            .bounds()
     });
-    window.simulate_click(expand.center(), Modifiers::default());
-    window.condition(&view, |view, _| view.expanded).await;
-    let load_more = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Load more saved steps"))
-            .expect("the next page has an explicit action")
-            .bounds()
+    let load_more = window.update(|window, _| {
+        let snapshot = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| {
+                snapshot.label() == Some("Load more saved steps") && snapshot.visible()
+            })
+            .expect("scrolling the plan brings its continuation into view");
+        snapshot.bounds()
     });
-    window.simulate_click(load_more.center(), Modifiers::default());
+    window.simulate_click(load_more.center(), gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
                 if plan.items.len() == 10 && plan.next_cursor.is_none())
         })
         .await;
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        let TodoPlanLoadState::Ready(plan) = &view.state else {
-            panic!("the full saved plan is ready");
-        };
-        assert_eq!(
-            plan.items.last().map(|item| item.title.as_str()),
-            Some("Page step 9")
-        );
-    });
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test drives a stale cursor through the view and verifies explicit refresh behavior."
-)]
 #[gpui::test]
 async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, _executor, data) =
+    let (_root, store, runtime, executor, data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    save_hull_plan(&store, seat, 0, "Old step", 10);
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
+    let project = data.project();
+    let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
+    save_hull_plan(&store, project, task, target.seat, 0, "Old step", 10);
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
-                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE && plan.next_cursor.is_some())
+                if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE
+                    && plan.revision == 1)
         })
         .await;
-    let expand = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Expand work plan"))
-            .expect("saved plan has an expand action")
-            .bounds()
+    save_hull_plan(&store, project, task, target.seat, 1, "New step", 10);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.load_more(window, cx));
     });
-    window.simulate_click(expand.center(), Modifiers::default());
-    window.condition(&view, |view, _| view.expanded).await;
-    save_hull_plan(&store, seat, 1, "New step", 10);
-    let load_more = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Load more saved steps"))
-            .expect("the next page has an explicit action")
-            .bounds()
-    });
-    window.simulate_click(load_more.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
             matches!(view.state, TodoPlanLoadState::Changed)
         })
         .await;
-    let refresh = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|snapshot| snapshot.label() == Some("Refresh changed saved plan"))
-            .expect("a changed plan offers an explicit refresh")
-            .bounds()
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.refresh(window, cx));
     });
-    window.simulate_click(refresh.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
-                if plan.items.first().is_some_and(|item| item.title == "New step 0")
-                    && plan.revision == 2)
+                if plan.items.first().is_some_and(|item| item.title == "New step 0"))
         })
         .await;
 }

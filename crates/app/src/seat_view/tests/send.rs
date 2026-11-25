@@ -1283,7 +1283,7 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     let stop_bounds = window
-        .debug_bounds("seat-view-stop-run")
+        .debug_bounds("seat-chat.send")
         .expect("an active seat run exposes its Stop control");
     window.simulate_click(stop_bounds.center(), Modifiers::default());
     let stopped_generation = tokio_runtime

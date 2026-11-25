@@ -327,8 +327,6 @@ pub const INBOX_ANSWER_INPUT_SIZE: f32 = 13.0;
 pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 pub const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
 pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
-/// Status chip pills.
-pub const CHIP_HEIGHT: f32 = 20.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
 /// FigCraft bounds for a collapsed-success transcript tool row.
