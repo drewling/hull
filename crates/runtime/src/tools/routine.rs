@@ -196,10 +196,7 @@ pub(crate) async fn cancel_own_routine(
                 message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),
             }
         }
-        Err(_) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "routine cancellation was not confirmed; check your routine list before retrying".into(),
-        },
+        Err(error) => super::tool_error("routine_cancellation_failed", error.to_string()),
     }
 }
 
@@ -264,15 +261,12 @@ pub(crate) async fn create_routine(
     let call_uuid = call.id().as_uuid();
     let routine = RoutineId::from_uuid(call_uuid);
     let message_id = MessageId::from_uuid(call_uuid);
-    let Ok(authored) = runtime
+    let authored = match runtime
         .author_routine_input_for_tool(project, arguments.instruction.clone(), message_id)
         .await
-    else {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine input could not be pinned; check project routines before retrying"
-                .into(),
-        };
+    {
+        Ok(authored) => authored,
+        Err(error) => return super::tool_error("routine_input_failed", error.to_string()),
     };
     let definition = RoutineDefinition {
         id: routine,
@@ -315,11 +309,7 @@ pub(crate) async fn create_routine(
                 }],
             }
         }
-        Err(_) => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine creation was not confirmed; read project routines before retrying"
-                .into(),
-        },
+        Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
     }
 }
 
@@ -404,11 +394,7 @@ pub(crate) async fn create_own_routine(
                 }
             }
             Ok(None) => ToolOutcome::Cancelled,
-            Err(_) => ToolOutcome::Error {
-                code: "outcome_unknown".into(),
-                message: "routine creation was not confirmed; list your routines before retrying"
-                    .into(),
-            },
+            Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
         }
     })
     .await
@@ -423,12 +409,9 @@ where
     F: FnOnce(ArtifactRef) -> Fut,
     Fut: Future<Output = ToolOutcome>,
 {
-    let Ok(authored) = pin.await else {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "routine input could not be pinned; check your routine list before retrying"
-                .into(),
-        };
+    let authored = match pin.await {
+        Ok(authored) => authored,
+        Err(error) => return super::tool_error("routine_input_failed", error.to_string()),
     };
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
