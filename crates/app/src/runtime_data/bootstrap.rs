@@ -253,7 +253,7 @@ impl RuntimeProjectData {
         run: RunId,
         image: Option<hull_core::ArtifactRef>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if text.trim_start().starts_with('/') {
+        let instruction = if image.is_none() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let (result, invalid_invocation) = self
