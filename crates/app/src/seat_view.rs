@@ -889,6 +889,11 @@ impl SeatView {
                     return false;
                 }
                 this.provider_recovery_busy = false;
+                if result.is_ok()
+                    && let Some(picker) = &this.model_picker
+                {
+                    picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+                }
                 this.provider_recovery = Some(match result {
                     Ok(()) => provider_recovery::load(&data)
                         .unwrap_or_else(provider_recovery::refresh_success_feedback),
