@@ -485,10 +485,10 @@ impl ToolRegistration {
     #[must_use]
     pub fn project_list_seats(project: ProjectId) -> Self {
         let schema = seat_listing_schema();
-        Self {
-            backend: ToolBackend::ProjectListSeats { project },
+        Self::new(std::sync::Arc::new(super::ListSeatsTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers local active work and bounded explicit-project inspection.
