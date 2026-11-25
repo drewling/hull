@@ -76,6 +76,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
         let action = match command {
             PaletteCommandId::ToggleSidebar => Some(ActionId::ToggleSidebar),
             PaletteCommandId::OpenProjectSwitcher => Some(ActionId::SwitchProject),
+            PaletteCommandId::OpenProject => Some(ActionId::OpenProjectFolder),
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
             PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
                 Some(ActionId::OpenSettings)
@@ -324,10 +325,10 @@ fn project_actions() -> Vec<PaletteResult> {
     vec![PaletteResult::new(
         PaletteResultId::Command(PaletteCommandId::OpenProject),
         "Projects",
-        "Open folder".to_owned(),
+        "Open project folder".to_owned(),
         "Choose a project folder".to_owned(),
         &["browse", "folder", "open", "new", "project"],
-        None,
+        keymap::chord(ActionId::OpenProjectFolder).map(str::to_owned),
         Availability::Available,
     )]
 }
@@ -367,7 +368,7 @@ fn palette_navigation_actions(no_project: bool) -> Vec<PaletteResult> {
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenInbox),
             "Navigation",
-            "Open Inbox".to_owned(),
+            "Go to Inbox".to_owned(),
             "Review questions waiting for you".to_owned(),
             &["inbox", "questions", "needs you"],
             None,
@@ -494,7 +495,7 @@ fn settings_palette_actions() -> [PaletteResult; 2] {
         PaletteResult::new(
             PaletteResultId::Command(PaletteCommandId::OpenSettings),
             "Navigation",
-            "Open settings".to_owned(),
+            "Open Settings".to_owned(),
             "Change Hull preferences".to_owned(),
             &["settings", "preferences", "shortcuts"],
             keymap::chord(ActionId::OpenSettings).map(str::to_owned),
@@ -705,16 +706,12 @@ pub(super) fn visible_results(
     recent_seats: &[hull_core::SeatId],
 ) -> Vec<PaletteResult> {
     if query.trim().is_empty() {
-        let mut priority = Vec::with_capacity(5);
-        if is_no_project(items) {
-            priority.push(PaletteCommandId::OpenProject);
-        }
-        priority.extend([
-            PaletteCommandId::OpenSelectedSeat,
-            PaletteCommandId::NextSeatNeedingYou,
+        let priority = [
+            PaletteCommandId::OpenProject,
+            PaletteCommandId::OpenInbox,
+            PaletteCommandId::OpenSettings,
             PaletteCommandId::ToggleSidebar,
-            PaletteCommandId::OpenProjectSwitcher,
-        ]);
+        ];
         let defaults = priority
             .iter()
             .filter_map(|id| {
