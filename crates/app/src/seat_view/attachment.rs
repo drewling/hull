@@ -16,7 +16,7 @@ pub(super) enum AttachmentError {
 impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::UnsupportedFile => "Choose a UTF-8 text file or a PNG image.",
+            Self::UnsupportedFile => "Choose a UTF-8 text file or a PNG or JPEG image.",
             Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
             Self::ReadFailed => "Couldn't read file. Try again.",
         }
@@ -37,7 +37,14 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         .take(8)
         .read_to_end(&mut bytes)
         .map_err(|_| AttachmentError::ReadFailed)?;
-    let contents = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else {
+        None
+    };
+    let contents = if let Some(media_type) = media_type {
         file.take((5 * 1024 * 1024 - 8 + 1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|_| AttachmentError::ReadFailed)?;
@@ -45,7 +52,7 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
             return Err(AttachmentError::ImageTooLarge);
         }
         AttachmentContent::Image {
-            media_type: "image/png".to_owned(),
+            media_type: media_type.to_owned(),
             bytes,
         }
     } else {
@@ -121,7 +128,7 @@ impl SeatView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Attach text or PNG (images up to 5 MiB)".into()),
+            prompt: Some("Attach text or PNG/JPEG (images up to 5 MiB)".into()),
         });
         let background = cx.background_executor().clone();
         let target = self.target;
