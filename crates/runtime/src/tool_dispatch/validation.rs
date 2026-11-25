@@ -92,8 +92,7 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectReadTaskResult { project }
         | ToolBackend::ProjectReadWorkOutcome { project }
         | ToolBackend::ProjectCreateMission { project }
-        | ToolBackend::ProjectCreateSlice { project }
-        | ToolBackend::ProjectCreateRoutine { project } => {
+        | ToolBackend::ProjectCreateSlice { project } => {
             if scoped(*project) {
                 Ok(())
             } else {
