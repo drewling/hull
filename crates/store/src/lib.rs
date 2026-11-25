@@ -205,8 +205,6 @@ pub enum StoreError {
     InvalidWorkExecutionInput,
     #[error("work outcome needs bounded nonblank text and valid evidence")]
     InvalidWorkOutcomeInput,
-    #[error("work already has a cancellation declaration")]
-    WorkAlreadyCancelled,
     #[error("work obligation is blocked")]
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
@@ -267,8 +265,6 @@ pub enum StoreError {
     Conflict(&'static str),
     #[error("routine does not exist in the requested project")]
     RoutineNotFound,
-    #[error("away policy transition conflicts with the current state")]
-    AwayPolicyConflict,
     #[error("presence changes require the user actor")]
     PresenceNotAuthorized,
     #[error("automatic decision answers require the user to be away")]
