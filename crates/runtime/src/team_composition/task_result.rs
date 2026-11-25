@@ -2,7 +2,7 @@ use crate::{
     AttemptId, ProjectId, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId, ToolCall,
     ToolExecutionContext, ToolOutcome,
 };
-use hull_core::{ContentBlock, RunState};
+use hull_core::RunState;
 use hull_store::{TaskResultCursor, TaskResultPage, TaskResultPageRequest};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -206,9 +206,7 @@ fn task_result_page_response(
         object.insert("next_cursor".into(), cursor);
     }
     match serde_json::to_string(&response) {
-        Ok(text) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
+        Ok(text) => crate::tools::tool_success(text),
         Err(_) => unavailable(),
     }
 }

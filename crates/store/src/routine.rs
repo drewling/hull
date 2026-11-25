@@ -9,7 +9,7 @@ use hull_core::{
     EditRoutineInput, Occurrence, OccurrenceDisposition, OccurrenceFailureReason,
     RoutineDefinition, RoutineId, RoutineLastRun, RoutineLastRunState, RoutineListItem,
     RoutineListPage, RoutineRevision, RoutineSchedulerPage, RunId, RunRoutineNowInput, RunState,
-    SeatId, SetRoutinePausedInput, TaskId, WakeId,
+    SeatId, SetRoutinePausedInput, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -17,36 +17,6 @@ mod occurrence_admission;
 pub(super) mod occurrence_input;
 
 const MAX_ROUTINE_LIST_LIMIT: usize = 200;
-
-pub(super) fn occurrence_delivered(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    wake: WakeId,
-    at: Timestamp,
-) -> Result<(), StoreError> {
-    let row: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT occurrence_id,occurrence_json FROM routine_occurrences
-             WHERE project_id=?1 AND json_extract(occurrence_json,'$.wake')=?2",
-            params![project.to_string(), wake.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((id, json)) = row else {
-        return Ok(());
-    };
-    let mut occurrence: Occurrence = serde_json::from_str(&json)?;
-    if occurrence.wake != Some(wake) {
-        return Err(StoreError::MalformedRecord);
-    }
-    match &occurrence.disposition {
-        OccurrenceDisposition::Pending | OccurrenceDisposition::Delivered => {}
-        _ => return Err(StoreError::InvalidTransition),
-    }
-    occurrence.delivered_at.get_or_insert(at);
-    occurrence.disposition = OccurrenceDisposition::Delivered;
-    persist_occurrence_transition(transaction, &id, &occurrence)
-}
 
 pub(super) fn occurrence_started(
     transaction: &Transaction<'_>,

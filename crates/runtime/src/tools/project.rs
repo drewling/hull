@@ -94,7 +94,7 @@ impl ToolRegistration {
 
     /// Registers an atomic project-file write tool bound to one project root.
     #[must_use]
-    pub fn project_file_write(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_file_write(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.write_file",
             serde_json::json!({
@@ -110,13 +110,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectFileWrite {
-                project,
-                root: root.into(),
-            },
+        Self::new(std::sync::Arc::new(super::FileWriteTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers a read-before-edit project tool bound to one root.
@@ -151,7 +148,7 @@ impl ToolRegistration {
 
     /// Registers ripgrep-backed project content search.
     #[must_use]
-    pub fn project_grep(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_grep(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.grep",
             serde_json::json!({
@@ -171,13 +168,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectGrep {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
     /// Registers newest-first project path globbing.
@@ -198,7 +189,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self::new(std::sync::Arc::new(super::GlobTool { project, schema }))
+        Self::new(std::sync::Arc::new(super::SearchTool { project, schema }))
     }
 
     /// Registers a patch-application tool bound to one project root.

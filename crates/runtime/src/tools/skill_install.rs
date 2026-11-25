@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema, tool_error};
+use super::{ToolBackend, ToolRegistration, schema, tool_error, tool_success as success};
 use crate::{
     Runtime, SkillSourceScope,
     skills::{
@@ -11,7 +11,6 @@ use crate::{
 };
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, Role, RunContext, ToolCall, ToolOutcome,
-    ToolSchema,
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -26,56 +25,51 @@ struct InstallArguments {
 }
 
 pub(crate) fn registration() -> ToolRegistration {
-    let tool_schema = tool_schema();
     ToolRegistration {
         backend: ToolBackend::GitHubSkillInstall,
-        schema: tool_schema,
-    }
-}
-
-fn tool_schema() -> ToolSchema {
-    schema(
-        TOOL_NAME,
-        serde_json::json!({
-            "type": "object",
-            "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
-            "properties": {
-                "candidate": {
-                    "type": "object",
-                    "properties": {
-                        "repository": {
-                            "type": "object",
-                            "properties": {
-                                "owner": {"type": "string", "minLength": 1, "maxLength": 39},
-                                "repo": {"type": "string", "minLength": 1, "maxLength": 100}
+        schema: schema(
+            TOOL_NAME,
+            serde_json::json!({
+                "type": "object",
+                "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
+                "properties": {
+                    "candidate": {
+                        "type": "object",
+                        "properties": {
+                            "repository": {
+                                "type": "object",
+                                "properties": {
+                                    "owner": {"type": "string", "minLength": 1, "maxLength": 39},
+                                    "repo": {"type": "string", "minLength": 1, "maxLength": 100}
+                                },
+                                "required": ["owner", "repo"],
+                                "additionalProperties": false
                             },
-                            "required": ["owner", "repo"],
-                            "additionalProperties": false
+                            "commit_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                            "tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                            "directory_tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                            "skill_path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                            "skill_blob_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                            "name": {"type": "string", "minLength": 1, "maxLength": 64},
+                            "description": {"type": "string", "maxLength": 1048576},
+                            "file_count": {"type": "integer"},
+                            "total_bytes": {"type": "integer"}
                         },
-                        "commit_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "directory_tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "skill_path": {"type": "string", "minLength": 1, "maxLength": 1024},
-                        "skill_blob_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                        "name": {"type": "string", "minLength": 1, "maxLength": 64},
-                        "description": {"type": "string", "maxLength": 1048576},
-                        "file_count": {"type": "integer"},
-                        "total_bytes": {"type": "integer"}
+                        "required": ["repository", "commit_sha", "tree_sha", "directory_tree_sha", "skill_path", "skill_blob_sha", "name", "description", "file_count", "total_bytes"],
+                        "additionalProperties": false
                     },
-                    "required": ["repository", "commit_sha", "tree_sha", "directory_tree_sha", "skill_path", "skill_blob_sha", "name", "description", "file_count", "total_bytes"],
-                    "additionalProperties": false
+                    "destination_scope": {
+                        "type": "string",
+                        "description": "Install into the user's current User scope or this run's Project scope.",
+                        "enum": ["user", "project"]
+                    },
+                    "source_id": {"type": "string", "minLength": 1, "maxLength": 256}
                 },
-                "destination_scope": {
-                    "type": "string",
-                    "description": "Install into the user's current User scope or this run's Project scope.",
-                    "enum": ["user", "project"]
-                },
-                "source_id": {"type": "string", "minLength": 1, "maxLength": 256}
-            },
-            "required": ["candidate", "destination_scope", "source_id"],
-            "additionalProperties": false
-        }),
-    )
+                "required": ["candidate", "destination_scope", "source_id"],
+                "additionalProperties": false
+            }),
+        ),
+    }
 }
 
 pub(crate) async fn dispatch(
@@ -236,12 +230,6 @@ fn outcome_text(outcome: GitHubSkillInstallOutcome) -> ToolOutcome {
             "github_skill_install_rejected",
             format!("Installation was rejected ({issue:?}); no files were written."),
         ),
-    }
-}
-
-fn success(text: String) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
     }
 }
 

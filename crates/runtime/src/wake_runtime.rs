@@ -808,23 +808,6 @@ impl Runtime {
             .is_some_and(|route| registry.providers.contains_key(&route.provider))
     }
 
-    /// Marks a wake delivered after its external notification succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if the wake is no longer pending.
-    pub async fn mark_wake_delivered(
-        &self,
-        project: ProjectId,
-        wake: WakeId,
-    ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
-        self.store_change(Some(project), None, move |store| {
-            store.mark_wake_delivered(project, wake)
-        })
-        .await
-    }
-
     /// Persists either a bounded exponential retry time or a durable stopped state for a failed wake.
     ///
     /// Exhausted or non-retryable failures persist a terminal stopped state. Store revision CAS

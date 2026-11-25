@@ -98,7 +98,13 @@ fn format_own_routines(page: RoutineListPage, seat: SeatId) -> String {
 
 fn format_routine_item(item: RoutineListItem) -> String {
     let definition = item.definition;
-    let title = bounded_title(&definition.work.outcome, 160);
+    let mut chars = definition.work.outcome.chars();
+    let title = chars.by_ref().take(160).collect::<String>();
+    let title = if chars.next().is_some() {
+        format!("{title}…")
+    } else {
+        title
+    };
     let state = if definition.enabled {
         "enabled"
     } else {
@@ -123,16 +129,6 @@ fn format_routine_item(item: RoutineListItem) -> String {
         definition.id,
         recurrence_label(&definition.recurrence)
     )
-}
-
-fn bounded_title(title: &str, max_chars: usize) -> String {
-    let mut chars = title.chars();
-    let bounded = chars.by_ref().take(max_chars).collect::<String>();
-    if chars.next().is_some() {
-        format!("{bounded}…")
-    } else {
-        bounded
-    }
 }
 
 #[derive(Deserialize)]

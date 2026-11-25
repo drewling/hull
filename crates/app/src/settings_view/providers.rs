@@ -3,7 +3,10 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, FocusHandle, ParentElement, Styled, Task, div, px};
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::{
+    Disableable, Sizable, h_flex,
+    menu::{DropdownMenu, PopupMenuItem},
+};
 
 mod completion;
 mod route_management;
@@ -13,7 +16,7 @@ use completion::{reconnect_completion, sign_in_error_completion};
 use route_management::RouteManagement;
 use rows::render_connection_list;
 
-use super::SettingsView;
+use super::{SettingsEvent, SettingsView};
 use crate::{
     components::settings_section,
     runtime_data::RuntimeHostData,
@@ -31,6 +34,9 @@ pub(super) struct ProviderProfiles {
     active_actions: HashSet<String>,
     load_error: bool,
     route_management: RouteManagement,
+    default_retry: Option<hull_runtime::RouteId>,
+    default_saving: bool,
+    default_task: Option<Task<()>>,
 }
 
 struct ProviderProfileRow {
@@ -201,6 +207,174 @@ impl ProviderProfiles {
             )
     }
 
+    fn render_default_model(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
+        let theme = cx.hull_theme();
+        let settings = self
+            .data
+            .as_ref()
+            .and_then(|data| data.current_route_settings().ok());
+        let selected = self.default_retry.clone().or_else(|| {
+            settings
+                .as_ref()
+                .and_then(|settings| settings.default_route.clone())
+        });
+        let routes = settings.as_ref().map(|settings| &settings.route_summaries);
+        let selected_route = routes.and_then(|routes| {
+            routes
+                .iter()
+                .find(|route| Some(&route.id) == selected.as_ref())
+        });
+        let available = selected_route
+            .is_some_and(|route| route.has_credential_metadata || route.allows_keyless);
+        let label = selected_route.map_or_else(
+            || "No models available".to_owned(),
+            |route| {
+                let name = crate::model_display::name(&route.model);
+                if available {
+                    name
+                } else {
+                    format!("Unavailable · {name}")
+                }
+            },
+        );
+        let mut groups =
+            std::collections::BTreeMap::<&str, Vec<&hull_runtime::ConfiguredRouteSummary>>::new();
+        if let Some(routes) = routes {
+            for route in routes
+                .iter()
+                .filter(|route| route.has_credential_metadata || route.allows_keyless)
+            {
+                groups.entry(route.provider_name).or_default().push(route);
+            }
+        }
+        let options: Vec<_> = groups
+            .into_iter()
+            .flat_map(|(provider, routes)| {
+                let latest =
+                    crate::model_display::latest(routes.iter().map(|route| route.model.as_str()));
+                let selected = selected.clone();
+                routes
+                    .into_iter()
+                    .filter(move |route| {
+                        latest.contains(&route.model.as_str())
+                            || Some(&route.id) == selected.as_ref()
+                    })
+                    .map(move |route| {
+                        (
+                            provider.to_owned(),
+                            route.id.clone(),
+                            crate::model_display::name(&route.model),
+                        )
+                    })
+            })
+            .collect();
+        let weak = cx.weak_entity();
+        let selected_menu = selected.clone();
+        let select = Button::new("settings-default-model")
+            .label(label)
+            .dropdown_caret(true)
+            .small()
+            .outline()
+            .w(px(crate::theme::SETTINGS_DEFAULT_MODEL_WIDTH))
+            .h(px(crate::theme::CONTROL_HEIGHT))
+            .disabled(options.is_empty() || self.default_saving)
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu
+                    .min_w(px(crate::theme::SETTINGS_DEFAULT_MENU_WIDTH))
+                    .max_w(px(crate::theme::SETTINGS_DEFAULT_MENU_WIDTH))
+                    .max_h(px(crate::theme::SETTINGS_DEFAULT_MENU_HEIGHT))
+                    .scrollable(true);
+                let mut group = String::new();
+                for (provider, id, model) in options.clone() {
+                    if group != provider {
+                        group.clone_from(&provider);
+                        menu = menu.label(provider);
+                    }
+                    let weak = weak.clone();
+                    let checked = selected_menu.as_ref() == Some(&id);
+                    menu = menu.item(PopupMenuItem::new(model).checked(checked).on_click(
+                        move |_, _, cx| {
+                            weak.update(cx, |view, cx| {
+                                view.provider_profiles.save_default(id.clone(), cx)
+                            })
+                            .ok();
+                        },
+                    ));
+                }
+                menu
+            });
+        let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Default model"),
+                )
+                .child(select),
+        );
+        if self.default_retry.is_some() {
+            content = content.child(
+                h_flex()
+                    .justify_end()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(theme.status_error)
+                            .child("Couldn’t change the default model."),
+                    )
+                    .child(
+                        Button::new("settings-default-model-retry")
+                            .label("Retry")
+                            .small()
+                            .outline()
+                            .w(px(crate::theme::SETTINGS_DEFAULT_RETRY_WIDTH))
+                            .h(px(crate::theme::CONTROL_HEIGHT))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if let Some(route) = view.provider_profiles.default_retry.clone() {
+                                    view.provider_profiles.save_default(route, cx);
+                                }
+                            })),
+                    ),
+            );
+        } else if selected_route.is_some() && !available {
+            content = content.child(
+                div()
+                    .text_size(px(crate::theme::META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Saved default is unavailable. Choose another model."),
+            );
+        }
+        content
+    }
+
+    fn save_default(&mut self, route: hull_runtime::RouteId, cx: &mut Context<SettingsView>) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        self.default_saving = true;
+        self.default_retry = None;
+        self.default_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.set_default_provider_route(route.clone()).await;
+            this.update(cx, |view, cx| {
+                let profiles = &mut view.provider_profiles;
+                profiles.default_saving = false;
+                if result.is_err() {
+                    profiles.default_retry = Some(route);
+                } else {
+                    cx.emit(SettingsEvent::ProviderChanged);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     pub(super) fn render(
         &self,
         runtime_starting: bool,
@@ -241,6 +415,7 @@ impl ProviderProfiles {
                         ),
                 );
             }
+            content = content.child(self.render_default_model(cx));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(&self.rows, routes, cx));
             } else if self.route_management.is_loaded() {
