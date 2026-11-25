@@ -2,7 +2,7 @@ use crate::{
     Runtime, ToolExecutionContext,
     filesystem_scan::{ScanBudget, ScanStep, scan_budget_description},
 };
-use hull_core::{ContentBlock, ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
+use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome, ToolSchema};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeMap,
@@ -130,9 +130,7 @@ async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToke
     })
     .await
     {
-        Ok(Ok(text)) => ToolOutcome::Success {
-            content: vec![ContentBlock::Text { text }],
-        },
+        Ok(Ok(text)) => crate::tools::tool_success(text),
         Ok(Err(())) if cancellation.is_cancelled() => ToolOutcome::Cancelled,
         _ => ToolOutcome::Error {
             code: "list_dir_failed".into(),

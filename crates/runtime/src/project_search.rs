@@ -9,7 +9,7 @@ use crate::{
 use globset::{GlobBuilder, GlobMatcher};
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, SearcherBuilder, sinks};
-use hull_core::{ContentBlock, ProjectId, ToolCall, ToolOutcome};
+use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::BTreeSet,
@@ -452,9 +452,7 @@ fn push_bounded(output: &mut Vec<String>, value: String, limit: usize, omitted: 
 }
 
 fn success(text: String) -> ToolOutcome {
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
-    }
+    crate::tools::tool_success(text)
 }
 fn denied() -> ToolOutcome {
     ToolOutcome::Denied {
