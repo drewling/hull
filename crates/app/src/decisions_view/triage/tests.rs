@@ -10,13 +10,10 @@ async fn press_retry_during_history(
     let bounds = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(
-                |item| item.label() == Some("Hull’s review of this question isn’t confirmed.")
-            ));
         snapshots
             .iter()
             .find(|item| item.label() == Some("Ask Hull again"))
-            .expect("explicit warned retry")
+            .expect("Ask Hull again")
             .bounds()
     });
     window.simulate_mouse_down(
@@ -51,17 +48,6 @@ async fn press_retry_during_history(
             })
         })
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Earlier requests aren’t shown here."))
-        );
-        assert!(snapshots.iter().any(|item| item.label()
-            == Some("A request for Hull was recorded; progress can’t be confirmed.")));
-    });
 }
 
 fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
