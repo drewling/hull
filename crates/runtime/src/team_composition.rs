@@ -63,10 +63,7 @@ pub(super) async fn create_mission(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "mission creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<CreateMissionArguments>(call.arguments().clone())
     else {
@@ -89,10 +86,7 @@ pub(super) async fn create_mission(
         );
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "mission creation did not start; no change was applied".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let mission = MissionId::from_uuid(call.id().as_uuid());
     let input = CreateMissionInput {
@@ -126,10 +120,7 @@ pub(super) async fn create_slice(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "slice creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<CreateSliceArguments>(call.arguments().clone())
     else {
@@ -139,10 +130,7 @@ pub(super) async fn create_slice(
         return invalid_slice_arguments();
     }
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "slice creation did not start; no change was applied".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(parent) = Scope::new(project, Some(arguments.mission_id), None) else {
         return invalid_slice_arguments();
@@ -178,10 +166,7 @@ pub(super) async fn create_seat(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let arguments = match parse_create_seat_arguments(call.arguments()) {
         Ok(arguments) => arguments,
@@ -213,10 +198,7 @@ pub(super) async fn create_seat(
         Err(outcome) => return outcome,
     };
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat creation did not start; no change was applied".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
 
     let call_uuid = call.id().as_uuid();
@@ -455,10 +437,7 @@ pub(super) async fn create_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "pod creation was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let pod = PodId::from_uuid(call.id().as_uuid());
     let Some(name) = call
@@ -505,10 +484,7 @@ pub(super) async fn set_seat_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat assignment was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<SetSeatPodArguments>(call.arguments().clone())
     else {
@@ -553,10 +529,7 @@ pub(super) async fn rename_pod(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "pod rename was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<RenamePodArguments>(call.arguments().clone())
     else {
@@ -599,10 +572,7 @@ pub(super) async fn rename_seat(
     cancellation: CancellationToken,
 ) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat rename was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let Ok(arguments) = serde_json::from_value::<RenameSeatArguments>(call.arguments().clone())
     else {
