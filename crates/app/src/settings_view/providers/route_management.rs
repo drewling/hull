@@ -359,12 +359,6 @@ impl RouteManagement {
         cx.notify();
     }
 
-    fn reload_after_stale(&mut self, cx: &mut Context<SettingsView>) {
-        if let Some(data) = self.data.clone() {
-            self.load_snapshot(data, cx);
-        }
-    }
-
     fn select_model(&mut self, model_id: String, cx: &mut Context<SettingsView>) {
         let Some(flow) = &mut self.flow else {
             return;
@@ -465,15 +459,7 @@ impl RouteManagement {
                 });
                 cx.emit(SettingsEvent::ProviderChanged);
             }
-            Ok(ProviderRouteAddOutcome::Stale { .. }) => {
-                self.retry_add = None;
-                self.notice = Some(RouteNotice {
-                    message: "Provider settings changed. Check models again before adding.",
-                    is_error: true,
-                });
-                self.reload_after_stale(cx);
-            }
-            Err(_) => {
+            Ok(ProviderRouteAddOutcome::Stale { .. }) | Err(_) => {
                 self.notice = Some(RouteNotice {
                     message: "Could not save provider. Try again.",
                     is_error: true,
