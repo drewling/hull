@@ -544,7 +544,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%: `5139f930` measured 64.0 KiB at 5 and 56.4 KiB at 20 seats against a 320.4 KiB limit.
 - [x] Idle CPU is near zero: five-sample medians at 1, 5 and 20 seats were 0.397%, 0.394% and 0.396% on `5139f930`.
 - [ ] No 250ms polling (P2-13). A source grep found `wait_for_project_event_retry` in the sidebar refresh retry loop; see the associated PR.
-- [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
+- [x] At 50k events: the first transcript page and chat history page load in under 20 ms (measured 0.3-0.7 ms), and the Away briefing in under 100 ms (measured 65 ms, down from 160 ms). Loading all 50k messages at once (156 ms) is not a user path. No store call holds the mutex over 100 ms in debug. (Measured by dev-store on main 00607c019; targets set by the product owner on 25 Nov.)
 - [ ] Per-tool-call overhead has no extra DB round trips.
 
 **Capabilities (GOAL acceptance)**
