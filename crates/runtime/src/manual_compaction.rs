@@ -7,7 +7,7 @@ use crate::{
     },
     provider_usage::ResponseSource,
 };
-use hull_core::{AttemptId, CommandId, Message, ProjectId, RunId, Scope, SeatId};
+use hull_core::{AttemptId, Message, ProjectId, RunId, Scope, SeatId};
 use hull_providers::{Provider, ProviderEffort, RouteId};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 /// Inputs for one explicit compaction command.
 #[derive(Clone, Debug)]
 pub struct CompactContextInput {
-    pub command_id: CommandId,
     pub project: ProjectId,
     pub seat: SeatId,
     pub route: RouteId,
