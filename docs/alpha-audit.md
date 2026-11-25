@@ -11,8 +11,8 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 **Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
 1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
 2. Claim an item with a comment on its row before writing code; if you stop, say so there.
-3. Two different fixes for the same failing check have not worked: leave the PR as a draft, write what fails and what was tried in its description, tell the lead, and take the next item. A failure that also happens on main is the lead's to assign.
-4. About 90 minutes from claim to first PR. If an item is bigger, split it into PRs that each delete or finish something visible.
+3. Premise first: before more than 30 minutes on a bug, reproduce it on the newest main build (check its SHA; old builds, a waiting Keychain prompt and leftover test windows look like hangs). If it doesn't reproduce, close the row.
+4. Loop rule: an item that failed twice or has run about an hour with no merge goes to the product owner (dev-design) as three lines (problem, tried, evidence); it decides within 15 minutes: drop, shrink or redefine. Follow it; never park an item silently.
 5. Deletion first. A simplification PR removes more lines than it adds. Do not add a layer, a type, a flag or a test file the item does not name. If a fix seems to need a new abstraction, stop and ask the lead.
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
 7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
