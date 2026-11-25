@@ -147,6 +147,11 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    # A keyless route gives the Hull chat composer its model chip and a Message box. Seat composers still read
+    # "Checking providers..." because they wait on a real provider check that the offscreen app cannot finish.
+    if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
+      printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"anthropic","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5","effort":"medium"}]}' > "$DATA/provider-routes.json"
+    fi
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
   fi
