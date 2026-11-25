@@ -6,6 +6,15 @@ use gpui::StatefulInteractiveElement;
 use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
+gpui::actions!(hull_data_reset, [DismissNotice]);
+
+pub(crate) fn reset_notice_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", DismissNotice, Some("DataResetNotice")),
+        gpui::KeyBinding::new("space", DismissNotice, Some("DataResetNotice")),
+    ]
+}
+
 pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
 
@@ -70,23 +79,18 @@ pub(super) fn data_reset_strip(
         )
         .child(
             Button::new("data-reset-dismiss")
+                .key_context("DataResetNotice")
                 .label("Dismiss")
                 .ghost()
                 .small()
-                .on_key_down(move |event, _, cx| {
-                    if !event.is_held
-                        && event.keystroke.modifiers == gpui::Modifiers::default()
-                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    {
-                        // The window may close before the key is delivered.
-                        keyboard_shell
-                            .update(cx, |shell, cx| {
-                                shell.data_reset_notice = None;
-                                cx.notify();
-                            })
-                            .ok();
-                        cx.stop_propagation();
-                    }
+                .on_action(move |_: &DismissNotice, _, cx| {
+                    // The window may close before the action is delivered.
+                    keyboard_shell
+                        .update(cx, |shell, cx| {
+                            shell.data_reset_notice = None;
+                            cx.notify();
+                        })
+                        .ok();
                 })
                 .on_click(move |_, _, cx| {
                     // The window may close before the click is delivered.
