@@ -37,8 +37,14 @@ impl AppShell {
         };
         let runtime_error = self.runtime_startup_error.is_some();
         // GPUI invokes this callback after the frame containing the ready shell is rendered.
-        window.on_next_frame(move |_, _| {
-            crate::startup_trace::record_first_usable_frame(&started_at, &span, runtime_error);
+        window.on_next_frame(move |window, _| {
+            crate::startup_trace::record_first_usable_frame(
+                &started_at,
+                &span,
+                runtime_error,
+                window.bounds(),
+                window.is_window_active(),
+            );
         });
     }
 }
