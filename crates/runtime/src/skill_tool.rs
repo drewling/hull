@@ -101,9 +101,7 @@ fn list_from_registry(registry: &SkillRegistry, user_root_missing: bool) -> Tool
     if user_root_missing {
         text.push_str("Fixed user-level skill folders are unavailable because HOME is not set; registered custom sources remain available.\n");
     }
-    ToolOutcome::Success {
-        content: vec![ContentBlock::Text { text }],
-    }
+    crate::tools::tool_success(text)
 }
 
 fn unavailable_with_message(message: &str) -> ToolOutcome {
