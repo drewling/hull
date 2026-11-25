@@ -285,7 +285,6 @@ impl Runtime {
         routine: RoutineId,
         now: Timestamp,
     ) -> Result<Option<AdmitScheduledOccurrenceInput>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let Some(item) = self
             .store_call(move |store| store.routine(project, routine))
             .await?
@@ -531,7 +530,6 @@ impl Runtime {
         project: ProjectId,
         routine: RoutineId,
     ) -> Result<Option<RoutineListItem>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.routine(project, routine))
             .await
     }
@@ -546,7 +544,6 @@ impl Runtime {
         offset: usize,
         limit: usize,
     ) -> Result<RoutineListPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.list_routines(project, offset, limit))
             .await
     }
