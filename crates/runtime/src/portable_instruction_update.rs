@@ -129,14 +129,16 @@ async fn validate_update(
             ));
         }
     };
-    let Some(read_hash) = project_edit::take_read_hash(
+    let Some(read_hash) = project_edit::take_read_receipt(
         runtime,
         project,
         seat,
         run.run,
         tool_round,
         expected_source.path.as_str(),
-    ) else {
+    )
+    .filter(|receipt| receipt.page_range.is_none())
+    .map(|receipt| receipt.hash) else {
         return Err(project_edit::error(
             "read_required",
             "read the lead seat instruction file immediately before updating it",
