@@ -280,7 +280,7 @@ impl Provider for AnthropicAdapter {
                 .authorized_post("messages", credential_ref, body, &cancellation)
                 .await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
-            Ok(parse_anthropic_native_results(&value, max_results))
+            parse_anthropic_native_results(&value, max_results)
         })
     }
 
@@ -391,9 +391,15 @@ impl Provider for AnthropicAdapter {
     }
 }
 
-fn parse_anthropic_native_results(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
+fn parse_anthropic_native_results(
+    value: &Value,
+    max_results: usize,
+) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+    if value.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+        return Err(ProviderError::Refused);
+    }
     let cited_snippets = anthropic_cited_snippets(value);
-    value
+    Ok(value
         .get("content")
         .and_then(Value::as_array)
         .into_iter()
@@ -427,7 +433,7 @@ fn parse_anthropic_native_results(value: &Value, max_results: usize) -> Vec<Prov
             })
         })
         .take(max_results)
-        .collect()
+        .collect())
 }
 
 fn anthropic_cited_snippets(value: &Value) -> BTreeMap<String, String> {
@@ -566,6 +572,15 @@ fn effective_max_output_tokens(request: &ProviderRequest) -> u32 {
 #[cfg(test)]
 mod native_search_tests {
     use super::parse_anthropic_native_results;
+
+    #[test]
+    fn native_search_refusal_is_not_an_empty_result() {
+        let response = serde_json::json!({"stop_reason": "refusal", "content": []});
+        assert!(matches!(
+            parse_anthropic_native_results(&response, 8),
+            Err(crate::ProviderError::Refused)
+        ));
+    }
     use serde_json::json;
 
     #[test]
@@ -584,7 +599,7 @@ mod native_search_tests {
             }]
         });
 
-        let results = parse_anthropic_native_results(&response, 2);
+        let results = parse_anthropic_native_results(&response, 2).unwrap();
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "First");
