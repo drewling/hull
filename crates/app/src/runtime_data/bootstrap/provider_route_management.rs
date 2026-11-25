@@ -9,6 +9,26 @@ use tokio_util::sync::CancellationToken;
 use super::RuntimeHostData;
 
 impl RuntimeHostData {
+    pub(crate) async fn set_default_provider_route(
+        &self,
+        route: hull_runtime::RouteId,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.set_default_provider_route(&data_dir, &route)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     /// Reads the safe provider-route snapshot away from the UI thread.
     pub(crate) async fn provider_route_snapshot(
         &self,
