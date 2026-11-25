@@ -153,10 +153,7 @@ pub(super) async fn edit(
 ) -> ToolOutcome {
     let (project, validated_target) = selection;
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "edit was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     if run.project() != Some(project) && !validated_target {
         return ToolOutcome::Denied {
@@ -276,12 +273,7 @@ pub(super) async fn edit(
                     "project file changed since the page was read",
                 );
             }
-            Ok(Err(PageEditError::Cancelled)) => {
-                return ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: "edit was admitted but did not start".into(),
-                };
-            }
+            Ok(Err(PageEditError::Cancelled)) => return ToolOutcome::Cancelled,
             Ok(Err(PageEditError::Io)) | Err(_) => {
                 return error("edit_failed", "edited project file could not be prepared");
             }
