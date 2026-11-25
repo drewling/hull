@@ -82,6 +82,7 @@ fn append_catalog_route(
     fields.insert("id".into(), id.clone().into());
     fields.insert("provider_id".into(), id.clone().into());
     fields.insert("model".into(), model.into());
+    fields.insert("enabled".into(), true.into());
     fields.insert("credential_route".into(), base_id.as_str().into());
     routes.push(route);
     let bytes =

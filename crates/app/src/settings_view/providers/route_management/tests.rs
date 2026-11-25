@@ -104,6 +104,49 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(hull_runtime::host_provider_routes_path(root.path()), r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","credential_route":"a","model":"model-b"}]}"#).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    wait_for_route_management_state(&mut window, &settings, "model discovery finishes", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .is_some_and(|page| !page.loading)
+    })
+    .await;
+    click_label(&mut window, "Model B");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(&mut window, &settings, "model selection saves", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .is_some_and(|page| !page.saving && !page.save_error)
+    })
+    .await;
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
+    )
+    .unwrap();
+    let routes = saved["routes"].as_array().unwrap();
+    assert_eq!(routes.len(), 2);
+    assert_eq!(routes[1]["id"], "b");
+    assert_eq!(routes[1]["enabled"], false);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let before = route_snapshot(&settings, &mut window);

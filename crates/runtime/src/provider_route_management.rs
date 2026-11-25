@@ -105,13 +105,27 @@ pub struct ProviderRouteSnapshot {
 }
 
 /// Non-secret route details suitable for provider settings and confirmation surfaces.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct ProviderRouteSummary {
+    pub route_id: hull_providers::RouteId,
     pub provider_name: &'static str,
     pub display_name: String,
     pub model_id: String,
     pub is_default: bool,
     pub credential_mode: ProviderRouteCredentialMode,
+}
+
+impl fmt::Debug for ProviderRouteSummary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProviderRouteSummary")
+            .field("provider_name", &self.provider_name)
+            .field("display_name", &self.display_name)
+            .field("model_id", &self.model_id)
+            .field("is_default", &self.is_default)
+            .field("credential_mode", &self.credential_mode)
+            .finish()
+    }
 }
 
 impl Runtime {
@@ -133,6 +147,99 @@ impl Runtime {
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
         crate::host_config::set_default_route(data_dir, route)?;
+        self.refresh_host_provider_routes_admitted(data_dir)?;
+        Ok(())
+    }
+
+    /// Saves enabled models for a provider without removing routes used by seats.
+    ///
+    /// # Errors
+    /// Returns an error if the provider or selection is invalid, or the config cannot be saved.
+    pub fn save_provider_models(
+        &self,
+        data_dir: &Path,
+        base: &hull_providers::RouteId,
+        models: &[String],
+    ) -> Result<(), HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let Some((_, mut document, _)) = read_host_provider_route_document(data_dir)? else {
+            return Err(HostProviderConfigError::Invalid);
+        };
+        let default = document
+            .get("default_route")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let routes = document
+            .get_mut("routes")
+            .and_then(serde_json::Value::as_array_mut)
+            .ok_or(HostProviderConfigError::Invalid)?;
+        let source = routes
+            .iter()
+            .find(|route| {
+                route.get("id").and_then(serde_json::Value::as_str) == Some(base.as_str())
+                    && route
+                        .get("credential_route")
+                        .is_none_or(serde_json::Value::is_null)
+            })
+            .cloned()
+            .ok_or(HostProviderConfigError::Invalid)?;
+        for route in routes.iter_mut().filter(|route| {
+            route.get("id").and_then(serde_json::Value::as_str) == Some(base.as_str())
+                || route
+                    .get("credential_route")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(base.as_str())
+        }) {
+            let model = route
+                .get("model")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(HostProviderConfigError::Invalid)?;
+            let enabled = models.iter().any(|item| item == model);
+            if !enabled && route.get("id").and_then(serde_json::Value::as_str) == default.as_deref()
+            {
+                return Err(HostProviderConfigError::Invalid);
+            }
+            route["enabled"] = enabled.into();
+        }
+        for model in models {
+            if routes.iter().any(|route| {
+                (route.get("id").and_then(serde_json::Value::as_str) == Some(base.as_str())
+                    || route
+                        .get("credential_route")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(base.as_str()))
+                    && route.get("model").and_then(serde_json::Value::as_str) == Some(model)
+            }) {
+                continue;
+            }
+            let mut route = source.clone();
+            let id = format!("catalog-{}", uuid::Uuid::now_v7());
+            route["id"] = id.clone().into();
+            route["provider_id"] = id.into();
+            route["credential_route"] = base.as_str().into();
+            route["model"] = model.clone().into();
+            route["enabled"] = true.into();
+            routes.push(route);
+        }
+        let mut validated: RouteFile = serde_json::from_value(document.clone())
+            .map_err(HostProviderConfigError::InvalidJson)?;
+        validated
+            .prepare()
+            .map_err(|_| HostProviderConfigError::Invalid)?;
+        let bytes =
+            serde_json::to_vec_pretty(&document).map_err(HostProviderConfigError::InvalidJson)?;
+        crate::host_config::write_route_config_atomically(
+            &crate::host_provider_routes_path(data_dir),
+            &bytes,
+        )
+        .map_err(HostProviderConfigError::Read)?;
         self.refresh_host_provider_routes_admitted(data_dir)?;
         Ok(())
     }
@@ -456,6 +563,7 @@ fn snapshot_from_file(
             let credential_mode = credential_mode(&entry);
             let is_default = entry.id == default_route;
             Ok(ProviderRouteSummary {
+                route_id: hull_providers::RouteId::from(entry.id.as_str()),
                 provider_name,
                 display_name: format!("{provider_name} {ordinal}"),
                 model_id: entry.model,

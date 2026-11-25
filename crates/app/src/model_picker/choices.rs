@@ -54,7 +54,7 @@ pub(super) fn choices(
         .collect();
     let mut choices = provider_choices(
         settings,
-        selected,
+        (selected, selection.map(|view| &view.selection.current)),
         include_catalog,
         &discovered_identities,
         &route_display_names,
@@ -279,7 +279,7 @@ fn is_disconnected_route(route: &ConfiguredRouteSummary) -> bool {
 
 fn provider_choices(
     settings: &HostProviderRouteSettings,
-    selected: Option<&SeatModelTarget>,
+    (selected, current): (Option<&SeatModelTarget>, Option<&SeatModelTarget>),
     include_catalog: bool,
     discovered: &HashSet<ModelIdentity>,
     route_display_names: &HashMap<String, String>,
@@ -304,6 +304,10 @@ fn provider_choices(
         let mut group_index = 0;
         for route in routes {
             let saved = selected_route_id(settings, selected) == Some(route.id.as_str());
+            let current = selected_route_id(settings, current) == Some(route.id.as_str());
+            if !route.enabled && !saved && !current {
+                continue;
+            }
             if disconnected && !saved {
                 continue;
             }
@@ -327,7 +331,8 @@ fn provider_choices(
                     selected.is_some_and(|selected| selected == &target)
                 },
                 target: Some(ModelChoiceTarget::Configured(target)),
-                disabled: route.oauth_provider.is_some() && !route.has_credential_metadata,
+                disabled: !route.enabled
+                    || (route.oauth_provider.is_some() && !route.has_credential_metadata),
                 ..Default::default()
             });
             group_index += 1;
@@ -357,7 +362,10 @@ fn discovered_choices(
             continue;
         }
         let identity = model_identity(route, model);
-        if !seen.insert(identity.clone()) {
+        if settings.route_summaries.iter().any(|configured| {
+            !configured.enabled && model_identity(configured, &configured.model) == identity
+        }) || !seen.insert(identity.clone())
+        {
             continue;
         }
         let source_route = route

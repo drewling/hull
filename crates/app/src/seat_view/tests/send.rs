@@ -1021,6 +1021,7 @@ impl HullChatResponseFixture {
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route_id,
+                enabled: true,
                 provider_id: "hull-chat-focus-provider".into(),
                 credential_route: None,
                 model: "claude-haiku-5-5".into(),
