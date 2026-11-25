@@ -61,7 +61,6 @@ fn prepare_transform(
     let store = Store::open(root.join("hull.sqlite")).unwrap();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
@@ -96,7 +95,6 @@ async fn transformed_host_answer_fails_closed_when_effective_input_is_not_durabl
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),

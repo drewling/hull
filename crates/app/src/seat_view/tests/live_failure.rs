@@ -49,15 +49,21 @@ fn provider_credential_failures_direct_to_settings_without_transcript_guidance()
         hull_runtime::ProviderError::MissingOAuthProfile,
         hull_runtime::ProviderError::CredentialStateUnavailable,
         hull_runtime::ProviderError::KeychainAccessDenied,
+        hull_runtime::ProviderError::with_source(
+            hull_runtime::FailureKind::Authentication,
+            std::io::Error::other("private authentication detail"),
+        ),
     ];
 
     for error in errors {
+        let detail = error.to_string();
         let notice = super::super::presentation::turn_failure_message(&Ok(Err(
             hull_runtime::RuntimeError::Provider(error),
         )))
         .expect("provider error notice");
         assert!(notice.starts_with("Provider error: "));
-        assert!(notice.contains(". Check the provider in Settings."));
+        assert!(notice.contains(&detail));
+        assert_eq!(notice.to_ascii_lowercase().matches("settings").count(), 1);
         assert!(!notice.contains("Check the transcript before sending again."));
     }
 }
@@ -175,8 +181,27 @@ fn preflight_authentication_failure_directs_to_settings_without_transcript_guida
     .expect("preflight error notice");
 
     assert!(notice.starts_with("Provider error: "));
-    assert!(notice.contains(". Check the provider in Settings."));
+    assert_eq!(notice.to_ascii_lowercase().matches("settings").count(), 1);
     assert!(!notice.contains("Check the transcript before sending again."));
+}
+
+#[test]
+fn preflight_invalid_request_does_not_repeat_settings_guidance() {
+    for error in [
+        hull_runtime::ProviderError::InvalidRequest,
+        hull_runtime::ProviderError::with_source(
+            hull_runtime::FailureKind::InvalidRequest,
+            std::io::Error::other("private detail"),
+        ),
+    ] {
+        let detail = error.to_string();
+        let notice = super::super::presentation::turn_failure_message(&Ok(Err(
+            hull_runtime::RuntimeError::ProviderRoutePreflight(error),
+        )))
+        .expect("preflight error notice");
+        assert!(notice.contains(&detail));
+        assert_eq!(notice.to_ascii_lowercase().matches("settings").count(), 1);
+    }
 }
 
 #[test]

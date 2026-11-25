@@ -144,7 +144,6 @@ async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 execution: SeatMessageExecution {
                     run,

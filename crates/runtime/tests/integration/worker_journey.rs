@@ -139,7 +139,6 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),
@@ -437,7 +436,6 @@ async fn hull_global_chat_reads_result_and_rejects_a_wrong_project_task_pair() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: Message::new(
                     MessageId::new(),

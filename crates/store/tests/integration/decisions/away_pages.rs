@@ -32,7 +32,6 @@ fn collect_pages(store: &Store, briefing: &AwayBriefingInput) -> Vec<hull_core::
 fn set_presence(store: &Store, interval: AwayIntervalId, revision: u64, mode: PresenceMode) {
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(revision).unwrap(),
             mode,

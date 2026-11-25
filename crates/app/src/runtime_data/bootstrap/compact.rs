@@ -1,7 +1,7 @@
 //! Explicit conversation compaction through the Runtime facade.
 
 use super::RuntimeProjectData;
-use hull_core::{CommandId, SeatView as RuntimeSeatView};
+use hull_core::SeatView as RuntimeSeatView;
 use hull_runtime::{CompactContextInput, RuntimeError, commands::CompactCommand};
 use tokio_util::sync::CancellationToken;
 
@@ -43,19 +43,16 @@ impl RuntimeProjectData {
             return Err("Select a seat in this project before compacting.".to_owned());
         }
         let route = self.resolve_start_route()?;
-        let command = CommandId::new();
         let project = self.project;
         let seat_id = seat.seat;
         let guard = self.tracker.begin_operation().ok_or_else(|| {
             "Hull is shutting down. Reopen the project to compact context.".to_owned()
         })?;
         let runtime = self.runtime.clone();
-        self
-            .executor
+        self.executor
             .spawn(async move {
                 let _guard = guard;
                 let input = CompactContextInput {
-                    command_id: command,
                     project,
                     seat: seat_id,
                     route: route.route,
@@ -67,12 +64,8 @@ impl RuntimeProjectData {
                 runtime.compact_context(input).await.map(|_| ())
             })
             .await
-            .map_err(|_| {
-                format!("Hull stopped before returning the compaction result for {command}. Check the conversation before retrying.")
-            })?
-            .map_err(|error| {
-                format!("Compaction failed for {command}: {error}. The provider may have received the request and the summary may already be saved. Check the conversation before retrying.")
-            })?;
+            .map_err(|_| "Hull stopped before returning the compaction result.".to_owned())?
+            .map_err(|error| format!("Compaction failed: {error}"))?;
         Ok(())
     }
 }
