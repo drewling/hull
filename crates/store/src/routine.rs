@@ -278,7 +278,7 @@ impl Store {
             let now = Timestamp::now();
             transaction.execute(
                 "UPDATE routines SET revision=?3,definition_json=?4,updated_at=?5
-                 WHERE project_id=?1 AND routine_id=?2 AND revision=?6 AND deleted_at IS NULL",
+                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
                 params![
                     input.definition.scope.project().to_string(),
                     input.routine.to_string(),
@@ -286,8 +286,6 @@ impl Store {
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
-                    i64::try_from(input.expected_revision.get())
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             transaction.commit()?;
@@ -349,14 +347,12 @@ impl Store {
             validate_routine_definition(&record.definition)?;
             transaction.execute(
                 "UPDATE routines SET definition_json=?3,updated_at=?4
-                 WHERE project_id=?1 AND routine_id=?2 AND revision=?5 AND deleted_at IS NULL",
+                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
                 params![
                     project.to_string(),
                     input.routine.to_string(),
                     serde_json::to_string(&record.definition)?,
                     timestamp_text(input.paused_at),
-                    i64::try_from(input.expected_revision.get())
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             transaction.commit()?;
@@ -387,13 +383,11 @@ impl Store {
             }
             transaction.execute(
                 "UPDATE routines SET deleted_at=?3,updated_at=?3
-                 WHERE project_id=?1 AND routine_id=?2 AND revision=?4 AND deleted_at IS NULL",
+                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
                 params![
                     project.to_string(),
                     input.routine.to_string(),
                     timestamp_text(input.deleted_at),
-                    i64::try_from(input.expected_revision.get())
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             transaction.commit()?;
@@ -431,13 +425,11 @@ impl Store {
             let deleted_at = Timestamp::now();
             transaction.execute(
                 "UPDATE routines SET deleted_at=?3,updated_at=?3
-                 WHERE project_id=?1 AND routine_id=?2 AND revision=?4 AND deleted_at IS NULL",
+                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
                 params![
                     input.project.to_string(),
                     input.routine.to_string(),
                     timestamp_text(deleted_at),
-                    i64::try_from(input.expected_revision.get())
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                 ],
             )?;
             transaction.commit()?;
