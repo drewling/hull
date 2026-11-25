@@ -3,6 +3,7 @@ use super::{
     CancellationToken, ContentBlock, HashMap, PathBuf, RunContext, Runtime, ToolCall, ToolOutcome,
     shell,
 };
+use crate::tools::tool_error;
 use std::ffi::OsString;
 
 impl Runtime {
@@ -121,7 +122,10 @@ impl Runtime {
                     .await
                     .is_err()
                     {
-                        return ToolOutcome::Error { code: "outcome_unknown".into(), message: "shell finished but its output state could not be confirmed; inspect before retrying".into() };
+                        return tool_error(
+                            "shell_task_unavailable",
+                            "shell finished; output unavailable",
+                        );
                     }
                     if cancellation.is_cancelled() && matches!(outcome, ToolOutcome::Cancelled) {
                         return ToolOutcome::Cancelled;
@@ -226,12 +230,7 @@ impl Runtime {
                 });
                 if manager.attach(&id, join).await.is_err() {
                     handle.cancellation.cancel();
-                    return ToolOutcome::Error {
-                        code: "outcome_unknown".into(),
-                        message:
-                            "background task was admitted but its worker could not be attached; outcome unknown; it may have partly run. Inspect state before retrying."
-                                .into(),
-                    };
+                    return tool_error("shell_task_unavailable", "worker attach failed");
                 }
                 let owner = context.owner;
                 let run = context.run;
