@@ -429,10 +429,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectCreateOwnRoutine { project },
+        Self::new(std::sync::Arc::new(super::RoutineCreateOwnTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers a bounded read-only listing of routines targeted to the calling seat.
