@@ -57,13 +57,8 @@ fn validate_declaration(
     declaration: &WorkOutcomeDeclaration,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    validate_active_declaration(transaction, declaration, project)?;
-    let already_declared: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND (outcome_revision IS NOT NULL OR cancellation_revision IS NOT NULL))",
-        [declaration.task.to_string()],
-        |row| row.get(0),
-    )?;
-    if already_declared {
+    let (completed, cancelled) = validate_active_declaration(transaction, declaration, project)?;
+    if completed || cancelled {
         return Err(StoreError::InvalidTransition);
     }
     crate::work_validation::persist_work_evidence(
