@@ -286,7 +286,7 @@ fn sync_seat_model(
     }
     let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
     let model_json = serde_json::to_string(&seat.model)?;
-    if seat_has_active_work(transaction, project, seat.id)? {
+    if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
         transaction.execute(
             "UPDATE seats SET model_route_pending_json=?3,model_route_revision=?4,model_route_outcome='pending'
              WHERE project_id=?1 AND id=?2",
@@ -305,20 +305,6 @@ fn sync_seat_model(
         )?;
     }
     Ok(())
-}
-
-fn seat_has_active_work(
-    transaction: &Transaction<'_>,
-    project: ProjectId,
-    seat: SeatId,
-) -> Result<bool, StoreError> {
-    transaction
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND seat_id=?2 AND state='running')",
-            params![project.to_string(), seat.to_string()],
-            |row| row.get(0),
-        )
-        .map_err(StoreError::from)
 }
 
 fn upsert_missions(
