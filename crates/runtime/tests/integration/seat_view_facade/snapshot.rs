@@ -27,10 +27,6 @@ fn admitted_active_work_read_finishes_its_seat_snapshot_during_shutdown() {
             let shutdown = runtime.shutdown(ShutdownMode::Drain);
             tokio::pin!(shutdown);
             assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
-            assert!(matches!(
-                runtime.seat_view_snapshot(project, 10).await,
-                Err(hull_runtime::RuntimeError::ShuttingDown)
-            ));
             release.send(()).unwrap();
             let result = tokio::time::timeout(std::time::Duration::from_secs(5), snapshot)
                 .await

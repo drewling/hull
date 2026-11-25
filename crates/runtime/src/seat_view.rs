@@ -137,7 +137,6 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
     ) -> Result<Vec<SeatTranscriptRun>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let sources = self
             .store_call(move |store| store.seat_transcript_run_sources(project, seat))
             .await?;
@@ -225,7 +224,6 @@ impl Runtime {
         limit: usize,
         max_bytes: usize,
     ) -> Result<TranscriptPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await
     }
@@ -244,7 +242,6 @@ impl Runtime {
         limit: usize,
         max_bytes: usize,
     ) -> Result<TranscriptContentPage, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let page = self
             .store_call(move |store| store.transcript_page(project, run, after, limit, max_bytes))
             .await?;
@@ -283,7 +280,6 @@ impl Runtime {
         project: ProjectId,
         limit: usize,
     ) -> Result<SeatViewSnapshot, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(move |store| store.seat_view_snapshot(project, limit))
             .await
     }
