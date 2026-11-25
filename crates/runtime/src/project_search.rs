@@ -76,10 +76,7 @@ pub(super) async fn grep(
     }
     let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "project search was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let args = call.arguments();
     let pattern = args
@@ -141,10 +138,7 @@ pub(super) async fn glob(
     }
     let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "project search was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let args = call.arguments();
     let pattern = args
