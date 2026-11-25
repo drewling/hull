@@ -53,7 +53,75 @@ pub(super) fn choices(
         ));
     }
     annotate_choices(&mut choices, settings, selection, selected, failed);
+    if include_catalog {
+        retain_latest_models(&mut choices, settings, selected);
+    }
     choices
+}
+
+fn retain_latest_models(
+    choices: &mut Vec<ModelPickerChoice>,
+    settings: &HostProviderRouteSettings,
+    selected: Option<&SeatModelTarget>,
+) {
+    let identity = |choice: &ModelPickerChoice| {
+        let (route_id, model) = match choice.target.as_ref()? {
+            ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)) => {
+                let summary = settings
+                    .route_summaries
+                    .iter()
+                    .find(|item| item.id.as_str() == route.route_id)?;
+                (summary.id.as_str(), summary.model.as_str())
+            }
+            ModelChoiceTarget::Catalog {
+                source_route,
+                model,
+            } => (source_route.as_str(), model.as_str()),
+            _ => return None,
+        };
+        let route = settings
+            .route_summaries
+            .iter()
+            .find(|item| item.id.as_str() == route_id)?;
+        Some((route.provider_name.to_owned(), model.to_owned()))
+    };
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for choice in choices.iter() {
+        if let Some((provider, model)) = identity(choice) {
+            groups.entry(provider).or_default().push(model);
+        }
+    }
+    let latest: HashSet<(String, String)> = groups
+        .iter()
+        .flat_map(|(provider, models)| {
+            crate::model_display::latest(models.iter().map(String::as_str))
+                .into_iter()
+                .map(|model| (provider.clone(), model.to_owned()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let selected_route = match selected {
+        Some(SeatModelTarget::Explicit(route)) => Some(route.route_id.as_str()),
+        Some(SeatModelTarget::HostDefault) => {
+            settings.default_route.as_ref().map(|route| route.as_str())
+        }
+        None => None,
+    };
+    let mut pending_heading = None;
+    choices.retain_mut(|choice| {
+        let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route))) if Some(route.route_id.as_str()) == selected_route);
+        if choice.selected
+            || saved
+            || choice.tags.contains(&ModelTag::Active)
+            || identity(choice).is_none_or(|item| latest.contains(&item))
+        {
+            if choice.heading.is_none() { choice.heading = pending_heading.take(); } else { pending_heading = None; }
+            true
+        } else {
+            if choice.heading.is_some() { pending_heading = choice.heading.take(); }
+            false
+        }
+    });
 }
 
 pub(super) fn route_display_names(settings: &HostProviderRouteSettings) -> HashMap<String, String> {
@@ -138,14 +206,14 @@ fn selected_discovered_identity(
     settings: &HostProviderRouteSettings,
     selected: &SeatModelTarget,
 ) -> Option<ModelIdentity> {
-    let SeatModelTarget::Explicit(selected_route) = selected else {
-        return None;
+    let route_id = match selected {
+        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
+        SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
     };
     let route = settings
         .route_summaries
         .iter()
-        .find(|route| route.id.as_str() == selected_route.route_id)?;
-    route.credential_route.as_ref()?;
+        .find(|route| route.id.as_str() == route_id)?;
     Some(model_identity(route, &route.model))
 }
 
@@ -272,7 +340,7 @@ fn provider_choices(
             });
             choices.push(ModelPickerChoice {
                 heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
-                label: route.model.clone(),
+                label: crate::model_display::name(&route.model),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
                 selected: selected.is_some_and(|selected| selected == &target),
                 target: Some(ModelChoiceTarget::Configured(target)),
@@ -301,7 +369,7 @@ fn signed_out_choices(
     if let Some(route) = saved {
         choices.push(ModelPickerChoice {
             heading: Some(provider.to_owned()),
-            label: route.model.clone(),
+            label: crate::model_display::name(&route.model),
             route_label: route_display_names.get(route.id.as_str()).cloned(),
             target: Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
                 SeatModelRoute {
@@ -349,7 +417,7 @@ fn discovered_choices(
         previous_provider = Some(route.provider_name);
         choices.push(ModelPickerChoice {
             heading,
-            label: model.clone(),
+            label: crate::model_display::name(model),
             route_label: route_display_names.get(route.id.as_str()).cloned(),
             target: Some(ModelChoiceTarget::Catalog {
                 source_route,
@@ -368,6 +436,48 @@ mod tests {
     use super::*;
     use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SeatId, SourceRevision};
     use hull_runtime::RouteId;
+
+    #[test]
+    fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
+        let route_id = RouteId::from("primary");
+        let settings = HostProviderRouteSettings {
+            route_summaries: vec![configured_summary(
+                route_id.clone(),
+                "provider",
+                None,
+                "model-haiku-4-5",
+            )],
+            ..HostProviderRouteSettings::default()
+        };
+        let mut selection = selected_catalog_fixture().1;
+        selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+            route_id: route_id.as_str().to_owned(),
+        });
+        selection.route_settings = Some(settings.clone());
+        let models = vec![
+            (route_id.clone(), "model-haiku-4-5".to_owned()),
+            (route_id.clone(), "model-haiku-5-5".to_owned()),
+            (route_id.clone(), "model-sonnet-5-5".to_owned()),
+        ];
+        let shown = choices(&settings, Some(&selection), true, &models);
+        assert!(
+            shown
+                .iter()
+                .any(|choice| choice.selected && choice.label == "Model Haiku 4.5")
+        );
+        assert!(shown.iter().any(|choice| matches!(&choice.target, Some(ModelChoiceTarget::Catalog { model, .. }) if model == "model-haiku-5-5")));
+        assert!(
+            shown
+                .iter()
+                .any(|choice| choice.label == "Model Sonnet 5.5")
+        );
+        let without_selection = choices(&settings, None, true, &models);
+        assert!(
+            !without_selection
+                .iter()
+                .any(|choice| choice.label == "Model Haiku 4.5")
+        );
+    }
 
     #[test]
     fn picker_shows_every_model_discovered_from_connected_routes() {
@@ -396,14 +506,14 @@ mod tests {
             &route_names,
         );
         assert_eq!(offered.len(), 2);
-        assert_eq!(offered[0].label, "gpt-offered");
-        assert_eq!(offered[1].label, "gpt-existing");
+        assert_eq!(offered[0].label, "GPT-Offered");
+        assert_eq!(offered[1].label, "GPT-Existing");
         assert_eq!(offered[0].heading.as_deref(), Some("OpenAI"));
         assert!(offered.iter().all(|choice| {
             matches!(
                 &choice.target,
                 Some(ModelChoiceTarget::Catalog { source_route, model })
-                    if source_route == &route_id && model == &choice.label
+                    if source_route == &route_id && crate::model_display::name(model) == choice.label
             )
         }));
 
@@ -563,7 +673,7 @@ mod tests {
         };
         let choices = choices(&settings, None, true, &[]);
 
-        assert_eq!(choices[0].label, "saved-model");
+        assert_eq!(choices[0].label, "Saved Model");
         assert!(choices.iter().all(|choice| {
             !matches!(
                 choice.target.as_ref(),
@@ -623,7 +733,7 @@ mod tests {
 
         let saved = shown
             .iter()
-            .find(|choice| choice.label == model && choice.selected)
+            .find(|choice| choice.label == crate::model_display::name(&model) && choice.selected)
             .expect("saved disconnected model");
         assert!(saved.disabled);
         assert!(saved.tags.contains(&ModelTag::Offline));
@@ -700,7 +810,7 @@ mod tests {
         for model in ["mock-chat", "mock-chat-large", "mock-chat-mini"] {
             let matching = available_choices
                 .iter()
-                .filter(|choice| choice.label == model)
+                .filter(|choice| choice.label == crate::model_display::name(model))
                 .collect::<Vec<_>>();
             assert_eq!(matching.len(), 1);
             assert!(matches!(
@@ -710,7 +820,7 @@ mod tests {
         }
         let first_discovered = available_choices
             .iter()
-            .find(|choice| choice.label == "mock-chat")
+            .find(|choice| choice.label == "Mock Chat")
             .expect("discovered provider model");
         assert_eq!(
             first_discovered.heading.as_deref(),
@@ -722,12 +832,12 @@ mod tests {
         ));
         let selected = available_choices
             .iter()
-            .find(|choice| choice.label == "mock-chat-large")
+            .find(|choice| choice.label == "Mock Chat Large")
             .expect("selected catalog model");
         assert!(selected.selected);
         let custom = available_choices
             .iter()
-            .find(|choice| choice.label == "mock-chat-custom")
+            .find(|choice| choice.label == "Mock Chat Custom")
             .expect("configured model absent from discovery");
         assert!(matches!(
             &custom.target,
@@ -736,7 +846,7 @@ mod tests {
         let offline = choices(&settings, Some(&selection), true, &[]);
         let custom = offline
             .iter()
-            .find(|choice| choice.label == "mock-chat-large")
+            .find(|choice| choice.label == "Mock Chat Large")
             .expect("configured custom model without discovery");
         assert!(matches!(
             &custom.target,
@@ -814,13 +924,13 @@ mod tests {
         assert_eq!(shown[0].heading.as_deref(), Some("OpenAI"));
         let current = shown
             .iter()
-            .find(|choice| choice.label == "gpt-current")
+            .find(|choice| choice.label == "GPT-Current")
             .expect("current model is shown");
         assert!(current.selected);
         assert_eq!(current.tags, [ModelTag::Active]);
         let failed = shown
             .iter()
-            .find(|choice| choice.label == "gpt-test")
+            .find(|choice| choice.label == "GPT-Test")
             .expect("failed pending model remains available");
         assert!(!failed.selected);
         assert!(failed.tags.is_empty());
@@ -902,7 +1012,7 @@ mod tests {
         let failed = choices(&settings, Some(&selection), false, &[]);
         assert!(failed[0].selected);
         assert!(!failed[1].selected);
-        assert_eq!(failed[1].label, "gpt-test");
+        assert_eq!(failed[1].label, "GPT-Test");
         assert!(
             failed
                 .iter()
@@ -935,7 +1045,7 @@ mod tests {
             choices[1].target,
             Some(ModelChoiceTarget::Configured(pending))
         );
-        assert_eq!(choices[1].label, "gpt-test");
+        assert_eq!(choices[1].label, "GPT-Test");
 
         let mut changed_settings = settings;
         changed_settings.route_source = Some(SourceRevision::new(

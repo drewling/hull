@@ -223,7 +223,7 @@ fn render_saved_route_row(
                         .truncate()
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .child(route.model_id.clone()),
+                        .child(crate::model_display::name(&route.model_id)),
                 )
                 .child(
                     h_flex()
@@ -239,10 +239,17 @@ fn render_saved_route_row(
     let label = if route.is_default {
         format!(
             "{}; {}; {}; default route",
-            route.display_name, route.model_id, mode
+            route.display_name,
+            crate::model_display::name(&route.model_id),
+            mode
         )
     } else {
-        format!("{}; {}; {}", route.display_name, route.model_id, mode)
+        format!(
+            "{}; {}; {}",
+            route.display_name,
+            crate::model_display::name(&route.model_id),
+            mode
+        )
     };
     theme
         .list_row(
