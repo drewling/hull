@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence() {
+fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let fixture = fixture();
     let due = fixture
         .store
@@ -58,15 +58,19 @@ fn scheduled_nominal_key_creates_one_atomic_run_and_returns_existing_occurrence(
         None
     );
 
-    let same_nominal_key = fixture.admit_scheduled(input.clone()).unwrap();
-    assert_eq!(same_nominal_key, committed);
+    assert!(matches!(
+        fixture.admit_scheduled(input.clone()),
+        Err(StoreError::RevisionConflict)
+    ));
 
     let mut competing = input.clone();
     competing.occurrence.id = OccurrenceId::new();
     competing.occurrence.task = Some(TaskId::new());
     competing.occurrence.wake = Some(WakeId::new());
-    let competing_admission = fixture.admit_scheduled(competing).unwrap();
-    assert_eq!(competing_admission, committed);
+    assert!(matches!(
+        fixture.admit_scheduled(competing),
+        Err(StoreError::RevisionConflict)
+    ));
     assert_eq!(
         persisted_count(
             &fixture.store,
