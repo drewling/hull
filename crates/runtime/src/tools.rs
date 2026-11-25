@@ -276,6 +276,53 @@ pub trait RuntimeTool: Send + Sync {
     }
 }
 
+struct ListSeatsTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for ListSeatsTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let outcome = if call.arguments().get("project_id").is_some() {
+                crate::team_composition::list_seats_of_project(
+                    &context.runtime,
+                    (context.run.run, context.run.owner),
+                    &call,
+                    cancellation,
+                )
+                .await
+            } else {
+                crate::team_composition::list_project_seats(
+                    &context.runtime,
+                    self.project,
+                    &call,
+                    cancellation,
+                )
+                .await
+            };
+            Ok(outcome)
+        })
+    }
+}
+
 struct ReadTaskResultTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -698,9 +745,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectListSeats {
-        project: ProjectId,
-    },
     ProjectListActiveWork {
         project: ProjectId,
     },
@@ -762,7 +806,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
-            | ToolBackend::ProjectListSeats { project }
             | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
