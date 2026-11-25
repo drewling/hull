@@ -11,7 +11,61 @@ use hull_core::{
 use hull_store::WorkEvidenceArtifactPageAuthorization;
 pub(super) use merkle::{MerkleAccumulator, create_integrity_index};
 
+const MAX_EVIDENCE_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;
+
 impl Runtime {
+    /// Reads and authenticates a completed-work message and returns its conversation text.
+    ///
+    /// # Errors
+    /// Returns an error if access is denied, the evidence is unavailable or invalid, or the
+    /// serialized message exceeds 16 MiB.
+    pub async fn work_evidence_text_for_user(
+        &self,
+        context: &DecisionReadContext,
+        selection: WorkEvidenceArtifactSelection,
+    ) -> Result<String, RuntimeError> {
+        let mut bytes = Vec::new();
+        let mut cursor = None;
+        loop {
+            let WorkEvidenceArtifactRead::Page(page) = self
+                .work_evidence_artifact_page_for_user(context, selection, cursor)
+                .await?
+            else {
+                return Err(RuntimeError::WorkEvidenceArtifactRead);
+            };
+            if page.total_bytes > MAX_EVIDENCE_MESSAGE_BYTES
+                || page.byte_offset != bytes.len() as u64
+                || page.bytes.is_empty()
+                || (bytes.len() as u64 + page.bytes.len() as u64) > page.total_bytes
+            {
+                return Err(RuntimeError::WorkEvidenceArtifactRead);
+            }
+            bytes.extend(page.bytes);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                if bytes.len() as u64 != page.total_bytes {
+                    return Err(RuntimeError::WorkEvidenceArtifactRead);
+                }
+                break;
+            }
+        }
+        let message: hull_core::Message =
+            serde_json::from_slice(&bytes).map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
+        let text = message
+            .content()
+            .iter()
+            .filter_map(|block| match block {
+                hull_core::ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if text.is_empty() {
+            return Err(RuntimeError::WorkEvidenceArtifactRead);
+        }
+        Ok(text)
+    }
+
     /// Reads one authenticated page of an outcome's evidence for a local user.
     ///
     /// Store authorization and exact evidence-index membership are rechecked for every page.
