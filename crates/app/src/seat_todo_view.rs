@@ -148,6 +148,7 @@ impl SeatTodoView {
                             header.child(
                                 div()
                                     .text_size(px(META_SIZE))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.hull_theme().text_muted)
                                     .child(summary),
                             )
@@ -228,7 +229,7 @@ impl Render for SeatTodoView {
             .rounded(px(WORK_PLAN_PANEL_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface)
+            .bg(theme.raised)
             .text_color(theme.text)
             .child(self.render_popover_header(cx));
         panel = match &self.state {
