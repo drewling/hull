@@ -425,9 +425,12 @@ impl Runtime {
             } else {
                 crate::tool_activity::description(call.name())
             };
-            self.inner
-                .tool_activity
-                .begin(context.run, attempt, call.id(), description)
+            self.inner.tool_activity.begin(
+                context.run,
+                attempt,
+                call.id(),
+                description.map(str::to_owned),
+            )
         };
         let tool_execution_context = execution_context.clone();
         let outcome = if cancellation.is_cancelled() && !is_mcp {

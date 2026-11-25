@@ -142,7 +142,7 @@ impl TranscriptView {
                     let description = self
                         .tool_activity
                         .as_ref()
-                        .and_then(|activity| activity.description);
+                        .and_then(|activity| activity.description.clone());
                     return Self::render_tool_waiting(description, cx);
                 }
             }
@@ -259,9 +259,9 @@ impl TranscriptView {
         content
     }
 
-    fn render_tool_waiting(description: Option<&'static str>, cx: &gpui::App) -> gpui::Div {
+    fn render_tool_waiting(description: Option<String>, cx: &gpui::App) -> gpui::Div {
         let theme = cx.hull_theme();
-        let label = description.map_or_else(
+        let label = description.as_deref().map_or_else(
             || "Hull is working".to_owned(),
             |text| format!("Hull: {text}"),
         );
@@ -283,7 +283,7 @@ impl TranscriptView {
                     .id("transcript-tool-activity-status")
                     .role(gpui::Role::Status)
                     .aria_label(label)
-                    .child(description.unwrap_or("Using a tool…"))
+                    .child(description.unwrap_or_else(|| "Using a tool…".into()))
                     .test_support(),
             )
     }
@@ -336,7 +336,7 @@ impl TranscriptView {
         let activity_description = self.tool_activity.as_ref().and_then(|activity| {
             (self.run == Some(activity.run)
                 && activity.phase == hull_runtime::ToolActivityPhase::Active)
-                .then_some(activity.description)
+                .then(|| activity.description.clone())
                 .flatten()
         });
         let assistant_name =
@@ -363,7 +363,7 @@ impl TranscriptView {
                         .flex_col()
                         .child(render_provisional(&provisional_text, &assistant_name, cx))
                         .when(activity_visible, |column| {
-                            column.child(render_inline_activity(activity_description, cx))
+                            column.child(render_inline_activity(activity_description.clone(), cx))
                         }),
                 );
         }
@@ -509,7 +509,7 @@ impl TranscriptView {
                                     })
                                     .when(activity_visible, |row| {
                                         row.child(render_inline_activity(
-                                            activity_description,
+                                            activity_description.clone(),
                                             render_context.cx,
                                         ))
                                     })
@@ -632,11 +632,8 @@ impl Render for TranscriptView {
     }
 }
 
-fn render_inline_activity(
-    description: Option<&'static str>,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let label = description.map_or_else(
+fn render_inline_activity(description: Option<String>, cx: &gpui::App) -> impl IntoElement + use<> {
+    let label = description.as_deref().map_or_else(
         || "Hull is working".to_owned(),
         |text| format!("Hull: {text}"),
     );
@@ -657,7 +654,7 @@ fn render_inline_activity(
             true,
             cx,
         ))
-        .child(description.unwrap_or("Working"))
+        .child(description.unwrap_or_else(|| "Working".into()))
         .test_support()
 }
 

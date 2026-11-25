@@ -191,6 +191,7 @@ impl SkillsView {
             })
             .when(has_rows, |page| page.child(list))
             .child(super::folders::render_folder_dialog(self, cx))
+            .child(render_agent_install_setting(self, cx))
             .into_any_element()
     }
 
@@ -260,6 +261,90 @@ fn render_page_heading(cx: &gpui::App) -> impl IntoElement {
                 .text_color(theme.text_muted)
                 .child("Give your agents reusable instructions and workflows."),
         )
+}
+
+fn render_agent_install_setting(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
+    let theme = cx.hull_theme();
+    let check = (view.agent_install_error.is_some() && view.data.is_some())
+        .then(|| render_agent_install_check_button(view, cx));
+    let switch = render_agent_install_switch(view, cx);
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(px(spacing::MD))
+        .py(px(spacing::MD))
+        .border_t_1()
+        .border_color(theme.border)
+        .child(render_agent_install_copy(
+            view.agent_install_error.as_deref(),
+            theme,
+        ))
+        .when_some(check, |row, button| row.child(button))
+        .child(switch)
+        .into_any_element()
+}
+
+fn render_agent_install_copy(error: Option<&str>, theme: crate::theme::Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .child(
+            div()
+                .text_size(px(BODY_SIZE))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Allow Hull and teammates to install skills"),
+        )
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(if error.is_some() {
+                    theme.status_error
+                } else {
+                    theme.text_muted
+                })
+                .child(
+                    error
+                        .unwrap_or("Only from repositories you add, to an authorised destination.")
+                        .to_owned(),
+                ),
+        )
+}
+
+fn render_agent_install_check_button(
+    view: &SkillsView,
+    cx: &mut Context<SkillsView>,
+) -> AnyElement {
+    Button::new("github-skill-agent-install-check")
+        .label("Retry")
+        .outline()
+        .disabled(view.agent_install_busy)
+        .on_click(cx.listener(|view, _, _, cx| {
+            if let Some(enabled) = view.agent_install_retry {
+                view.set_agent_install_enabled(enabled, cx);
+            } else {
+                view.refresh_agent_install_setting(cx);
+            }
+        }))
+        .into_any_element()
+}
+
+fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
+    Switch::new("github-skill-agent-install-enabled")
+        .checked(view.agent_install_enabled.unwrap_or(false))
+        .disabled(
+            view.data.is_none() || view.agent_install_enabled.is_none() || view.agent_install_busy,
+        )
+        .accessibility_label("Allow Hull and teammates to install skills")
+        .on_change(cx.listener(|view, _, _, cx| {
+            if let Some(enabled) = view.agent_install_enabled {
+                view.set_agent_install_enabled(!enabled, cx);
+            }
+        }))
+        .into_any_element()
 }
 
 fn render_skill_count(count: usize, cx: &gpui::App) -> impl IntoElement {

@@ -222,7 +222,8 @@ pub(super) async fn send(
         )));
     }
     let scope = Scope::new(project, None, None).map_err(|error| CliError(error.to_string()))?;
-    if explicit_route_override {
+    let progress = skill_install_progress(runtime, run)?;
+    let result = if explicit_route_override {
         runtime
             .generate(
                 seat_id,
@@ -236,7 +237,6 @@ pub(super) async fn send(
                 effort,
             )
             .await
-            .map_err(|error| generation_cli_error(error, task, seat_id))?;
     } else {
         runtime
             .generate_with_seat_model_selection(
@@ -249,9 +249,26 @@ pub(super) async fn send(
                 effort,
             )
             .await
-            .map_err(|error| generation_cli_error(error, task, seat_id))?;
-    }
+    };
+    progress.abort();
+    result.map_err(|error| generation_cli_error(error, task, seat_id))?;
     Ok(json!({ "seat": seat_id, "task": task, "run": run, "completed": true }))
+}
+
+pub(super) fn skill_install_progress(
+    runtime: &Runtime,
+    run: RunId,
+) -> Result<tokio::task::JoinHandle<()>, CliError> {
+    let mut activity = runtime.prepare_tool_activity(run)?;
+    Ok(tokio::spawn(async move {
+        while activity.receiver_mut().changed().await.is_ok() {
+            if let Some(description) = activity.snapshot().description
+                && description.starts_with("Installing skill to ")
+            {
+                eprintln!("{description}");
+            }
+        }
+    }))
 }
 
 async fn select_model(
