@@ -438,6 +438,12 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         queued.preview.as_deref(),
         Some("Queued · \"Plant tomatoes\"")
     );
+    let named_by_result = team_card(
+        "send_message",
+        serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
+        text_success("Message accepted for delivery to Greeting Helper (seat s, task t)."),
+    );
+    assert_eq!(named_by_result.title, "Message to Greeting Helper");
     let sent = team_card(
         "send_message",
         args.clone(),

@@ -153,6 +153,20 @@ pub(crate) async fn send_message(
         .await
     {
         Ok(Some((seat, task))) => {
+            let recipient = if arguments.seat_id.is_some() {
+                match runtime
+                    .sender_label(arguments.project_id.or(project), seat)
+                    .await
+                {
+                    Ok((_, name)) => name,
+                    Err(error) => {
+                        tracing::warn!(%error, "could not read message recipient name");
+                        to.to_owned()
+                    }
+                }
+            } else {
+                to.to_owned()
+            };
             let task = task.map_or_else(String::new, |task| format!(", task {task}"));
             let reply = if project.is_none() {
                 "The lead can reply in this chat. "
@@ -162,7 +176,7 @@ pub(crate) async fn send_message(
             ToolOutcome::Success {
                 content: vec![ContentBlock::Text {
                     text: format!(
-                        "Message accepted for delivery to {to} (seat {seat}{task}). {reply}Do not resend while waiting for a reply."
+                        "Message accepted for delivery to {recipient} (seat {seat}{task}). {reply}Do not resend while waiting for a reply."
                     ),
                 }],
             }
