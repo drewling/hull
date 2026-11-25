@@ -250,7 +250,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Verify image sending in Hull and seat chats against FigCraft and a real provider; support other image providers with clear unsupported errors. One shared composer attachment tray exists.
 
 **P3-32 Message sender labels name the real sender in every seat chat**, medium, fix, S
-- Remaining: Correct and verify true sender labels and single delivery in Hull, lead and teammate chats against FigCraft; 1 shared transcript presentation path remains.
+- Remaining: Compare cross-sender labels in Hull, lead and teammate chats against FigCraft and verify single delivery across all directions; 1 shared transcript presentation path remains.
 
 **P3-33 Team definitions:** Finish and verify clean-data restoration and invalid-file handling for project, seat, pod and mission definitions; 1 `.hull/team.toml` sync path exists.
 

@@ -1976,15 +1976,18 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
         );
         assert!(format!("{:?}", requests[2].messages).contains("Message accepted for delivery"));
         // Hull's own requests hold this text only inside its tool call, never as a user message.
-        assert!(
-            requests.iter().any(|request| request.messages.iter().any(|message| {
+        let delivered: Vec<_> = requests
+            .iter()
+            .flat_map(|request| &request.messages)
+            .filter(|message| {
                 message.role() == Role::User
                     && message.content().iter().any(|block| {
                         matches!(block, ContentBlock::Text { text } if text.contains("Water the beds"))
                     })
-            })),
-            "the worker's own turn must receive Hull's message as a user message"
-        );
+            })
+            .collect();
+        assert_eq!(delivered.len(), 1, "the worker receives one message");
+        assert_eq!(delivered[0].sender_label(), Some("Hull"));
     });
 }
 
