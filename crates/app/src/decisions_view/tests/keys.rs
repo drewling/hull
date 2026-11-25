@@ -157,46 +157,6 @@ fn arrow_fallback_moves_selection_without_repurposing_escape() {
 }
 
 #[test]
-fn confirmation_keys_cancel_and_confirm_once_but_ignore_held_enter() {
-    assert_eq!(
-        confirmation_key_action("escape", false, false, ConfirmationButtonFocus::None),
-        ConfirmationKeyAction::Cancel
-    );
-    assert_eq!(
-        confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Approve),
-        ConfirmationKeyAction::Confirm
-    );
-    assert_eq!(
-        confirmation_key_action("enter", false, false, ConfirmationButtonFocus::Cancel),
-        ConfirmationKeyAction::Cancel
-    );
-    assert_eq!(
-        confirmation_key_action("space", false, false, ConfirmationButtonFocus::Cancel),
-        ConfirmationKeyAction::Cancel
-    );
-    assert_eq!(
-        confirmation_key_action("space", false, false, ConfirmationButtonFocus::Approve),
-        ConfirmationKeyAction::Confirm
-    );
-    assert_eq!(
-        confirmation_key_action("enter", true, false, ConfirmationButtonFocus::Approve),
-        ConfirmationKeyAction::Swallow
-    );
-    assert_eq!(
-        confirmation_key_action("j", false, false, ConfirmationButtonFocus::None),
-        ConfirmationKeyAction::Swallow
-    );
-    assert_eq!(
-        confirmation_key_action("tab", false, false, ConfirmationButtonFocus::None),
-        ConfirmationKeyAction::FocusNext
-    );
-    assert_eq!(
-        confirmation_key_action("tab", false, true, ConfirmationButtonFocus::None),
-        ConfirmationKeyAction::FocusPrevious
-    );
-}
-
-#[test]
 fn resolve_block_requires_nonempty_editor_text_before_it_can_be_submitted() {
     let (mut snapshot, _) = crate::decisions::test_support::fixture();
     let resolve_option = &mut snapshot.request.response_options[0];

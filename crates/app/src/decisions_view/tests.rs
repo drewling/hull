@@ -28,51 +28,6 @@ pub(crate) fn has_row(view: &DecisionsView, decision: DecisionId) -> bool {
     view.state.rows.iter().any(|row| row.request.id == decision)
 }
 
-pub(crate) fn prepare_confirmation(
-    view: &mut DecisionsView,
-    decision: DecisionId,
-    window: &mut gpui::Window,
-    cx: &mut gpui::Context<DecisionsView>,
-) -> bool {
-    let Some(request) = view
-        .state
-        .rows
-        .iter()
-        .find(|row| row.request.id == decision)
-        .map(|row| row.request.clone())
-    else {
-        return false;
-    };
-    let Some(option) = request.response_options.first() else {
-        return false;
-    };
-    view.confirmation = Some(AnswerDecisionInput {
-        answer: DecisionAnswer {
-            decision,
-            command: CommandId::new(),
-            actor: Actor::User,
-            origin: AnswerOrigin::Manual,
-            selected_option: option.id,
-            payload: DecisionResponsePayload::Choose {
-                value: DecisionValue::Text(option.label.clone()),
-            },
-            proposal: None,
-            note: None,
-        },
-        owner: None,
-        continuation_wake: None,
-    });
-    view.confirmation_focus = ConfirmationFocusState::Active;
-    view.confirmation_cancel_focus.focus(window, cx);
-    true
-}
-
-pub(crate) fn confirmation_decision(view: &DecisionsView) -> Option<DecisionId> {
-    view.confirmation
-        .as_ref()
-        .map(|answer| answer.answer.decision)
-}
-
 pub(crate) fn select_row(
     view: &mut DecisionsView,
     decision: DecisionId,
@@ -89,7 +44,7 @@ pub(crate) fn choose_first(
     cx: &mut gpui::Context<DecisionsView>,
 ) {
     view.select_answer_choice(decision, 0, window, cx);
-    view.answer_selected_choice(window, cx);
+    view.answer_selected_choice(cx);
 }
 
 #[test]

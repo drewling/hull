@@ -107,7 +107,7 @@ impl DecisionsView {
             }
             InboxKeyAction::AnswerSelected => {
                 if self.detail_open {
-                    self.answer_selected_choice(window, cx);
+                    self.answer_selected_choice(cx);
                 }
                 window.prevent_default();
                 true
@@ -142,7 +142,7 @@ impl DecisionsView {
                 self.select(id, true, window, cx);
             }
         } else {
-            self.accept_selected(window, cx);
+            self.accept_selected(cx);
         }
         window.prevent_default();
     }
@@ -152,51 +152,5 @@ impl DecisionsView {
             self.choice_focus_handle.focus(window, cx);
         }
         window.prevent_default();
-    }
-
-    pub(super) fn handle_confirmation_key(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(input) = self.confirmation.as_ref() else {
-            return false;
-        };
-        let focus = if self.confirmation_cancel_focus.is_focused(window) {
-            ConfirmationButtonFocus::Cancel
-        } else if self.confirmation_confirm_focus.is_focused(window) {
-            ConfirmationButtonFocus::Approve
-        } else {
-            ConfirmationButtonFocus::None
-        };
-        if matches!(event.keystroke.key.as_str(), "enter" | "space")
-            && event.keystroke.modifiers != gpui::Modifiers::default()
-        {
-            window.prevent_default();
-            return true;
-        }
-        let action = confirmation_key_action(
-            &event.keystroke.key.to_ascii_lowercase(),
-            event.is_held,
-            event.keystroke.modifiers.shift,
-            focus,
-        );
-        match action {
-            ConfirmationKeyAction::Cancel => self.cancel_confirmation(window, cx),
-            ConfirmationKeyAction::Confirm => self.begin_submission(input.clone(), cx),
-            ConfirmationKeyAction::FocusNext | ConfirmationKeyAction::FocusPrevious => {
-                crate::focus_trap::cycle_focus_within(
-                    &self.confirmation_group_focus,
-                    &self.confirmation_cancel_focus,
-                    action == ConfirmationKeyAction::FocusPrevious,
-                    window,
-                    cx,
-                );
-            }
-            ConfirmationKeyAction::Swallow => {}
-        }
-        window.prevent_default();
-        true
     }
 }

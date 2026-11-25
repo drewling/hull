@@ -1,11 +1,11 @@
 //! Inbox answers: choosing, submitting, retrying and the pure payload rules behind them.
 use super::{
-    Actor, AnswerDecisionInput, AnswerOrigin, AnswerSubmissionError, CommandId,
-    ConfirmationButtonFocus, ConfirmationFocusState, Context, DecisionAnswer, DecisionConstraint,
-    DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, DecisionsView,
-    InboxCountInvalidated, InboxStatus, Instant, ProjectLoadError, continuation_wake, detail,
-    requires_answer_confirmation, retry_answer_status,
+    Actor, AnswerOrigin, AnswerSubmissionError, CommandId, Context, DecisionAnswer,
+    DecisionConstraint, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
+    DecisionValue, DecisionsView, InboxCountInvalidated, Instant, ProjectLoadError,
+    continuation_wake, detail,
 };
+use hull_runtime::AnswerDecisionInput;
 
 use crate::{
     composer_pill::Listener,
@@ -15,10 +15,13 @@ use crate::{
         VoiceControlHandlers, VoiceControlProps, VoiceControlState, render_voice_controls,
     },
 };
+use gpui::prelude::FluentBuilder as _;
 use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
+pub(super) const ANSWER_CHECKING_STATUS: &str = "Checking answer…";
+const ANSWER_FAILURE_STATUS: &str = "Something went wrong.";
 
 impl DecisionsView {
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
@@ -60,32 +63,39 @@ impl DecisionsView {
         let shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
-        div().flex().items_center().flex_shrink_0().child(
-            render_voice_controls(&VoiceControlProps {
-                id_prefix: "inbox",
-                state,
-                status,
-                disabled_reason: (!can_record)
-                    .then(|| "Voice input is unavailable for this question".to_owned()),
-                shortcut,
-                handlers: &handlers,
-                record_enabled: can_record && !self.dictation.read(cx).model_missing(),
-                focus_handles: None,
-                action_focus: Some(&self.voice_focus_handle),
-                stop_focus: Some(&self.voice_stop_focus_handle),
-                cx,
-                window: Some(window),
-            })
-            .unwrap_or_else(|| div().into_any_element()),
-        )
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .when(
+                self.state.selected_has_pending_answer() && self.state.answer_in_flight,
+                |controls| controls.opacity(crate::theme::INBOX_PENDING_VOICE_OPACITY),
+            )
+            .child(
+                render_voice_controls(&VoiceControlProps {
+                    id_prefix: "inbox",
+                    state,
+                    status,
+                    disabled_reason: (!can_record)
+                        .then(|| "Voice input is unavailable for this question".to_owned()),
+                    shortcut,
+                    handlers: &handlers,
+                    record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                    interactions_disabled: !can_record,
+                    focus_handles: None,
+                    action_focus: Some(&self.voice_focus_handle),
+                    stop_focus: Some(&self.voice_stop_focus_handle),
+                    cx,
+                    window: Some(window),
+                })
+                .unwrap_or_else(|| div().into_any_element()),
+            )
     }
 
     pub(super) fn choose(
         &mut self,
         option: DecisionOptionId,
         payload: DecisionResponsePayload,
-        confirmed: bool,
-        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
         if !self.state.can_answer() {
@@ -116,25 +126,12 @@ impl DecisionsView {
             owner: None,
             continuation_wake,
         };
-        if requires_answer_confirmation(&input.answer.payload, confirmed) {
-            self.confirmation = Some(input);
-            self.confirmation_focus = ConfirmationFocusState::InitialCancelPending;
-            cx.on_next_frame(window, |view, window, cx| {
-                view.focus_confirmation_if_pending(window, cx);
-            });
-            cx.notify();
-            return;
-        }
         self.begin_submission(input, cx);
     }
 
-    pub(super) fn answer_manual_draft(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn answer_manual_draft(&mut self, cx: &mut Context<Self>) {
         if self.state.draft.trim().is_empty() {
-            self.answer_selected_choice(window, cx);
+            self.answer_selected_choice(cx);
             return;
         }
         let Some(snapshot) = self.state.selected() else {
@@ -147,28 +144,30 @@ impl DecisionsView {
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, window, cx);
+        self.choose(option, payload, cx);
     }
 
-    pub(super) fn answer_footer(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub(super) fn answer_footer(&mut self, cx: &mut Context<Self>) {
+        if !self.state.can_answer() {
+            return;
+        }
         if self.selected_answer_choice().is_some() {
-            self.answer_selected_choice(window, cx);
+            self.answer_selected_choice(cx);
         } else {
-            self.answer_manual_draft(window, cx);
+            self.answer_manual_draft(cx);
         }
     }
 
-    pub(super) fn answer_selected_choice(
-        &mut self,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn answer_selected_choice(&mut self, cx: &mut Context<Self>) {
+        if !self.state.can_answer() {
+            return;
+        }
         let Some((option, payload)) = self.selected_answer_choice() else {
             self.state.answer_status = Some(CHOOSE_ANSWER_HINT.into());
             cx.notify();
             return;
         };
-        self.choose(option, payload, false, window, cx);
+        self.choose(option, payload, cx);
     }
 
     pub(super) fn selected_answer_choice(
@@ -191,8 +190,6 @@ impl DecisionsView {
                 self.submitted_decisions
                     .insert(snapshot.request.id, snapshot.request.scope.project());
             }
-            self.confirmation = None;
-            self.confirmation_focus = ConfirmationFocusState::Idle;
             self.submit(input, cx);
         } else {
             self.state.error =
@@ -202,7 +199,7 @@ impl DecisionsView {
     }
 
     pub(super) fn finish_successful_answer(&mut self, command: CommandId, cx: &mut Context<Self>) {
-        let finished = self.state.finish_answer(command, Ok(()));
+        let finished = self.state.finish_answer(command);
         let scope_changed = self.take_pending_scope_reload();
         if finished && !scope_changed {
             self.notices
@@ -231,15 +228,13 @@ impl DecisionsView {
                         }
                     }
                     Err(AnswerSubmissionError::RetrySameCommand(error)) => {
-                        this.state.finish_answer_with_status(
-                            command,
-                            retry_answer_status(&error).to_owned(),
-                        );
+                        this.state
+                            .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
                         let scope_reload = this.take_pending_scope_reload();
                         if matches!(error, ProjectLoadError::ExecutorStopped) {
                             this.notices.disconnected = true;
-                            this.state.status = InboxStatus::Disconnected;
-                        } else if scope_reload {
+                            this.state.status = super::InboxStatus::Disconnected;
+                        } else if scope_reload || !this.inline {
                             this.reload(false, cx);
                         }
                     }
@@ -253,8 +248,46 @@ impl DecisionsView {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(input) = self.state.retry_answer() {
-            self.submit(input, cx);
+        if self.state.answer_in_flight {
+            return;
+        }
+        if self.state.can_retry_answer() {
+            let Some(previous) = self.state.selected().cloned() else {
+                return;
+            };
+            let Some(command) = self
+                .state
+                .pending_answer
+                .as_ref()
+                .map(|pending| pending.answer.command)
+            else {
+                return;
+            };
+            let decision = previous.request.id;
+            // Re-read before reusing the pending command; an Answered row is never resent.
+            let Some(request) = self.state.begin_reconciliation(decision) else {
+                return;
+            };
+            self.state.answer_in_flight = true;
+            self.state.answer_status = Some(ANSWER_CHECKING_STATUS.into());
+            let projects = if self
+                .direct_decision_target
+                .is_some_and(|(_, target)| target == decision)
+            {
+                self.direct_decision_projects.clone()
+            } else {
+                self.state.authorized_projects.clone()
+            };
+            let data = self.data.clone();
+            self.answer_task = Some(cx.spawn(async move |this, cx| {
+                let result = data
+                    .load_decision_snapshot(projects, previous.request.scope.project(), decision)
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.finish_retry_check(&previous, request, command, result, cx);
+                })
+                .ok();
+            }));
         } else if let Some((project, decision)) =
             self.direct_decision_target.filter(|(_, decision)| {
                 self.state.selected == Some(*decision)
@@ -264,6 +297,117 @@ impl DecisionsView {
             self.load_direct_decision(project, decision, cx);
         } else {
             self.reload(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn finish_retry_check(
+        &mut self,
+        previous: &hull_core::DecisionSnapshot,
+        request: CommandId,
+        command: CommandId,
+        result: Result<Option<hull_core::DecisionRecord>, ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(current) = result else {
+            self.fail_retry_check(previous.request.id, request, command, cx);
+            return;
+        };
+        self.state.answer_in_flight = false;
+        let reconciliation = Ok(current.as_ref().map(|record| record.snapshot.clone()));
+        if !self
+            .state
+            .finish_reconciliation(previous.request.id, request, reconciliation)
+        {
+            self.fail_retry_check(previous.request.id, request, command, cx);
+            return;
+        }
+        self.finish_retry_check_result(previous, command, current, cx);
+        self.refresh_pending_inline_answer(cx);
+        cx.notify();
+    }
+
+    fn fail_retry_check(
+        &mut self,
+        decision: hull_core::DecisionId,
+        request: CommandId,
+        command: CommandId,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.finish_retry_check_failed(
+            decision,
+            request,
+            command,
+            ANSWER_FAILURE_STATUS.to_owned(),
+        ) {
+            self.state
+                .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
+        }
+        self.refresh_pending_inline_answer(cx);
+        cx.notify();
+    }
+
+    fn finish_retry_check_result(
+        &mut self,
+        previous: &hull_core::DecisionSnapshot,
+        command: CommandId,
+        current: Option<hull_core::DecisionRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = current else {
+            self.state.cancel_pending_answer(
+                command,
+                "This question is no longer available. Your draft is kept.".into(),
+            );
+            cx.emit(InboxCountInvalidated);
+            self.reload_after_answer(cx);
+            return;
+        };
+        let unchanged = previous.request == current.snapshot.request
+            && previous.blocker_pin == current.snapshot.blocker_pin
+            && previous.source == current.snapshot.source;
+        let answer_matches_pending = current
+            .answer
+            .as_ref()
+            .zip(self.state.pending_answer.as_ref())
+            .is_some_and(|(answer, pending)| answer == &pending.answer);
+        match current.snapshot.request.state {
+            hull_core::DecisionState::Answered if answer_matches_pending => {
+                self.finish_successful_answer(command, cx);
+            }
+            hull_core::DecisionState::Answered => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question was answered elsewhere. Your draft is kept.".into(),
+                );
+                cx.emit(InboxCountInvalidated);
+                self.reload_after_answer(cx);
+            }
+            hull_core::DecisionState::Open if unchanged => {
+                self.state.answer_in_flight = false;
+                if let Some(input) = self.state.retry_answer() {
+                    self.submit(input, cx);
+                } else {
+                    self.state
+                        .finish_answer_with_status(command, ANSWER_FAILURE_STATUS.to_owned());
+                }
+            }
+            hull_core::DecisionState::Open => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question changed. Review it before answering again. Your draft is kept."
+                        .into(),
+                );
+                self.reload_after_answer(cx);
+            }
+            hull_core::DecisionState::Cancelled => {
+                self.state.cancel_pending_answer(
+                    command,
+                    "This question is no longer open. Your draft is kept.".into(),
+                );
+                cx.emit(InboxCountInvalidated);
+                self.reload_after_answer(cx);
+            }
         }
     }
 
@@ -328,35 +472,6 @@ pub(super) fn footer_can_answer(
         return true;
     }
     manual_answer_payload(request, draft).is_some()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ConfirmationKeyAction {
-    Cancel,
-    Confirm,
-    FocusNext,
-    FocusPrevious,
-    Swallow,
-}
-
-pub(super) fn confirmation_key_action(
-    key: &str,
-    is_held: bool,
-    shift: bool,
-    focus: ConfirmationButtonFocus,
-) -> ConfirmationKeyAction {
-    match key {
-        "escape" => ConfirmationKeyAction::Cancel,
-        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Cancel => {
-            ConfirmationKeyAction::Cancel
-        }
-        "enter" | "space" if !is_held && focus == ConfirmationButtonFocus::Approve => {
-            ConfirmationKeyAction::Confirm
-        }
-        "tab" if !is_held && shift => ConfirmationKeyAction::FocusPrevious,
-        "tab" if !is_held => ConfirmationKeyAction::FocusNext,
-        _ => ConfirmationKeyAction::Swallow,
-    }
 }
 
 pub(super) fn manual_answer_payload(

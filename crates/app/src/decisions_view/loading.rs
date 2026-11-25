@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use tokio::sync::oneshot;
 
 use super::{
-    CommandId, Context, DecisionId, DecisionsView, InboxStatus, ProjectId, ProjectLoadError,
-    inbox_query_project_ids, load_project_seat_names, load_workspace_projects, read_error,
+    CommandId, Context, DecisionId, DecisionsView, InboxStatus, InboxTab, ProjectId,
+    ProjectLoadError, inbox_query_project_ids, load_project_seat_names, load_workspace_projects,
+    read_error,
 };
 
 impl DecisionsView {
@@ -88,7 +89,7 @@ impl DecisionsView {
         let Some(cursor) = self.state.handling_next else {
             return;
         };
-        if self.state.handling_loading {
+        if self.state.handling_load.loading {
             return;
         }
         let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
@@ -98,7 +99,7 @@ impl DecisionsView {
             projects,
             include_host: scope.is_none(),
         };
-        self.state.handling_loading = true;
+        self.state.handling_load.loading = true;
         self.handling_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .load_inbox(
@@ -121,15 +122,15 @@ impl DecisionsView {
                 if this.project_scope != scope || this.state.handling_next != Some(cursor) {
                     return;
                 }
-                this.state.handling_loading = false;
+                this.state.handling_load.loading = false;
                 match result {
                     Ok(page) => {
                         this.state.handling_rows.extend(page.decisions);
                         this.state.seat_names.extend(seat_names);
                         this.state.handling_next = page.next_after_id;
-                        this.state.handling_error = false;
+                        this.state.handling_load.error = false;
                     }
-                    Err(_) => this.state.handling_error = true,
+                    Err(_) => this.state.handling_load.error = true,
                 }
                 cx.notify();
             })
@@ -153,9 +154,8 @@ impl DecisionsView {
         {
             self.reconcile_decision(&snapshot, cx);
         }
-        self.confirmation = None;
         self.handling_task = None;
-        self.state.handling_loading = false;
+        self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
         let filter = self.state.filter;
@@ -191,8 +191,10 @@ impl DecisionsView {
                 projects: query_ids.clone(),
                 include_host: project_scope.is_none(),
             };
-            let result = data.load_inbox(request, query(), filter, cursor).await;
-            let handling = if !append && filter == hull_runtime::DecisionInboxFilter::WaitingOnYou {
+            let result = data
+                .load_inbox(request, query(), filter.runtime_filter(), cursor)
+                .await;
+            let handling = if !append && filter == InboxTab::NeedsYou {
                 Some(data.load_handling_inbox(query(), previously_loaded).await)
             } else {
                 None
@@ -240,9 +242,9 @@ impl DecisionsView {
                                 this.state.handling_count = Some(count);
                                 this.state.handling_rows = page.decisions;
                                 this.state.handling_next = page.next_after_id;
-                                this.state.handling_error = false;
+                                this.state.handling_load.error = false;
                             }
-                            Err(_) => this.state.handling_error = true,
+                            Err(_) => this.state.handling_load.error = true,
                         }
                     }
                     if this.state.selected.is_some()
@@ -323,7 +325,6 @@ impl DecisionsView {
     ) {
         let decision = snapshot.request.id;
         let project = snapshot.request.scope.project();
-        let original_snapshot = snapshot.clone();
         let projects = self.state.authorized_projects.clone();
         let data = self.data.clone();
         let window_handle = self.window_handle;
@@ -348,22 +349,9 @@ impl DecisionsView {
                         this.interrupted_decisions.insert(decision);
                     }
                     let refreshed = result.as_ref().is_ok_and(Option::is_some);
-                    let unchanged = result.as_ref().is_ok_and(|record| {
-                        record.as_ref().is_some_and(|record| {
-                            record.snapshot.request == original_snapshot.request
-                                && record.snapshot.blocker_pin == original_snapshot.blocker_pin
-                                && record.snapshot.source == original_snapshot.source
-                        })
-                    });
                     let result = result.map(|record| record.map(|record| record.snapshot));
                     if this.state.finish_reconciliation(decision, request, result) {
                         this.finish_triage_refresh(decision, refreshed);
-                        if !unchanged && this.confirmation.as_ref().is_some_and(|input| input.answer.decision == decision) {
-                            this.confirmation = None;
-                            this.confirmation_focus = super::ConfirmationFocusState::Idle;
-                            this.state.answer_status = Some("This question changed while you were confirming. Review it before answering.".to_owned());
-                            this.row_focus_handle.focus(window, cx);
-                        }
                         if this.state.selected != selected {
                             this.sync_answer_editor(window, cx);
                         }
@@ -562,8 +550,7 @@ impl DecisionsView {
                             .collect();
                     }
                     Err(error) => {
-                        this.notices.error =
-                            Some(format!("Couldn't load history. {}", read_error(&error)));
+                        this.notices.error = Some(read_error(&error).to_owned());
                     }
                 }
                 cx.notify();

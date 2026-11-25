@@ -22,14 +22,9 @@ impl DecisionsView {
         if key == "escape"
             && !event.is_held
             && event.keystroke.modifiers == gpui::Modifiers::default()
-            && (self.confirmation.is_some()
-                || self.dictation.read(cx).is_active(cx)
-                || self.dictation.read(cx).hold_pending())
+            && (self.dictation.read(cx).is_active(cx) || self.dictation.read(cx).hold_pending())
         {
             self.escape_key_down = true;
-        }
-        if self.handle_confirmation_key(event, window, cx) {
-            return true;
         }
         let keymap = cx.try_global::<crate::keymap::KeymapState>();
         let named_action = named_inbox_key_action(event, keymap);
@@ -89,12 +84,12 @@ impl DecisionsView {
         let route = self.inbox_key_route_at_focus(named_action, focus, event, window);
         match route {
             InboxKeyRoute::AnswerManual => {
-                self.answer_manual_draft(window, cx);
+                self.answer_manual_draft(cx);
                 window.prevent_default();
                 true
             }
             InboxKeyRoute::AnswerChoice => {
-                self.answer_selected_choice(window, cx);
+                self.answer_selected_choice(cx);
                 window.prevent_default();
                 true
             }

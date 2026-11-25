@@ -126,7 +126,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
                 crate::decisions::InboxCountState::Ready(3)
             );
             view.state.handling_count = None;
-            view.state.handling_error = true;
+            view.state.handling_load.error = true;
         });
         window.draw(cx).clear(cx);
         assert!(
@@ -138,7 +138,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
     window.update(|window, cx| {
         view.update(cx, |view, _| {
             view.state.handling_count = Some(0);
-            view.state.handling_error = false;
+            view.state.handling_load.error = false;
         });
         window.draw(cx).clear(cx);
         assert!(
@@ -241,11 +241,11 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
         })
     });
     window
-        .condition(&view, |view, _| !view.state.handling_loading)
+        .condition(&view, |view, _| !view.state.handling_load.loading)
         .await;
     window.update(|_, cx| {
         let state = &view.read(cx).state;
-        assert!(!state.handling_error);
+        assert!(!state.handling_load.error);
         assert!(
             state
                 .handling_rows

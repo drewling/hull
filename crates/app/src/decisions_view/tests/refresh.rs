@@ -272,7 +272,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
     });
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.state.change_filter(DecisionInboxFilter::Answered);
+            view.state.change_filter(InboxTab::Answered);
             view.reload(false, cx);
         });
     });
@@ -310,9 +310,9 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
     clippy::too_many_lines,
     reason = "Exercises a team answer in the mounted Inbox."
 )]
-async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext) {
+async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{Actor, DecisionState, ProjectId, Scope, SeatId};
+    use hull_core::{Actor, ProjectId, Scope, SeatId};
     use hull_runtime::{CreateDecisionInput, DecisionInboxFilter, Runtime, Store};
 
     cx.executor().allow_parking();
@@ -351,10 +351,17 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
     window
-        .condition(&view, |view, _| view.state.selected == Some(decision))
+        .condition(&view, |view, _| {
+            view.state.status == InboxStatus::Ready
+                && view
+                    .state
+                    .handling_rows
+                    .iter()
+                    .any(|row| row.request.id == decision)
+        })
         .await;
     executor
         .block_on(answering_data.answer_decision(answer))
@@ -367,11 +374,11 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
     window
         .condition(&view, |view, _| {
             view.state.status == InboxStatus::Ready
-                && (view
+                && !view
                     .state
-                    .selected()
-                    .is_some_and(|snapshot| snapshot.request.state == DecisionState::Answered)
-                    || !view.state.rows.iter().any(|row| row.request.id == decision))
+                    .handling_rows
+                    .iter()
+                    .any(|row| row.request.id == decision)
         })
         .await;
     window.update(|_, cx| {
@@ -379,10 +386,10 @@ async fn answered_team_question_leaves_in_progress(cx: &mut gpui::TestAppContext
             !view
                 .read(cx)
                 .state
-                .rows
+                .handling_rows
                 .iter()
                 .any(|row| row.request.id == decision),
-            "answered questions must leave In progress"
+            "answered questions must leave the handling group"
         )
     });
 }
@@ -429,7 +436,7 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
         view.update(cx, |view, cx| {
             let selected = view.state.selected.expect("selected question");
             view.select_answer_choice(selected, 0, window, cx);
-            view.answer_selected_choice(window, cx);
+            view.answer_selected_choice(cx);
             selected
         })
     });
@@ -580,7 +587,7 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
     assert_eq!(failed.1, Some(decision_id));
     assert_eq!(
         failed.2,
-        Some("Could not refresh Inbox. Showing your last loaded items.")
+        Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
     );
     let visible_buttons = window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -605,7 +612,7 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
     clippy::too_many_lines,
     reason = "Covers scoped direct navigation, answer submission, and refreshed read-only state."
 )]
-async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
+async fn direct_details_are_read_only_when_answered_and_waiting_questions_remain_answerable(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
@@ -647,7 +654,7 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         .expect("prepare an answered direct decision");
 
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::InProgressElsewhere, window, cx)
+        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
 
     macro_rules! wait_until {
@@ -661,7 +668,11 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         "the initial filtered Inbox did not settle",
         |view: &DecisionsView| { view.state.status == crate::decisions::InboxStatus::Ready }
     );
-    assert!(window.update(|_, cx| view.read(cx).state.rows.is_empty()));
+    assert!(window.update(|_, cx| {
+        let rows = &view.read(cx).state.rows;
+        rows.iter().any(|row| row.request.id == waiting_id)
+            && !rows.iter().any(|row| row.request.id == answered_id)
+    }));
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -688,6 +699,24 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         assert!(!view.state.can_answer());
     });
 
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.state.change_filter(InboxTab::Answered);
+            view.reload(false, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    wait_until!(
+        "the Answered Inbox did not settle before direct navigation",
+        |view: &DecisionsView| {
+            view.state.status == crate::decisions::InboxStatus::Ready
+                && view
+                    .state
+                    .rows
+                    .iter()
+                    .any(|row| row.request.id == answered_id)
+        }
+    );
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.editor.update(cx, |editor, cx| {
@@ -735,18 +764,25 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
             Some((Some(project), waiting_id))
         );
         assert!(view.state.can_answer());
-        assert_eq!(view.state.rows.len(), 0);
+        assert!(
+            !view
+                .state
+                .rows
+                .iter()
+                .any(|row| row.request.id == waiting_id)
+        );
         assert!(view.state.next.is_none());
     });
-
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.select_answer_choice(waiting_id, 0, window, cx);
-            view.answer_selected_choice(window, cx);
+            assert_eq!(view.state.draft, "direct answer draft");
+            assert!(view.selected_answer_choice().is_some());
+            view.answer_footer(cx);
         });
     });
     wait_until!(
-        "the answer and direct-detail refresh did not settle",
+        "the direct answer did not commit and refresh while the Answered tab was active",
         |view: &DecisionsView| {
             view.state.status == crate::decisions::InboxStatus::Ready
                 && view.state.pending_answer.is_none()
@@ -762,7 +798,19 @@ async fn direct_decisions_answer_only_while_waiting_and_refresh_after_answer(
         let view = view.read(cx);
         assert!(!view.state.can_answer());
         assert!(view.state.answer_confirmation.is_some());
-        assert_eq!(view.state.rows.len(), 0);
+        assert!(view.state.draft.is_empty());
+        assert!(
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == answered_id)
+        );
+        assert!(
+            view.state
+                .rows
+                .iter()
+                .any(|row| row.request.id == waiting_id)
+        );
         assert!(view.state.next.is_none());
     });
 }

@@ -17,6 +17,30 @@ pub(crate) enum InboxStatus {
     Disconnected,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InboxTab {
+    NeedsYou,
+    Answered,
+}
+
+impl InboxTab {
+    pub const fn from_filter(filter: DecisionInboxFilter) -> Self {
+        match filter {
+            DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => {
+                Self::NeedsYou
+            }
+            DecisionInboxFilter::Answered => Self::Answered,
+        }
+    }
+
+    pub const fn runtime_filter(self) -> DecisionInboxFilter {
+        match self {
+            Self::NeedsYou => DecisionInboxFilter::WaitingOnYou,
+            Self::Answered => DecisionInboxFilter::Answered,
+        }
+    }
+}
+
 /// Count state shared with the sidebar. Unknown data is never rendered as zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InboxCountState {
@@ -25,15 +49,20 @@ pub(crate) enum InboxCountState {
     Failed,
 }
 
+#[derive(Default)]
+pub(crate) struct HandlingLoadState {
+    pub error: bool,
+    pub loading: bool,
+}
+
 pub(crate) struct InboxState {
-    pub filter: DecisionInboxFilter,
+    pub filter: InboxTab,
     pub rows: Vec<DecisionSnapshot>,
     pub handling_rows: Vec<DecisionSnapshot>,
     pub handling_count: Option<usize>,
     pub handling_next: Option<DecisionId>,
     pub handling_expanded: bool,
-    pub handling_error: bool,
-    pub handling_loading: bool,
+    pub handling_load: HandlingLoadState,
     pub selected: Option<DecisionId>,
     direct_detail_id: Option<DecisionId>,
     direct_detail: Option<DecisionSnapshot>,
@@ -46,7 +75,6 @@ pub(crate) struct InboxState {
     pub answer_status: Option<String>,
     pub answer_confirmation: Option<String>,
     pub answer_in_flight: bool,
-    pub answer_retry_in_flight: bool,
     pub inbox_count: InboxCountState,
     pub project_names: HashMap<ProjectId, String>,
     pub seat_names: HashMap<(ProjectId, SeatId), String>,
@@ -63,14 +91,13 @@ pub(crate) struct InboxState {
 impl Default for InboxState {
     fn default() -> Self {
         Self {
-            filter: DecisionInboxFilter::WaitingOnYou,
+            filter: InboxTab::NeedsYou,
             rows: vec![],
             handling_rows: vec![],
             handling_count: None,
             handling_next: None,
             handling_expanded: false,
-            handling_error: false,
-            handling_loading: false,
+            handling_load: HandlingLoadState::default(),
             selected: None,
             direct_detail_id: None,
             direct_detail: None,
@@ -83,7 +110,6 @@ impl Default for InboxState {
             answer_status: None,
             answer_confirmation: None,
             answer_in_flight: false,
-            answer_retry_in_flight: false,
             inbox_count: InboxCountState::Loading,
             project_names: HashMap::new(),
             seat_names: HashMap::new(),
@@ -100,7 +126,7 @@ impl Default for InboxState {
     }
 }
 impl InboxState {
-    pub fn change_filter(&mut self, filter: DecisionInboxFilter) {
+    pub fn change_filter(&mut self, filter: InboxTab) {
         if self.filter != filter {
             self.select(None);
         }
@@ -120,8 +146,7 @@ impl InboxState {
         self.handling_count = None;
         self.handling_next = None;
         self.handling_expanded = false;
-        self.handling_error = false;
-        self.handling_loading = false;
+        self.handling_load = HandlingLoadState::default();
         self.selected = None;
         self.direct_detail_id = None;
         self.direct_detail = None;
@@ -139,7 +164,7 @@ impl InboxState {
         self.selection_after_removal = None;
     }
 
-    pub fn begin_load(&mut self, filter: DecisionInboxFilter) -> CommandId {
+    pub fn begin_load(&mut self, filter: InboxTab) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
         self.preserve_selected_load = self
@@ -190,6 +215,11 @@ impl InboxState {
         }
         self.preserve_selected_load = None;
         self.reconciling = None;
+        // Leaving a failed answer abandons its retry, never resending it automatically.
+        if self.pending_answer.is_some() {
+            self.pending_answer = None;
+            self.pending_answer_receipt = None;
+        }
         if let Some(id) = self.selected {
             self.drafts.insert(id, std::mem::take(&mut self.draft));
             if let Some(status) = self.answer_status.take() {
@@ -244,6 +274,15 @@ impl InboxState {
                         .any(|row| row.request.id == retained.request.id)
                 {
                     self.rows.push(retained);
+                }
+                if !self.answer_in_flight
+                    && self.selected_has_pending_answer()
+                    && self
+                        .selected()
+                        .is_some_and(|snapshot| snapshot.request.state != DecisionState::Open)
+                {
+                    self.pending_answer = None;
+                    self.pending_answer_receipt = None;
                 }
                 if !self
                     .rows
@@ -384,10 +423,15 @@ impl InboxState {
             .into_iter()
             .flat_map(|(_, _, decisions)| decisions)
             .collect();
-        if self.handling_expanded && self.filter == DecisionInboxFilter::WaitingOnYou {
+        if self.handling_expanded && self.filter == InboxTab::NeedsYou {
             visible.extend(self.handling_rows.iter().map(|row| row.request.id));
         }
         visible
+    }
+    pub fn selected_has_pending_answer(&self) -> bool {
+        self.pending_answer
+            .as_ref()
+            .is_some_and(|input| self.selected == Some(input.answer.decision))
     }
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
@@ -406,8 +450,7 @@ impl InboxState {
                             .handling_rows
                             .iter()
                             .any(|row| row.request.id == r.request.id))
-                    && (self.selected_is_direct_detail()
-                        || self.filter == DecisionInboxFilter::WaitingOnYou)
+                    && (self.selected_is_direct_detail() || self.filter == InboxTab::NeedsYou)
                     && r.request
                         .current_holder()
                         .is_some_and(|holder| host || holder == Actor::User)
@@ -429,6 +472,16 @@ impl InboxState {
             return false;
         }
         self.direct_detail = snapshot.filter(|snapshot| snapshot.request.id == decision);
+        if !self.answer_in_flight
+            && self.selected_has_pending_answer()
+            && self
+                .direct_detail
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.request.state != DecisionState::Open)
+        {
+            self.pending_answer = None;
+            self.pending_answer_receipt = None;
+        }
         true
     }
 
@@ -482,7 +535,7 @@ impl InboxState {
                 });
                 if !request_unchanged
                     && self.direct_detail_id != Some(decision)
-                    && self.filter != DecisionInboxFilter::Answered
+                    && self.filter != InboxTab::Answered
                     && snapshot.request.state != DecisionState::Open
                 {
                     self.rows.retain(|row| row.request.id != decision);
@@ -525,9 +578,8 @@ impl InboxState {
     }
     pub fn empty_message(&self) -> &'static str {
         match self.filter {
-            DecisionInboxFilter::WaitingOnYou => "Nothing waiting on you",
-            DecisionInboxFilter::InProgressElsewhere => "Nothing in progress elsewhere",
-            DecisionInboxFilter::Answered => "No answered decisions yet",
+            InboxTab::NeedsYou => "Nothing waiting on you",
+            InboxTab::Answered => "No answered decisions yet",
         }
     }
     pub fn begin_answer(&mut self, input: AnswerDecisionInput) -> bool {
@@ -563,18 +615,22 @@ impl InboxState {
         self.pending_answer_receipt = Some(receipt);
         self.pending_answer = Some(input);
         self.answer_in_flight = true;
-        self.answer_retry_in_flight = false;
         self.answer_confirmation = None;
-        self.answer_status = Some("Saving your answer…".into());
+        self.answer_status = Some("Sending answer…".into());
         true
     }
     pub fn can_retry_answer(&self) -> bool {
         !self.answer_in_flight
-            && self.status != InboxStatus::Disconnected
+            && self.selected_has_pending_answer()
             && self
-                .pending_answer
-                .as_ref()
-                .is_some_and(|input| self.selected == Some(input.answer.decision))
+                .reconciling
+                .is_none_or(|(decision, _)| self.selected != Some(decision))
+            && !self
+                .selected
+                .is_some_and(|decision| self.reconciliation_unknown.contains(&decision))
+            && self
+                .selected()
+                .is_some_and(|snapshot| snapshot.request.state == DecisionState::Open)
     }
     pub fn retry_answer(&mut self) -> Option<AnswerDecisionInput> {
         if !self.can_retry_answer() {
@@ -582,9 +638,34 @@ impl InboxState {
         }
         let input = self.pending_answer.clone()?;
         self.answer_in_flight = true;
-        self.answer_retry_in_flight = true;
-        self.answer_status = Some("Retrying your answer…".into());
+        self.answer_status = Some("Sending answer…".into());
         Some(input)
+    }
+
+    pub fn finish_retry_check_failed(
+        &mut self,
+        decision: DecisionId,
+        request: CommandId,
+        command: CommandId,
+        status: String,
+    ) -> bool {
+        if self.reconciling != Some((decision, request)) {
+            return false;
+        }
+        self.reconciling = None;
+        self.reconciliation_unknown.remove(&decision);
+        self.preserve_selected_load = None;
+        self.finish_answer_with_status(command, status)
+    }
+
+    pub fn cancel_pending_answer(&mut self, command: CommandId, status: String) -> bool {
+        let Some(decision) = self.finish_answer_attempt(command) else {
+            return false;
+        };
+        self.pending_answer = None;
+        self.pending_answer_receipt = None;
+        self.set_answer_status(decision, status);
+        true
     }
     /// Complete only a definitive Runtime rejection that guarantees no answer was committed.
     /// Transport failures and unknown outcomes must use `finish_answer` and exact-command retry.
@@ -609,40 +690,30 @@ impl InboxState {
         true
     }
 
-    pub fn finish_answer(&mut self, command: CommandId, result: Result<(), String>) -> bool {
+    pub fn finish_answer(&mut self, command: CommandId) -> bool {
         let Some(decision) = self.finish_answer_attempt(command) else {
             return false;
         };
-        match result {
-            Ok(()) => {
-                self.pending_answer = None;
-                self.selection_after_removal = self
-                    .ordered_visible_ids()
-                    .iter()
-                    .position(|candidate| *candidate == decision);
-                let confirmation = self
-                    .pending_answer_receipt
-                    .take()
-                    .unwrap_or_else(|| "Answer recorded".to_owned());
-                if self.selected == Some(decision) {
-                    self.answer_confirmation = Some(confirmation);
-                } else {
-                    self.answer_confirmation = None;
-                }
-                self.drafts.remove(&decision);
-                if self.selected == Some(decision) {
-                    self.draft.clear();
-                }
-                self.status = InboxStatus::Loading;
-                self.set_answer_status(decision, "Answer recorded · not delivered yet".into());
-            }
-            Err(error) => {
-                self.set_answer_status(
-                    decision,
-                    format!("Couldn't save your answer: {error}. Your draft is kept."),
-                );
-            }
+        self.pending_answer = None;
+        self.selection_after_removal = self
+            .ordered_visible_ids()
+            .iter()
+            .position(|candidate| *candidate == decision);
+        let confirmation = self
+            .pending_answer_receipt
+            .take()
+            .unwrap_or_else(|| "Answer recorded".to_owned());
+        if self.selected == Some(decision) {
+            self.answer_confirmation = Some(confirmation);
+        } else {
+            self.answer_confirmation = None;
         }
+        self.drafts.remove(&decision);
+        if self.selected == Some(decision) {
+            self.draft.clear();
+        }
+        self.status = InboxStatus::Loading;
+        self.clear_answer_status(decision);
         true
     }
 
@@ -669,8 +740,15 @@ impl InboxState {
             .filter(|pending| pending.answer.command == command)
             .map(|pending| pending.answer.decision)?;
         self.answer_in_flight = false;
-        self.answer_retry_in_flight = false;
         Some(decision)
+    }
+
+    fn clear_answer_status(&mut self, decision: DecisionId) {
+        if self.selected == Some(decision) {
+            self.answer_status = None;
+        } else {
+            self.answer_statuses.remove(&decision);
+        }
     }
 }
 
