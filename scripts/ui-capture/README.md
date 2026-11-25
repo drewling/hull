@@ -26,3 +26,5 @@ HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.j
 `dev.sh shot` invokes the offscreen renderer, which does not open or move a native window and does not need Accessibility permission. `capture.sh` is its internal worker; use `dev.sh shot` rather than launching the worker directly.
 
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
+
+For the Away briefing, set `HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed` and use `away-briefing.scn`; it clicks the sidebar Briefing row.
