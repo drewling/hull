@@ -292,12 +292,7 @@ impl Render for CommandPalette {
                     .as_deref()
                     .map(|notice| rows::notice(notice, cx)),
             )
-            .child(rows::footer(
-                selected,
-                self.diagnostics_expanded,
-                delegate.result_count(),
-                cx,
-            ));
+            .child(rows::footer(cx));
         if matches!(
             effective_appearance(window.appearance(), cx),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
