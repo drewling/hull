@@ -123,10 +123,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(
-                working_directory.path.as_deref(),
-                working_directory.revision,
-            )),
+            Some(environment_layer(working_directory.path.as_deref())),
         );
         let combined_prompt = layers
             .iter()
@@ -187,10 +184,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(
-                working_directory.path.as_deref(),
-                working_directory.revision,
-            )),
+            Some(environment_layer(working_directory.path.as_deref())),
         );
         Ok((
             system_messages(
@@ -223,7 +217,6 @@ impl Runtime {
             .await?;
         Ok(ResolvedWorkingDirectory {
             path: resolve_working_directory(project_root, preference.path.as_ref()).await?,
-            revision: preference.revision,
         })
     }
 
@@ -242,7 +235,6 @@ impl Runtime {
 
 struct ResolvedWorkingDirectory {
     path: Option<PathBuf>,
-    revision: u64,
 }
 
 fn ordered_layers(
@@ -490,20 +482,19 @@ async fn load_project_instruction_source(
     read_instruction_file(canonical, Some(expected_hash), budget).await
 }
 
-fn environment_layer(working_directory: Option<&Path>, revision: u64) -> String {
+fn environment_layer(working_directory: Option<&Path>) -> String {
     let cwd = working_directory.map_or_else(
         || "unavailable (project has no registered root)".to_owned(),
         |working_directory| working_directory.display().to_string(),
     );
     format!(
-        "Date: {}\nOS: {}\nCWD: {}\nCWD revision: {}\nBranch: unavailable (branch discovery is not configured)",
+        "Date: {}\nOS: {}\nCWD: {}\nBranch: unavailable (branch discovery is not configured)",
         hull_core::Timestamp::now()
             .as_utc()
             .to_zoned(jiff::tz::TimeZone::system())
             .strftime("%Y-%m-%d"),
         std::env::consts::OS,
-        cwd,
-        revision
+        cwd
     )
 }
 

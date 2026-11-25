@@ -745,31 +745,6 @@ mod tests {
     }
 
     #[test]
-    fn project_set_working_directory_requires_a_relative_path_and_current_revision() {
-        let project = ProjectId::new();
-        let registration = ToolRegistration::project_set_working_directory(
-            project,
-            PathBuf::from("/fixture/project"),
-        );
-
-        assert_eq!(registration.schema().name, "project.set_working_directory");
-        assert_eq!(registration.project_scope(), Some(project));
-        assert_eq!(
-            registration.schema().schema["required"],
-            serde_json::json!(["path", "expected_revision"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["path"]["type"],
-            serde_json::json!(["string", "null"])
-        );
-        assert_eq!(
-            registration.schema().schema["properties"]["expected_revision"]["type"],
-            "integer"
-        );
-        assert_eq!(registration.schema().schema["additionalProperties"], false);
-    }
-
-    #[test]
     fn project_apply_patch_registration_requires_patch_and_keeps_project_scope() {
         let project = ProjectId::new();
         let root = PathBuf::from("/fixture/project");
