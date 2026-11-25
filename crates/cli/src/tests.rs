@@ -417,7 +417,6 @@ async fn pipe_start_ensures_native_seat_for_one_shot_delivery() {
 
     let seat = runtime
         .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-            request_id: CommandId::new(),
             project,
             candidate_seat: SeatId::new(),
             explicitly_selected_seat: None,

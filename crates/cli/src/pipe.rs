@@ -1,8 +1,8 @@
 //! One-shot CLI pipe execution, foreground lifecycle, and output formatting.
 
 use super::{
-    CliError, CommandId, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, SeatId, ShutdownMode,
-    json_error, parse_id, send, transcript,
+    CliError, Path, ProjectId, ROSTER_LIMIT, RunId, Runtime, SeatId, ShutdownMode, json_error,
+    parse_id, send, transcript,
 };
 use hull_core::UsageTotals;
 use serde_json::{Value, json};
@@ -76,7 +76,6 @@ pub async fn run_pipe_prompt(
     }
     let seat = runtime
         .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-            request_id: CommandId::new(),
             project,
             candidate_seat: SeatId::new(),
             explicitly_selected_seat: None,

@@ -1,7 +1,7 @@
 use hull_core::CreateWorkInput;
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SourceRevision, TaskId,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
+    Scope, SeatId, SourceRevision, TaskId,
 };
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
@@ -160,7 +160,6 @@ impl ComposerStartFixture {
                 owner: self.owner,
                 source_revision: None,
             },
-            seat_request_id: CommandId::new(),
             explicit_seat: None,
             authored_message: Message::new(
                 MessageId::new(),

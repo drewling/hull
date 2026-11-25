@@ -71,7 +71,6 @@ pub(super) async fn work_create(
     let seat = if start_route.is_some() {
         runtime
             .ensure_native_seat_for_start(hull_runtime::EnsureNativeSeatForStart {
-                request_id: hull_core::CommandId::new(),
                 project,
                 candidate_seat: requested_seat.unwrap_or_else(SeatId::new),
                 explicitly_selected_seat: requested_seat,
