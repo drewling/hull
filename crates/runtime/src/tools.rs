@@ -307,6 +307,37 @@ impl RuntimeTool for RoutineListTool {
     }
 }
 
+struct RoutineCancelTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for RoutineCancelTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let runtime = context.runtime.clone();
+            Ok(routine::cancel_own_routine(&runtime, context, &call, cancellation).await)
+        })
+    }
+}
+
 /// Host-configured tool implementation. The Runtime retains sole control of dispatch ordering.
 #[derive(Clone)]
 pub struct ToolRegistration {
@@ -397,9 +428,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateOwnRoutine {
         project: ProjectId,
     },
-    ProjectCancelOwnRoutine {
-        project: ProjectId,
-    },
     BoundedProcess {
         project: ProjectId,
         root: PathBuf,
@@ -465,7 +493,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::ProjectCreateRoutine { project }
             | ToolBackend::ProjectCreateOwnRoutine { project }
-            | ToolBackend::ProjectCancelOwnRoutine { project }
             | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
