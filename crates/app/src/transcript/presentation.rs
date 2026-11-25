@@ -927,7 +927,7 @@ pub(super) fn sender_display_label(message: &Message) -> Option<String> {
 }
 
 /// Agent-supplied text a person reads: control and bidirectional formatting characters dropped.
-pub(super) fn without_control_and_bidi(text: &str) -> String {
+pub(crate) fn without_control_and_bidi(text: &str) -> String {
     text.chars()
         .filter(|character| {
             !character.is_control()

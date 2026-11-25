@@ -61,15 +61,10 @@ pub(super) struct OutcomeContinuation {
 #[derive(Default)]
 pub(super) struct EvidenceArtifactContinuation {
     pub(super) selection: Option<hull_core::WorkEvidenceArtifactSelection>,
-    pub(super) offset: u64,
-    pub(super) total_bytes: Option<u64>,
-    pub(super) bytes: Option<Vec<u8>>,
-    // Fixed byte pages can split one UTF-8 character; retain only its incomplete suffix.
-    pub(super) utf8_carry: Vec<u8>,
-    pub(super) next: Option<hull_core::WorkEvidenceArtifactCursor>,
+    pub(super) text: Option<String>,
+    pub(super) visible_chars: usize,
     pub(super) loading: bool,
-    pub(super) unavailable: Option<hull_core::WorkEvidenceArtifactUnavailableReason>,
-    pub(super) error: Option<ContinuationError>,
+    pub(super) error: bool,
     task: Option<Task<()>>,
 }
 
