@@ -343,7 +343,12 @@ impl TranscriptView {
             if self.target.project.is_none() && self.target.seat == self.data.hull_seat_id() {
                 "Hull".to_owned()
             } else {
-                without_control_and_bidi(&self.seat_name)
+                let name = without_control_and_bidi(&self.seat_name);
+                if name.trim().is_empty() {
+                    "Seat".to_owned()
+                } else {
+                    name
+                }
             };
         if rows.is_empty() && !provisional_text.is_empty() {
             return div()
