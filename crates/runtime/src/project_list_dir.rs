@@ -102,10 +102,7 @@ struct Node {
 
 async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToken) -> ToolOutcome {
     if cancellation.is_cancelled() {
-        return ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "directory listing was admitted but did not start".into(),
-        };
+        return ToolOutcome::Cancelled;
     }
     let args = call.arguments();
     let valid_path = args.get("path").is_none_or(|path| path.as_str().is_some());
