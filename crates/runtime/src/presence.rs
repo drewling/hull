@@ -14,7 +14,6 @@ impl Runtime {
     pub async fn latest_returned_away_interval(
         &self,
     ) -> Result<Option<AwayInterval>, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.latest_returned_away_interval())
             .await
     }
@@ -25,7 +24,6 @@ impl Runtime {
     /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or
     /// [`RuntimeError::Store`] if the policy cannot be read from the Store.
     pub async fn away_policy(&self) -> Result<AwayPolicy, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_call(|store| store.away_policy()).await
     }
 
@@ -64,7 +62,6 @@ impl Runtime {
         context: &DecisionReadContext,
         interval: AwayIntervalId,
     ) -> Result<AwayBriefing, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         self.store_call(move |store| {

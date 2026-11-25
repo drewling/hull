@@ -239,7 +239,6 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
     ) -> Result<SeatModelSelectionView, RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let project = project.into();
         let registry = self.route_registry_snapshot()?;
         let selection = self

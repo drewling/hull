@@ -221,10 +221,6 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     release.send(()).unwrap();
     holder.join().unwrap();
-    assert!(matches!(
-        runtime.seat_model_selection(project, seat).await,
-        Err(RuntimeError::ShuttingDown)
-    ));
     let selection = change.await.unwrap();
     assert!(matches!(selection.current, SeatModelTarget::Explicit(_)));
     shutdown.await.unwrap();
