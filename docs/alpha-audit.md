@@ -550,7 +550,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **Capabilities (GOAL acceptance)**
 - [ ] Hull chat delegates, shows delegation rows and answers questions inline (P3-03).
 - [x] Inbox answer routes back. Away mode answers, logs its reasoning and shows the briefing. Signed `69c731416`, real-data copy: Inbox answer Hi reached Hull; Away chose Brief with reasoning and showed it in the return briefing (exit queue row `qitem-20261124033647-f0c71ca352036d88`).
-- [ ] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
+- [x] A routine wakes a dormant seat, and the result lands in the inbox or briefing (P2-11).
 - [x] Per-seat and per-mission cost and cache hit rate are visible for the default models.
 - [x] `hull -p` pipe mode works headless: 17 focused CLI tests passed on `23bdd6db`, including a local mock provider, piped context and a second turn.
 - [ ] Voice dictation works with the `voice` feature on. Missing-model and existing-model-no-network tests passed; actual microphone dictation was not exercised.
