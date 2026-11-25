@@ -117,7 +117,9 @@ async fn streamed_response_stays_visible_until_durable_completion(
 }
 
 #[gpui::test]
-fn project_seat_stream_uses_the_seat_name(test_cx: &mut gpui::TestAppContext) {
+fn project_seat_stream_falls_back_when_name_has_no_visible_text(
+    test_cx: &mut gpui::TestAppContext,
+) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
     use hull_runtime::{Runtime, Store};
@@ -138,7 +140,14 @@ fn project_seat_stream_uses_the_seat_name(test_cx: &mut gpui::TestAppContext) {
     };
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.host_data(), target, "Seat".into(), None, window, cx)
+        TranscriptView::new(
+            data.host_data(),
+            target,
+            "\u{202e}\n".into(),
+            None,
+            window,
+            cx,
+        )
     });
     let run = RunId::new();
     window.update(|window, cx| {
