@@ -16,7 +16,7 @@ pub(crate) const MODEL_DISCOVERY_TIMED_OUT: &str =
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChoiceTarget, ModelMenuNotice, ModelMenuState};
-use crate::runtime_data::{ModelChangeError, RuntimeModelData};
+use crate::runtime_data::RuntimeModelData;
 
 mod choices;
 pub(crate) use choices::REMOVED_MODEL_LABEL;
@@ -51,12 +51,10 @@ pub(crate) struct ModelPicker {
     loading: bool,
     saving: bool,
     include_catalog: bool,
-    refresh_after_save: bool,
     saved_notice_pending: bool,
     pub status: Option<String>,
     menu_notice: Option<ModelMenuNotice>,
-    unsettled_write: bool,
-    confirmed_write: Option<SeatModelSelection>,
+    retry_choice: Option<ModelChoiceTarget>,
 }
 
 impl ModelPicker {
@@ -75,12 +73,10 @@ impl ModelPicker {
             loading: false,
             saving: false,
             include_catalog: false,
-            refresh_after_save: false,
             saved_notice_pending: false,
             status: Some("Choose an available seat to select its model.".to_owned()),
             menu_notice: None,
-            unsettled_write: false,
-            confirmed_write: None,
+            retry_choice: None,
         }
     }
 
@@ -104,11 +100,9 @@ impl ModelPicker {
         self.discovered_models.clear();
         self.open = false;
         self.saving = false;
-        self.refresh_after_save = false;
         self.saved_notice_pending = false;
         self.menu_notice = None;
-        self.unsettled_write = false;
-        self.confirmed_write = None;
+        self.retry_choice = None;
         self.reload(cx);
     }
 
@@ -118,7 +112,7 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving && !self.unsettled_write {
+        if open && !self.saving && self.retry_choice.is_none() {
             self.reload_selection(true, cx);
         }
         cx.notify();
@@ -129,9 +123,7 @@ impl ModelPicker {
     }
 
     pub(crate) fn refresh_after_change(&mut self, cx: &mut Context<Self>) {
-        if self.saving {
-            self.refresh_after_save = true;
-        } else if !self.unsettled_write {
+        if !self.saving && self.retry_choice.is_none() {
             self.reload(cx);
         }
     }
@@ -141,31 +133,33 @@ impl ModelPicker {
     }
 
     pub fn select(&mut self, target: ModelChoiceTarget, cx: &mut Context<Self>) {
-        if matches!(target, ModelChoiceTarget::RefreshSelection) {
-            if !self.loading && !self.saving && !self.unsettled_write {
-                self.reload_selection(false, cx);
+        let target = match target {
+            ModelChoiceTarget::RefreshSelection => {
+                if !self.loading && !self.saving {
+                    self.reload_selection(false, cx);
+                }
+                return;
             }
+            ModelChoiceTarget::RetrySave => {
+                let Some(choice) = self.retry_choice.clone() else {
+                    return;
+                };
+                choice
+            }
+            target => target,
+        };
+        if self.loading || self.saving || matches!(target, ModelChoiceTarget::OpenSettings) {
             return;
         }
-        if self.loading
-            || self.saving
-            || self.unsettled_write
-            || matches!(target, ModelChoiceTarget::OpenSettings)
-        {
-            return;
-        }
-        let (Some(seat), Some(selection)) = (self.seat, self.selection.as_ref()) else {
+        let (Some(seat), Some(_)) = (self.seat, self.selection.as_ref()) else {
             return;
         };
-        let revision = selection.selection.revision;
         self.saved_notice_pending = false;
         self.cancel_reload();
-        let route_source = self
-            .settings
-            .as_ref()
-            .and_then(|settings| settings.route_source.clone());
         let generation = self.generation;
         let data = self.data.clone();
+        let retry_choice = target.clone();
+        self.retry_choice = None;
         self.saving = true;
         *self.menu.borrow_mut() = None;
         self.open = false;
@@ -173,15 +167,14 @@ impl ModelPicker {
         self.status = Some("Saving model for the next turn…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let outcome = save_model_choice(data, seat, revision, target, route_source).await;
+            let outcome = save_model_choice(data, seat, target).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
                 this.saving = false;
-                let refresh_after_save = std::mem::take(&mut this.refresh_after_save);
                 *this.menu.borrow_mut() = None;
-                this.apply_save_outcome(outcome, refresh_after_save, cx);
+                this.apply_save_outcome(outcome, retry_choice, cx);
                 cx.notify();
             })
             .ok();
@@ -191,89 +184,22 @@ impl ModelPicker {
 
     fn apply_save_outcome(
         &mut self,
-        outcome: SaveModelOutcome,
-        refresh_after_save: bool,
+        outcome: Result<SeatModelSelection, ()>,
+        retry_choice: ModelChoiceTarget,
         cx: &mut Context<Self>,
     ) {
         self.status = None;
         self.saved_notice_pending = false;
-        self.unsettled_write = false;
         match outcome {
-            SaveModelOutcome::Saved { returned, observed } => {
-                self.apply_saved_outcome(returned, observed, refresh_after_save, cx);
+            Ok(selection) => {
+                self.saved_notice_pending =
+                    selection.pending.is_some() && !selection.pending_failed;
+                self.reload(cx);
             }
-            SaveModelOutcome::ReturnedError { observed } => self.apply_returned_error(observed),
-            SaveModelOutcome::NotStarted => {
-                self.confirmed_write = None;
-                self.selection = None;
-                self.menu_notice = Some(self.selection_unavailable_notice());
-            }
-            SaveModelOutcome::OutcomeUnknown => {
-                self.confirmed_write = None;
-                self.selection = None;
-                self.unsettled_write = true;
-                self.menu_notice = Some(self.unknown_write_notice());
-            }
-        }
-    }
-
-    fn apply_saved_outcome(
-        &mut self,
-        returned: SeatModelSelection,
-        observed: Result<SeatModelSelectionView, String>,
-        refresh_after_save: bool,
-        cx: &mut Context<Self>,
-    ) {
-        match observed {
-            Ok(view) => {
-                self.confirmed_write = None;
-                self.settings = view.route_settings.clone();
-                self.selection = Some(view.clone());
-                self.menu_notice = view.selection.pending_failed.then(|| {
-                    ModelMenuNotice::PendingModelFailed(Some(pending_failure_message(&view)))
-                });
-                if returned.pending.is_some()
-                    && !returned.pending_failed
-                    && !view.selection.pending_failed
-                {
-                    self.saved_notice_pending = true;
-                    self.status = Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
-                }
-            }
-            Err(_) => {
-                let next_turn = returned.pending.is_some() && !returned.pending_failed;
-                self.confirmed_write = Some(returned);
-                self.selection = None;
-                self.menu_notice = Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn });
-                self.saved_notice_pending = next_turn;
-                self.status = Some(if next_turn {
-                    "Saved for the next turn · details unavailable".to_owned()
-                } else {
-                    "Model saved · details unavailable".to_owned()
-                });
-            }
-        }
-        if refresh_after_save {
-            self.reload(cx);
-        }
-    }
-
-    fn apply_returned_error(&mut self, observed: Result<SeatModelSelectionView, String>) {
-        match observed {
-            Ok(view) => {
-                self.confirmed_write = None;
-                self.settings = view.route_settings.clone();
-                self.selection = Some(view.clone());
-                self.menu_notice = Some(if view.selection.pending_failed {
-                    ModelMenuNotice::PendingModelFailed(Some(pending_failure_message(&view)))
-                } else {
-                    ModelMenuNotice::ChangeUnconfirmedCurrent
-                });
-            }
-            Err(_) => {
-                self.confirmed_write = None;
-                self.selection = None;
-                self.menu_notice = Some(self.unknown_write_notice());
+            Err(()) => {
+                self.retry_choice = Some(retry_choice);
+                self.status = Some("Couldn’t change model.".to_owned());
+                self.menu_notice = Some(ModelMenuNotice::Text("Couldn’t change model.".to_owned()));
             }
         }
     }
@@ -285,14 +211,6 @@ impl ModelPicker {
             self.status = None;
             cx.notify();
         } else if saved_notice_pending {
-            if matches!(
-                self.menu_notice.as_ref(),
-                Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn: true })
-            ) {
-                self.menu_notice =
-                    Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn: false });
-                self.status = Some("Model saved · details unavailable".to_owned());
-            }
             cx.notify();
         }
     }
@@ -339,25 +257,17 @@ impl ModelPicker {
     }
 }
 
-enum SaveModelOutcome {
-    Saved {
-        returned: SeatModelSelection,
-        observed: Result<SeatModelSelectionView, String>,
-    },
-    ReturnedError {
-        observed: Result<SeatModelSelectionView, String>,
-    },
-    NotStarted,
-    OutcomeUnknown,
-}
-
 async fn save_model_choice(
     data: RuntimeModelData,
     seat: SeatId,
-    revision: u64,
     target: ModelChoiceTarget,
-    route_source: Option<hull_core::SourceRevision>,
-) -> SaveModelOutcome {
+) -> Result<SeatModelSelection, ()> {
+    let revision = data
+        .seat_model_selection(seat)
+        .await
+        .map_err(|_| ())?
+        .selection
+        .revision;
     let result = match target {
         ModelChoiceTarget::Configured(target) => {
             data.request_seat_model_change(seat, revision, target).await
@@ -365,7 +275,11 @@ async fn save_model_choice(
         ModelChoiceTarget::Catalog {
             source_route,
             model,
-        } => match route_source {
+        } => match data
+            .model_route_settings()
+            .ok()
+            .and_then(|settings| settings.route_source)
+        {
             Some(route_source) => {
                 data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
                     project: data.project(),
@@ -377,23 +291,15 @@ async fn save_model_choice(
                 })
                 .await
             }
-            None => return SaveModelOutcome::NotStarted,
+            None => return Err(()),
         },
-        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::RefreshSelection => {
-            return SaveModelOutcome::NotStarted;
+        ModelChoiceTarget::OpenSettings
+        | ModelChoiceTarget::RefreshSelection
+        | ModelChoiceTarget::RetrySave => {
+            return Err(());
         }
     };
-    match result {
-        Ok(returned) => SaveModelOutcome::Saved {
-            returned,
-            observed: data.seat_model_selection(seat).await,
-        },
-        Err(ModelChangeError::NotStarted) => SaveModelOutcome::NotStarted,
-        Err(ModelChangeError::OutcomeUnknown) => SaveModelOutcome::OutcomeUnknown,
-        Err(ModelChangeError::RuntimeReturnedError) => SaveModelOutcome::ReturnedError {
-            observed: data.seat_model_selection(seat).await,
-        },
-    }
+    result.map_err(|_| ())
 }
 
 impl Drop for ModelPicker {

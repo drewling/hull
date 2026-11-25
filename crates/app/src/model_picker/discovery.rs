@@ -41,9 +41,6 @@ where
 
 impl ModelPicker {
     pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
-        if self.unsettled_write {
-            return;
-        }
         self.cancel_reload();
         if discover_models {
             self.discovered_models.clear();
@@ -138,18 +135,6 @@ fn update_selection(
     this.loading = false;
     let selection_loaded = match (selection, settings) {
         (Ok(selection), settings) => install_selection(this, &selection, settings),
-        (Err(_), Ok(_)) if this.confirmed_write.is_some() => {
-            this.selection = None;
-            this.settings = None;
-            set_saved_details_unavailable(this);
-            false
-        }
-        (Err(_), Err(_)) if this.confirmed_write.is_some() => {
-            this.selection = None;
-            this.settings = None;
-            set_saved_details_unavailable(this);
-            false
-        }
         (Err(_), Ok(settings)) => {
             this.selection = None;
             this.settings = Some(settings);
@@ -178,7 +163,6 @@ fn install_selection(
     let route_settings = selection.route_settings.clone().or_else(|| settings.ok());
     this.selection = Some(selection.clone());
     this.settings = route_settings.clone();
-    this.confirmed_write = None;
     this.status = None;
     this.saved_notice_pending &=
         selection.selection.pending.is_some() && !selection.selection.pending_failed;
@@ -195,20 +179,6 @@ fn install_selection(
         this.menu_notice = None;
         true
     }
-}
-
-fn set_saved_details_unavailable(this: &mut ModelPicker) {
-    let next_turn = this.saved_notice_pending
-        && this
-            .confirmed_write
-            .as_ref()
-            .is_some_and(|selection| selection.pending.is_some() && !selection.pending_failed);
-    this.menu_notice = Some(ModelMenuNotice::SavedDetailsUnavailable { next_turn });
-    this.status = Some(if next_turn {
-        "Saved for the next turn · details unavailable".to_owned()
-    } else {
-        "Model saved · details unavailable".to_owned()
-    });
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

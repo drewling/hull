@@ -172,25 +172,6 @@ impl Render for ModelMenu {
                         ModelMenuNotice::ModelDetailsUnavailable => menu.child(
                             rows::unavailable_status("Model details unavailable", None, cx),
                         ),
-                        ModelMenuNotice::ChangeMayHaveBeenSavedWithRoutes => {
-                            menu.child(super::model_warning::discovery_warning(
-                                "Model change may have been saved.",
-                                cx,
-                            ))
-                        }
-                        ModelMenuNotice::ChangeMayHaveBeenSavedNoRoutes => {
-                            menu.child(rows::unavailable_status(
-                                "Model change unconfirmed",
-                                Some("It may have been saved."),
-                                cx,
-                            ))
-                        }
-                        ModelMenuNotice::ChangeUnconfirmedCurrent => {
-                            menu.child(super::model_warning::discovery_warning(
-                                "Model change unconfirmed. Current selection shown.",
-                                cx,
-                            ))
-                        }
                         ModelMenuNotice::PendingModelFailed(message) => {
                             menu.child(super::model_warning::discovery_warning(
                                 message.as_deref().unwrap_or(
@@ -198,14 +179,6 @@ impl Render for ModelMenu {
                                 ),
                                 cx,
                             ))
-                        }
-                        ModelMenuNotice::SavedDetailsUnavailable { next_turn } => {
-                            let message = if next_turn {
-                                "Saved for the next turn · details unavailable"
-                            } else {
-                                "Model saved · details unavailable"
-                            };
-                            menu.child(rows::unavailable_status(message, None, cx))
                         }
                     })
                     .when(no_models, |menu| {
