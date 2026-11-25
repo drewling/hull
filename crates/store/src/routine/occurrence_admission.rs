@@ -93,7 +93,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if identifiers_exist {
-                return Err(StoreError::RoutineRunIdentifierConflict);
+                return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
             }
 
             let occurrence_json = serde_json::to_string(&input.occurrence)?;
@@ -168,7 +168,7 @@ impl Store {
                     || occurrence.routine_revision != input.expected_revision
                     || occurrence.key != input.occurrence.key
                 {
-                    return Err(StoreError::RoutineRunIdentifierConflict);
+                    return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
                 }
                 transaction.commit()?;
                 return Ok(occurrence);
@@ -219,7 +219,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if identifiers_exist {
-                    return Err(StoreError::RoutineRunIdentifierConflict);
+                    return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
                 }
             } else if occurrence.task.is_some()
                 || occurrence.wake.is_some()

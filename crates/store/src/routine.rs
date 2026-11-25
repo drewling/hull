@@ -213,7 +213,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if exists {
-                return Err(StoreError::RoutineAlreadyExists);
+                return Err(StoreError::Conflict("routine ID already exists"));
             }
             let encoded = serde_json::to_string(&input.definition)?;
             let now = Timestamp::now();
