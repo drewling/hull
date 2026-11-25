@@ -36,11 +36,33 @@ impl ShellEnvironment {
 /// Captures a login shell's filtered environment once before opening the runtime.
 ///
 /// The inherited startup environment is filtered before starting the shell. Output before the
-/// post-startup marker is ignored. No captured values are logged or included in errors.
+/// post-startup marker is ignored. If capture takes more than four seconds, the inherited
+/// environment is used instead. No captured values are logged or included in errors.
 ///
 /// # Errors
 /// Returns an error if the shell is invalid, fails, exceeds the documented limits or is cancelled.
 pub async fn capture_login_shell_environment(
+    shell: &Path,
+    inherited: Vec<(OsString, OsString)>,
+    cancellation: CancellationToken,
+) -> Result<ShellEnvironment, RuntimeError> {
+    let fallback = crate::project_shell_environment(inherited.clone());
+    let result =
+        capture_login_shell_environment_inner(shell, inherited, cancellation.clone()).await;
+    match result {
+        Ok(environment) => Ok(environment),
+        Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")) => {
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+            }
+            tracing::warn!("login shell environment timed out; using inherited environment");
+            shell_environment(fallback)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn capture_login_shell_environment_inner(
     shell: &Path,
     inherited: Vec<(OsString, OsString)>,
     cancellation: CancellationToken,
@@ -71,15 +93,7 @@ pub async fn capture_login_shell_environment(
     )
     .await?;
     let entries = parse_login_output(&bytes, start.as_bytes(), end.as_bytes())?;
-    let values = crate::project_shell_environment(entries);
-    let user_root = values
-        .iter()
-        .find(|(key, _)| key == "HOME")
-        .map(|(_, value)| PathBuf::from(value));
-    if user_root.as_ref().is_some_and(|home| !home.is_absolute()) {
-        return Err(RuntimeError::LoginShellEnvironment("HOME must be absolute"));
-    }
-    Ok(ShellEnvironment { values, user_root })
+    shell_environment(crate::project_shell_environment(entries))
 }
 
 struct StartupProcessGuard {
@@ -95,6 +109,17 @@ impl Drop for StartupProcessGuard {
             self.reader.abort();
         }
     }
+}
+
+fn shell_environment(values: Vec<(OsString, OsString)>) -> Result<ShellEnvironment, RuntimeError> {
+    let user_root = values
+        .iter()
+        .find(|(key, _)| key == "HOME")
+        .map(|(_, value)| PathBuf::from(value));
+    if user_root.as_ref().is_some_and(|home| !home.is_absolute()) {
+        return Err(RuntimeError::LoginShellEnvironment("HOME must be absolute"));
+    }
+    Ok(ShellEnvironment { values, user_root })
 }
 
 async fn capture_login_output(
@@ -129,16 +154,24 @@ async fn capture_login_output(
         reader: reader.abort_handle(),
         armed: true,
     };
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
     let status = tokio::select! {
-        status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
+        biased;
         () = cancellation.cancelled() => {
-            terminate_process_group(&mut child, group).await;
+            if !terminate_process_group(&mut child, group).await {
+                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
+            }
             return Err(RuntimeError::LoginShellEnvironment("cancelled"));
         }
+        status = child.wait() => status.map_err(|_| RuntimeError::LoginShellEnvironment("could not wait"))?,
         () = tokio::time::sleep_until(deadline) => {
-            terminate_process_group(&mut child, group).await;
-            return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds"));
+            if !terminate_process_group(&mut child, group).await {
+                return Err(RuntimeError::LoginShellEnvironment("could not stop process group"));
+            }
+            if cancellation.is_cancelled() {
+                return Err(RuntimeError::LoginShellEnvironment("cancelled"));
+            }
+            return Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds"));
         }
     };
     if process_group_exists(group) {
@@ -148,7 +181,7 @@ async fn capture_login_output(
         output = &mut reader => output.map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?
             .map_err(|_| RuntimeError::LoginShellEnvironment("output unavailable"))?,
         () = cancellation.cancelled() => return Err(RuntimeError::LoginShellEnvironment("cancelled")),
-        () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 10 seconds")),
+        () = tokio::time::sleep_until(deadline) => return Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")),
     };
     guard.armed = false;
     if !status.success() {

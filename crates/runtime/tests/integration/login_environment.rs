@@ -111,7 +111,7 @@ async fn cancelling_started_login_shell_kills_its_process_group() {
 }
 
 #[tokio::test]
-async fn timed_out_login_shell_is_stopped_and_never_returns_environment() {
+async fn timed_out_login_shell_falls_back_after_process_group_cleanup() {
     let root = tempfile::tempdir().unwrap();
     let pid_file = root.path().join("pid");
     let shell = controlled_shell(
@@ -121,14 +121,23 @@ async fn timed_out_login_shell_is_stopped_and_never_returns_environment() {
             pid_file.display()
         ),
     );
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        capture_login_shell_environment(&shell, Vec::new(), CancellationToken::new()),
+    let started_at = tokio::time::Instant::now();
+    let environment = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        capture_login_shell_environment(
+            &shell,
+            vec![
+                ("HOME".into(), root.path().as_os_str().to_owned()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ],
+            CancellationToken::new(),
+        ),
     )
     .await
-    .expect("startup must have a deadline");
-    assert!(result.is_err());
-    assert!(result.unwrap_err().to_string().contains("timed out"));
+    .expect("fallback must follow the shell timeout and process cleanup")
+    .unwrap();
+    assert!(started_at.elapsed() >= std::time::Duration::from_secs(3));
+    assert_eq!(environment.user_root(), Some(root.path()));
     let pids = std::fs::read_to_string(pid_file).unwrap();
     let pid: i32 = pids.split_whitespace().next().unwrap().parse().unwrap();
     assert_eq!(
