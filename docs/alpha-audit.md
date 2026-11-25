@@ -35,12 +35,12 @@ This is the order the remaining alpha work is done in, about 11 hours with paral
 P2-17 cancellation and shutdown, then P2-23 and P2-24 and P2-51 (one tool trait, one agent loop, one seat kind), then P2-13 event stream, P2-16 command ids, P2-09 decisions, P2-11 routines, P2-10 seat state, P2-14 and P2-15 (intent API, facade), P3-33 team file in the project folder, then P2-71 missions, slices and pods on top of it, P2-72 (Inbox, Away, Learned, Routines code), P2-73 (seats, chat, providers, tools). Each of these deletes its own tests (P2-39).
 
 **Wave 3: UI matches FigCraft** (App, Cleanup, FigCraft, Design)
-Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
+Page builds that delete states: Routines, Project Home, Seat header, Providers, Chat, Inbox, Voice. P2-43 shell split (one PR per destination), P2-44 and P2-74 shortcuts and palette (FigCraft draws the palette first), P3-36 (transcript polish with shared animation timing, P3-30), P3-18, P3-20, P3-21, P3-23, P3-24, P3-26, P3-32, P3-34, P3-31 file attach, P3-25 skill install, P3-27 OAuth simplification, P3-28, P3-29. Design reviews each merged build once; it never blocks a merge.
 
 **Wave 4: prove it and ship** (QA, Design, lead)
 Startup stall (P1-09 hint: first frame within budget), performance budgets, secrets grep, `hull -p`, voice, smoke.sh, P3-13 screenshots from the release SHA, the downloadable artifact check, the README quick start. The one-time sign-ins and microphone are the user's; everything else is done without them.
 
-**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-30 shared animation timing, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
+**Later (not for alpha unless the lead moves it up):** P2-53 work-size limits, P3-35 (folded into P2-72), per-seat footprint tuning beyond the budget, anything new found during the waves.
 
 ## 1. Verdict
 
@@ -465,6 +465,12 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: trace user tasks and current App, Runtime and Store paths; remove evidenced duplicate state, validation and transport-facing UI where a simpler existing seam preserves behavior. Follow the live FigCraft briefing. Add pagination only if the trace establishes a required bounded-read contract under GOAL 20. Keep authorization, data integrity, actual decision and basis, continuation and no-replay protections.
 - Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
 - Update (24 Nov): folded into P2-72 (the user keeps Away and the briefing; the code under them is simplified there).
+
+**P3-36 Transcript polish through shared systems, not one-offs**, high, simplify, M
+- Source: the user's review of the live app (25 Nov). Observed: (1) expanding a skill row shifts the layout, and neither the collapsed nor expanded state matches FigCraft; (2) the transcript shows system-prompt text as visible messages (seen twice at the top of the Hull chat in real data); (3) "Follow latest" snaps to the bottom instead of animating; (4) the left-hand outline that jumps to earlier messages is jumpy, with no animation.
+- How: one shared expand/collapse row used by skill rows and tool rows (same component, FigCraft values, height animates, nothing below jumps); transcript hides System-role entries (render only user, assistant and tool entries); one shared scroll helper (one duration/easing from the shared timing set, P3-30) used by Follow latest and the outline jump, interruptible by user scroll. Delete the per-widget one-off versions. FigCraft supplies the expanded and collapsed skill-row values.
+- Accept: expanding and collapsing a skill row moves nothing outside the row and matches the FigCraft frames; no system prompt text in any chat; Follow latest and outline jumps animate with the shared timing and stop when the user scrolls. Net lines negative.
+- Owner: App (builder), FigCraft (values), product owner (picture pass).
 
 ## 4. What to keep
 
