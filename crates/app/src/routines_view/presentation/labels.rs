@@ -153,6 +153,7 @@ pub(in crate::routines_view) fn last_run_display(
     last_run: Option<hull_core::RoutineLastRun>,
     now: Timestamp,
     timezone: &TimeZone,
+    one_off: bool,
 ) -> (String, Option<String>) {
     let Some(last_run) = last_run else {
         return ("Not run yet".to_owned(), None);
@@ -162,24 +163,12 @@ pub(in crate::routines_view) fn last_run_display(
         hull_core::RoutineLastRunState::Failed => "Failed",
     };
     let (compact, full) = crate::format::format_local_timestamp(last_run.at, now, timezone);
-    (
-        format!("{state} · {}", compact),
-        Some(format!("{state} · {}", full)),
-    )
-}
-
-pub(in crate::routines_view) fn one_off_last_run_display(
-    last_run: Option<hull_core::RoutineLastRun>,
-    now: Timestamp,
-    timezone: &TimeZone,
-) -> (String, Option<String>) {
-    let (label, tooltip) = last_run_display(last_run, now, timezone);
-    if last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Ok) {
-        let time = label.strip_prefix("Succeeded · ").unwrap_or(&label);
-        (format!("Ran {time}"), tooltip)
+    let label = if one_off && last_run.state == hull_core::RoutineLastRunState::Ok {
+        format!("Ran {compact}")
     } else {
-        (label, tooltip)
-    }
+        format!("{state} · {compact}")
+    };
+    (label, Some(format!("{state} · {full}")))
 }
 
 pub(in crate::routines_view) fn render_last_run(
@@ -205,10 +194,8 @@ pub(in crate::routines_view) fn render_last_run(
             "Waiting".to_owned(),
             Some("Run now is waiting. The row updates when the run completes.".to_owned()),
         )
-    } else if one_off {
-        one_off_last_run_display(last_run, Timestamp::now(), &TimeZone::system())
     } else {
-        last_run_display(last_run, Timestamp::now(), &TimeZone::system())
+        last_run_display(last_run, Timestamp::now(), &TimeZone::system(), one_off)
     };
     let mut element = div()
         .id(format!("routine-last-run-{routine_id}"))
