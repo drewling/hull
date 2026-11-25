@@ -25,6 +25,7 @@ mod providers;
 mod shortcuts_input;
 mod shortcuts_render;
 mod skills;
+mod tools;
 #[cfg(feature = "voice")]
 mod voice_install;
 
@@ -63,6 +64,8 @@ pub(crate) struct SettingsView {
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
+    builtin_tools: Vec<String>,
+    builtin_tools_task: Option<gpui::Task<()>>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
     scroll: gpui::ScrollHandle,
@@ -117,6 +120,8 @@ impl SettingsView {
             skills: Some(cx.new(|cx| skills::SkillsView::new(None, None, window, cx))),
             mcp: cx.new(|cx| mcp::McpSettingsView::new(None, None, false, window, cx)),
             selected_project: None,
+            builtin_tools: Vec::new(),
+            builtin_tools_task: None,
             #[cfg(feature = "voice")]
             voice_install: None,
             scroll,
@@ -145,6 +150,22 @@ impl SettingsView {
     ) {
         self.runtime_starting = runtime_starting;
         self.runtime_data = data.clone();
+        self.builtin_tools_task.take();
+        self.builtin_tools.clear();
+        if let Some(host) = data.clone() {
+            self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
+                let result = host.builtin_tool_names().await;
+                this.update(cx, |view, cx| {
+                    view.builtin_tools_task = None;
+                    match result {
+                        Ok(names) => view.builtin_tools = names,
+                        Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }));
+        }
         let mcp_data = data.clone();
         let project = self.selected_project;
         self.mcp.update(cx, |view, cx| {
@@ -301,6 +322,7 @@ impl SettingsView {
                 |skills| skills.clone().into_any_element(),
             ),
             SettingsPage::Mcp => self.mcp.clone().into_any_element(),
+            SettingsPage::Tools => self.render_tools(cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::Voice => div()
                 .w_full()

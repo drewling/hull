@@ -99,6 +99,44 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools
 }
 
+impl crate::Runtime {
+    /// Built-in tool names across host and project scopes. Some require a project or settings.
+    pub async fn builtin_tool_names(&self) -> Result<Vec<String>, crate::RuntimeError> {
+        let skill_install_enabled = self.github_skill_agent_install_enabled().await?
+            && self.github_skill_install_consumer_attached();
+        let runtime = self.clone();
+        self.blocking_call(move || Ok(runtime.collect_builtin_tool_names(skill_install_enabled)))
+            .await
+    }
+
+    fn collect_builtin_tool_names(&self, skill_install_enabled: bool) -> Vec<String> {
+        let project = ProjectId::new();
+        let path = Path::new(".");
+        let mut names = host::tool_schemas()
+            .into_iter()
+            .map(|schema| schema.name)
+            .collect::<Vec<_>>();
+        names.extend(
+            host_tool_registrations_with_user_root(project, path, path, None, [None, None])
+                .into_iter()
+                .map(|tool| tool.schema().name.clone()),
+        );
+        names.extend(
+            self.inner
+                .tools
+                .values()
+                .filter(|tool| {
+                    matches!(tool.schema().name.as_str(), "project.ask_user" | "todo")
+                        || (skill_install_enabled && tool.schema().name == "github_skill_install")
+                })
+                .map(|tool| tool.schema().name.clone()),
+        );
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
 /// Boxed future for an immutable Runtime-owned tool implementation.
 pub type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<ToolOutcome, ToolFailure>> + Send + 'a>>;
