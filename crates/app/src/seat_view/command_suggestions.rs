@@ -126,6 +126,11 @@ impl SeatView {
                 )
             }
             Ok(registry) => {
+                let indices = command_suggestion_indices(registry, &query);
+                let selected = self
+                    .command_selected_index
+                    .filter(|index| indices.contains(index))
+                    .or_else(|| indices.first().copied());
                 let mut found = false;
                 for source in COMMAND_SOURCES {
                     let mut heading = false;
@@ -153,7 +158,7 @@ impl SeatView {
                         panel = panel.child(Self::render_command_entry(
                             index,
                             entry,
-                            self.command_selected_index == Some(index),
+                            selected == Some(index),
                             cx,
                         ));
                     }
@@ -321,6 +326,7 @@ impl SeatView {
                 let Some(selected) = self
                     .command_selected_index
                     .filter(|selected| indices.contains(selected))
+                    .or_else(|| indices.first().copied())
                 else {
                     return false;
                 };
@@ -346,7 +352,8 @@ impl SeatView {
         let indices = command_suggestion_indices(registry, query);
         let current = self
             .command_selected_index
-            .and_then(|selected| indices.iter().position(|index| *index == selected));
+            .and_then(|selected| indices.iter().position(|index| *index == selected))
+            .or_else(|| (!indices.is_empty()).then_some(0));
         let Some(position) = crate::list_nav::step_wrapping(current, indices.len(), forward) else {
             return;
         };
