@@ -7,6 +7,7 @@ mod presentation;
 mod provider_recovery;
 mod send;
 mod welcome;
+pub(crate) use welcome::key_bindings as welcome_key_bindings;
 
 use std::{
     path::{Path, PathBuf},

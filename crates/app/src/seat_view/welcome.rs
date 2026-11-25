@@ -11,6 +11,15 @@ use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
+gpui::actions!(hull_welcome, [SelectExample]);
+
+pub(crate) fn key_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", SelectExample, Some("WelcomeExample")),
+        gpui::KeyBinding::new("space", SelectExample, Some("WelcomeExample")),
+    ]
+}
+
 const WELCOME_TITLE: &str = "What do you want to achieve today?";
 const WELCOME_MARK_SIZE: f32 = 64.0;
 const EXAMPLE_MIN_WIDTH: f32 = 200.0;
@@ -170,6 +179,7 @@ impl SeatView {
             .text_color(theme.text_muted)
             .child(prompt);
         Button::new(format!("hull-welcome-example-{index}"))
+            .key_context("WelcomeExample")
             .debug_selector(move || format!("hull-welcome-example-{index}"))
             .ghost()
             .min_w(px(EXAMPLE_MIN_WIDTH))
@@ -194,18 +204,10 @@ impl SeatView {
                             .child(prompt_line),
                     ),
             )
-            .on_key_down(
-                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    {
-                        this.fill_welcome_prompt(prompt, window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }),
-            )
+            .on_action(cx.listener(move |this, _: &SelectExample, window, cx| {
+                this.fill_welcome_prompt(prompt, window, cx);
+                window.prevent_default();
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.fill_welcome_prompt(prompt, window, cx);
             }))

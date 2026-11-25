@@ -292,6 +292,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(routines_view::editor_tab_bindings());
     cx.bind_keys(transcript::navigator_bindings());
     cx.bind_keys(sidebar::switcher_bindings());
+    cx.bind_keys(seat_view::welcome_key_bindings());
     cx.bind_keys([
         KeyBinding::new("tab", gpui::NoAction, Some("Inbox > Input")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Inbox > Input")),
