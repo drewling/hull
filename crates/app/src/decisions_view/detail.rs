@@ -324,11 +324,6 @@ impl DecisionsView {
     fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let working = self.state.selected_has_pending_answer() && self.state.answer_in_flight;
-        let progress_label = if status == super::answer::ANSWER_CHECKING_STATUS {
-            "Checking…"
-        } else {
-            "Sending…"
-        };
         let can_retry = self.state.can_retry_answer();
         let status_color = if can_retry {
             theme.status_error
@@ -349,7 +344,7 @@ impl DecisionsView {
                         true,
                         cx,
                     ))
-                    .child(progress_label),
+                    .child("Sending…"),
             );
         } else {
             row = row.child(
