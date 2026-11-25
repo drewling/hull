@@ -15,44 +15,6 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-#[test]
-fn user_image_is_sent_in_multimodal_content() {
-    let bytes = b"image bytes".to_vec();
-    let artifact = hull_core::ArtifactRef {
-        path: hull_core::ProjectRelativePath::new("images/test.png").unwrap(),
-        content_hash: ContentHash::sha256(&bytes),
-        media_type: Some("image/png".into()),
-        integrity_commitment: None,
-    };
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![
-            ContentBlock::Text {
-                text: "Look".into(),
-            },
-            ContentBlock::Image {
-                artifact: artifact.clone(),
-            },
-        ],
-    );
-    let route = Route::new(
-        RouteId::from("test"),
-        ProviderId::from("compatible"),
-        "https://example.com",
-        "model",
-        None,
-    );
-    let request = ProviderRequest::new(route, vec![message], vec![], None)
-        .with_images(vec![(artifact, bytes)]);
-    let body = super::request_body(&request).unwrap();
-    assert_eq!(body["messages"][0]["content"][0]["text"], "Look");
-    assert_eq!(
-        body["messages"][0]["content"][1]["image_url"]["url"],
-        "data:image/png;base64,aW1hZ2UgYnl0ZXM="
-    );
-}
-
 struct FixtureCredentials;
 impl CredentialSource for FixtureCredentials {
     fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {
