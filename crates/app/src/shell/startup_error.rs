@@ -2,13 +2,20 @@ use crate::runtime_data::{HostStartupError, HostStartupIssue};
 
 pub(super) fn startup_error_copy(error: HostStartupError) -> String {
     let message = match error.issue {
-        HostStartupIssue::HomeDirectoryUnavailable => "Home directory is unavailable",
-        HostStartupIssue::DataDirectoryUnavailable => "App data directory is unavailable",
-        HostStartupIssue::LoginShellUnknown => "Hull could not determine your login shell.",
-        HostStartupIssue::LoginShellFailed => "Hull could not load your login shell environment.",
-        HostStartupIssue::RuntimePreparation => "The agent service could not be prepared.",
-        HostStartupIssue::DriverStart => "The agent service thread could not be started.",
-        HostStartupIssue::DriverStopped => "The agent service stopped before it was ready.",
+        HostStartupIssue::HomeDirectoryUnavailable => {
+            "Hull couldn't find your home folder. Check that it is available, then retry."
+        }
+        HostStartupIssue::DataDirectoryUnavailable => {
+            "Hull couldn't open its data folder. Check that it is available, then retry."
+        }
+        HostStartupIssue::LoginShellUnknown | HostStartupIssue::LoginShellFailed => {
+            "Hull couldn't prepare your environment. Check your account settings, then retry."
+        }
+        HostStartupIssue::RuntimePreparation
+        | HostStartupIssue::DriverStart
+        | HostStartupIssue::DriverStopped => {
+            "Hull couldn't finish starting. Quit and reopen Hull, then retry."
+        }
         HostStartupIssue::CoordinatorBusy => {
             "Hull is already open. Focus the existing window to continue."
         }
@@ -16,17 +23,24 @@ pub(super) fn startup_error_copy(error: HostStartupError) -> String {
             "This database needs a newer SQLite version. Update Hull, then try again."
         }
         HostStartupIssue::StoreOpen => {
-            "Hull could not open its database. Keep the data folder unchanged, then restart Hull."
+            "Hull couldn't open its data. Keep the data folder unchanged, then restart Hull."
         }
-        HostStartupIssue::McpConfig => "Project MCP configuration could not be loaded",
-        HostStartupIssue::ProjectRoot => "Project directory could not be opened",
-        HostStartupIssue::Runtime => "The agent service could not finish starting.",
-        HostStartupIssue::Scheduler => "Hull routine scheduler could not start",
-        HostStartupIssue::PendingMessages => "Hull could not deliver saved messages",
+        HostStartupIssue::McpConfig => {
+            "Hull couldn't load the project's tool settings. Check the settings, then retry."
+        }
+        HostStartupIssue::ProjectRoot => {
+            "Hull couldn't open the project folder. Check that it is available, then retry."
+        }
+        HostStartupIssue::Runtime | HostStartupIssue::Scheduler => {
+            "Hull couldn't finish starting. Quit and reopen Hull, then retry."
+        }
+        HostStartupIssue::PendingMessages => {
+            "Hull couldn't deliver saved messages. Quit and reopen Hull, then retry."
+        }
     };
     match error.backup {
         Some(backup) => {
-            format!("{message}. Hull moved your old data to {backup} in the data folder.")
+            format!("{message} Previous data was saved as {backup} in the data folder.")
         }
         None => message.to_owned(),
     }
@@ -65,7 +79,7 @@ mod tests {
         let message = startup_error_copy(error);
         assert_eq!(
             message,
-            "Hull could not open its database. Keep the data folder unchanged, then restart Hull."
+            "Hull couldn't open its data. Keep the data folder unchanged, then restart Hull."
         );
         assert!(!message.contains("private-data-path"));
         assert!(!message.contains(&root.to_string_lossy().into_owned()));
