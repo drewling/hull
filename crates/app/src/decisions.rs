@@ -386,7 +386,7 @@ impl InboxState {
                 .find(|row| row.request.id == id)
         })
     }
-    fn ordered_visible_ids(&self) -> Vec<DecisionId> {
+    pub(crate) fn grouped_visible_ids(&self) -> Vec<(String, Vec<DecisionId>)> {
         let mut groups = self
             .rows
             .iter()
@@ -419,9 +419,17 @@ impl InboxState {
                 .cmp(&right.to_lowercase())
                 .then_with(|| left_id.cmp(right_id))
         });
-        let mut visible: Vec<_> = groups
+        groups
             .into_iter()
-            .flat_map(|(_, _, decisions)| decisions)
+            .map(|(_, name, decisions)| (name, decisions))
+            .collect()
+    }
+
+    fn ordered_visible_ids(&self) -> Vec<DecisionId> {
+        let mut visible: Vec<_> = self
+            .grouped_visible_ids()
+            .into_iter()
+            .flat_map(|(_, decisions)| decisions)
             .collect();
         if self.handling_expanded && self.filter == InboxTab::NeedsYou {
             visible.extend(self.handling_rows.iter().map(|row| row.request.id));

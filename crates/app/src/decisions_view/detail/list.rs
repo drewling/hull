@@ -204,7 +204,7 @@ impl DecisionsView {
             list = list.child(scroll_list);
         } else {
             let mut entries = Vec::new();
-            for (name, ids) in self.grouped_visible_ids() {
+            for (name, ids) in self.state.grouped_visible_ids() {
                 entries.push((Some(name), None));
                 entries.extend(ids.into_iter().map(|id| (None, Some(id))));
             }
