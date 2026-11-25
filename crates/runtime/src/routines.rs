@@ -1,8 +1,7 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
-    EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput,
-    ScheduledOccurrenceHistory, SetRoutinePausedInput,
+    EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
 };
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue, NominalRange,
@@ -31,10 +30,10 @@ fn append_catch_up_history(
     anchor: OccurrenceId,
     cutoff: Option<Timestamp>,
     now: Timestamp,
-    history: &mut Vec<ScheduledOccurrenceHistory>,
+    history: &mut Vec<Occurrence>,
 ) {
     let mut coalesced = Vec::<&DueNominal>::new();
-    let flush = |group: &mut Vec<&DueNominal>, history: &mut Vec<ScheduledOccurrenceHistory>| {
+    let flush = |group: &mut Vec<&DueNominal>, history: &mut Vec<Occurrence>| {
         let (Some(first), Some(last)) = (group.first(), group.last()) else {
             return;
         };
@@ -51,10 +50,7 @@ fn append_catch_up_history(
                 count: u64::try_from(group.len()).unwrap_or(u64::MAX),
             },
         );
-        history.push(ScheduledOccurrenceHistory {
-            command_id: hull_core::CommandId::new(),
-            occurrence,
-        });
+        history.push(occurrence);
         group.clear();
     };
 
@@ -74,14 +70,11 @@ fn append_catch_up_history(
                 } else {
                     SkipReason::SupersededByCatchUp
                 };
-                history.push(ScheduledOccurrenceHistory {
-                    command_id: hull_core::CommandId::new(),
-                    occurrence: scheduled_history_occurrence(
-                        item,
-                        now,
-                        OccurrenceDisposition::Skipped { reason },
-                    ),
-                });
+                history.push(scheduled_history_occurrence(
+                    item,
+                    now,
+                    OccurrenceDisposition::Skipped { reason },
+                ));
             }
         }
     }
@@ -190,7 +183,6 @@ fn prepare_scheduled_input(
         eligible_anchor.unwrap_or(last_index)
     };
     let anchor = &missed[anchor_index];
-    let command_id = hull_core::CommandId::new();
     let occurrence_id = OccurrenceId::new();
     let mut history = Vec::new();
     append_catch_up_history(
@@ -244,7 +236,6 @@ fn prepare_scheduled_input(
     );
 
     Some(AdmitScheduledOccurrenceInput {
-        command_id,
         routine,
         expected_revision: definition.revision,
         expected_due,

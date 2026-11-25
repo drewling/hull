@@ -60,7 +60,7 @@ pub use project::{
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
     EditRoutineInput, RoutineLastRun, RoutineLastRunState, RoutineListItem, RoutineListPage,
-    RoutineSchedulerPage, RunRoutineNowInput, ScheduledOccurrenceHistory, SetRoutinePausedInput,
+    RoutineSchedulerPage, RunRoutineNowInput, SetRoutinePausedInput,
 };
 pub use scope::{Scope, ScopeError};
 pub use seat_model::{

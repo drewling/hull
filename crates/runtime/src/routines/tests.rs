@@ -77,21 +77,20 @@ fn missed_ticks_coalesce_exact_ranges_and_keep_paused_ticks_explicit() {
 
     assert_eq!(history.len(), 3);
     assert!(matches!(
-        &history[0].occurrence.disposition,
+        &history[0].disposition,
         OccurrenceDisposition::Coalesced { into, count: 2, .. } if *into == anchor
     ));
     assert!(matches!(
-        &history[1].occurrence.disposition,
+        &history[1].disposition,
         OccurrenceDisposition::Skipped {
             reason: SkipReason::RoutinePaused
         }
     ));
     assert!(matches!(
-        &history[2].occurrence.disposition,
+        &history[2].disposition,
         OccurrenceDisposition::Coalesced { into, count: 1, .. } if *into == anchor
     ));
-    let OccurrenceDisposition::Coalesced { covered, .. } = &history[0].occurrence.disposition
-    else {
+    let OccurrenceDisposition::Coalesced { covered, .. } = &history[0].disposition else {
         unreachable!("the first resolved range is coalesced");
     };
     assert_eq!(covered.first, missed[0].due.nominal);

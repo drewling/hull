@@ -247,19 +247,17 @@ impl Store {
 
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                 VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
                 params![project.to_string(), occurrence.id.to_string(), input.routine.to_string(),
                     i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     key_json, occurrence_disposition_label(&occurrence.disposition),
-                    input.command_id.to_string(), serde_json::to_string(&occurrence)?,
-                    timestamp_text(input.scheduled_at)],
+                    serde_json::to_string(&occurrence)?, timestamp_text(input.scheduled_at)],
             )?;
 
-            for history in &input.history {
-                let historical = &history.occurrence;
+            for historical in &input.history {
                 transaction.execute(
                     "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                     VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
                     params![
                         project.to_string(),
                         historical.id.to_string(),
@@ -268,7 +266,6 @@ impl Store {
                             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         serde_json::to_string(&historical.key)?,
                         occurrence_disposition_label(&historical.disposition),
-                        history.command_id.to_string(),
                         serde_json::to_string(historical)?,
                         timestamp_text(input.scheduled_at),
                     ],
