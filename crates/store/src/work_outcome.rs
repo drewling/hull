@@ -125,20 +125,18 @@ fn validate_active_declaration(
         return Err(StoreError::ProjectNotFound);
     }
     validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
-    let source: Option<(String, String, i64, String)> = transaction
+    let source: Option<(String, String)> = transaction
         .query_row(
-            "SELECT task_id,source_task_id,attempt,state FROM runs WHERE id=?1",
+            "SELECT task_id,source_task_id FROM runs WHERE id=?1",
             [declaration.run.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some((source_task, source_task_id, current_attempt, run_state)) = source else {
+    let Some((source_task, source_task_id)) = source else {
         return Err(StoreError::RunNotFound);
     };
     if parse_id::<TaskId>(&source_task)? != declaration.task
         || source_task_id != declaration.task.to_string()
-        || current_attempt != i64::from(declaration.attempt.get())
-        || run_state != "running"
     {
         return Err(StoreError::WrongOwner);
     }
