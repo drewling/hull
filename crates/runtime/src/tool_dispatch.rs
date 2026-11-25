@@ -290,8 +290,7 @@ impl Runtime {
                 | ToolBackend::ProjectGrep { root, .. }
                 | ToolBackend::ProjectGlob { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. }
-                | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. }
-                | ToolBackend::ProjectSetWorkingDirectory { root, .. } => {
+                | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. } => {
                     root.clone_from(&project_root)
                 }
                 ToolBackend::Skill {
@@ -432,7 +431,8 @@ impl Runtime {
                 description.map(str::to_owned),
             )
         };
-        let tool_execution_context = execution_context.clone();
+        let mut tool_execution_context = execution_context.clone();
+        tool_execution_context.project_root = Some(project_root.clone());
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
         } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
@@ -557,16 +557,6 @@ impl Runtime {
                 root.clone(),
                 context,
                 tool_round,
-                &call,
-                cancellation,
-            )
-            .await
-        } else if let ToolBackend::ProjectSetWorkingDirectory { root, .. } = &registration.backend {
-            crate::seat_working_directory_tool::set_working_directory(
-                self,
-                root.clone(),
-                context,
-                attempt,
                 &call,
                 cancellation,
             )

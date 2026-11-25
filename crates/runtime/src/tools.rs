@@ -61,7 +61,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_shell(),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
-        ToolRegistration::project_set_working_directory(project, project_root),
+        ToolRegistration::project_set_working_directory(project),
         search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
@@ -171,6 +171,7 @@ pub struct ToolRegistrationError;
 #[derive(Clone)]
 pub struct ToolExecutionContext {
     pub(crate) runtime: crate::Runtime,
+    pub(crate) project_root: Option<PathBuf>,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -570,6 +571,45 @@ impl RuntimeTool for RenamePodTool {
     }
 }
 
+struct SetWorkingDirectoryTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for SetWorkingDirectoryTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            Ok(crate::seat_working_directory_tool::set_working_directory(
+                &context.runtime,
+                root,
+                &context.run,
+                context.attempt,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct RoutineListTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -741,10 +781,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         root: PathBuf,
     },
-    ProjectSetWorkingDirectory {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectListActiveWork {
         project: ProjectId,
     },
@@ -805,7 +841,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
-            | ToolBackend::ProjectSetWorkingDirectory { project, .. }
             | ToolBackend::ProjectListActiveWork { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
