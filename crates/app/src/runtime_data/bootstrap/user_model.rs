@@ -110,17 +110,10 @@ impl RuntimeHostData {
                         || matches!(change, ProfileChange::Rewrite))
                 {
                     let route = route.map_err(ProfileChangeError::RebuildRoute)?;
-                    if let Err(error) = runtime.rewrite_user_profile(route, cancellation).await {
-                        let already_rebuilt = error.is_revision_conflict()
-                            && runtime.user_profile().await.is_ok_and(|profile| {
-                                profile.learning_enabled
-                                    && !profile.rewrite_required
-                                    && !profile.text.trim().is_empty()
-                            });
-                        if !already_rebuilt {
-                            return Err(ProfileChangeError::Rebuild(error));
-                        }
-                    }
+                    runtime
+                        .rewrite_user_profile(route, cancellation)
+                        .await
+                        .map_err(ProfileChangeError::Rebuild)?;
                 }
                 Ok(())
             })
