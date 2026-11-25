@@ -18,20 +18,21 @@ impl RuntimeProjectData {
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
-        if (text.is_empty()
-            && !message
-                .content()
-                .iter()
-                .any(|block| matches!(block, hull_core::ContentBlock::Image { .. })))
-            || seat.project != self.project
-        {
+        let has_image = message
+            .content()
+            .iter()
+            .any(|block| matches!(block, hull_core::ContentBlock::Image { .. }));
+        if (text.is_empty() && !has_image) || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
-        if hull_runtime::commands::parse_clear_command(&text).map_err(|error| error.to_string())? {
+        if !has_image
+            && hull_runtime::commands::parse_clear_command(&text)
+                .map_err(|error| error.to_string())?
+        {
             self.clear_seat_transcript_context(seat).await?;
             return Ok(SeatMessageResult::Cleared);
         }
-        if let Some(compact) = hull_runtime::commands::parse_compact_command(&text) {
+        if !has_image && let Some(compact) = hull_runtime::commands::parse_compact_command(&text) {
             self.compact_seat_context(seat, compact).await?;
             return Ok(SeatMessageResult::Compacted);
         }
