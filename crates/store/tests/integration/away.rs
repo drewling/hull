@@ -62,7 +62,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Present,
             interval: Some(interval),
         }),
-        Err(StoreError::PresenceNotAuthorized)
+        Err(StoreError::Conflict(
+            "presence changes require the user actor"
+        ))
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {

@@ -315,7 +315,7 @@ impl Store {
                 AnswerOrigin::Automatic { .. } => {
                     let (policy, _) = crate::away::load_presence(&transaction, None)?;
                     if policy.mode != hull_core::PresenceMode::Away {
-                        return Err(StoreError::AutonomyNotEnabled);
+                        return Err(StoreError::Conflict("automatic decision answers require the user to be away"));
                     }
                 }
                 AnswerOrigin::Manual => {}
