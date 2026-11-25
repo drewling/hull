@@ -663,7 +663,7 @@ async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
             .work_evidence_text_for_user(&fixture.context, fixture.selection)
             .await
             .unwrap(),
-        text
+        (Some("Research seat".into()), text)
     );
     let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(
@@ -1046,7 +1046,8 @@ async fn completed_evidence_fixture(text: String) -> CompletedEvidenceFixture {
         MessageId::new(),
         Role::Assistant,
         vec![ContentBlock::Text { text }],
-    );
+    )
+    .with_sender_label("Research seat".into());
     let expected_bytes = serde_json::to_vec(&message).unwrap();
     let artifact = runtime
         .write_work_evidence_artifact(project, RunId::new(), &message)
