@@ -159,6 +159,46 @@ fn a_cancelled_listing_starts_no_route() {
 }
 
 #[gpui::test]
+async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
+    let (_root, _store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let route = RouteId::from("openai:standard");
+    let picker = test_cx.update(|cx| {
+        let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(model_data))
+    });
+    picker.update(test_cx, |picker, cx| {
+        picker.seat = Some(hull_core::SeatId::new());
+        picker.include_catalog = true;
+        picker.discovered_models = vec![(route.clone(), "gpt-6".to_owned())];
+        picker.reload_selection(true, cx);
+        picker.settings = Some(hull_runtime::HostProviderRouteSettings {
+            route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                id: route,
+                provider_id: "openai".to_owned(),
+                credential_route: None,
+                model: "gpt-5".to_owned(),
+                provider_name: "OpenAI",
+                oauth_provider: None,
+                allows_keyless: true,
+                has_credential_metadata: true,
+            }],
+            ..Default::default()
+        });
+        assert!(
+            picker
+                .choices()
+                .iter()
+                .any(|choice| choice.label == "GPT-6")
+        );
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn starting_a_new_reload_cancels_the_previous_reload_task(test_cx: &mut TestAppContext) {
     struct DropSignal(Arc<AtomicBool>);
 
