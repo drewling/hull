@@ -168,8 +168,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-23 One tool system:** Finish migrating the 14 remaining ToolBackend variants and remove parallel dispatch while preserving hooks, targets, cancellation and read-before-edit; dispatcher is 748 lines.
 
-**P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
-
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
 
 **P2-53 Work-size limits:** Remove or justify the 1,000,000-byte todo plan and 64 KiB work-outcome limits, with continuation or a disclosed resource failure.
