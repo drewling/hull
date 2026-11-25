@@ -212,8 +212,13 @@ impl ModelPicker {
         self.menu_notice
             .clone()
             .or_else(|| {
-                (self.discovery_cancellation.is_some() && !self.discovered_models.is_empty())
-                    .then_some(ModelMenuNotice::Refreshing)
+                self.discovery_cancellation.as_ref().map(|_| {
+                    if self.discovered_models.is_empty() {
+                        ModelMenuNotice::Checking
+                    } else {
+                        ModelMenuNotice::Refreshing
+                    }
+                })
             })
             .or_else(|| self.status.clone().map(ModelMenuNotice::Text))
     }
