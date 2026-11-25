@@ -24,7 +24,7 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
-        ToolBackend::ProjectGrep { project, .. } | ToolBackend::ProjectGlob { project, .. } => {
+        ToolBackend::ProjectGrep { project, .. } => {
             let arguments = call.arguments();
             let path_is_valid = arguments
                 .get("path")
@@ -47,18 +47,10 @@ pub(super) fn validate_tool_backend(
                         .is_some_and(|number| (minimum..=maximum).contains(&number))
                 })
             };
-            let valid = match backend {
-                ToolBackend::ProjectGrep { .. } => {
-                    safe_pattern("pattern")
-                        && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
-                        && integer_in("context", 0, 10)
-                        && integer_in("head_limit", 1, 250)
-                }
-                ToolBackend::ProjectGlob { .. } => {
-                    safe_pattern("pattern") && integer_in("head_limit", 1, 250)
-                }
-                _ => false,
-            };
+            let valid = safe_pattern("pattern")
+                && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
+                && integer_in("context", 0, 10)
+                && integer_in("head_limit", 1, 250);
             if scoped(*project) && path_is_valid && valid {
                 Ok(())
             } else {
