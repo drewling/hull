@@ -5,7 +5,7 @@
 - Use current `origin/main` and the project authorities (`GOAL.md`, `DECISIONS.md`, `docs/RUST.md`, `docs/alpha-audit.md`), not a stale checkout. Recheck an audit item's acceptance before removing it.
 - Keep the user's real outcome first: Hull chat, lead, seat, question, answer and continuation. Alpha is done when the audit is exhausted, exact-main CI is green and a clean-install scratch run shows that journey.
 - Prefer working changes and deleting superseded code over new machinery, counters or process. Use queue rows and PRs for ownership and evidence; no status or proof files.
-- The lead merges coherent PRs when CI is green and the independent review is clear. If main goes red, revert the causally implicated change, not unrelated work.
+- Reviewed PRs ride the automatic merge trains. If main goes red, fix forward when small, otherwise revert the implicated change; never hold unrelated work.
 - Clean up freely: delete merged or stale worktrees, branches and scratch without asking. If a worktree has unpushed work you're unsure about, push it to a branch first, then delete it.
 
 ## Builds, accounts and evidence
@@ -32,5 +32,4 @@
 - FigCraft: copy node IDs from tool output, `get_node` reads `fills` and `node.set` writes `fill`, check the ancestor chain before calling a layer visible, and use Lucide instances from the design system.
 - GPUI tests: scroll with `simulate_event(ScrollWheelEvent)`, measure with `debug_bounds` on a `debug_selector` element, and mutate state through `window.update` while a `VisualTestContext` is live.
 - Runtime: when adding a `ToolBackend` variant, update the exhaustive dispatch validator in the same change; check `supported_host_tool_schema` before adding JSON Schema keywords.
-- Don't raise a ratchet to hide an avoidable regression.
 - Before pushing run `scripts/pre-push` (fmt, clippy and tests for only the crates you changed). CI runs on merge trains, not on every push.
