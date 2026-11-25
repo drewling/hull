@@ -35,27 +35,22 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let wake_project: Option<Option<String>> = transaction
+            let row = transaction
                 .query_row(
-                    "SELECT project_id FROM wake_intents WHERE id=?1",
+                    "SELECT project_id,target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1",
                     [wake.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)),
                 )
                 .optional()?;
-            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
+            let Some((wake_project, target_seat, stored_revision, state, stop_reason)) = row else {
+                return Err(StoreError::WakeNotEligible);
+            };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let row: Option<(String, i64)> = transaction
-                .query_row(
-                    "SELECT target_seat,revision FROM wake_intents WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL",
-                    params![wake.to_string(), project.map(|id| id.to_string())],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
-            let Some((target_seat, stored_revision)) = row else {
+            if state != "pending" || stop_reason.is_some() {
                 return Err(StoreError::WakeNotEligible);
-            };
+            }
             if parse_id::<SeatId>(&target_seat)? != seat {
                 return Err(StoreError::WrongOwner);
             }
@@ -111,27 +106,19 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let wake_project: Option<Option<String>> = transaction
+            let row = transaction
                 .query_row(
-                    "SELECT project_id FROM wake_intents WHERE id=?1",
+                    "SELECT project_id,target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1",
                     [wake.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)),
                 )
                 .optional()?;
-            let wake_project = wake_project.ok_or(StoreError::WakeNotEligible)?;
+            let Some((wake_project, target_seat, stored_revision, state, stop_reason)) = row else {
+                return Err(StoreError::WakeNotEligible);
+            };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
             }
-            let row: Option<(String, i64, String, Option<String>)> = transaction
-                .query_row(
-                    "SELECT target_seat,revision,state,stop_reason FROM wake_intents WHERE id=?1 AND project_id IS ?2",
-                    params![wake.to_string(), project.map(|id| id.to_string())],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .optional()?;
-            let Some((target_seat, stored_revision, state, stop_reason)) = row else {
-                return Err(StoreError::WakeNotEligible);
-            };
             if parse_id::<SeatId>(&target_seat)? != seat {
                 return Err(StoreError::WrongOwner);
             }
