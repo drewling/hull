@@ -4,7 +4,7 @@ use crate::{
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::ProjectLeadState;
-use hull_core::{ContentBlock, Message, MessageId, Role, RunTarget};
+use hull_core::{ContentBlock, Message, MessageId, Role};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. Each successful send_message is a new message: do not send the same request again while waiting for a reply. When you need the user's input to proceed, use project.ask_user with at least two distinct options instead of only asking in plain text; its success ends this turn and an answer can resume the work. If Hull delegated the work, send the actual result back to hull before calling project.complete_work. If an answer was needed, continue the work first. A successful completion ends tool use, so you cannot send the result afterward. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
 
@@ -55,18 +55,6 @@ struct AdmissionState {
     admission: hull_store::GenerateAdmission,
     transcript_history: Vec<hull_core::Message>,
     prior_transcript_sequence: u64,
-}
-
-struct FirstAdmissionInput {
-    run: hull_core::RunId,
-    route_id: String,
-    model: String,
-    target: RunTarget,
-    owner: hull_core::SeatId,
-    wake_admission: Option<hull_store::WakeGenerateAdmission>,
-    seat_model_admission: Option<hull_store::SeatModelAdmission>,
-    initial_user_turn: Option<Message>,
-    pending_message: Option<hull_store::PendingMessage>,
 }
 
 async fn add_portable_instructions(
@@ -243,21 +231,27 @@ async fn prepare_first_admission(
     };
     let initial_user_turn = initial_user_turn_message.clone();
     let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
-    let admission_input = FirstAdmissionInput {
-        run: input.run,
+    let run = hull_store::NewRun {
+        id: input.run,
         route_id: routes.route.id.as_str().to_owned(),
         model: routes.route.model.clone(),
         target: input.target(),
-        owner: input.owner,
-        wake_admission,
-        seat_model_admission: input.seat_model_admission.clone(),
-        initial_user_turn,
-        pending_message: input.pending_message.clone(),
+        seat: input.owner,
     };
+    let selection = input.seat_model_admission.clone();
+    let pending_message = input.pending_message.clone();
     let changes = runtime.inner.changes.clone();
     let decision = runtime
         .store_call(move |store| {
-            let admitted = admit_first_generate(&store, admission_input)?;
+            let admitted = store.admit_generate(
+                &run,
+                hull_store::GenerateAdmissionOptions {
+                    selection: selection.as_ref(),
+                    wake: wake_admission.as_ref(),
+                    initial_user_turn: initial_user_turn.as_ref(),
+                    pending_message: pending_message.as_ref(),
+                },
+            )?;
             // Admission is durable even if its asynchronous waiter is dropped.
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: admitted.context.project(),
@@ -274,36 +268,4 @@ async fn prepare_first_admission(
         transcript_history: initial_user_turn_message.into_iter().collect(),
         prior_transcript_sequence,
     })
-}
-
-fn admit_first_generate(
-    store: &hull_store::Store,
-    input: FirstAdmissionInput,
-) -> Result<hull_store::GenerateAdmission, hull_store::StoreError> {
-    let FirstAdmissionInput {
-        run,
-        route_id,
-        model,
-        target,
-        owner,
-        wake_admission,
-        seat_model_admission,
-        initial_user_turn,
-        pending_message,
-    } = input;
-    store.admit_generate(
-        &hull_store::NewRun {
-            id: run,
-            target,
-            seat: owner,
-            route_id,
-            model,
-        },
-        hull_store::GenerateAdmissionOptions {
-            selection: seat_model_admission.as_ref(),
-            wake: wake_admission.as_ref(),
-            initial_user_turn: initial_user_turn.as_ref(),
-            pending_message: pending_message.as_ref(),
-        },
-    )
 }
