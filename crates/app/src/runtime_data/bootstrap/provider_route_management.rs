@@ -74,7 +74,7 @@ impl RuntimeHostData {
         self.executor
             .spawn_blocking(move || {
                 let _guard = guard;
-                runtime.add_provider_route(&data_dir, draft, &selected_model_id)
+                runtime.add_provider_route(&data_dir, &draft, &selected_model_id)
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
