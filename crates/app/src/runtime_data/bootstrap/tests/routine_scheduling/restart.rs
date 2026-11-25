@@ -190,7 +190,6 @@ async fn create_barrier_routine(
     definition.next_due = None;
     runtime
         .create_routine(CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at: now,
             definition,
         })

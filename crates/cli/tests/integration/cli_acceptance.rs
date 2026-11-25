@@ -9,7 +9,7 @@ mod keyless_routes;
 use std::{fs, path::Path, process::Command, sync::Arc};
 
 use hull_cli::{self as cli, parse_args};
-use hull_core::{CommandId, ContentBlock, Message, ProjectId, Role, SeatId};
+use hull_core::{ContentBlock, Message, ProjectId, Role, SeatId};
 use hull_providers::{ProviderError, ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{ProviderRegistration, Runtime, ShutdownMode};
 use hull_store::Store;

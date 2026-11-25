@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateRoutineInput {
-    pub command_id: CommandId,
     /// Frozen scheduler evaluation time so exact retries derive the same projection.
     pub scheduled_at: Timestamp,
     pub definition: RoutineDefinition,

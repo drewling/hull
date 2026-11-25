@@ -315,7 +315,6 @@ async fn create_one_off(
     let id = RoutineId::new();
     runtime
         .create_routine(CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at: at,
             definition: RoutineDefinition {
                 id,
@@ -369,7 +368,6 @@ async fn admit_routine_task(
         .await?;
     runtime
         .create_routine(CreateRoutineInput {
-            command_id: CommandId::new(),
             scheduled_at: now,
             definition: RoutineDefinition {
                 id: routine,
