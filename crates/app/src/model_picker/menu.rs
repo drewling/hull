@@ -96,9 +96,6 @@ impl ModelPicker {
     }
 
     pub fn choices(&self) -> Vec<ModelPickerChoice> {
-        if self.include_catalog && self.loading {
-            return Vec::new();
-        }
         let mut choices =
             match self.menu_notice.as_ref() {
                 Some(ModelMenuNotice::SelectionUnavailableNoRoutes) => vec![ModelPickerChoice {

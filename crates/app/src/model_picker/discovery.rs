@@ -42,9 +42,6 @@ where
 impl ModelPicker {
     pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
         self.cancel_reload();
-        if discover_models {
-            self.discovered_models.clear();
-        }
         if !self.open {
             *self.menu.borrow_mut() = None;
         }
