@@ -16,8 +16,6 @@ pub(super) const MODEL_ACTION_ICON_SIZE: f32 = 14.0;
 pub(super) const MODEL_NOT_CONNECTED_HEIGHT: f32 = 30.0;
 pub(super) const MODEL_NOT_CONNECTED_LABEL_SIZE: f32 = 11.0;
 pub(super) const MODEL_DIVIDER_HEIGHT: f32 = 1.0;
-pub(super) const MODEL_SKELETON_WIDTHS: [f32; 3] = [150.0, 104.0, 128.0];
-pub(super) const MODEL_SKELETON_HEIGHT: f32 = 10.0;
 mod render;
 mod rows;
 #[cfg(test)]
@@ -89,17 +87,11 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let contents_changed = self.choices != choices || self.status != status;
-        let was_loading = self.status_text() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let highlighted_target = self
             .choices
             .get(self.selected)
-            .filter(|choice| enabled(choice) || was_loading)
+            .filter(|choice| enabled(choice))
             .and_then(|choice| choice.target.clone());
-        let is_loading = matches!(
-            status.as_ref(),
-            Some(ModelMenuNotice::Text(text))
-                if text == crate::model_picker::LOADING_MODEL_STATUS
-        );
         self.choices = choices;
         self.status = status;
         self.selected = if self.settings_highlighted {
@@ -109,7 +101,7 @@ impl ModelMenu {
                 .as_ref()
                 .and_then(|target| {
                     self.choices.iter().position(|choice| {
-                        (enabled(choice) || is_loading) && choice.target.as_ref() == Some(target)
+                        enabled(choice) && choice.target.as_ref() == Some(target)
                     })
                 })
                 .or_else(|| {
@@ -142,13 +134,6 @@ impl ModelMenu {
                 .is_some_and(|label| label.to_lowercase().contains(&query))
     }
 
-    fn status_text(&self) -> Option<&str> {
-        match self.status.as_ref() {
-            Some(ModelMenuNotice::Text(text)) => Some(text),
-            _ => None,
-        }
-    }
-
     fn no_provider_state(&self) -> bool {
         self.status.is_none()
             && self.choices.len() == 1
@@ -179,11 +164,8 @@ impl ModelMenu {
 
     fn select_visible(&mut self, cx: &App) {
         let searching = !self.no_search_state() && !self.search.read(cx).value().is_empty();
-        let loading = self.status_text() == Some(crate::model_picker::LOADING_MODEL_STATUS);
         let current_visible = self.choices.get(self.selected).is_some_and(|choice| {
-            (enabled(choice) || loading)
-                && self.visible(choice, cx)
-                && (!searching || is_model(choice))
+            enabled(choice) && self.visible(choice, cx) && (!searching || is_model(choice))
         });
         if (searching || !self.settings_highlighted) && !current_visible {
             self.selected = self
