@@ -616,14 +616,9 @@ fn replace_text_to_file(
     let count = matches.len();
     let normalized_replacement = new.replace("\r\n", "\n").replace('\r', "\n");
     let mut output = tempfile::tempfile()?;
-    let mut output_len = 0;
     let mut source_cursor = 0;
     for range in matches {
-        write_edit_part(
-            &mut output,
-            &mut output_len,
-            &source.as_bytes()[source_cursor..range.start],
-        )?;
+        output.write_all(&source.as_bytes()[source_cursor..range.start])?;
         let mut replacement =
             adapt_line_endings(&normalized_replacement, &source[range.clone()], source);
         if range.end < source.len()
@@ -637,29 +632,12 @@ fn replace_text_to_file(
         {
             replacement.pop();
         }
-        write_edit_part(&mut output, &mut output_len, replacement.as_bytes())?;
+        output.write_all(replacement.as_bytes())?;
         source_cursor = range.end;
     }
-    write_edit_part(
-        &mut output,
-        &mut output_len,
-        &source.as_bytes()[source_cursor..],
-    )?;
+    output.write_all(&source.as_bytes()[source_cursor..])?;
     output.seek(SeekFrom::Start(0))?;
     Ok(Some((output, count)))
-}
-
-fn write_edit_part(
-    output: &mut File,
-    output_len: &mut usize,
-    bytes: &[u8],
-) -> Result<(), std::io::Error> {
-    let next_len = output_len
-        .checked_add(bytes.len())
-        .ok_or_else(|| std::io::Error::other("project edit output length overflow"))?;
-    output.write_all(bytes)?;
-    *output_len = next_len;
-    Ok(())
 }
 
 fn normalize_with_offsets(source: &str) -> (String, Vec<usize>) {
