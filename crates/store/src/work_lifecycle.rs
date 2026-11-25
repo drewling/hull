@@ -1,7 +1,7 @@
 use super::{
     Actor, ArtifactRef, MAX_PROJECT_ROSTER_LIMIT, ProjectId, SeatId, Store, StoreError, TaskId,
     Timestamp, WorkSnapshot, increment_work_revision, parse_id, timestamp_text,
-    validate_evidence_obligation, validate_work_not_cancelled, work_scope, work_snapshot,
+    validate_evidence_obligation, validate_work_not_cancelled, work_snapshot,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
@@ -58,37 +58,21 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let row: Option<(String, String, String, String, Option<String>)> = transaction
+            let row: Option<(String, String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT project_id,id,owner,state,blocked_reason FROM tasks WHERE id=?1",
+                    "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
                     [task.to_string()],
-                    |row| {
-                        Ok((
-                            row.get(0)?,
-                            row.get(1)?,
-                            row.get(2)?,
-                            row.get(3)?,
-                            row.get(4)?,
-                        ))
-                    },
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let Some((project_text, task_text, owner_text, state, old_reason)) = row else {
+            let Some((owner_text, state, old_reason)) = row else {
                 return Err(StoreError::TaskNotFound);
             };
-            if parse_id::<TaskId>(&task_text)? != task {
-                return Err(StoreError::TaskNotFound);
-            }
             if parse_id::<SeatId>(&owner_text)? != owner {
                 return Err(StoreError::WrongOwner);
             }
             if state != "pending" {
                 return Err(StoreError::TaskNotFound);
-            }
-            let project = parse_id::<ProjectId>(&project_text)?;
-            let scope = work_scope(&transaction, task)?;
-            if scope.project() != project {
-                return Err(StoreError::ProjectNotFound);
             }
             if old_reason != reason {
                 transaction.execute(
