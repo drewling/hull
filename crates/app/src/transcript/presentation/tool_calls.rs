@@ -336,7 +336,7 @@ fn send_message_summary(
             let message = success?.as_str()?;
             let name = message
                 .strip_prefix("Message accepted for delivery to ")?
-                .split_once(" (seat ")?
+                .rsplit_once(" (seat ")?
                 .0;
             clean_tool_text(&serde_json::Value::String(name.to_owned()), 48)
         })?;
