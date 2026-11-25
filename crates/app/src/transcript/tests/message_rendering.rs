@@ -21,6 +21,32 @@ fn display_text_labels_a_user_message_without_replacing_message_content() {
 }
 
 #[test]
+fn answered_question_displays_plain_answer_without_changing_model_context() {
+    let instruction = "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{\"question\":\"Which route?\",\"selected_option\":\"North\",\"response\":{\"kind\":\"choose\",\"value\":{\"value\":{\"kind\":\"text\",\"value\":\"North\"}}},\"note\":null}";
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: instruction.into(),
+        }],
+    );
+    assert_eq!(
+        transcript_display_message(&message),
+        Some(("You", "North".into()))
+    );
+    assert_eq!(message_text(&message), instruction);
+}
+
+#[test]
+fn answered_block_displays_written_answer_instead_of_internal_json() {
+    let message = Message::new(MessageId::new(), Role::User, vec![ContentBlock::Text { text: "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{\"question\":\"What now?\",\"selected_option\":\"Answer\",\"response\":{\"kind\":\"resolve_block\",\"value\":{\"answer\":\"Continue with the report\"}},\"note\":null}".into() }]);
+    assert_eq!(
+        transcript_display_message(&message),
+        Some(("You", "Continue with the report".into()))
+    );
+}
+
+#[test]
 fn started_new_work_prompt_survives_an_empty_history_refresh() {
     let run = RunId::new();
     let task = TaskId::new();
