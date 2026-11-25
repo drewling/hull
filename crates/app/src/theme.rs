@@ -1,5 +1,7 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
+pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
+
 use crate::view_model::AppSeatStatus;
 
 pub(crate) fn focus_ring(
@@ -249,6 +251,9 @@ impl Theme {
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
+            kit.notification.width = px(320.);
+            kit.notification.placement = gpui::Anchor::BottomRight;
+            kit.notification.margins.bottom = px(spacing::LG);
         });
     }
 
