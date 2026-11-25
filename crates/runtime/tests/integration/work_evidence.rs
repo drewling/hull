@@ -654,6 +654,45 @@ async fn verified_artifact_pages_reassemble_over_one_mebibyte() {
 }
 
 #[tokio::test]
+async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
+    let text = "λ".repeat(600_000);
+    let fixture = completed_evidence_fixture(text.clone()).await;
+    assert_eq!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await
+            .unwrap(),
+        text
+    );
+    let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&unauthorized, fixture.selection)
+            .await,
+        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+    ));
+    let path = fixture
+        .root
+        .path()
+        .join("artifacts")
+        .join(fixture.artifact.path.as_str());
+    let mut tampered = fixture.expected_bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    std::fs::write(path, tampered).unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await,
+        Err(RuntimeError::WorkEvidenceArtifactRead)
+    ));
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn artifact_pages_reject_forged_and_unauthorized_reads() {
     let fixture = completed_evidence_fixture("evidence".repeat(20_000)).await;
     let first = fixture
