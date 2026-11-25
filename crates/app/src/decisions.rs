@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{AnswerDecisionInput, AnswerRejection, DecisionInboxFilter, DecisionInboxPage};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -79,9 +79,6 @@ pub(crate) struct InboxState {
     pub project_names: HashMap<ProjectId, String>,
     pub seat_names: HashMap<(ProjectId, SeatId), String>,
     pub authorized_projects: Vec<ProjectId>,
-    reconciling: Option<(DecisionId, CommandId)>,
-    preserve_selected_load: Option<(DecisionId, CommandId)>,
-    reconciliation_unknown: HashSet<DecisionId>,
     selection_after_removal: Option<usize>,
     drafts: HashMap<DecisionId, String>,
     answer_statuses: HashMap<DecisionId, String>,
@@ -114,9 +111,6 @@ impl Default for InboxState {
             project_names: HashMap::new(),
             seat_names: HashMap::new(),
             authorized_projects: Vec::new(),
-            reconciling: None,
-            preserve_selected_load: None,
-            reconciliation_unknown: HashSet::new(),
             selection_after_removal: None,
             drafts: HashMap::new(),
             answer_statuses: HashMap::new(),
@@ -158,18 +152,12 @@ impl InboxState {
         self.inbox_count = InboxCountState::Loading;
         self.project_names.clear();
         self.seat_names.clear();
-        self.reconciling = None;
-        self.preserve_selected_load = None;
-        self.reconciliation_unknown.clear();
         self.selection_after_removal = None;
     }
 
     pub fn begin_load(&mut self, filter: InboxTab) -> CommandId {
         self.filter = filter;
         self.request = CommandId::new();
-        self.preserve_selected_load = self
-            .reconciling
-            .map(|(decision, _)| (decision, self.request));
         self.status = InboxStatus::Loading;
         self.error = None;
         self.loading_since = Instant::now();
@@ -213,8 +201,6 @@ impl InboxState {
             self.direct_detail_id = None;
             self.direct_detail = None;
         }
-        self.preserve_selected_load = None;
-        self.reconciling = None;
         // Leaving a failed answer abandons its retry, never resending it automatically.
         if self.pending_answer.is_some() {
             self.pending_answer = None;
@@ -242,21 +228,12 @@ impl InboxState {
         if request != self.request {
             return false;
         }
-        let preserve_selected = self
-            .selected
-            .filter(|id| self.preserve_selected_load == Some((*id, request)));
-        self.preserve_selected_load = None;
         match result {
             Ok(page) => {
-                let retained_selected = preserve_selected
-                    .and_then(|id| self.rows.iter().find(|row| row.request.id == id).cloned());
                 if !append {
                     self.rows.clear();
                 }
                 for row in page.decisions {
-                    if preserve_selected == Some(row.request.id) {
-                        continue;
-                    }
                     if let Some(old) = self
                         .rows
                         .iter_mut()
@@ -266,14 +243,6 @@ impl InboxState {
                     } else {
                         self.rows.push(row);
                     }
-                }
-                if let Some(retained) = retained_selected
-                    && !self
-                        .rows
-                        .iter()
-                        .any(|row| row.request.id == retained.request.id)
-                {
-                    self.rows.push(retained);
                 }
                 if !self.answer_in_flight
                     && self.selected_has_pending_answer()
@@ -444,12 +413,6 @@ impl InboxState {
     pub fn can_answer(&self) -> bool {
         self.status == InboxStatus::Ready
             && self.pending_answer.is_none()
-            && self
-                .reconciling
-                .is_none_or(|(id, _)| self.selected != Some(id))
-            && !self
-                .selected
-                .is_some_and(|id| self.reconciliation_unknown.contains(&id))
             && self.selected().is_some_and(|r| {
                 let host = r.request.scope.project().is_none();
                 r.request.state == DecisionState::Open
@@ -501,89 +464,6 @@ impl InboxState {
         true
     }
 
-    pub fn begin_reconciliation(&mut self, decision: DecisionId) -> Option<CommandId> {
-        if self.selected != Some(decision) || self.selected().is_none() {
-            return None;
-        }
-        let request = CommandId::new();
-        self.reconciling = Some((decision, request));
-        self.preserve_selected_load = Some((decision, self.request));
-        self.reconciliation_unknown.insert(decision);
-        self.answer_status = Some(
-            "This question changed elsewhere. Checking its current status. Your draft is kept."
-                .into(),
-        );
-        Some(request)
-    }
-
-    pub fn needs_reconciliation(&self, decision: DecisionId) -> bool {
-        self.reconciliation_unknown.contains(&decision)
-            && self
-                .reconciling
-                .is_none_or(|(pending, _)| pending != decision)
-    }
-
-    pub fn finish_reconciliation(
-        &mut self,
-        decision: DecisionId,
-        request: CommandId,
-        result: Result<Option<DecisionSnapshot>, String>,
-    ) -> bool {
-        if self.selected != Some(decision) || self.reconciling != Some((decision, request)) {
-            return false;
-        }
-        self.reconciling = None;
-        match result {
-            Ok(Some(snapshot)) => {
-                self.reconciliation_unknown.remove(&decision);
-                let request_unchanged = self.selected().is_some_and(|selected| {
-                    selected.request == snapshot.request
-                        && selected.blocker_pin == snapshot.blocker_pin
-                        && selected.source == snapshot.source
-                });
-                if !request_unchanged
-                    && self.direct_detail_id != Some(decision)
-                    && self.filter != InboxTab::Answered
-                    && snapshot.request.state != DecisionState::Open
-                {
-                    self.rows.retain(|row| row.request.id != decision);
-                    self.handling_rows.retain(|row| row.request.id != decision);
-                    self.preserve_selected_load = None;
-                    let next = self.ordered_visible_ids().first().copied();
-                    self.select_internal(next, true);
-                    return true;
-                }
-                if self.direct_detail_id == Some(decision) {
-                    self.direct_detail = Some(snapshot);
-                } else if let Some(row) = self
-                    .rows
-                    .iter_mut()
-                    .chain(&mut self.handling_rows)
-                    .find(|row| row.request.id == decision)
-                {
-                    *row = snapshot;
-                } else {
-                    self.rows.push(snapshot);
-                }
-                self.answer_status = (!request_unchanged).then(||
-                    "This question changed elsewhere. Review its current status before answering. Your draft is kept.".into()
-                );
-            }
-            Ok(None) => {
-                self.answer_status = Some(
-                    "This question is no longer available. Your draft is kept. Refresh to check again."
-                        .into(),
-                );
-            }
-            Err(_) => {
-                self.answer_status = Some(
-                    "Could not confirm this question’s current status. Your draft is kept. Refresh to retry."
-                        .into(),
-                );
-            }
-        }
-        true
-    }
     pub fn empty_message(&self) -> &'static str {
         match self.filter {
             InboxTab::NeedsYou => "Nothing waiting on you",
@@ -630,12 +510,6 @@ impl InboxState {
     pub fn can_retry_answer(&self) -> bool {
         !self.answer_in_flight
             && self.selected_has_pending_answer()
-            && self
-                .reconciling
-                .is_none_or(|(decision, _)| self.selected != Some(decision))
-            && !self
-                .selected
-                .is_some_and(|decision| self.reconciliation_unknown.contains(&decision))
             && self
                 .selected()
                 .is_some_and(|snapshot| snapshot.request.state == DecisionState::Open)

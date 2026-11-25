@@ -108,13 +108,8 @@ impl DecisionsView {
             tracing::warn!(?error, "could not ask Hull again");
             self.triage_error = Some(decision);
         }
-        if let Some(snapshot) = self
-            .state
-            .selected()
-            .filter(|snapshot| snapshot.request.id == decision)
-            .cloned()
-        {
-            self.reconcile_decision(&snapshot, cx);
+        if self.state.selected == Some(decision) {
+            self.reload_after_answer(cx);
         }
         cx.notify();
     }

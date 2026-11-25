@@ -442,13 +442,10 @@ impl DecisionsView {
                 self.refresh_answer_continuation(project, *decision, cx);
             }
         }
-        let selected = self
-            .state
-            .selected()
-            .filter(|snapshot| changed_decisions.contains(&snapshot.request.id))
-            .cloned();
-        if let Some(snapshot) = selected {
-            self.reconcile_decision(&snapshot, cx);
+        if let Some((project, decision)) = self.direct_decision_target
+            && changed_decisions.contains(&decision)
+        {
+            self.load_direct_decision(project, decision, cx);
         }
         self.reload(false, cx);
     }
@@ -466,21 +463,11 @@ impl DecisionsView {
                 self.refresh_answer_continuation(project, decision, cx);
             }
         }
-        if let Some(snapshot) = self
-            .state
-            .selected()
-            .filter(|snapshot| {
-                changed_projects.is_none_or(|projects| {
-                    snapshot
-                        .request
-                        .scope
-                        .project()
-                        .is_some_and(|project| projects.contains(&project))
-                })
-            })
-            .cloned()
+        if let Some((project, decision)) = self.direct_decision_target
+            && changed_projects
+                .is_none_or(|projects| project.is_none_or(|id| projects.contains(&id)))
         {
-            self.reconcile_decision(&snapshot, cx);
+            self.load_direct_decision(project, decision, cx);
         }
         let (completion, receiver) = oneshot::channel();
         self.reload_with_completion(false, Some(completion), cx);
