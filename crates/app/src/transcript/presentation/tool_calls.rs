@@ -9,7 +9,6 @@ use super::{
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
-use gpui_component::scroll::ScrollableElement;
 
 pub(super) fn render_tool_call_row(
     message: &Message,
@@ -128,6 +127,7 @@ fn render_tool_call_card(
                 if !this.expanded_tool_calls.remove(&call_key) {
                     this.expanded_tool_calls.insert(call_key);
                 }
+                this.list.remeasure();
                 cx.notify();
             });
         });
@@ -246,8 +246,6 @@ fn render_tool_result_block(text: &str, result: Option<&ToolResult>, cx: &gpui::
     let mut content = div()
         .w_full()
         .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
-        .max_h(px(crate::theme::META_SIZE * 14.0))
-        .overflow_y_scrollbar()
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
         .px(px(if denied {
