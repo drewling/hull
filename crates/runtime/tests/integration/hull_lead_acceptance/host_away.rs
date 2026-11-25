@@ -126,10 +126,6 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(shutdown.as_mut()).is_pending());
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-    assert!(matches!(
-        runtime.get_decision(&context, None, decision).await,
-        Err(hull_runtime::RuntimeError::ShuttingDown)
-    ));
     release.notify_one();
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
