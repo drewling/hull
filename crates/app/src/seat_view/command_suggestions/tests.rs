@@ -311,7 +311,7 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
             view.command_registry.as_ref().is_some_and(Result::is_ok)
         })
         .await;
-    assert_status(window, "No commands or skills match.");
+    assert_status(window, "No commands or skills match ‘definitely-no-match’");
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);

@@ -112,7 +112,7 @@ impl SeatView {
                             .w_full()
                             .flex()
                             .flex_col()
-                            .gap(px(spacing::XL))
+                            .gap(px(spacing::XS))
                             .when_some(
                                 self.render_command_suggestions(cx),
                                 gpui::ParentElement::child,
@@ -363,11 +363,14 @@ impl SeatView {
                 .items_center()
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
+                .gap(px(spacing::XS))
                 .when_some(
                     (!initial_history_pending)
                         .then(|| self.render_command_suggestions(cx))
                         .flatten(),
-                    gpui::ParentElement::child,
+                    |column, panel| {
+                        column.child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
+                    },
                 )
                 .child(self.composer.clone()),
             cx,
