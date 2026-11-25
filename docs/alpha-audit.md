@@ -158,7 +158,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
 
-**P2-13 Event delivery:** Replace separate admission, provisional-output and tool-activity streams with per-run delivery while keeping snapshot invalidation; 3 stream paths remain.
+**P2-13 Event delivery:** Keep global admission and provisional streams for background/external runs (`runtime_data/bootstrap/seat_stream.rs`); revisit their removal only when those runs already expose per-run handles.
 
 **P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
 
