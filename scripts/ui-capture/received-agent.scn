@@ -1,0 +1,5 @@
+# Pair with HULL_CAPTURE_HOST_DELEGATION=1 or HULL_CAPTURE_DELEGATION=1.
+shot hull
+click:80,178
+sleep:1000
+shot builder
