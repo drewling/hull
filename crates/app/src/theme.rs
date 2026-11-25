@@ -374,6 +374,10 @@ pub(crate) fn menu_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(2.0), rgba(0x0000_0014).into()).blur_radius(px(6.0))
 }
 
+pub(crate) fn sidebar_overlay_shadow() -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(4.0), px(0.0), rgba(0x0000_002e).into()).blur_radius(px(12.0))
+}
+
 pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }
