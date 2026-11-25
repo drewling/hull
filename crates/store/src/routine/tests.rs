@@ -90,7 +90,6 @@ fn fixture() -> Fixture {
         result: None,
     };
     let input = RunRoutineNowInput {
-        routine,
         expected_revision: RoutineRevision::FIRST,
         occurrence,
         title: "Run the routine now".to_owned(),
@@ -122,7 +121,7 @@ fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap()
         .1;
@@ -163,7 +162,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let (_, run, seat) = start_routine_run(&fixture);
     let (project, existing) = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap();
     let routine = RoutineId::new();
@@ -278,7 +277,7 @@ fn scheduled_input(
     scheduled_at: Timestamp,
 ) -> AdmitScheduledOccurrenceInput {
     AdmitScheduledOccurrenceInput {
-        routine: fixture.input.routine,
+        routine: fixture.input.occurrence.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
         following_due: None,
@@ -286,7 +285,7 @@ fn scheduled_input(
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
-            routine: fixture.input.routine,
+            routine: fixture.input.occurrence.routine,
             routine_revision: RoutineRevision::FIRST,
             timing: OccurrenceTiming::Scheduled {
                 resolution: hull_core::OccurrenceResolution::Resolved {
@@ -323,7 +322,7 @@ fn persisted_count(store: &Store, table: &str, column: &str, value: &str) -> i64
 #[test]
 fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen() {
     let fixture = fixture();
-    let routine = fixture.input.routine;
+    let routine = fixture.input.occurrence.routine;
     let (project, item) = fixture
         .store
         .routine_with_project(routine)
@@ -421,7 +420,7 @@ fn own_routine_deletion_is_seat_scoped() {
     let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap();
     let seat = item.definition.target;
@@ -461,7 +460,7 @@ fn own_routine_deletion_uses_run_owner_identity() {
     let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap();
     let input = DeleteOwnRoutineInput {
@@ -497,7 +496,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     assert_eq!(original, fixture.input.occurrence);
     let definition = fixture
         .store
-        .routine(fixture.project, fixture.input.routine)
+        .routine(fixture.project, fixture.input.occurrence.routine)
         .unwrap()
         .unwrap();
 
@@ -687,7 +686,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
 
     let due = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap()
         .1

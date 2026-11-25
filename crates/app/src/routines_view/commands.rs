@@ -54,7 +54,6 @@ impl RoutinesView {
         };
         self.submit_command(
             PendingCommand::RunNow(RunRoutineNowInput {
-                routine: routine.id,
                 expected_revision: routine.revision,
                 occurrence,
                 title: routine.work.outcome.clone(),
@@ -263,7 +262,7 @@ impl RoutinesView {
         let accepted_run = match &command {
             PendingCommand::RunNow(input) => Some(AcceptedRoutineRun {
                 selection,
-                routine: input.routine,
+                routine: input.occurrence.routine,
                 occurrence: input.occurrence.id,
             }),
             _ => None,
