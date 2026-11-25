@@ -1,6 +1,4 @@
-use super::{
-    ContentHash, Path, RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments,
-};
+use super::{ContentHash, RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
 use hull_core::RunContext;
 
 #[expect(
@@ -24,39 +22,6 @@ pub(super) fn validate_tool_backend(
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
         ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
-        ToolBackend::ProjectGrep { project, .. } => {
-            let arguments = call.arguments();
-            let path_is_valid = arguments
-                .get("path")
-                .is_none_or(|path| path.as_str().is_some());
-            let safe_pattern = |field: &str| {
-                arguments
-                    .get(field)
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|pattern| {
-                        !pattern.is_empty()
-                            && !Path::new(pattern).is_absolute()
-                            && !pattern.split('/').any(|component| component == "..")
-                            && pattern.len() <= 1024
-                    })
-            };
-            let integer_in = |field: &str, minimum: u64, maximum: u64| {
-                arguments.get(field).is_none_or(|value| {
-                    value
-                        .as_u64()
-                        .is_some_and(|number| (minimum..=maximum).contains(&number))
-                })
-            };
-            let valid = safe_pattern("pattern")
-                && arguments.get("glob").is_none_or(|_| safe_pattern("glob"))
-                && integer_in("context", 0, 10)
-                && integer_in("head_limit", 1, 250);
-            if scoped(*project) && path_is_valid && valid {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
-        }
         ToolBackend::BoundedProcess {
             project,
             max_input_bytes,
