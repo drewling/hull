@@ -54,7 +54,6 @@ impl RoutinesView {
         };
         self.submit_command(
             PendingCommand::RunNow(RunRoutineNowInput {
-                command_id,
                 routine: routine.id,
                 expected_revision: routine.revision,
                 requested_at,

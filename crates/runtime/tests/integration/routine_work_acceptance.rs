@@ -392,7 +392,6 @@ async fn admit_routine_task(
     let command_id = CommandId::new();
     runtime
         .run_routine_now(RunRoutineNowInput {
-            command_id,
             routine,
             expected_revision: RoutineRevision::FIRST,
             requested_at: now,
