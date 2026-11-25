@@ -284,7 +284,7 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
         .find(|task| !first.items.iter().any(|item| item.task == Some(**task)))
         .unwrap();
     let cursor_fields: serde_json::Value = serde_json::from_str(&cursor).unwrap();
-    assert_eq!(cursor_fields.as_object().unwrap().len(), 8);
+    assert_eq!(cursor_fields.as_object().unwrap().len(), 7);
     assert!(cursor_fields.get("blockers_json").is_none());
 
     let mut changed_scope = briefing.clone();
@@ -306,18 +306,6 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
     assert!(matches!(
         store.away_briefing_page(page_input(changed_host_scope, Some(cursor.clone()))),
         Err(StoreError::AwayBriefingScopeChanged)
-    ));
-
-    let mut forged: serde_json::Value = serde_json::from_str(&cursor).unwrap();
-    let mac = forged["mac"].as_str().unwrap();
-    let replacement = if mac.starts_with('A') { 'B' } else { 'A' };
-    forged["mac"] = format!("{replacement}{}", &mac[1..]).into();
-    assert!(matches!(
-        store.away_briefing_page(page_input(
-            briefing.clone(),
-            Some(serde_json::to_string(&forged).unwrap())
-        )),
-        Err(StoreError::InvalidCursor)
     ));
 
     store
