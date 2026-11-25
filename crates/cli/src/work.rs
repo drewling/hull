@@ -304,6 +304,7 @@ async fn start_created_work(
         .set_work_execution_input(project, task, 0, input)
         .await?;
     let run = RunId::new();
+    let progress = super::seat_send::skill_install_progress(runtime, run)?;
     let generation = if use_seat_model_selection {
         runtime
             .generate_with_seat_model_selection(
@@ -331,6 +332,7 @@ async fn start_created_work(
             )
             .await
     };
+    progress.abort();
     generation
         .map_err(|error| {
             CliError(format!(

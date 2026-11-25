@@ -270,8 +270,6 @@ impl Runtime {
         ensure_project_tool_names_do_not_collide(&tool_map)?;
         let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
-        let (github_skill_install_requests, github_skill_install_request_receiver) =
-            tokio::sync::mpsc::channel(8);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 hull_seat,
@@ -303,10 +301,6 @@ impl Runtime {
                 provisional,
                 admitted,
                 changes,
-                github_skill_install_requests,
-                github_skill_install_request_receiver: Mutex::new(Some(
-                    github_skill_install_request_receiver,
-                )),
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 run_registered: tokio::sync::Notify::new(),
                 routine_scheduler_changed: Arc::new(tokio::sync::Notify::new()),

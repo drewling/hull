@@ -17,7 +17,7 @@ pub enum ToolActivityPhase {
 
 /// Redacted, authoritative tool activity for one run generation.
 ///
-/// Descriptions are fixed allowlisted text, never arguments, paths, results, or errors.
+/// Descriptions identify the active tool; skill installation also shows its resolved destination.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ToolActivitySnapshot {
     pub run: RunId,
@@ -25,13 +25,13 @@ pub struct ToolActivitySnapshot {
     pub sequence: u64,
     pub active_call_count: usize,
     /// A fixed description for one known dispatched tool; absent for unknown or overlapping calls.
-    pub description: Option<&'static str>,
+    pub description: Option<String>,
     pub phase: ToolActivityPhase,
 }
 
 struct ActivityState {
     snapshot: ToolActivitySnapshot,
-    active_calls: HashMap<ToolCallId, Option<&'static str>>,
+    active_calls: HashMap<ToolCallId, Option<String>>,
 }
 
 struct ActivitySession {
@@ -59,7 +59,7 @@ impl ActivitySession {
         }
     }
 
-    fn begin(&self, attempt: AttemptId, call: ToolCallId, description: Option<&'static str>) {
+    fn begin(&self, attempt: AttemptId, call: ToolCallId, description: Option<String>) {
         let mut state = lock_state(&self.state);
         if state.snapshot.phase == ToolActivityPhase::Finished {
             return;
@@ -75,7 +75,7 @@ impl ActivitySession {
         if state.active_calls.contains_key(&call) {
             return;
         }
-        state.active_calls.insert(call, description);
+        state.active_calls.insert(call, description.clone());
         state.snapshot.active_call_count = state.active_calls.len();
         state.snapshot.description = if state.active_calls.len() == 1 {
             description
@@ -111,7 +111,7 @@ impl ActivitySession {
         }
         state.snapshot.active_call_count = state.active_calls.len();
         state.snapshot.description = if state.active_calls.len() == 1 {
-            state.active_calls.values().next().copied().flatten()
+            state.active_calls.values().next().cloned().flatten()
         } else {
             None
         };
@@ -231,7 +231,7 @@ impl ToolActivityRegistry {
         run: RunId,
         attempt: AttemptId,
         call: ToolCallId,
-        description: Option<&'static str>,
+        description: Option<String>,
     ) -> Option<ToolActivityGuard> {
         let session = self.session(run)?;
         session.begin(attempt, call, description);

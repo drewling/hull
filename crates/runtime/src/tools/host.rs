@@ -217,12 +217,16 @@ async fn execute(
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
 ) -> ToolOutcome {
-    let _activity = runtime.inner.tool_activity.begin(
-        context.run.run,
-        context.attempt,
-        call.id(),
-        crate::tool_activity::description(call.name()),
-    );
+    let _activity = if call.name() == "github_skill_install" {
+        None
+    } else {
+        runtime.inner.tool_activity.begin(
+            context.run.run,
+            context.attempt,
+            call.id(),
+            crate::tool_activity::description(call.name()).map(str::to_owned),
+        )
+    };
     match call.name() {
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
@@ -335,7 +339,14 @@ async fn execute(
         }
         "send_message" => super::messaging::send_message(runtime, context, call).await,
         "github_skill_install" => {
-            super::skill_install::dispatch(runtime, &context.run, call, cancellation).await
+            super::skill_install::dispatch(
+                runtime,
+                &context.run,
+                context.attempt,
+                call,
+                cancellation,
+            )
+            .await
         }
         "web_search" | "web_fetch" => {
             let Some(crate::ToolBackend::BuiltinWeb(tool)) = runtime

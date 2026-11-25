@@ -38,6 +38,11 @@ pub(super) struct SkillsView {
     refresh_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
+    agent_install_enabled: Option<bool>,
+    agent_install_error: Option<String>,
+    agent_install_retry: Option<bool>,
+    agent_install_busy: bool,
+    agent_install_read_task: Option<gpui::Task<()>>,
 }
 
 impl SkillsView {
@@ -65,7 +70,13 @@ impl SkillsView {
             refresh_task: None,
             detail: None,
             discover: None,
+            agent_install_enabled: None,
+            agent_install_error: None,
+            agent_install_retry: None,
+            agent_install_busy: false,
+            agent_install_read_task: None,
         };
+        view.refresh_agent_install_setting(cx);
         view.refresh(cx);
         view
     }
@@ -90,6 +101,7 @@ impl SkillsView {
         if let Some(discover) = &self.discover {
             discover.update(cx, |view, cx| view.set_context(data, project, cx));
         }
+        self.refresh_agent_install_setting(cx);
         self.refresh(cx);
         cx.notify();
     }
@@ -123,7 +135,7 @@ impl SkillsView {
         cx.notify();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_task.take();
         let Some(data) = self.data.clone() else {
             self.snapshot = None;
@@ -153,6 +165,83 @@ impl SkillsView {
             .ok();
         });
         self.refresh_task = Some(task);
+    }
+
+    fn refresh_agent_install_setting(&mut self, cx: &mut Context<Self>) {
+        self.agent_install_read_task.take();
+        let Some(data) = self.data.clone() else {
+            self.agent_install_enabled = None;
+            self.agent_install_error = None;
+            return;
+        };
+        if self.agent_install_busy {
+            return;
+        }
+        self.agent_install_enabled = None;
+        self.agent_install_error = None;
+        let task = cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(|runtime| async move {
+                    runtime.github_skill_agent_install_enabled().await
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.agent_install_read_task = None;
+                match result {
+                    Ok(enabled) => {
+                        view.agent_install_enabled = Some(enabled);
+                        view.agent_install_error = None;
+                    }
+                    Err(_) => {
+                        view.agent_install_enabled = None;
+                        view.agent_install_retry = None;
+                        view.agent_install_error = Some("Couldn’t load the setting.".into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.agent_install_read_task = Some(task);
+    }
+
+    fn set_agent_install_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.agent_install_busy {
+            return;
+        }
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        self.agent_install_read_task.take();
+        self.agent_install_busy = true;
+        self.agent_install_error = None;
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime
+                        .set_github_skill_agent_install_enabled(enabled)
+                        .await
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.agent_install_busy = false;
+                match result {
+                    Ok(()) => {
+                        view.agent_install_enabled = Some(enabled);
+                        view.agent_install_retry = None;
+                        view.agent_install_error = None;
+                    }
+                    Err(_) => {
+                        view.agent_install_retry = Some(enabled);
+                        view.agent_install_error = Some("Couldn’t save the setting.".into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn set_enabled(
