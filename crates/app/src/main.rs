@@ -257,7 +257,15 @@ fn open_main_window(
             shell
         },
     ) {
-        Ok((window, shell)) => Some((window, shell)),
+        Ok((window, shell)) => {
+            // Wake the platform frame source while startup waits for the runtime.
+            if let Err(error) = window.update(cx, |_, window, _| {
+                window.on_next_frame(|_, _| {});
+            }) {
+                tracing::debug!(%error, "initial Hull window closed before its first frame");
+            }
+            Some((window, shell))
+        }
         Err(error) => {
             tracing::error!(%error, "failed to open Hull window");
             cx.quit();

@@ -609,8 +609,6 @@ impl AppShell {
                 }
             })
             .ok();
-            // Wake a platform render loop that may have parked after the initial loading frame.
-            cx.refresh();
         }));
         cx.notify();
     }
