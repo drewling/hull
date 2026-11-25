@@ -148,8 +148,8 @@ impl TranscriptView {
             .iter()
             .position(|row| row_key(row) == key && row.message().role() == Role::User)
         {
-            self.list.pause_following_tail();
-            self.list.scroll_to_reveal_item(index);
+            let scroll_motion = self.scroll_motion.clone();
+            scroll_motion.reveal_item(self, index, cx);
             self.navigator.selection = Some(key);
             cx.notify();
         }
