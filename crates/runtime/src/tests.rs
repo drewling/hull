@@ -486,6 +486,17 @@ async fn built_in_tool_catalog_includes_host_and_project_tools_without_duplicate
     assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
+#[tokio::test]
+async fn malformed_optional_skill_setting_does_not_hide_other_builtin_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    std::fs::write(root.path().join("github-skill-agent-install.json"), b"{").unwrap();
+    let names = runtime.builtin_tool_names().await.unwrap();
+    assert!(names.iter().any(|name| name == "project.read_file"));
+    assert!(names.iter().any(|name| name == "todo"));
+    assert!(!names.iter().any(|name| name == "github_skill_install"));
+}
+
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,
