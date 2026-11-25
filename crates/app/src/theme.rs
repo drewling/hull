@@ -355,6 +355,8 @@ pub const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
 pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
+pub(crate) const STARTUP_DETAILS_ROW_WIDTH: f32 = 320.0;
+pub(crate) const STARTUP_DETAILS_WIDTH: f32 = 480.0;
 /// FigCraft bounds for a collapsed-success transcript tool row.
 pub(crate) const COLLAPSED_TOOL_ROW_MAX_WIDTH: f32 = 672.0;
 pub(crate) const NARROW_TOOL_ROW_MAX_WIDTH: f32 = 464.0;
