@@ -1,4 +1,4 @@
-use hull_core::{Actor, AwayIntervalId, CommandId, DecisionId, PresenceMode, ProjectId, SeatId};
+use hull_core::{Actor, AwayIntervalId, DecisionId, PresenceMode, ProjectId, SeatId};
 use hull_runtime::{DecisionReadContext, Runtime, SetPresenceInput, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
@@ -25,7 +25,6 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
 
     let interval = AwayIntervalId::new();
     let away = SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::Seat(SeatId::new()),
         expected_revision: initial.revision,
         mode: PresenceMode::Away,
@@ -44,7 +43,6 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
 
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Present,

@@ -43,7 +43,6 @@ pub struct AwayIntervalEnd {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetPresenceInput {
-    pub command_id: crate::CommandId,
     pub actor: Actor,
     pub expected_revision: AwayPolicyRevision,
     pub mode: PresenceMode,

@@ -61,7 +61,6 @@ fn prepare_transform(
     let store = Store::open(root.join("hull.sqlite")).unwrap();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
