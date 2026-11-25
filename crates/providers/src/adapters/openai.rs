@@ -276,7 +276,7 @@ impl Provider for OpenAiAdapter {
             .await?;
             let response = super::shared::checked_response(response, &cancellation).await?;
             let value = super::shared::response_json_bounded(response, &cancellation).await?;
-            Ok(parse_openai_native_results(&value, max_results))
+            parse_openai_native_results(&value, max_results)
         })
     }
 
@@ -431,9 +431,28 @@ impl Provider for OpenAiAdapter {
     }
 }
 
-fn parse_openai_native_results(value: &Value, max_results: usize) -> Vec<ProviderSearchResult> {
+fn parse_openai_native_results(
+    value: &Value,
+    max_results: usize,
+) -> Result<Vec<ProviderSearchResult>, ProviderError> {
+    if value
+        .pointer("/output")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("message"))
+        .flat_map(|item| {
+            item.get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        })
+        .any(|content| content.get("type").and_then(Value::as_str) == Some("refusal"))
+    {
+        return Err(ProviderError::Refused);
+    }
     let citations = openai_citations(value);
-    value
+    Ok(value
         .pointer("/output")
         .and_then(Value::as_array)
         .into_iter()
@@ -466,7 +485,7 @@ fn parse_openai_native_results(value: &Value, max_results: usize) -> Vec<Provide
             })
         })
         .take(max_results)
-        .collect()
+        .collect())
 }
 
 fn openai_citations(value: &Value) -> BTreeMap<String, (String, String)> {
@@ -526,6 +545,17 @@ mod native_search_tests {
     use serde_json::json;
 
     #[test]
+    fn native_search_refusal_is_not_an_empty_result() {
+        let response = json!({"output": [{"type": "message", "content": [
+            {"type": "refusal", "refusal": "Cannot help with that."}
+        ]}]});
+        assert!(matches!(
+            parse_openai_native_results(&response, 8),
+            Err(crate::ProviderError::Refused)
+        ));
+    }
+
+    #[test]
     fn native_sources_are_attributed_and_bounded() {
         let response = json!({
             "output": [{
@@ -543,7 +573,7 @@ mod native_search_tests {
             }]
         });
 
-        let results = parse_openai_native_results(&response, 2);
+        let results = parse_openai_native_results(&response, 2).unwrap();
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "First");

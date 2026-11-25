@@ -281,6 +281,7 @@ impl WebSearchTool {
                 }
                 Err(SearchFailure::Cancelled) => return Err(SearchFailure::Cancelled),
                 Err(SearchFailure::Deadline) => return Err(SearchFailure::Deadline),
+                Err(SearchFailure::Refused) => return Err(SearchFailure::Refused),
                 Err(SearchFailure::CredentialRejected) => state.attempts.push(SearchAttempt {
                     provider: provider.kind.label(),
                     reason: "credential_rejected",
@@ -348,6 +349,7 @@ impl WebSearchTool {
                 }
             }
             Err(ProviderError::Cancelled) => return Err(SearchFailure::Cancelled),
+            Err(ProviderError::Refused) => return Err(SearchFailure::Refused),
             Err(error) => {
                 if let Some(delay) = provider_rate_limit_delay(&error) {
                     self.set_cooldown(provider, delay).await;
@@ -536,6 +538,10 @@ impl WebSearchTool {
                     Err(_) => Err(ToolFailure),
                 },
                 Err(SearchFailure::Cancelled) => Ok(ToolOutcome::Cancelled),
+                Err(SearchFailure::Refused) => Ok(tool_error(
+                    "provider_refused",
+                    "The web search provider refused this request.",
+                )),
                 Err(SearchFailure::Deadline) => Ok(tool_error(
                     "deadline_exceeded",
                     "Web search exceeded its time limit.",
@@ -581,6 +587,7 @@ impl RuntimeTool for WebSearchTool {
 
 #[derive(Clone, Copy)]
 enum SearchFailure {
+    Refused,
     Cancelled,
     Deadline,
     RateLimited(Duration),
