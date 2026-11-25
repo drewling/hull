@@ -5,7 +5,7 @@ clippy:disallowed_methods 22
 clippy:fn_params_excessive_bools 38
 clippy:indexing_slicing 143
 clippy:struct_excessive_bools 17
-clippy:too_many_arguments 117
+clippy:too_many_arguments 116
 clippy:too_many_lines 304
 command_id_new 97
 const_max 83
