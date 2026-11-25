@@ -106,6 +106,27 @@ fn model_budget_uses_published_limits_and_explicit_unknown_fallback() {
     assert_eq!(unknown.max_output, 20_000);
 }
 
+#[test]
+fn summary_request_includes_user_images() {
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/image").unwrap(),
+        content_hash: hull_core::ContentHash::sha256(b"image"),
+        media_type: Some("image/png".into()),
+        integrity_commitment: None,
+    };
+    let history = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Image {
+            artifact: artifact.clone(),
+        }],
+    )];
+    let request = super::build_summary_request(&history, None).unwrap();
+    assert!(request.iter().flat_map(Message::content).any(
+        |block| matches!(block, ContentBlock::Image { artifact: found } if found == &artifact)
+    ));
+}
+
 #[tokio::test]
 async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
     let history = (0..8)
@@ -121,6 +142,7 @@ async fn split_uses_provider_count_and_keeps_recent_history_under_target() {
                 tools: Vec::new(),
                 max_output_tokens: None,
                 effort: None,
+                images: Vec::new(),
             },
             protected_context: vec![text_message("system")],
             history: history.clone(),
@@ -151,6 +173,7 @@ async fn cancellation_interrupts_provider_preflight_promptly() {
             tools: Vec::new(),
             max_output_tokens: None,
             effort: None,
+            images: Vec::new(),
         },
         cancellation.clone(),
     );
