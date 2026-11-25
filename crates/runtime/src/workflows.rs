@@ -24,7 +24,6 @@ impl Runtime {
         task: TaskId,
         actor: hull_core::Actor,
     ) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| store.accept_task(task, actor))
             .await
     }
@@ -34,7 +33,6 @@ impl Runtime {
     /// # Errors
     /// Returns an error if the runtime is shutting down or the store rejects the work.
     pub async fn create_work(&self, input: hull_core::CreateWorkInput) -> Result<(), RuntimeError> {
-        let _operation = self.begin_public_operation()?;
         let project = input.scope.project();
         self.store_change(Some(project), None, move |store| store.create_work(input))
             .await?;
