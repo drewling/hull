@@ -352,6 +352,67 @@ fn host_question_runtime(
     .unwrap()
 }
 
+#[tokio::test]
+async fn hull_prompt_is_sent_but_not_saved_across_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        text_turn("First answer"),
+        text_turn("Second answer"),
+    ]));
+    for (index, text) in ["First question", "Continue"].iter().enumerate() {
+        let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test");
+        let run = RunId::new();
+        runtime
+            .send_to_seat_with_cancellation(
+                DeliverSeatMessageInput {
+                    seat: runtime.hull_seat_id(),
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: (*text).into(),
+                        }],
+                    ),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: RouteId::from("prompt-test"),
+                        max_output_tokens: None,
+                    },
+                },
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+            .wait_for_completion()
+            .await
+            .unwrap();
+        let transcript = runtime
+            .transcript_content_page(None, run, None, 100, 65536)
+            .await
+            .unwrap();
+        assert!(
+            !transcript
+                .blocks
+                .iter()
+                .any(|block| hull_runtime::is_default_seat_system_message(&block.message))
+        );
+        provider.requests(|requests| {
+            let messages = &requests[index].messages;
+            assert!(
+                messages
+                    .iter()
+                    .any(hull_runtime::is_default_seat_system_message)
+            );
+            if index == 1 {
+                assert!(format!("{messages:?}").contains("First answer"));
+            }
+        });
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        drop(runtime);
+    }
+}
+
 async fn set_host_presence(runtime: &Runtime, interval: AwayIntervalId, mode: PresenceMode) {
     let policy = runtime.away_policy().await.unwrap();
     runtime

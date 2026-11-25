@@ -572,17 +572,6 @@ impl Runtime {
                 }
             }
             if completed
-                && !was_cancelled
-                && finalization_error.is_none()
-                && let Err(error) = self
-                    .persist_transcript(run, attempt, default_system_message.clone())
-                    .await
-            {
-                completed = false;
-                finalization_error = Some(error);
-            }
-
-            if completed
                 && finalization_error.is_none()
                 && !was_cancelled
                 && !max_turns_stop_requested
