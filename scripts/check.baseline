@@ -4,7 +4,6 @@ app_store_types 7
 clippy:disallowed_methods 20
 clippy:fn_params_excessive_bools 37
 clippy:indexing_slicing 140
-clippy:needless_pass_by_value 1
 clippy:struct_excessive_bools 16
 clippy:too_many_arguments 115
 clippy:too_many_lines 302

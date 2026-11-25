@@ -397,7 +397,7 @@ fn render_row(
         );
     }
     controls = controls.child(render_shortcut_chip(
-        ShortcutChip {
+        &ShortcutChip {
             binding,
             display: &display,
             keystroke: keystroke.as_ref(),
@@ -497,8 +497,8 @@ fn render_conflict_detail(
         .child(format!("Conflict with {other_label}. {winner} wins."))
 }
 
-fn render_shortcut_chip(chip: ShortcutChip<'_, '_>, cx: &gpui::App) -> impl IntoElement + use<> {
-    let button = render_shortcut_button(&chip, cx);
+fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl IntoElement + use<> {
+    let button = render_shortcut_button(chip, cx);
     let button = if let Some(chip_focus) = chip.focus.chip {
         crate::theme::focus_ring(button, chip_focus, chip.focus.window, cx).into_any_element()
     } else {
