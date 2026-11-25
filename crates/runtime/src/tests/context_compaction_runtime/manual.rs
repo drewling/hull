@@ -168,7 +168,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         .await
         .unwrap();
     let input = CompactContextInput {
-        command_id: CommandId::new(),
         project,
         seat,
         route: RouteId::from("scripted-route"),
@@ -349,7 +348,6 @@ async fn explicit_compaction_saves_summary_and_clear_preserves_transcript() {
         durable_transcript
     );
     let compact_after_clear = CompactContextInput {
-        command_id: CommandId::new(),
         project,
         seat,
         route: RouteId::from("scripted-route"),
@@ -465,7 +463,6 @@ async fn compaction_rejects_provider_output_over_byte_limit_without_cancelling_c
     let cancellation = CancellationToken::new();
     let result = runtime
         .compact_context(CompactContextInput {
-            command_id: CommandId::new(),
             project,
             seat,
             route: RouteId::from("scripted-route"),

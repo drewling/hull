@@ -1,6 +1,6 @@
 use super::*;
 use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
-use hull_core::{Actor, AnswerOrigin, AwayIntervalId, CommandId, PresenceMode, SetPresenceInput};
+use hull_core::{Actor, AnswerOrigin, AwayIntervalId, PresenceMode, SetPresenceInput};
 use hull_runtime::{DecisionInboxFilter, DecisionReadContext, ShutdownMode};
 
 #[gpui::test]
@@ -23,7 +23,6 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         let policy = runtime.away_policy().await.unwrap();
         runtime
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::System,
                 expected_revision: policy.revision,
                 mode: PresenceMode::Away,

@@ -8,7 +8,7 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
     fixture.executor.block_on(async {
         let mut started = fixture
             .data
-            .start_work(fixture.plan(authored))
+            .start_work_with_progress(fixture.plan(authored), None)
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
@@ -23,7 +23,10 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
         let mut competing_plan = fixture.plan("A second prompt");
         competing_plan.create.task = TaskId::new();
         competing_plan.explicit_seat = Some(fixture.owner);
-        let competing_start = fixture.data.start_work(competing_plan).await;
+        let competing_start = fixture
+            .data
+            .start_work_with_progress(competing_plan, None)
+            .await;
         assert!(matches!(
             competing_start,
             Err(error) if error.to_string().contains("A seat could not be prepared")

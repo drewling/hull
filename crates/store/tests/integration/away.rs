@@ -1,7 +1,6 @@
 use hull_core::{
     Actor, AwayBriefingInput, AwayBriefingPageInput, AwayIntervalId, AwayPolicy,
-    AwayPolicyRevision, BriefingKind, CommandId, PresenceMode, ProjectId, SeatId, SetPresenceInput,
-    TaskId,
+    AwayPolicyRevision, BriefingKind, PresenceMode, ProjectId, SeatId, SetPresenceInput, TaskId,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -29,7 +28,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(initial, AwayPolicy::default());
     let interval = AwayIntervalId::new();
     let start = SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::User,
         expected_revision: AwayPolicyRevision::FIRST,
         mode: PresenceMode::Away,
@@ -42,7 +40,6 @@ fn public_store_presence_is_revisioned_and_durable() {
 
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(2).unwrap(),
             mode: PresenceMode::Away,
@@ -51,7 +48,6 @@ fn public_store_presence_is_revisioned_and_durable() {
         .unwrap();
     assert!(matches!(
         store.set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(2).unwrap(),
             mode: PresenceMode::Away,
@@ -61,7 +57,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::System,
             expected_revision: AwayPolicyRevision::new(2).unwrap(),
             mode: PresenceMode::Present,
@@ -71,7 +66,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Present,
@@ -81,7 +75,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     ));
 
     let close = SetPresenceInput {
-        command_id: CommandId::new(),
         actor: Actor::User,
         expected_revision: AwayPolicyRevision::new(2).unwrap(),
         mode: PresenceMode::Present,
@@ -104,7 +97,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     );
     assert!(matches!(
         store.set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(3).unwrap(),
             mode: PresenceMode::Present,
@@ -120,7 +112,6 @@ fn public_store_presence_is_revisioned_and_durable() {
     assert_eq!(saved, returned_interval);
     assert!(matches!(
         reopened.set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::new(3).unwrap(),
             mode: PresenceMode::Away,
@@ -161,7 +152,6 @@ fn returned_briefing_keeps_the_blocker_captured_at_interval_start() {
     for (expected_revision, mode) in [(1, PresenceMode::Away), (2, PresenceMode::Present)] {
         store
             .set_presence(SetPresenceInput {
-                command_id: CommandId::new(),
                 actor: Actor::User,
                 expected_revision: AwayPolicyRevision::new(expected_revision).unwrap(),
                 mode,
@@ -227,7 +217,6 @@ fn away_mode_and_briefing_include_more_than_500_blocked_tasks() {
     let interval = AwayIntervalId::new();
     store
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,

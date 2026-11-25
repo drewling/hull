@@ -14,7 +14,6 @@ async fn answered_host_wake(runtime: &Runtime) -> hull_runtime::WakeIntent {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: SeatId::HULL_LEAD,
                 message: Message::new(
                     MessageId::new(),

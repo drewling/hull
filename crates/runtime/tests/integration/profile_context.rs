@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    Actor, AwayIntervalId, CommandId, ContentBlock, Message, MessageId, PresenceMode, ProjectId,
-    Role, RunId, Scope, SeatId, SetPresenceInput, TaskId,
+    Actor, AwayIntervalId, ContentBlock, Message, MessageId, PresenceMode, ProjectId, Role, RunId,
+    Scope, SeatId, SetPresenceInput, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -68,7 +68,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -88,7 +87,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {
@@ -129,7 +127,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Present,
@@ -140,7 +137,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {
@@ -165,7 +161,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
-            command_id: CommandId::new(),
             actor: Actor::User,
             expected_revision: policy.revision,
             mode: PresenceMode::Away,
@@ -176,7 +171,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat: runtime.hull_seat_id(),
                 message: message(),
                 execution: SeatMessageExecution {

@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    ToolOutcome,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -38,7 +37,6 @@ fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
 
 fn input(runtime: &Runtime, text: &str, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat: runtime.hull_seat_id(),
         message: Message::new(
             MessageId::new(),

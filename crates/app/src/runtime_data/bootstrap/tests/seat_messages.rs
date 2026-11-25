@@ -95,7 +95,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
         let authored_context = "Earlier grocery planning details. ".repeat(1_000);
         let started = fixture
             .data
-            .start_work(fixture.plan(&authored_context))
+            .start_work_with_progress(fixture.plan(&authored_context), None)
             .await
             .expect("New Work starts through the app facade");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
@@ -190,7 +190,7 @@ fn app_accepts_followup_and_compacts_completed_new_work() {
 }
 
 #[test]
-fn compaction_failure_keeps_uncertain_outcome_guidance() {
+fn compaction_failure_reports_the_actual_error() {
     let fixture = ComposerStartFixture::new();
     fixture
         .executor
@@ -222,13 +222,7 @@ fn compaction_failure_keeps_uncertain_outcome_guidance() {
         .unwrap();
 
     match result {
-        Err(error) => assert!(
-            error.contains("Compaction failed for")
-                && error.contains("The provider may have received the request")
-                && error.contains("the summary may already be saved")
-                && !error.contains("checkpoint receipt"),
-            "unexpected compaction error: {error}"
-        ),
+        Err(error) => assert_eq!(error, "Compaction failed: run does not exist"),
         Ok(_) => panic!("/compact should reach the local compaction handler"),
     }
 }
@@ -343,7 +337,7 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
     fixture.executor.block_on(async {
         let initial = fixture
             .data
-            .start_work(fixture.plan("Create a task for the follow-up"))
+            .start_work_with_progress(fixture.plan("Create a task for the follow-up"), None)
             .await
             .expect("the initial work starts");
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())

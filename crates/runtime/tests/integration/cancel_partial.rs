@@ -1,4 +1,4 @@
-use hull_core::{CommandId, ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId};
+use hull_core::{ContentBlock, Message, MessageId, Role, RunId, RunState, SeatId};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
@@ -44,7 +44,6 @@ fn runtime_with_gate(
 
 fn message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat,
         message: Message::new(
             MessageId::new(),
