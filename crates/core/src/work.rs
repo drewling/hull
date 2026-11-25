@@ -207,7 +207,7 @@ pub struct WorkEvidenceArtifactSelection {
     pub evidence_index: u64,
 }
 
-/// Authenticated continuation for one selected work-evidence artifact.
+/// Continuation for one selected work-evidence artifact.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkEvidenceArtifactCursor {
@@ -216,7 +216,6 @@ pub struct WorkEvidenceArtifactCursor {
     pub byte_offset: u64,
     pub artifact_content_hash: ContentHash,
     pub merkle_root: ContentHash,
-    pub mac: String,
 }
 
 /// One bounded page of a proof-verified work-evidence artifact.
@@ -238,10 +237,6 @@ pub enum WorkEvidenceArtifactUnavailableReason {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Keep bounded pages inline instead of allocating for every successful artifact read."
-)]
 pub enum WorkEvidenceArtifactRead {
     Page(WorkEvidenceArtifactPage),
     Unavailable(WorkEvidenceArtifactUnavailableReason),
