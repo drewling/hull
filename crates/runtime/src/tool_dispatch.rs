@@ -168,7 +168,8 @@ impl Runtime {
             })
         };
         let stored_root = if root_independent_file_tool
-            && (targeted_project.is_some() || call.name() == "project.write_file")
+            && (targeted_project.is_some()
+                || matches!(call.name(), "project.read_file" | "project.write_file"))
         {
             Some(self.project_roster_internal(project, 1).await?.project.root)
         } else {
@@ -274,19 +275,21 @@ impl Runtime {
         let project_root = match bound_project_root.as_ref() {
             Some(root) => root.path().to_path_buf(),
             None => match &registration.backend {
-                ToolBackend::ProjectFileRead { root, .. }
-                | ToolBackend::ProjectEdit { root, .. }
+                ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. } => root.clone(),
-                ToolBackend::Host(_) if call.name() == "project.write_file" => stored_root
-                    .clone()
-                    .ok_or(RuntimeError::ProjectRootChanged)?,
+                ToolBackend::Host(_)
+                    if matches!(call.name(), "project.read_file" | "project.write_file") =>
+                {
+                    stored_root
+                        .clone()
+                        .ok_or(RuntimeError::ProjectRootChanged)?
+                }
                 _ => return Err(RuntimeError::ProjectRootChanged),
             },
         };
         if bound_project_root.is_some() {
             match &mut registration.backend {
-                ToolBackend::ProjectFileRead { root, .. }
-                | ToolBackend::ProjectEdit { root, .. }
+                ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
                 ToolBackend::Skill {
                     project_root: root, ..
@@ -355,10 +358,13 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !(matches!(&registration.backend, ToolBackend::ProjectFileRead { project: registered, .. } | ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
+                && !(matches!(&registration.backend, ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
                     || (matches!(
                         call.name(),
-                        "project.glob" | "project.grep" | "project.write_file"
+                        "project.glob"
+                            | "project.grep"
+                            | "project.read_file"
+                            | "project.write_file"
                     ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
                     || matches!(&registration.backend, ToolBackend::ProjectShell)))
         {
@@ -415,7 +421,7 @@ impl Runtime {
         } else {
             let description = if !matches!(
                 call.name(),
-                "project.glob" | "project.grep" | "project.write_file"
+                "project.glob" | "project.grep" | "project.read_file" | "project.write_file"
             ) && matches!(
                 &registration.backend,
                 ToolBackend::Host(_)
@@ -437,24 +443,6 @@ impl Runtime {
         tool_execution_context.project_root = Some(project_root.clone());
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::ProjectFileRead { project, root } = &registration.backend {
-            match self
-                .project_file_read(
-                    (*project, targeted_project.is_some()),
-                    root.clone(),
-                    context,
-                    tool_round,
-                    &call,
-                    cancellation,
-                )
-                .await
-            {
-                Ok(outcome) => outcome,
-                Err(_) => ToolOutcome::Error {
-                    code: "file_read_failed".into(),
-                    message: "project file could not be read".into(),
-                },
-            }
         } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
             project_edit::edit(
                 self,
