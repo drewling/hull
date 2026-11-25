@@ -406,7 +406,7 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
                 ..Default::default()
             }
         ),
-        Err(StoreError::WorkExecutionInputChanged)
+        Err(StoreError::RevisionConflict)
     ));
     assert_eq!(
         store.pending_messages(Some(project)).unwrap(),
