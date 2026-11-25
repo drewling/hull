@@ -543,7 +543,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - [x] Cold launch to first usable frame: five scratch launches of `e2e3b042` had a tracing-span median of 882.671ms, all under 2s; Welcome was observed without resizing. No startup stall was observed in this batch; the earlier intermittent stall's cause remains unknown.
 - [x] Per-seat RSS is no worse than the baseline of about 267 KiB per added seat plus 20%: `5139f930` measured 64.0 KiB at 5 and 56.4 KiB at 20 seats against a 320.4 KiB limit.
 - [x] Idle CPU is near zero: five-sample medians at 1, 5 and 20 seats were 0.397%, 0.394% and 0.396% on `5139f930`.
-- [ ] No 250ms polling (P2-13). A source grep found `wait_for_project_event_retry` in the sidebar refresh retry loop; see the associated PR.
+- [x] No 250ms polling (P2-13). Removed `wait_for_project_event_retry` and its sidebar refresh loop; source grep confirms no production 250ms polling.
 - [ ] `transcript_page`, away state and chat history load in under 20ms at 50k events. No store call holds the mutex over 100ms in debug (P2-03, P2-04).
 - [ ] Per-tool-call overhead has no extra DB round trips.
 
