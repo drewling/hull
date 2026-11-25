@@ -14,9 +14,6 @@ impl Runtime {
         changed: &Notify,
         stop: &CancellationToken,
     ) {
-        let Ok(_operation) = self.begin_public_operation() else {
-            return;
-        };
         let Ok(profile) = self.store_call(|store| store.user_profile()).await else {
             return;
         };
