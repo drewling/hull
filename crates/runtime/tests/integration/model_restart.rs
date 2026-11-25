@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
+    Scope, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision, TaskId,
 };
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -197,7 +197,6 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
 
 fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat,
         message: Message::new(
             MessageId::new(),
@@ -519,7 +518,6 @@ fn sentinel_message(
     run: RunId,
 ) -> DeliverSeatMessageInput {
     DeliverSeatMessageInput {
-        command_id: CommandId::new(),
         seat,
         message: Message::new(
             MessageId::new(),
@@ -1164,7 +1162,6 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
     let queued = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                command_id: CommandId::new(),
                 seat,
                 message: Message::new(
                     MessageId::new(),

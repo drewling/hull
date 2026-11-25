@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
-    ToolOutcome,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId, ToolOutcome,
 };
 use hull_providers::{ProviderId, ProviderSearchResult, Route, RouteId};
 use hull_runtime::{
@@ -190,7 +189,6 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
         runtime
             .send_to_seat_with_cancellation(
                 DeliverSeatMessageInput {
-                    command_id: CommandId::new(),
                     seat: target,
                     message: Message::new(
                         MessageId::new(),
