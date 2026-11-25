@@ -23,12 +23,6 @@ impl super::SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if super::unknown_run_blocks_send(&self.current_run) {
-            if let Some(refresh) = &self.refresh_project_home {
-                refresh(&gpui::ClickEvent::default(), window, cx);
-            }
-            return;
-        }
         let Some(action) = self
             .provider_recovery
             .as_ref()

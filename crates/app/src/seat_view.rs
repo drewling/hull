@@ -91,14 +91,6 @@ struct PendingSentDraft {
     previous_failures: Vec<RunId>,
 }
 
-fn unknown_run_send_message(seat_name: &str) -> String {
-    format!("Can't tell if {seat_name} is busy right now. Sending is paused.")
-}
-
-fn unknown_run_blocks_send(current_run: &Result<Option<RunId>, ViewError>) -> bool {
-    matches!(current_run, Err(ViewError::Unknown))
-}
-
 pub(crate) enum SeatViewEvent {
     OpenFolder,
 }

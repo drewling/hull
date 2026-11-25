@@ -5,9 +5,7 @@ use hull_core::RunId;
 
 use crate::runtime_data::PendingAttachment;
 
-use super::{
-    MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget, unknown_run_blocks_send,
-};
+use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
 impl SeatView {
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
@@ -29,10 +27,6 @@ impl SeatView {
         }
         if let Some(reason) = self.schedule_block_reason() {
             self.composer_error = Some(reason.to_owned());
-            cx.notify();
-            return;
-        }
-        if unknown_run_blocks_send(&self.current_run) {
             cx.notify();
             return;
         }
