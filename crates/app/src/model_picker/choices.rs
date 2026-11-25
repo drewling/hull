@@ -100,13 +100,7 @@ fn retain_latest_models(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let selected_route = match selected {
-        Some(SeatModelTarget::Explicit(route)) => Some(route.route_id.as_str()),
-        Some(SeatModelTarget::HostDefault) => {
-            settings.default_route.as_ref().map(|route| route.as_str())
-        }
-        None => None,
-    };
+    let selected_route = selected_route_id(settings, selected);
     let mut pending_heading = None;
     choices.retain_mut(|choice| {
         let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route))) if Some(route.route_id.as_str()) == selected_route);
@@ -202,14 +196,21 @@ fn annotate_choices(
 /// Label of the saved row whose route no longer exists. The menu keys its non-interactive block on it.
 pub(crate) const REMOVED_MODEL_LABEL: &str = "Removed model";
 
+fn selected_route_id<'a>(
+    settings: &'a HostProviderRouteSettings,
+    selected: Option<&'a SeatModelTarget>,
+) -> Option<&'a str> {
+    match selected? {
+        SeatModelTarget::Explicit(route) => Some(route.route_id.as_str()),
+        SeatModelTarget::HostDefault => settings.default_route.as_ref().map(|route| route.as_str()),
+    }
+}
+
 fn selected_discovered_identity(
     settings: &HostProviderRouteSettings,
     selected: &SeatModelTarget,
 ) -> Option<ModelIdentity> {
-    let route_id = match selected {
-        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
-        SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
-    };
+    let route_id = selected_route_id(settings, Some(selected))?;
     let route = settings
         .route_summaries
         .iter()
@@ -255,21 +256,12 @@ fn disconnected_action(
     if !include_catalog || settings.provider_config_unavailable {
         return None;
     }
-    let selected_route_is_present = match selected {
-        Some(SeatModelTarget::Explicit(saved)) => settings
+    let selected_route_is_present = selected_route_id(settings, selected).is_some_and(|id| {
+        settings
             .route_summaries
             .iter()
-            .any(|route| route.id.as_str() == saved.route_id),
-        Some(SeatModelTarget::HostDefault) => {
-            settings.default_route.as_ref().is_some_and(|default| {
-                settings
-                    .route_summaries
-                    .iter()
-                    .any(|route| &route.id == default)
-            })
-        }
-        None => false,
-    };
+            .any(|route| route.id.as_str() == id)
+    });
     if matches!(selected, Some(SeatModelTarget::Explicit(_))) && !selected_route_is_present {
         return None;
     }
@@ -320,13 +312,7 @@ fn provider_choices(
         let disconnected = include_catalog && signed_out(&routes);
         let mut group_index = 0;
         for route in routes {
-            let saved = match selected {
-                Some(SeatModelTarget::Explicit(saved)) => saved.route_id == route.id.as_str(),
-                Some(SeatModelTarget::HostDefault) => {
-                    settings.default_route.as_ref() == Some(&route.id)
-                }
-                None => false,
-            };
+            let saved = selected_route_id(settings, selected) == Some(route.id.as_str());
             if disconnected && !saved {
                 continue;
             }
