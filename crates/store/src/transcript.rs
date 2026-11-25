@@ -12,7 +12,7 @@ impl Store {
     /// Store assigns the next sequence.
     ///
     /// # Errors
-    /// Returns `RunNotFound` for a missing run, `AttemptNotFound` for a missing attempt,
+    /// Returns `RunNotFound` for a missing run, `InvalidTransition` for a missing attempt,
     /// `WrongOwner` when the run owner does not match the run context, or a persistence error.
     pub fn append_transcript(
         &self,
@@ -135,7 +135,7 @@ fn validate_transcript_attempt(
     is_cancellation_followup: bool,
 ) -> Result<(), StoreError> {
     if attempt > record.attempt {
-        return Err(StoreError::AttemptNotFound);
+        return Err(StoreError::InvalidTransition);
     }
     let allowed = match record.state {
         RunState::Running => attempt == record.attempt,
