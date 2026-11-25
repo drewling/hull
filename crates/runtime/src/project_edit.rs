@@ -6,7 +6,7 @@ use hull_core::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     ops::Range,
@@ -19,8 +19,7 @@ type ReadReceiptKey = (ProjectId, SeatId, RunId, u64, String);
 
 #[derive(Default)]
 pub(super) struct ReadLedger {
-    receipts: HashMap<ReadReceiptKey, ReadReceipt>,
-    insertion_order: VecDeque<ReadReceiptKey>,
+    receipts: VecDeque<(ReadReceiptKey, ReadReceipt)>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -32,16 +31,10 @@ pub(super) struct ReadReceipt {
 
 impl ReadLedger {
     fn record(&mut self, key: ReadReceiptKey, receipt: ReadReceipt) {
-        if let Some(index) = self.insertion_order.iter().position(|saved| saved == &key) {
-            self.insertion_order.remove(index);
-        }
-        self.receipts.insert(key.clone(), receipt);
-        self.insertion_order.push_back(key);
-        while self.receipts.len() > MAX_READ_LEDGER_ENTRIES {
-            let Some(oldest) = self.insertion_order.pop_front() else {
-                break;
-            };
-            self.receipts.remove(&oldest);
+        self.receipts.retain(|(saved, _)| saved != &key);
+        self.receipts.push_back((key, receipt));
+        if self.receipts.len() > MAX_READ_LEDGER_ENTRIES {
+            self.receipts.pop_front();
         }
     }
 
@@ -53,35 +46,30 @@ impl ReadLedger {
         edit_round: u64,
         path: &str,
     ) -> Option<ReadReceipt> {
-        let eligible_key = self
+        let eligible_index = self
             .receipts
-            .keys()
-            .filter(|key| {
+            .iter()
+            .enumerate()
+            .filter(|(_, (key, _))| {
                 key.0 == project
                     && key.1 == seat
                     && key.2 == run
                     && key.3 < edit_round
                     && key.4 == path
             })
-            .max_by_key(|key| key.3)
-            .cloned();
-        let eligible = eligible_key
-            .as_ref()
-            .and_then(|key| self.receipts.remove(key));
+            .max_by_key(|(_, (key, _))| key.3)
+            .map(|(index, _)| index);
+        let eligible = eligible_index
+            .and_then(|index| self.receipts.remove(index))
+            .map(|(_, receipt)| receipt);
         self.remove_path_receipts(project, seat, run, path);
         eligible
     }
 
     fn remove_path_receipts(&mut self, project: ProjectId, seat: SeatId, run: RunId, path: &str) {
-        self.receipts
-            .retain(|(saved_project, saved_seat, saved_run, _, saved_path), _| {
-                !(*saved_project == project
-                    && *saved_seat == seat
-                    && *saved_run == run
-                    && saved_path == path)
-            });
-        self.insertion_order
-            .retain(|key| !(key.0 == project && key.1 == seat && key.2 == run && key.4 == path));
+        self.receipts.retain(|(key, _)| {
+            !(key.0 == project && key.1 == seat && key.2 == run && key.4 == path)
+        });
     }
 }
 
@@ -723,6 +711,14 @@ mod tests {
             },
         );
 
+        ledger.record(
+            (project, seat, run, 5, "src/lib.rs".to_owned()),
+            ReadReceipt {
+                hash: ContentHash::sha256(b"later"),
+                page_range: None,
+                identity: identity(),
+            },
+        );
         assert!(
             ledger
                 .take_for_edit(project, seat, other_run, 2, "src/lib.rs")
