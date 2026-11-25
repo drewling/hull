@@ -61,7 +61,7 @@ pub use decision::{
     DecisionRecord, StopRunWithDecisionInput,
 };
 pub use generation_admission::{
-    GenerateAdmission, GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
+    GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
 };
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,

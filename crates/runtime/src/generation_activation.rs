@@ -5,7 +5,6 @@ use crate::{
 };
 use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
-use hull_store::GenerateAdmission;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct GenerationActivation {
@@ -58,7 +57,7 @@ pub(super) fn activate_prepared(
         fallbacks,
         ..
     } = prepared_routes;
-    let GenerateAdmission { context } = admission;
+    let context = admission;
     let run = context.run;
     let owner = context.owner;
     let default_system_message = default_system_message(if scope.is_some() {
