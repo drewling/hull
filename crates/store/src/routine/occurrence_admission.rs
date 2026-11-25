@@ -211,12 +211,10 @@ impl Store {
             advanced.next_due.clone_from(&input.following_due);
             validate_routine_definition(&advanced)?;
             let updated = transaction.execute(
-                "UPDATE routines SET definition_json=?4,updated_at=?5
-                 WHERE project_id=?1 AND routine_id=?2 AND revision=?3 AND deleted_at IS NULL",
+                "UPDATE routines SET definition_json=?3,updated_at=?4 WHERE project_id=?1 AND routine_id=?2",
                 params![
                     project.to_string(),
                     input.routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&advanced)?,
                     timestamp_text(input.scheduled_at),
                 ],
