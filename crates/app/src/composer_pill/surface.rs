@@ -62,6 +62,27 @@ impl Composer {
     ) -> Option<AnyElement> {
         let name = self.status.attachment_name.clone()?;
         let theme = cx.hull_theme();
+        let chip = self.attachment_chip(name, window, cx);
+        let disclosure = div()
+            .id(format!("{}.attachment-disclosure", self.config.id_prefix))
+            .text_size(px(LABEL_SIZE))
+            .text_color(theme.text_muted)
+            .child("The full text is sent to your provider and saved in this chat when you send.")
+            .test_support();
+        Some(
+            div()
+                .id(format!("{}.attachment-tray", self.config.id_prefix))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(chip)
+                .child(disclosure)
+                .into_any_element(),
+        )
+    }
+
+    fn attachment_chip(&self, name: String, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.hull_theme();
         let id = format!("{}.attachment-remove", self.config.id_prefix);
         let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
         let click_handler = listener.clone();
@@ -96,7 +117,7 @@ impl Composer {
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
             .child(name.clone())
             .test_support();
-        let chip = div()
+        div()
             .id(format!("{}.attachment-chip", self.config.id_prefix))
             .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
             .h(px(super::COMPOSER_ACTION_SIZE))
@@ -111,23 +132,8 @@ impl Composer {
             .aria_label(format!("Attached file: {name}"))
             .child(Icon::new(IconName::FileText).with_size(px(INLINE_ICON_SIZE)))
             .child(label)
-            .child(remove);
-        let disclosure = div()
-            .id(format!("{}.attachment-disclosure", self.config.id_prefix))
-            .text_size(px(LABEL_SIZE))
-            .text_color(theme.text_muted)
-            .child("The full text is sent to your provider and saved in this chat when you send.")
-            .test_support();
-        Some(
-            div()
-                .id(format!("{}.attachment-tray", self.config.id_prefix))
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .child(chip)
-                .child(disclosure)
-                .into_any_element(),
-        )
+            .child(remove)
+            .into_any_element()
     }
 
     pub(super) fn attachment_error_element(

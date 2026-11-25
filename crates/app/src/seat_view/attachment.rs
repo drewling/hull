@@ -161,28 +161,36 @@ impl SeatView {
                 if view.target != target {
                     return;
                 }
-                view.attachment_task = None;
-                match result {
-                    Ok(attachment) => {
-                        let attachment = Arc::new(attachment);
-                        view.data.composer_attachments().set(
-                            target.project,
-                            target.seat,
-                            attachment.clone(),
-                        );
-                        view.attachment = Some(attachment);
-                        view.attachment_error = None;
-                        view.attachment_error_retry = false;
-                    }
-                    Err(error) => {
-                        view.attachment_error = Some(error.message().to_owned());
-                        view.attachment_error_retry = false;
-                    }
-                }
-                cx.notify();
+                view.finish_attachment_read(result, cx);
             })
             .ok();
         }));
+        cx.notify();
+    }
+
+    fn finish_attachment_read(
+        &mut self,
+        result: Result<PendingAttachment, AttachmentError>,
+        cx: &mut Context<Self>,
+    ) {
+        self.attachment_task = None;
+        match result {
+            Ok(attachment) => {
+                let attachment = Arc::new(attachment);
+                self.data.composer_attachments().set(
+                    self.target.project,
+                    self.target.seat,
+                    attachment.clone(),
+                );
+                self.attachment = Some(attachment);
+                self.attachment_error = None;
+                self.attachment_error_retry = false;
+            }
+            Err(error) => {
+                self.attachment_error = Some(error.message().to_owned());
+                self.attachment_error_retry = false;
+            }
+        }
         cx.notify();
     }
 

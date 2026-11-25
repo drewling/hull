@@ -29,12 +29,8 @@ fn press(window: &mut gpui::VisualTestContext, key: &str) {
     window.run_until_parked();
 }
 
-#[gpui::test]
-fn the_microphone_without_a_model_follows_attach_file_in_tab_order_and_opens_voice_settings(
-    test_cx: &mut TestAppContext,
-) {
-    test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+impl Harness {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| TextareaState::new(window, cx));
         let (dictation, _microphone) = recording_fixture(editor.clone(), window, cx);
         dictation.update(cx, |dictation, _| dictation.model_missing = true);
@@ -58,12 +54,20 @@ fn the_microphone_without_a_model_follows_attach_file_in_tab_order_and_opens_voi
                 cx,
             )
         });
-        Harness {
+        Self {
             composer,
             editor,
             opened_voice_settings: false,
         }
-    });
+    }
+}
+
+#[gpui::test]
+fn the_microphone_without_a_model_follows_attach_file_in_tab_order_and_opens_voice_settings(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(Harness::new);
     window.update(|window, cx| {
         harness
             .read(cx)
