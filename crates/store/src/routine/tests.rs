@@ -90,7 +90,6 @@ fn fixture() -> Fixture {
         result: None,
     };
     let input = RunRoutineNowInput {
-        command_id,
         routine,
         expected_revision: RoutineRevision::FIRST,
         requested_at,
@@ -617,8 +616,8 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         persisted_count(
             &reopened,
             "routine_occurrences",
-            "command_id",
-            &fixture.input.command_id.to_string()
+            "occurrence_key_json",
+            &serde_json::to_string(&fixture.input.occurrence.key).unwrap()
         ),
         1
     );
@@ -638,9 +637,8 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut task_collision = fixture.input.clone();
-    task_collision.command_id = CommandId::new();
     task_collision.occurrence.key = OccurrenceKey::RunNow {
-        command: task_collision.command_id,
+        command: CommandId::new(),
     };
     task_collision.occurrence.id = OccurrenceId::new();
     task_collision.occurrence.task = created.task;
@@ -653,9 +651,8 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut wake_collision = fixture.input.clone();
-    wake_collision.command_id = CommandId::new();
     wake_collision.occurrence.key = OccurrenceKey::RunNow {
-        command: wake_collision.command_id,
+        command: CommandId::new(),
     };
     wake_collision.occurrence.id = OccurrenceId::new();
     wake_collision.occurrence.task = Some(TaskId::new());
@@ -668,9 +665,8 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut occurrence_collision = fixture.input.clone();
-    occurrence_collision.command_id = CommandId::new();
     occurrence_collision.occurrence.key = OccurrenceKey::RunNow {
-        command: occurrence_collision.command_id,
+        command: CommandId::new(),
     };
     occurrence_collision.occurrence.id = created.id;
     occurrence_collision.occurrence.task = Some(TaskId::new());
@@ -746,8 +742,8 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
         ),
         (
             "routine_occurrences",
-            "command_id",
-            fixture.input.command_id.to_string(),
+            "occurrence_key_json",
+            serde_json::to_string(&fixture.input.occurrence.key).unwrap(),
         ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);

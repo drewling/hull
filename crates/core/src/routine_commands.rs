@@ -1,6 +1,6 @@
 use crate::{
-    CommandId, NextDue, Occurrence, OccurrenceId, ProjectId, RoutineDefinition, RoutineId,
-    RoutineRevision, RunId, SeatId, TaskId, Timestamp,
+    NextDue, Occurrence, OccurrenceId, ProjectId, RoutineDefinition, RoutineId, RoutineRevision,
+    RunId, SeatId, TaskId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -84,7 +84,6 @@ pub struct RoutineSchedulerPage {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRoutineNowInput {
-    pub command_id: CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub requested_at: Timestamp,
