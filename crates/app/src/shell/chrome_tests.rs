@@ -319,6 +319,7 @@ fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
 ) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
+        cx.bind_keys(super::sidebar_toggle_bindings());
         cx.set_global(KeymapState::default());
     });
     let (shell, window) = cx.add_window_view(fixture);

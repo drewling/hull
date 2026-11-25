@@ -1,6 +1,15 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
 
+gpui::actions!(hull_sidebar_toggle, [ActivateSidebarToggle]);
+
+pub(crate) fn sidebar_toggle_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new("enter", ActivateSidebarToggle, Some("SidebarToggle")),
+        gpui::KeyBinding::new("space", ActivateSidebarToggle, Some("SidebarToggle")),
+    ]
+}
+
 #[derive(Clone)]
 pub(super) struct SidebarResize;
 
@@ -47,16 +56,12 @@ fn sidebar_toggle(
         );
     div()
         .id("sidebar-toggle-tooltip")
+        .key_context("SidebarToggle")
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .on_key_down(
-            cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
-                if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    shell.toggle_sidebar_from_control(window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }),
-        )
+        .on_action(cx.listener(|shell, _: &ActivateSidebarToggle, window, cx| {
+            shell.toggle_sidebar_from_control(window, cx);
+            window.prevent_default();
+        }))
         .child(crate::theme::focus_ring(
             toggle,
             &shell.sidebar_toggle_focus,

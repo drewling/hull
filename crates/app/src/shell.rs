@@ -37,6 +37,7 @@ pub(crate) const MAIN_MIN_WIDTH: f32 = 480.0;
 
 mod away_events;
 mod chrome;
+pub(crate) use chrome::sidebar_toggle_bindings;
 #[cfg(test)]
 mod chrome_tests;
 mod helpers;
