@@ -99,7 +99,9 @@ pub(super) fn validate_work_not_cancelled(
         |row| row.get(0),
     )?;
     if cancelled {
-        Err(StoreError::WorkAlreadyCancelled)
+        Err(StoreError::Conflict(
+            "work already has a cancellation declaration",
+        ))
     } else {
         Ok(())
     }
