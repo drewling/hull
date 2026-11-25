@@ -6,12 +6,6 @@ use hull_core::RunTarget;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-/// Result of a direct Generate admission.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GenerateAdmission {
-    pub context: RunContext,
-}
-
 /// Pinned wake input required to admit its linked work and consume the wake atomically.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WakeGenerateAdmission {
@@ -56,7 +50,7 @@ impl Store {
         &self,
         run: &NewRun,
         options: GenerateAdmissionOptions<'_>,
-    ) -> Result<GenerateAdmission, StoreError> {
+    ) -> Result<RunContext, StoreError> {
         let GenerateAdmissionOptions {
             selection,
             wake,
@@ -142,7 +136,7 @@ impl Store {
                 )?;
             }
             transaction.commit()?;
-            Ok(GenerateAdmission { context })
+            Ok(context)
         })
     }
 }
