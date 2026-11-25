@@ -8,10 +8,10 @@ use gpui_component::{
 
 use super::{SettingsEvent, SettingsView};
 use crate::components::settings_section;
-use crate::theme::{BODY_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 impl SettingsView {
-    pub(super) fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn appearance_select(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.appearance;
         let label = match selected {
             None => "System",
@@ -19,7 +19,7 @@ impl SettingsView {
             Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => "Dark",
         };
         let weak = cx.weak_entity();
-        let select = Button::new("settings-appearance-select")
+        Button::new("settings-appearance-select")
             .label(label)
             .dropdown_caret(true)
             .small()
@@ -47,15 +47,18 @@ impl SettingsView {
                             }),
                     )
                 })
-            });
+            })
+    }
+
+    pub(super) fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let select = self.appearance_select(cx);
         let weak = cx.weak_entity();
         let contrast = Switch::new("settings-increase-contrast")
             .accessibility_label("Increase contrast")
-            .checked(self.increase_contrast)
+            .checked(cx.hull_theme().increase_contrast)
             .tab_stop(true)
             .on_change(move |checked, _, cx| {
-                weak.update(cx, |view, cx| {
-                    view.increase_contrast = *checked;
+                weak.update(cx, |_, cx| {
                     cx.emit(SettingsEvent::ContrastChanged(*checked));
                     cx.notify();
                 })
