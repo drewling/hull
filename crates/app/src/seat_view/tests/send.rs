@@ -721,7 +721,7 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
 }
 
 #[gpui::test]
-fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
+fn unknown_run_does_not_block_a_new_message(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -747,14 +747,16 @@ fn unknown_run_blocks_send_and_preserves_the_draft(test_cx: &mut gpui::TestAppCo
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.current_run = Err(ViewError::Unknown);
+            view.model_picker = None;
+            view.provider_recovery = None;
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
             });
             view.send_message(cx);
 
             assert_eq!(view.editor.read(cx).value(), "keep this draft");
-            assert!(!view.composer_sending);
-            assert!(view.message_task.is_none());
+            assert!(view.composer_sending);
+            assert!(view.message_task.is_some());
         });
     });
 

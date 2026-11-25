@@ -151,9 +151,6 @@ impl SeatView {
         &self,
         model_picker: &crate::model_picker::ModelPicker,
     ) -> Option<String> {
-        if super::unknown_run_blocks_send(&self.current_run) {
-            return Some(super::unknown_run_send_message(self.seat_name()));
-        }
         model_picker
             .submission_blocker()
             .or_else(|| model_picker.first_load_blocker())
@@ -168,7 +165,6 @@ impl SeatView {
     }
 
     pub(super) fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_run_unknown = super::unknown_run_blocks_send(&self.current_run);
         let attachment = self
             .data
             .composer_attachments()
@@ -182,8 +178,7 @@ impl SeatView {
         }
         let recovery_notice = self.recovery_notice(cx);
         let has_recovery_notice = recovery_notice.is_some();
-        let provider_recovery_primary =
-            !is_run_unknown && self.provider_recovery_blocks_send_now(cx);
+        let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
         let error = self
@@ -238,8 +233,6 @@ impl SeatView {
                 Some(reason.to_owned())
             } else if let Some(picker) = picker {
                 self.composer_send_disabled_reason(picker)
-            } else if is_run_unknown {
-                Some(super::unknown_run_send_message(self.seat_name()))
             } else {
                 self.provider_recovery
                     .as_ref()
@@ -349,8 +342,7 @@ impl SeatView {
 
     /// Typing stays possible so drafts keep saving, but the placeholder says what to do first.
     fn sync_send_blocked_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let send_blocked = !super::unknown_run_blocks_send(&self.current_run)
-            && self.provider_recovery_blocks_send_now(cx);
+        let send_blocked = self.provider_recovery_blocks_send_now(cx);
         if send_blocked == self.send_blocked_placeholder {
             return;
         }
@@ -376,20 +368,6 @@ impl SeatView {
     }
 
     fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
-        if super::unknown_run_blocks_send(&self.current_run) {
-            let has_refresh = self.refresh_project_home.is_some();
-            return Some(ComposerRecoveryNotice {
-                message: super::unknown_run_send_message(self.seat_name()),
-                action_label: if has_refresh { "Refresh" } else { "" }.to_owned(),
-                actions: if has_refresh {
-                    vec!["Refresh".to_owned()]
-                } else {
-                    Vec::new()
-                },
-                busy: false,
-                inline: false,
-            });
-        }
         self.provider_recovery
             .as_ref()
             .filter(|_| {

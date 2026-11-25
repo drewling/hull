@@ -50,7 +50,7 @@ pub(crate) fn submission_diagnostic(view: &SeatView, cx: &gpui::App) -> String {
             )
         });
     format!(
-        "sending={}; pending_drafts={}; failed_drafts={}; send_task={}; send_generation={}; editor_nonempty={}; editor_trimmed_empty={}; dictation_active={}; schedule_selected={}; schedule_blocked={}; current_run_state={current_run_state}; unknown_run_blocks_send={}; model_picker_present={model_picker_present}; picker_submission_blocked={picker_submission_blocked}; picker_first_load_blocked={picker_first_load_blocked}; provider_recovery_blocks_send={}; composer_error_present={}",
+        "sending={}; pending_drafts={}; failed_drafts={}; send_task={}; send_generation={}; editor_nonempty={}; editor_trimmed_empty={}; dictation_active={}; schedule_selected={}; schedule_blocked={}; current_run_state={current_run_state}; model_picker_present={model_picker_present}; picker_submission_blocked={picker_submission_blocked}; picker_first_load_blocked={picker_first_load_blocked}; provider_recovery_blocks_send={}; composer_error_present={}",
         view.composer_sending,
         view.pending_sent_drafts.len(),
         view.failed_sent_drafts.len(),
@@ -61,7 +61,6 @@ pub(crate) fn submission_diagnostic(view: &SeatView, cx: &gpui::App) -> String {
         view.dictation_active(cx),
         view.schedule_selected,
         view.schedule_block_reason().is_some(),
-        super::unknown_run_blocks_send(&view.current_run),
         provider_recovery_blocks_send,
         view.composer_error.is_some(),
     )
