@@ -110,9 +110,16 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
             .center(),
         gpui::Modifiers::default(),
     );
-    crate::notification_test_support::wait_for_rendered_view(window, std::time::Duration::from_secs(5), |items| {
-        items.iter().any(|item| item.label() == Some("Could not confirm whether the correction was saved. Check Learned before trying again."))
-    }).await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Could not save the correction. Close and try again.")
+            })
+        },
+    )
+    .await;
     assert!(
         executor
             .block_on(runtime.user_profile())
