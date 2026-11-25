@@ -13,7 +13,6 @@ pub struct CreateRoutineInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct EditRoutineInput {
-    pub command_id: CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     /// Frozen scheduler evaluation time so exact retries derive the same projection.
@@ -23,7 +22,6 @@ pub struct EditRoutineInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetRoutinePausedInput {
-    pub command_id: CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub paused_at: Timestamp,
@@ -32,7 +30,6 @@ pub struct SetRoutinePausedInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeleteRoutineInput {
-    pub command_id: CommandId,
     pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub deleted_at: Timestamp,
