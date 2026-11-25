@@ -395,10 +395,12 @@ async fn create_first_instruction_work(
             WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
         )
         .await;
-    if work.is_err() {
+    if let Err(error) = work {
         return Err(ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "the seat was created, but delivery of its first instructions is uncertain; read project work before retrying".into(),
+            code: "initial_work_failed".into(),
+            message: format!(
+                "the seat was created, but initial work could not be completed: {error}"
+            ),
         });
     }
     Ok(task)
