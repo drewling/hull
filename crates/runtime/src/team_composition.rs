@@ -237,7 +237,7 @@ pub(super) async fn create_seat(
         )
         .await;
     if let Err(error) = created {
-        return seat_command_failure(error);
+        return crate::tools::tool_error("seat_creation_failed", error.to_string());
     }
 
     if let Some(pod) = arguments.pod {
@@ -634,13 +634,6 @@ fn invalid_seat_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_seat_command".into(),
         message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
-    }
-}
-
-fn seat_command_failure(error: RuntimeError) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "seat_creation_failed".into(),
-        message: error.to_string(),
     }
 }
 
