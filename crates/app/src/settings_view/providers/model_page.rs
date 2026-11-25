@@ -138,7 +138,7 @@ impl ProviderProfiles {
     }
 
     fn save_models(&mut self, cx: &mut Context<SettingsView>) {
-        let (Some(page), Some(data)) = (self.model_page.as_mut(), self.data.clone()) else {
+        let Some(page) = self.model_page.as_mut() else {
             return;
         };
         if page.saving {
@@ -149,26 +149,43 @@ impl ProviderProfiles {
         let route = page.route.clone();
         let mut models: Vec<_> = page.selected.iter().cloned().collect();
         models.sort();
-        page.task = Some(cx.spawn(async move |this, cx| {
-            let result = data.save_provider_models(route.clone(), models).await;
+        self.submit_model_save(route, models, cx);
+    }
+
+    pub(super) fn submit_model_save(
+        &mut self,
+        route: RouteId,
+        models: Vec<String>,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let Some(data) = self.data.clone() else {
+            return;
+        };
+        self.model_save_retry = None;
+        cx.spawn(async move |this, cx| {
+            let result = data
+                .save_provider_models(route.clone(), models.clone())
+                .await;
             this.update(cx, |view, cx| {
-                let Some(page) = view
-                    .provider_profiles
+                let profiles = &mut view.provider_profiles;
+                if let Some(page) = profiles
                     .model_page
                     .as_mut()
                     .filter(|page| page.route == route)
-                else {
-                    return;
-                };
-                page.saving = false;
-                page.save_error = result.is_err();
+                {
+                    page.saving = false;
+                    page.save_error = result.is_err();
+                } else if result.is_err() {
+                    profiles.model_save_retry = Some((route, models));
+                }
                 if result.is_ok() {
                     cx.emit(SettingsEvent::ProviderChanged);
                 }
                 cx.notify();
             })
             .ok();
-        }));
+        })
+        .detach();
         cx.notify();
     }
 }
