@@ -300,7 +300,7 @@ impl AppShell {
         self.apply_project_event_seat_snapshot(snapshot);
         self.sync_seat_view(window, cx);
         if let Some(view) = &self.seat_view {
-            view.update(cx, |view, cx| view.refresh_project_state(window, cx));
+            view.update(cx, |view, cx| view.refresh_todo(window, cx));
         }
         self.finish_pending_lead_chat(project, window, cx);
         cx.notify();

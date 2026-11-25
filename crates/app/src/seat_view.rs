@@ -784,13 +784,6 @@ impl SeatView {
         });
     }
 
-    pub(crate) fn refresh_project_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = &self.model_picker {
-            picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
-        }
-        self.refresh_todo(window, cx);
-    }
-
     pub(crate) fn refresh_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(todo) = &self.todo_view {
             todo.update(cx, |todo, cx| todo.refresh(window, cx));
@@ -889,6 +882,11 @@ impl SeatView {
                     return false;
                 }
                 this.provider_recovery_busy = false;
+                if result.is_ok()
+                    && let Some(picker) = &this.model_picker
+                {
+                    picker.update(cx, |picker, cx| picker.refresh_after_change(cx));
+                }
                 this.provider_recovery = Some(match result {
                     Ok(()) => provider_recovery::load(&data)
                         .unwrap_or_else(provider_recovery::refresh_success_feedback),
