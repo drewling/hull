@@ -8,8 +8,7 @@ use gpui_component::{
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::theme::{ActiveHullTheme as _, LIST_ROW_HEIGHT, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 use super::SeatView;
 
@@ -104,14 +103,18 @@ impl SeatView {
         let registry = self.command_registry.as_ref()?;
         let mut panel = div()
             .id("seat-command-suggestions")
-            .w_full()
-            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-            .max_h(px(LIST_ROW_HEIGHT * 8.0))
+            .w(px(crate::theme::COMMAND_MENU_WIDTH))
+            .max_h(px(crate::theme::COMMAND_MENU_MAX_HEIGHT))
+            .p(px(spacing::XXS))
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .border_1()
+            .border_color(cx.hull_theme().border)
+            .bg(cx.hull_theme().raised)
             .overflow_y_scroll()
             .track_scroll(&self.command_scroll)
             .flex()
             .flex_col()
-            .gap(px(spacing::XS));
+            .gap(px(spacing::XXXS));
         match registry {
             Err(error) => {
                 panel = panel.child(
@@ -141,7 +144,8 @@ impl SeatView {
                                     .id(format!("command-heading-{source}"))
                                     .role(gpui::Role::Heading)
                                     .aria_label(source)
-                                    .text_size(px(META_SIZE))
+                                    .text_size(px(crate::theme::LABEL_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(cx.hull_theme().text_muted)
                                     .child(source)
                                     .test_support(),
@@ -158,14 +162,15 @@ impl SeatView {
                     }
                 }
                 if !found {
+                    let message = format!("No commands or skills match ‘{query}’");
                     panel = panel.child(
                         div()
                             .id("command-no-matches")
                             .role(gpui::Role::Status)
-                            .aria_label("No commands or skills match.")
+                            .aria_label(message.clone())
                             .text_size(px(META_SIZE))
                             .text_color(cx.hull_theme().text_muted)
-                            .child("No commands or skills match.")
+                            .child(message)
                             .test_support(),
                     );
                 }
@@ -206,10 +211,37 @@ impl SeatView {
         );
         Button::new(("seat-command-suggestion", index))
             .w_full()
+            .h(px(crate::theme::CONTROL_HEIGHT))
+            .px(px(spacing::XXS))
             .justify_start()
             .ghost()
             .selected(selected)
-            .label(label)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .w(px(crate::theme::COMMAND_MENU_NAME_WIDTH))
+                            .flex_shrink_0()
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(cx.hull_theme().text)
+                            .truncate()
+                            .child(format!("/{}", entry.name)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(META_SIZE))
+                            .text_color(cx.hull_theme().text_muted)
+                            .truncate()
+                            .child(entry.description.clone()),
+                    ),
+            )
             .accessibility_label(accessibility_label)
             .tooltip(source_path)
             .on_click(cx.listener(move |view, _, window, cx| {
