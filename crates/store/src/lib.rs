@@ -8,7 +8,7 @@ use hull_core::{
     SourceRevision, TaskId, Timestamp, WakeId,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-pub use seat_context::{ChatHistory, ChatHistoryProjection};
+pub use seat_context::ChatHistory;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::sync::{Arc, Mutex, MutexGuard};

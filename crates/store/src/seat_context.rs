@@ -15,15 +15,6 @@ const MAX_CHAT_HISTORY_PROJECTION_MESSAGES: i64 = 1_024;
 /// transcript messages that are still in context.
 pub type ChatHistory = (Option<ArtifactRef>, Vec<TranscriptRecord>);
 
-/// A candidate prompt projection over a same-run compaction summary and its uncovered suffix.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ChatHistoryProjection {
-    pub summary_id: MessageId,
-    pub covered_up_to: MessageId,
-    /// Starts at the covered message so Runtime can revalidate it after prompt filtering.
-    pub history: Vec<ChatHistory>,
-}
-
 impl Store {
     /// Moves the seat's context start past every message written so far, so history loads only
     /// what comes next.
@@ -87,7 +78,7 @@ impl Store {
         &self,
         project: ProjectId,
         seat: SeatId,
-    ) -> Result<Option<ChatHistoryProjection>, StoreError> {
+    ) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -256,7 +247,7 @@ fn capture_chat_history_projection(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-) -> Result<Option<ChatHistoryProjection>, StoreError> {
+) -> Result<Option<(MessageId, MessageId, Vec<ChatHistory>)>, StoreError> {
     let start = context_start(transaction, seat)?;
     let run: Option<String> = transaction
         .query_row(
@@ -290,11 +281,7 @@ fn capture_chat_history_projection(
     };
     let raw = capture_chat_history_suffix(transaction, &run, start, target_sequence)?;
     let records = decode_chat_history_transcripts(parse_id(&run)?, raw)?;
-    Ok(Some(ChatHistoryProjection {
-        summary_id,
-        covered_up_to,
-        history: vec![(None, records)],
-    }))
+    Ok(Some((summary_id, covered_up_to, vec![(None, records)])))
 }
 
 fn find_chat_history_projection_target(

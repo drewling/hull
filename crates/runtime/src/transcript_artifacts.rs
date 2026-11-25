@@ -37,14 +37,10 @@ impl Runtime {
         let candidate = self
             .store_call(move |store| store.completed_chat_history_projection(project, seat))
             .await?;
-        let Some(candidate) = candidate else {
+        let Some((summary_id, covered_up_to, history)) = candidate else {
             return self.load_completed_chat_history(project, seat).await;
         };
-        let summary_id = candidate.summary_id;
-        let covered_up_to = candidate.covered_up_to;
-        let history = self
-            .chat_history_messages(Some(project), candidate.history)
-            .await?;
+        let history = self.chat_history_messages(Some(project), history).await?;
         if summary_projection_resolves(&history, summary_id, covered_up_to) {
             let projected = crate::context_compaction::covered_summary_projection(&history);
             if projected.iter().any(|message| message.id() == summary_id) {
