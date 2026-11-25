@@ -267,6 +267,7 @@ impl AppShell {
             input.set_value(name, window, cx);
         });
         self.rename_project = Some(project);
+        self.project_notice = None;
         cx.notify();
     }
 
@@ -280,7 +281,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        self.rename_project = None;
+        self.project_notice = None;
         let name = name.trim().to_owned();
         self.submit_project_command(
             move |runtime| async move {
@@ -306,7 +307,11 @@ impl AppShell {
             + 'static,
     {
         let Some(data) = self.host_runtime_data() else {
-            self.project_notice = Some("Hull is not connected".to_owned());
+            self.project_notice = Some(if self.rename_project.is_some() {
+                PROJECT_RENAME_SAVE_ERROR.to_owned()
+            } else {
+                "Hull is not connected".to_owned()
+            });
             cx.notify();
             return;
         };
@@ -355,10 +360,18 @@ impl AppShell {
                                 Some("Could not save project changes. Try again.".to_owned());
                         }
                     }
-                    Ok(ProjectCommandOutcome::Saved) => shell.request_project_list(cx),
+                    Ok(ProjectCommandOutcome::Saved) => {
+                        if shell.rename_project.take().is_some() {
+                            shell.project_notice = None;
+                        }
+                        shell.request_project_list(cx);
+                    }
                     Err(_) => {
-                        shell.project_notice =
-                            Some("Could not save project changes. Try again.".to_owned());
+                        shell.project_notice = Some(if shell.rename_project.is_some() {
+                            PROJECT_RENAME_SAVE_ERROR.to_owned()
+                        } else {
+                            "Could not save project changes. Try again.".to_owned()
+                        });
                     }
                 }
                 cx.notify();

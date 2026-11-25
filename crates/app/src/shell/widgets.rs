@@ -540,6 +540,8 @@ pub(super) fn action_button(
 pub(super) fn project_rename_overlay(
     input: &Entity<InputState>,
     shell: gpui::WeakEntity<AppShell>,
+    error: Option<&str>,
+    saving: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -554,7 +556,7 @@ pub(super) fn project_rename_overlay(
         .bg(theme.overlay_scrim)
         .child(
             div()
-                .w(px(DIALOG_WIDTH))
+                .w(px(PROJECT_RENAME_DIALOG_WIDTH))
                 .p(px(spacing::LG))
                 .flex()
                 .flex_col()
@@ -566,10 +568,18 @@ pub(super) fn project_rename_overlay(
                 .text_color(theme.text)
                 .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
                 .child(Input::new(input).w_full())
+                .when_some(error, |dialog, message| {
+                    dialog.child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.status_error)
+                            .child(message.to_owned()),
+                    )
+                })
                 .child(
                     h_flex()
                         .justify_end()
-                        .gap(px(8.))
+                        .gap(px(spacing::XS))
                         .child(
                             Button::new("cancel-project-rename")
                                 .label("Cancel")
@@ -587,8 +597,16 @@ pub(super) fn project_rename_overlay(
                         )
                         .child(
                             Button::new("save-project-rename")
-                                .label("Save")
+                                .label(if error == Some(super::PROJECT_RENAME_SAVE_ERROR) {
+                                    "Retry"
+                                } else {
+                                    "Save"
+                                })
                                 .primary()
+                                .when(error == Some(super::PROJECT_RENAME_SAVE_ERROR), |button| {
+                                    button.w(px(PROJECT_RENAME_RETRY_WIDTH))
+                                })
+                                .disabled(saving)
                                 .on_click(move |_, _, cx| {
                                     // The view or window may already be closed.
                                     weak.update(cx, AppShell::commit_project_rename).ok();
