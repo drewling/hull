@@ -571,18 +571,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
-            if call.arguments().get("project_id").is_some() {
-                team_composition::list_seats_of_project(
-                    self,
-                    (context.run, context.owner),
-                    &call,
-                    cancellation,
-                )
-                .await
-            } else {
-                team_composition::list_project_seats(self, *project, &call, cancellation).await
-            }
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
             if call.arguments().get("project_id").is_none() {
                 team_composition::list_project_active_work(

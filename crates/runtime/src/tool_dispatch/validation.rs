@@ -82,7 +82,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectRenameSeat { project }
         | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
         | ToolBackend::ProjectSetWorkingDirectory { project, .. }
-        | ToolBackend::ProjectListSeats { project }
         | ToolBackend::ProjectListActiveWork { project }
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project } => {
