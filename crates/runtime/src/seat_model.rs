@@ -105,7 +105,7 @@ impl Runtime {
     /// Provider failures become sanitized `Failed` results; cancellation remains an error.
     ///
     /// # Errors
-    /// Returns an error when Runtime cannot admit the operation or its route snapshot is unavailable.
+    /// Returns an error when cancelled or when the route snapshot is unavailable.
     pub async fn discover_route_models(
         &self,
         route_id: RouteId,
@@ -114,7 +114,6 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
-        let _operation = self.begin_public_operation()?;
         let registry = self.route_registry_snapshot()?;
         let Some(route) = registry.routes.get(&route_id) else {
             return Ok(RouteModelDiscovery::Failed {
