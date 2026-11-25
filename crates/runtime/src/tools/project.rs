@@ -452,10 +452,10 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectListOwnRoutines { project },
+        Self::new(std::sync::Arc::new(super::RoutineListTool {
+            project,
             schema,
-        }
+        }))
     }
 
     /// Registers cancellation of a routine targeted to the calling seat.
