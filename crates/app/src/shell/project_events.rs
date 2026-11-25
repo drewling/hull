@@ -216,17 +216,15 @@ impl AppShell {
         }
         let selection = model.selection;
         model.begin_mission_usage_load(mission);
-        let destination_generation = self.destination_generation;
         self.mission_usage_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_mission_usage(mission).await;
             // The view may have been closed.
             this.update(cx, |shell, cx| {
-                let is_current = shell.destination_generation == destination_generation
-                    && shell.destination.scope().is_some_and(|current| {
-                        current.project() == project
-                            && current.mission() == Some(mission)
-                            && current.slice().is_none()
-                    });
+                let is_current = shell.destination.scope().is_some_and(|current| {
+                    current.project() == project
+                        && current.mission() == Some(mission)
+                        && current.slice().is_none()
+                });
                 let applied = is_current
                     && shell.project_home.as_mut().is_some_and(|model| {
                         model.apply_mission_usage(&selection, mission, result)
