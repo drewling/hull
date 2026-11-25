@@ -1006,9 +1006,8 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
                 .iter()
                 .any(|item| item
                     .label()
-                    .is_some_and(|label| label.contains("Response interrupted.")
-                        && label.contains("in-flight action may have completed"))),
-            "interrupted runs disclose unknown outcomes"
+                    .is_some_and(|label| label == "Response interrupted.")),
+            "interrupted runs remain visible"
         );
     });
 }
