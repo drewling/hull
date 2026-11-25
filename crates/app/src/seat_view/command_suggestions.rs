@@ -102,14 +102,11 @@ impl SeatView {
         }
         let registry = self.command_registry.as_ref()?;
         let mut panel = div()
-            .id("seat-command-suggestions")
-            .w(px(crate::theme::COMMAND_MENU_WIDTH))
-            .max_h(px(crate::theme::COMMAND_MENU_MAX_HEIGHT))
-            .p(px(spacing::XXS))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .border_1()
-            .border_color(cx.hull_theme().border)
-            .bg(cx.hull_theme().raised)
+            .id("seat-command-list")
+            .w_full()
+            .max_h(px(crate::theme::COMMAND_MENU_MAX_HEIGHT
+                - crate::theme::CONTROL_HEIGHT
+                - spacing::XS))
             .overflow_y_scroll()
             .track_scroll(&self.command_scroll)
             .flex()
@@ -188,7 +185,37 @@ impl SeatView {
                 }
             }
         }
-        Some(panel)
+        Some(
+            div()
+                .id("seat-command-suggestions")
+                .w(px(crate::theme::COMMAND_MENU_WIDTH))
+                .p(px(spacing::XXS))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .border_1()
+                .border_color(cx.hull_theme().border)
+                .bg(cx.hull_theme().raised)
+                .flex()
+                .flex_col()
+                .child(panel)
+                .child(
+                    div()
+                        .border_t_1()
+                        .border_color(cx.hull_theme().border)
+                        .child(
+                            Button::new("manage-skills")
+                                .accessibility_label("Manage skills")
+                                .w_full()
+                                .h(px(crate::theme::CONTROL_HEIGHT))
+                                .px(px(spacing::XXS))
+                                .justify_start()
+                                .ghost()
+                                .child(div().w_full().text_left().child("Manage skills…"))
+                                .on_click(cx.listener(|_, _, window, cx| {
+                                    window.dispatch_action(Box::new(super::OpenSkillsSettings), cx);
+                                })),
+                        ),
+                ),
+        )
     }
 
     fn render_command_entry(
