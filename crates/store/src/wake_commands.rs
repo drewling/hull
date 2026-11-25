@@ -201,34 +201,6 @@ impl Store {
             Ok(())
         })
     }
-
-    /// Marks a pending wake as delivered after the external notification succeeds.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the wake is not pending
-    /// or the database is unavailable.
-    pub fn mark_wake_delivered(&self, project: ProjectId, wake: WakeId) -> Result<(), StoreError> {
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let stored_project: String = transaction.query_row(
-                "SELECT project_id FROM wake_intents WHERE id=?1 AND state='pending' AND stop_reason IS NULL",
-                [wake.to_string()],
-                |row| row.get(0),
-            )?;
-            let stored_project = parse_id::<ProjectId>(&stored_project)?;
-            if stored_project != project {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let changed = transaction.execute("UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1 AND state='pending' AND stop_reason IS NULL", [wake.to_string()])?;
-            if changed != 1 {
-                return Err(StoreError::MalformedRecord);
-            }
-            super::routine::occurrence_delivered(&transaction, project, wake, Timestamp::now())?;
-            transaction.commit()?;
-            Ok(())
-        })
-    }
 }
 
 pub(super) fn wake_stop_reason_text(reason: WakeStopReason) -> &'static str {
