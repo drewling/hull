@@ -113,7 +113,7 @@ pub(super) struct TranscriptRenderContext<'a> {
     pub(super) expanded_message_details: &'a HashSet<TranscriptMessageKey>,
     pub(super) expanded_tool_calls: &'a HashSet<(TranscriptMessageKey, ToolCallId)>,
     pub(super) tool_pairs: &'a TranscriptToolPairs,
-    pub(super) hull_chat: bool,
+    pub(super) assistant_name: &'a str,
     pub(super) window: &'a Window,
     pub(super) find: Option<&'a super::super::find::FindResults>,
 }
@@ -366,13 +366,10 @@ fn code_copy_accessibility_label(role: &str, code_index: usize) -> String {
     format!("Copy code block {} from {role}", code_index + 1)
 }
 
-pub(super) fn render_provisional(text: &str, hull_chat: bool, cx: &gpui::App) -> impl IntoElement {
+pub(super) fn render_provisional(text: &str, sender: &str, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let (label, status) = if hull_chat {
-        ("Hull responding", "Hull · responding")
-    } else {
-        ("Assistant responding", "Assistant · responding")
-    };
+    let label = format!("{sender} responding");
+    let status = format!("{sender} · responding");
     div()
         .id("transcript-provisional")
         .role(gpui::Role::Status)
