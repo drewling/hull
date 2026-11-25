@@ -160,4 +160,16 @@ mod tests {
         assert_eq!(interpolate(start, target, 0.0), start);
         assert_eq!(interpolate(start, target, 1.0), target);
     }
+
+    #[test]
+    fn cancel_stops_a_scheduled_scroll_frame() {
+        let motion = super::ScrollMotion::default();
+        let active = std::rc::Rc::new(std::cell::Cell::new(true));
+        *motion.0.borrow_mut() = Some(active.clone());
+
+        motion.cancel();
+
+        assert!(!active.get());
+        assert!(motion.0.borrow().is_none());
+    }
 }

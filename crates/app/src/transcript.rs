@@ -550,6 +550,7 @@ impl TranscriptView {
             return;
         }
 
+        self.scroll_motion.cancel();
         self.load_task = None;
         self.copied_target = None;
         self.copy_task = None;
@@ -647,6 +648,7 @@ impl TranscriptView {
         initial_attempt: AttemptId,
         cx: &mut Context<Self>,
     ) {
+        self.scroll_motion.cancel();
         self.load_task = None;
         let canceled_first_pages: Vec<_> = self
             .loaded_runs
