@@ -581,14 +581,6 @@ impl Runtime {
                 cancellation,
             )
             .await
-        } else if let ToolBackend::ProjectCancelWork { .. } = &registration.backend {
-            crate::tools::work_outcome::cancel_work(
-                self,
-                tool_execution_context,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectListSeats { project } = &registration.backend {
             if call.arguments().get("project_id").is_some() {
                 team_composition::list_seats_of_project(
