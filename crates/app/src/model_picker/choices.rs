@@ -317,20 +317,22 @@ fn provider_choices(
     let mut choices = Vec::new();
     let mut seen_configured = HashSet::new();
     for (provider_name, routes) in groups {
-        if include_catalog && signed_out(&routes) {
-            choices.extend(signed_out_choices(
-                provider_name,
-                &routes,
-                selected,
-                settings,
-                route_display_names,
-            ));
-            continue;
-        }
+        let disconnected = include_catalog && signed_out(&routes);
         let mut group_index = 0;
         for route in routes {
+            let saved = match selected {
+                Some(SeatModelTarget::Explicit(saved)) => saved.route_id == route.id.as_str(),
+                Some(SeatModelTarget::HostDefault) => {
+                    settings.default_route.as_ref() == Some(&route.id)
+                }
+                None => false,
+            };
+            if disconnected && !saved {
+                continue;
+            }
             let identity = model_identity(route, &route.model);
             if include_catalog
+                && !disconnected
                 && (discovered.contains(&identity) || !seen_configured.insert(identity))
             {
                 continue;
@@ -342,44 +344,17 @@ fn provider_choices(
                 heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
                 label: crate::model_display::name(&route.model),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
-                selected: selected.is_some_and(|selected| selected == &target),
+                selected: if disconnected {
+                    saved
+                } else {
+                    selected.is_some_and(|selected| selected == &target)
+                },
                 target: Some(ModelChoiceTarget::Configured(target)),
                 disabled: route.oauth_provider.is_some() && !route.has_credential_metadata,
                 ..Default::default()
             });
             group_index += 1;
         }
-    }
-    choices
-}
-
-fn signed_out_choices(
-    provider: &str,
-    routes: &[&ConfiguredRouteSummary],
-    selected: Option<&SeatModelTarget>,
-    settings: &HostProviderRouteSettings,
-    route_display_names: &HashMap<String, String>,
-) -> Vec<ModelPickerChoice> {
-    let saved = routes.iter().find(|route| match selected {
-        Some(SeatModelTarget::Explicit(saved)) => saved.route_id == route.id.as_str(),
-        Some(SeatModelTarget::HostDefault) => settings.default_route.as_ref() == Some(&route.id),
-        None => false,
-    });
-    let mut choices = Vec::new();
-    if let Some(route) = saved {
-        choices.push(ModelPickerChoice {
-            heading: Some(provider.to_owned()),
-            label: crate::model_display::name(&route.model),
-            route_label: route_display_names.get(route.id.as_str()).cloned(),
-            target: Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
-                SeatModelRoute {
-                    route_id: route.id.as_str().to_owned(),
-                },
-            ))),
-            selected: true,
-            disabled: true,
-            ..Default::default()
-        });
     }
     choices
 }
