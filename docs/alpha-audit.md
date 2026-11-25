@@ -146,8 +146,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-07 Test-only seams**: remove or move `AppLaunch.fixture` and `AppShell.capture_mode`. Keep the project-home post-snapshot wait: it tests stale-read races that the pre-read slot gate cannot.
-
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
