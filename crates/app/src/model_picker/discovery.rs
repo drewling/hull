@@ -53,7 +53,6 @@ impl ModelPicker {
         };
         self.loading = true;
         self.menu_notice = None;
-        self.sync_open_menu(cx);
         let settings = self.data.model_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
@@ -73,6 +72,7 @@ impl ModelPicker {
         if !discovery_routes.is_empty() {
             self.discovery_cancellation = Some(discovery_cancellation.clone());
         }
+        self.sync_open_menu(cx);
         let request = ReloadRequest {
             data: self.data.clone(),
             seat,
@@ -147,6 +147,9 @@ fn update_selection(
             false
         }
     };
+    if !selection_loaded {
+        this.cancel_discovery();
+    }
     this.sync_open_menu(cx);
     cx.notify();
     selection_loaded
@@ -263,6 +266,7 @@ fn update_discovered_models(
     if request.discovery_cancellation.is_cancelled() {
         return;
     }
+    this.discovery_cancellation = None;
     this.discovered_models = models;
     this.status = status.map(str::to_owned);
     this.sync_open_menu(cx);

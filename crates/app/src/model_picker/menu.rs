@@ -211,6 +211,10 @@ impl ModelPicker {
     pub fn menu_status(&self) -> Option<ModelMenuNotice> {
         self.menu_notice
             .clone()
+            .or_else(|| {
+                (self.discovery_cancellation.is_some() && !self.discovered_models.is_empty())
+                    .then_some(ModelMenuNotice::Refreshing)
+            })
             .or_else(|| self.status.clone().map(ModelMenuNotice::Text))
     }
 

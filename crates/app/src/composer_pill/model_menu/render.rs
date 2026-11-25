@@ -142,6 +142,20 @@ impl Render for ModelMenu {
                     })
                     .when_some(self.status.clone(), |menu, status| match status {
                         ModelMenuNotice::SelectionUnavailableWithRoutes => menu,
+                        ModelMenuNotice::Refreshing => menu.child(
+                            div()
+                                .id("model-refresh-status")
+                                .role(gpui::Role::Status)
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::ICON_GAP))
+                                .px(px(spacing::SM))
+                                .py(px(spacing::XS))
+                                .text_size(px(META_SIZE))
+                                .text_color(cx.hull_theme().text_muted)
+                                .child(crate::hull_spinner::hull_spinner(MODEL_ICON_SIZE, true, cx))
+                                .child("Refreshing saved models…"),
+                        ),
                         ModelMenuNotice::Text(status)
                             if status == crate::model_picker::MODEL_DISCOVERY_FAILED
                                 || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT =>
