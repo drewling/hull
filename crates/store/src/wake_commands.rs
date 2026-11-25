@@ -64,15 +64,12 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
-                "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?3,last_failure=?4,revision=?5
-                 WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL AND revision=?6",
+                "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?2,last_failure=?3,revision=?4 WHERE id=?1",
                 params![
                     wake.to_string(),
-                    project.map(|id| id.to_string()),
                     next_attempt_at.to_string(),
                     wake_failure_text(failure),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {
@@ -135,14 +132,11 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let changed = transaction.execute(
-                "UPDATE wake_intents SET stop_reason=?3,revision=?4
-                 WHERE id=?1 AND project_id IS ?2 AND state='pending' AND stop_reason IS NULL AND revision=?5",
+                "UPDATE wake_intents SET stop_reason=?2,revision=?3 WHERE id=?1",
                 params![
                     wake.to_string(),
-                    project.map(|id| id.to_string()),
                     wake_stop_reason_text(reason),
                     i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    i64::try_from(expected_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
                 ],
             )?;
             if changed != 1 {
