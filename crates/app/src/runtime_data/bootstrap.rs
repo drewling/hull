@@ -655,7 +655,7 @@ impl RuntimeProjectData {
                 run: admitted.run,
                 attempt: admitted.attempt,
                 tool_activity,
-                provisional: RunProvisionalReceiver::PerRun(handle.deltas),
+                provisional: RunProvisionalReceiver::PerRun(handle),
                 completion,
             };
             drop(started_sender.send(Ok(started)));
@@ -680,7 +680,7 @@ async fn prepare_start_work_run(
     (
         hull_runtime::RunAdmitted,
         oneshot::Receiver<Result<(), RuntimeError>>,
-        hull_runtime::RunDeltas,
+        tokio::sync::mpsc::Receiver<hull_runtime::ProvisionalOutput>,
     ),
     String,
 > {

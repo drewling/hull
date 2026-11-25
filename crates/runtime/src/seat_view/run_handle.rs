@@ -1,12 +1,6 @@
 use crate::{ProvisionalOutput, RunAdmitted, RuntimeError};
 use tokio::sync::{mpsc, oneshot};
 
-/// Provisional deltas for one prepared work run.
-pub struct RunDeltas {
-    /// Bounded provisional output for this run only.
-    pub deltas: mpsc::Receiver<ProvisionalOutput>,
-}
-
 /// Admission, completion, and provisional deltas for one user-initiated seat message.
 pub struct RunHandle {
     /// Authoritative receipt sent after durable admission.
