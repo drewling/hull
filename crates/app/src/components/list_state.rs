@@ -80,17 +80,6 @@ pub(crate) fn error_state(
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &gpui::App,
 ) -> impl IntoElement {
-    error_state_inner(id, message, retry_disabled, on_retry, None, cx)
-}
-
-fn error_state_inner(
-    id: impl Into<ElementId>,
-    message: &'static str,
-    retry_disabled: bool,
-    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    debug_selector: Option<&'static str>,
-    cx: &gpui::App,
-) -> impl IntoElement {
     let theme = cx.hull_theme();
     let retry_id = id.into();
     let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id.clone()), "message".into());
@@ -98,15 +87,8 @@ fn error_state_inner(
         .label("Retry")
         .small()
         .outline()
-        .disabled(retry_disabled);
-    let retry_button = if let Some(debug_selector) = debug_selector {
-        retry_button
-            .debug_selector(move || debug_selector.into())
-            .on_click(on_retry)
-            .into_any_element()
-    } else {
-        retry_button.on_click(on_retry).into_any_element()
-    };
+        .disabled(retry_disabled)
+        .on_click(on_retry);
 
     h_flex()
         .items_center()
