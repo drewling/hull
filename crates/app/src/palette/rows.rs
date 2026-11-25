@@ -170,6 +170,9 @@ impl ListDelegate for PaletteResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
+        if self.query.trim().is_empty() {
+            return None;
+        }
         let group = self
             .result_at(IndexPath::new(0).section(section))?
             .group
@@ -204,6 +207,7 @@ impl ListDelegate for PaletteResults {
         Some(PaletteRow {
             row: result_row(path, result, &self.query, &self.palette, cx),
             selected: false,
+            compact: self.query.trim().is_empty(),
         })
     }
 
@@ -245,6 +249,7 @@ impl ListDelegate for PaletteResults {
 pub(super) struct PaletteRow {
     row: HullRow,
     selected: bool,
+    compact: bool,
 }
 
 impl Selectable for PaletteRow {
@@ -261,7 +266,13 @@ impl Selectable for PaletteRow {
 impl RenderOnce for PaletteRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = self.row.selected(self.selected);
-        if self.selected {
+        if self.compact {
+            div()
+                .w_full()
+                .px(px(spacing::XS))
+                .child(row.rounded(px(crate::theme::CONTROL_RADIUS)))
+                .into_any_element()
+        } else if self.selected {
             row.child(
                 div()
                     .absolute()
@@ -271,8 +282,9 @@ impl RenderOnce for PaletteRow {
                     .h(px(ICON_SIZE))
                     .bg(cx.hull_theme().accent),
             )
+            .into_any_element()
         } else {
-            row
+            row.into_any_element()
         }
     }
 }
@@ -344,12 +356,13 @@ fn result_row(
     cx: &App,
 ) -> HullRow {
     let theme = cx.hull_theme();
+    let compact = query.trim().is_empty();
     let hover_palette = palette.clone();
     let mut row = HullRow::new(("palette-row", path.section * 1000 + path.row))
         .h(px(LIST_ROW_HEIGHT))
         .w_full()
         .flex_shrink_0()
-        .px(px(spacing::XS))
+        .px(px(if compact { spacing::SM } else { spacing::XS }))
         .relative()
         .flex()
         .flex_row()
@@ -362,23 +375,25 @@ fn result_row(
                 .update(cx, |palette, cx| palette.hover(path, window, cx))
                 .ok();
         });
-    if result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
+    if !compact && result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
         row = row.child(
             Icon::new(IconName::Folder)
                 .size(px(ICON_SIZE))
                 .text_color(theme.text_muted),
         );
     }
-    row = row
-        .child(
-            div()
-                .w(px(150.0))
-                .flex_shrink_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(result_label(result, query, cx)),
-        )
-        .child(
+    let label = div()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(result_label(result, query, cx));
+    row = row.child(if compact {
+        label.flex_1()
+    } else {
+        label.w(px(150.0)).flex_shrink_0()
+    });
+    if !compact {
+        row = row.child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -388,6 +403,7 @@ fn result_row(
                 .text_ellipsis()
                 .child(result.detail.clone()),
         );
+    }
     if matches!(&result.id, PaletteResultId::PromptCommandRetry) {
         let retry_palette = palette.clone();
         row.child(
@@ -420,7 +436,16 @@ fn result_row(
         && let Some(shortcut) = &result.shortcut
         && let Ok(stroke) = Keystroke::parse(shortcut)
     {
-        row.child(Kbd::new(stroke))
+        if compact {
+            row.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(Kbd::format(&stroke)),
+            )
+        } else {
+            row.child(Kbd::new(stroke))
+        }
     } else {
         row
     }
