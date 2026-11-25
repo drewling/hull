@@ -139,14 +139,11 @@ impl Runtime {
     /// The handles can be used only with the matching `revision`.
     ///
     /// # Errors
-    /// Returns an error when Runtime cannot admit the operation or provider settings are invalid.
+    /// Returns an error when provider settings cannot be read or are invalid.
     pub fn provider_route_snapshot(
         &self,
         data_dir: &Path,
     ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
-        let _operation = self
-            .begin_public_operation()
-            .map_err(HostProviderConfigError::Runtime)?;
         let Some((file, revision)) = read_host_provider_route_file(data_dir)? else {
             return Ok(ProviderRouteSnapshot {
                 revision: None,
