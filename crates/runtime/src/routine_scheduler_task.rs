@@ -136,15 +136,12 @@ async fn scan_and_fire(
             active_projects.push(project.id);
             let mut after = None;
             loop {
-                let page = {
-                    let _operation = runtime.begin_public_operation()?;
-                    let project = project.id;
-                    runtime
-                        .store_call(move |store| {
-                            store.scheduler_routines(project, after, ROUTINE_PAGE_SIZE)
-                        })
-                        .await?
-                };
+                let project_id = project.id;
+                let page = runtime
+                    .store_call(move |store| {
+                        store.scheduler_routines(project_id, after, ROUTINE_PAGE_SIZE)
+                    })
+                    .await?;
                 for item in page.routines {
                     if stop.is_cancelled() {
                         return Ok(None);
