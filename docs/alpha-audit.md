@@ -466,11 +466,11 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Accept: Away answers continue each source once and the return briefing shows decisions and their basis across restart; the visible journey is understandable and matches the live design. Tests cover required bounds, failures and stale data without replaying delivered actions; identify the removed machinery and any retained safeguard.
 - Update (24 Nov): folded into P2-72 (the user keeps Away and the briefing; the code under them is simplified there).
 
-**P3-36 Transcript polish through shared systems, not one-offs**, high, simplify, M
-- Source: the user's review of the live app (25 Nov). Observed: (1) expanding a skill row shifts the layout, and neither the collapsed nor expanded state matches FigCraft; (2) the transcript shows system-prompt text as visible messages (seen twice at the top of the Hull chat in real data); (3) "Follow latest" snaps to the bottom instead of animating; (4) the left-hand outline that jumps to earlier messages is jumpy, with no animation.
-- How: one shared expand/collapse row used by skill rows and tool rows (same component, FigCraft values, height animates, nothing below jumps); transcript hides System-role entries (render only user, assistant and tool entries); one shared scroll helper (one duration/easing from the shared timing set, P3-30) used by Follow latest and the outline jump, interruptible by user scroll. Delete the per-widget one-off versions. FigCraft supplies the expanded and collapsed skill-row values.
-- Accept: expanding and collapsing a skill row moves nothing outside the row and matches the FigCraft frames; no system prompt text in any chat; Follow latest and outline jumps animate with the shared timing and stop when the user scrolls. Net lines negative.
-- Owner: App (builder), FigCraft (values), product owner (picture pass).
+**P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
+- Source: the user's review of the live app (25 Nov). The examples below are only examples of a class: layout shifts when something expands, states that match no FigCraft frame, system-prompt text in chat, scrolls and jumps that snap instead of animating (Follow latest, the outline jump), and any other place where behaviour is jumpy, one-off or inconsistent.
+- How, in order: (1) the product owner does ONE sweep of the whole app against the live FigCraft design and writes a single list of every such case, grouped by the shared mechanism that fixes it (expand/collapse row, scroll and jump helper, one timing set P3-30, spacing and type tokens, hidden system entries); (2) App builds each shared mechanism once and migrates every screen onto it, deleting the one-off versions; (3) FigCraft supplies any missing state values; (4) the product owner re-checks the merged build once and sends one list of leftovers.
+- Accept: no layout shift on expand/collapse; every scroll/jump/expand uses the shared helper and timing set and stops when the user scrolls; no system-prompt text in any chat; each state matches its FigCraft frame; net lines negative.
+- Owner: product owner (sweep and re-check), App (shared systems), FigCraft (values).
 
 ## 4. What to keep
 
