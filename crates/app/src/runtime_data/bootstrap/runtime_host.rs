@@ -285,7 +285,6 @@ fn initialize_runtime(
             eprintln!("hull: could not load login shell environment");
             HostStartupIssue::LoginShellFailed
         })?;
-    eprintln!("hull: login shell captured");
     let user_root = shell_environment.user_root().map(Path::to_owned);
     let opened = tokio
         .block_on(open_project_free_host_runtime(root, shell_environment))
