@@ -371,14 +371,12 @@ impl DecisionsView {
         if !self.state.begin_direct_detail_refresh(decision) {
             return;
         }
-        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
-        let request_id = self.direct_decision_request_id;
         self.direct_decision_target = Some((project, decision));
         self.direct_decision_loading = Some(decision);
         self.notices.error = None;
         let data = self.data.clone();
         let inline = self.inline;
-        cx.spawn(async move |this, cx| {
+        self.direct_decision_task = Some(cx.spawn(async move |this, cx| {
             let result = match load_workspace_projects(&data).await {
                 Ok((projects, names)) => {
                     let candidates = if inline || project.is_some() {
@@ -418,8 +416,7 @@ impl DecisionsView {
                 _ => HashMap::new(),
             };
             this.update(cx, |this, cx| {
-                if this.direct_decision_request_id != request_id
-                    || this.direct_decision_target != Some((project, decision))
+                if this.direct_decision_target != Some((project, decision))
                     || this.state.selected != Some(decision)
                 {
                     return;
@@ -472,8 +469,7 @@ impl DecisionsView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn refresh_history(&mut self, cx: &mut Context<Self>) {

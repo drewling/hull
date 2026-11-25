@@ -146,7 +146,7 @@ pub(crate) struct DecisionsView {
     detail_visible: bool,
     direct_decision_target: Option<(Option<ProjectId>, DecisionId)>,
     direct_decision_projects: Vec<ProjectId>,
-    direct_decision_request_id: u64,
+    direct_decision_task: Option<Task<()>>,
     direct_decision_loading: Option<DecisionId>,
     _editor_subscription: Subscription,
     _window_bounds: Option<Subscription>,
@@ -187,7 +187,7 @@ impl DecisionsView {
         self.focus_first_row_pending = true;
         self.close_detail(window, cx);
         self.state.clear_for_project_scope_change();
-        self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+        self.direct_decision_task = None;
         self.direct_decision_target = None;
         self.direct_decision_projects.clear();
         self.direct_decision_loading = None;
@@ -360,7 +360,7 @@ impl DecisionsView {
             detail_visible: window.bounds().size.width >= px(INBOX_DETAIL_BREAKPOINT),
             direct_decision_target: None,
             direct_decision_projects: Vec::new(),
-            direct_decision_request_id: 0,
+            direct_decision_task: None,
             direct_decision_loading: None,
             _editor_subscription: subscription,
             _window_bounds: None,
@@ -517,7 +517,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         if self.state.select(Some(id)) {
-            self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+            self.direct_decision_task = None;
             self.direct_decision_target = None;
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
@@ -567,7 +567,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         if self.state.rows.iter().any(|row| row.request.id == id) {
-            self.direct_decision_request_id = self.direct_decision_request_id.wrapping_add(1);
+            self.direct_decision_task = None;
             self.direct_decision_target = None;
             self.direct_decision_projects.clear();
             self.direct_decision_loading = None;
