@@ -471,9 +471,12 @@ impl TranscriptView {
                 }
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
-                    this.request_older_run(cx);
+                    if this.error.is_none() {
+                        this.request_older_run(cx);
+                    }
                 }
-                if (this.pending_run_refresh.is_some() || this.history_reload_pending)
+                if this.error.is_none()
+                    && (this.pending_run_refresh.is_some() || this.history_reload_pending)
                     && !this
                         .loaded_runs
                         .iter()
