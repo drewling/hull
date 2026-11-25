@@ -1,19 +1,16 @@
 use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 use crate::view_model::app_seat_status_for_view;
-#[cfg(test)]
-use gpui::InteractiveElement;
 use gpui::{
     AnyElement, Context, ElementId, FocusHandle, IntoElement, ParentElement, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName};
-use std::collections::HashMap;
 
 use super::rows::status_dot;
 use super::{Active, RailFocusHandles, Sidebar, SidebarEvent, SidebarProps};
 use crate::hull_row::HullRow;
 use crate::sidebar::{SEAT_ROW_HEIGHT, SIDEBAR_RAIL_WIDTH};
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE, spacing};
 use crate::view_model::AppSeatStatus;
 
 const SIDEBAR_RAIL_BUTTON: f32 = 32.0;
@@ -105,7 +102,6 @@ pub(super) fn seat_list(
     };
     let (selected_seat, rail_index) = (props.selected_seat, props.rail_index);
     let in_seats = props.active == Active::Seat;
-    let collision_ordinals = seat_symbol_collision_ordinals(&seats);
     let focus_handles = seat_focus_handles(&seats, window, context);
     let rows = seats
         .iter()
@@ -123,7 +119,6 @@ pub(super) fn seat_list(
                 selected,
                 keyboard_focused: focused,
                 focus,
-                collision_ordinal: collision_ordinals.get(&seat.seat).copied(),
             };
             let row = div()
                 .id(format!("rail-seat-wrapper-{index}"))
@@ -158,19 +153,16 @@ pub(super) fn seat_list(
     (list.into_any_element(), focus_handles)
 }
 
-/// Renders a seat symbol, a list-local collision ordinal when needed, and the running dot.
+/// Renders a seat symbol and the running dot.
 /// The containing row retains SeatId selection, keyboard focus, tooltip, and accessibility identity.
 pub(super) fn seat_avatar(
     seat: &hull_core::SeatView,
     size: f32,
-    collision_ordinal: Option<usize>,
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
     let (path, tone) = crate::seat_symbol::seat_symbol(seat.seat);
     let status = app_seat_status_for_view(seat);
-    #[cfg(test)]
-    let test_ordinal = collision_ordinal.unwrap_or_default();
 
     let symbol = div()
         .size(px(SEAT_SYMBOL_SIZE))
@@ -183,9 +175,6 @@ pub(super) fn seat_avatar(
                 .size(px(SEAT_SYMBOL_SIZE))
                 .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
         );
-    #[cfg(test)]
-    let symbol = symbol.debug_selector(move || format!("seat-avatar-symbol-{test_ordinal}"));
-
     div()
         .size(px(size))
         .relative()
@@ -194,41 +183,13 @@ pub(super) fn seat_avatar(
         .justify_center()
         .child(symbol)
         .when(status == AppSeatStatus::Running, |avatar| {
-            let running_dot = div()
-                .absolute()
-                .right(px(0.))
-                .bottom(px(0.))
-                .child(status_dot(status, cx));
-            #[cfg(test)]
-            let running_dot = running_dot
-                .debug_selector(move || format!("seat-avatar-running-dot-{test_ordinal}"));
-            avatar.child(running_dot)
-        })
-        .when_some(collision_ordinal, |avatar, ordinal| {
-            // Keep exact ordinals; only three-digit labels use the smaller fallback.
-            let badge_text_size = match ordinal {
-                0..10 => LABEL_SIZE,
-                10..100 => LABEL_SIZE - spacing::XXXS,
-                _ => LABEL_SIZE - spacing::XXS + spacing::XXXS / 2.,
-            };
-            let badge = div()
-                .absolute()
-                .top(px(-spacing::XXS))
-                .right(px(-spacing::SM))
-                .min_w(px(spacing::SM))
-                .h(px(spacing::SM))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme.text)
-                .text_size(px(badge_text_size))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.surface)
-                .child(ordinal.to_string());
-            #[cfg(test)]
-            let badge = badge.debug_selector(move || format!("seat-avatar-badge-{test_ordinal}"));
-            avatar.child(badge)
+            avatar.child(
+                div()
+                    .absolute()
+                    .right(px(0.))
+                    .bottom(px(0.))
+                    .child(status_dot(status, cx)),
+            )
         })
 }
 
@@ -236,30 +197,6 @@ struct RailSeatRowState {
     selected: bool,
     keyboard_focused: bool,
     focus: FocusHandle,
-    collision_ordinal: Option<usize>,
-}
-
-/// Assigns display-only ordinals to equal symbol-and-tone pairs in this loaded seat list.
-/// SeatId order makes the list-local labels deterministic without treating them as identity.
-fn seat_symbol_collision_ordinals(
-    seats: &[hull_core::SeatView],
-) -> HashMap<hull_core::SeatId, usize> {
-    let mut groups = HashMap::<(String, usize), Vec<hull_core::SeatId>>::new();
-    for seat in seats {
-        groups
-            .entry(crate::seat_symbol::seat_symbol(seat.seat))
-            .or_default()
-            .push(seat.seat);
-    }
-
-    let mut ordinals = HashMap::new();
-    for mut group in groups.into_values().filter(|group| group.len() > 1) {
-        group.sort_unstable_by_key(|seat| seat.as_uuid().as_u128());
-        for (index, seat) in group.into_iter().enumerate() {
-            ordinals.insert(seat, index + 1);
-        }
-    }
-    ordinals
 }
 
 fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
@@ -279,53 +216,16 @@ fn rail_seat_row(
     let seat_id = seat.seat;
     let (label, tooltip) = seat_rail_labels(seat);
     let open = cx.weak_entity();
-    let row_open = open.clone();
-    let row = rail_item(
+    rail_item(
         format!("seat-rail-{seat_id}"),
         label,
         state.selected || state.keyboard_focused,
         state.keyboard_focused,
-        seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, state.collision_ordinal, cx),
+        seat_avatar(seat, SIDEBAR_RAIL_AVATAR_SIZE, cx),
     )
     .track_focus(&state.focus)
     .tooltip(tooltip)
-    .on_click(move |_, _, cx| Sidebar::send(&row_open, SidebarEvent::OpenSeat(seat_id), cx));
-    if state.collision_ordinal.is_some() {
-        let left_open = open.clone();
-        let right_open = open;
-        let left_hit = div()
-            .id(format!("seat-rail-hit-left-{seat_id}"))
-            .absolute()
-            .left(px(0.))
-            .w(px(spacing::XS))
-            .h_full()
-            .on_click(move |_, _, cx| {
-                Sidebar::send(&left_open, SidebarEvent::OpenSeat(seat_id), cx);
-            });
-        let right_hit = div()
-            .id(format!("seat-rail-hit-right-{seat_id}"))
-            .absolute()
-            .right(px(0.))
-            .w(px(spacing::XS))
-            .h_full()
-            .on_click(move |_, _, cx| {
-                Sidebar::send(&right_open, SidebarEvent::OpenSeat(seat_id), cx);
-            });
-        // The badge can extend beyond the 32px row surface; transparent edges keep it clickable.
-        div()
-            .relative()
-            .w(px(SIDEBAR_RAIL_WIDTH))
-            .h(px(SIDEBAR_RAIL_BUTTON))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(row)
-            .child(left_hit)
-            .child(right_hit)
-            .into_any_element()
-    } else {
-        row.into_any_element()
-    }
+    .on_click(move |_, _, cx| Sidebar::send(&open, SidebarEvent::OpenSeat(seat_id), cx))
 }
 
 pub(super) fn footer(

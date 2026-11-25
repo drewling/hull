@@ -450,7 +450,7 @@ fn seat_row(
                 .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
-                .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, None, cx))
+                .child(seat_avatar(seat, SIDEBAR_SEAT_AVATAR_SIZE, cx))
                 .child(
                     div()
                         .min_w_0()
