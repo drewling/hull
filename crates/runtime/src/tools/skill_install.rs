@@ -217,8 +217,8 @@ async fn await_confirmation(
             }
             Ok(GitHubSkillInstallRequestResult::Completed(Ok(outcome))) => outcome_text(outcome),
             Ok(GitHubSkillInstallRequestResult::Completed(Err(_))) | Err(_) => tool_error(
-                "github_skill_install_unknown_outcome",
-                "The install result is unknown. Inspect the displayed destination before any further request; do not retry blindly.",
+                "github_skill_install_failed",
+                "Unable to report the installation result.",
             ),
         }
     }
@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lost_app_response_reports_unknown_without_replaying_the_request() {
+    async fn lost_app_response_reports_failure_without_replaying_the_request() {
         let scratch = TempDir::new().unwrap();
         let fixture = enabled_install_fixture(&scratch).await;
         let mut requests = fixture
@@ -449,8 +449,8 @@ mod tests {
         assert!(matches!(
             outcome,
             ToolOutcome::Error { ref code, ref message }
-                if code == "github_skill_install_unknown_outcome"
-                    && message.contains("do not retry blindly")
+                if code == "github_skill_install_failed"
+                    && message == "Unable to report the installation result."
         ));
         assert!(!target.exists());
         assert!(requests.try_recv().is_err());
