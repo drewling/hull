@@ -548,17 +548,6 @@ impl Runtime {
                 }),
             )
             .await
-        } else if let ToolBackend::ProjectSetSeatPod { project } = &registration.backend {
-            team_composition::set_seat_pod(
-                self,
-                *project,
-                context.owner,
-                context.run,
-                context.owner,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectUpdateLeadSeatInstructions { project, root } =
             &registration.backend
         {

@@ -276,6 +276,45 @@ pub trait RuntimeTool: Send + Sync {
     }
 }
 
+struct SetSeatPodTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for SetSeatPodTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            Ok(crate::team_composition::set_seat_pod(
+                &context.runtime,
+                self.project,
+                context.run.owner,
+                context.run.run,
+                context.run.owner,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct RenamePodTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -482,9 +521,6 @@ pub(crate) enum ToolBackend {
     ProjectRenameSeat {
         project: ProjectId,
     },
-    ProjectSetSeatPod {
-        project: ProjectId,
-    },
     ProjectUpdateLeadSeatInstructions {
         project: ProjectId,
         root: PathBuf,
@@ -570,7 +606,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
-            | ToolBackend::ProjectSetSeatPod { project }
             | ToolBackend::ProjectUpdateLeadSeatInstructions { project, .. }
             | ToolBackend::ProjectSetWorkingDirectory { project, .. }
             | ToolBackend::ProjectSendMessage { project }
