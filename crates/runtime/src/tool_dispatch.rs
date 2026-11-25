@@ -289,10 +289,7 @@ impl Runtime {
                 | ToolBackend::ProjectEdit { root, .. }
                 | ToolBackend::ProjectGrep { root, .. }
                 | ToolBackend::ProjectGlob { root, .. }
-                | ToolBackend::ProjectApplyPatch { root, .. }
-                | ToolBackend::ProjectUpdateLeadSeatInstructions { root, .. } => {
-                    root.clone_from(&project_root)
-                }
+                | ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
                 ToolBackend::Skill {
                     project_root: root, ..
                 } => *root = Some((project, project_root.clone())),
@@ -546,19 +543,6 @@ impl Runtime {
                         name.as_deref(),
                     ))
                 }),
-            )
-            .await
-        } else if let ToolBackend::ProjectUpdateLeadSeatInstructions { project, root } =
-            &registration.backend
-        {
-            crate::portable_instruction_update::update(
-                self,
-                *project,
-                root.clone(),
-                context,
-                tool_round,
-                &call,
-                cancellation,
             )
             .await
         } else if let ToolBackend::ProjectListActiveWork { project } = &registration.backend {
