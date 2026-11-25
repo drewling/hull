@@ -671,29 +671,9 @@ fn invalid_seat_arguments() -> ToolOutcome {
 }
 
 fn seat_command_failure(error: RuntimeError) -> ToolOutcome {
-    match error {
-        RuntimeError::Store(error)
-            if !matches!(
-                error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
-                    | crate::StoreError::Caused { .. }
-            ) =>
-        {
-            ToolOutcome::Error {
-                code: "seat_creation_rejected".into(),
-                message:
-                    "seat creation was rejected; check the project roster and choose a new name"
-                        .into(),
-            }
-        }
-        _ => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-            message: "seat creation outcome is uncertain; read the project roster before retrying"
-                .into(),
-        },
+    ToolOutcome::Error {
+        code: "seat_creation_failed".into(),
+        message: error.to_string(),
     }
 }
 
@@ -719,27 +699,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
             code: "pod_not_found".into(),
             message: "the pod was not found in this project; read the project roster and use one of its pod IDs".into(),
         },
-        RuntimeError::Store(error)
-            if !matches!(
-                error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
-                    | crate::StoreError::Caused { .. }
-            ) =>
-        {
-            ToolOutcome::Error {
-                code: "team_command_rejected".into(),
-                message:
-                    "team command was rejected; read the project roster and correct its inputs"
-                        .into(),
-            }
-        }
-        _ => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "team command outcome is uncertain; read the project roster before retrying"
-                .into(),
+        error => ToolOutcome::Error {
+            code: "team_command_failed".into(),
+            message: error.to_string(),
         },
     }
 }
@@ -757,24 +719,9 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
             code: "project_archived".into(),
             message: "missions cannot be created in an archived project".into(),
         },
-        RuntimeError::Store(error)
-            if !matches!(
-                error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
-                    | crate::StoreError::Caused { .. }
-            ) =>
-        {
-            ToolOutcome::Error {
-                code: "mission_creation_rejected".into(),
-                message: "mission creation was rejected; inspect the current project's mission list before issuing a new creation".into(),
-            }
-        }
-        _ => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "mission creation outcome is uncertain; read the current project's mission list before retrying".into(),
+        error => ToolOutcome::Error {
+            code: "mission_creation_failed".into(),
+            message: error.to_string(),
         },
     }
 }
@@ -796,24 +743,9 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
             code: "project_archived".into(),
             message: "slices cannot be created in an archived project".into(),
         },
-        RuntimeError::Store(error)
-            if !matches!(
-                error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
-                    | crate::StoreError::Caused { .. }
-            ) =>
-        {
-            ToolOutcome::Error {
-                code: "slice_creation_rejected".into(),
-                message: "slice creation was rejected; verify the mission belongs to this project and inspect the mission list before retrying".into(),
-            }
-        }
-        _ => ToolOutcome::Error {
-            code: "outcome_unknown".into(),
-                message: "slice creation outcome is uncertain; read the current project's mission list before retrying".into(),
+        error => ToolOutcome::Error {
+            code: "slice_creation_failed".into(),
+            message: error.to_string(),
         },
     }
 }

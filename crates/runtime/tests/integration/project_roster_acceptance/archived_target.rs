@@ -130,8 +130,8 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
             assert_eq!(
                 codes,
                 [
-                    "team_command_rejected",
-                    "seat_creation_rejected",
+                    "team_command_failed",
+                    "seat_creation_failed",
                     "project_archived",
                     "project_archived"
                 ]
