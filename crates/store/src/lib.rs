@@ -237,8 +237,6 @@ pub enum StoreError {
     },
     #[error("run does not exist")]
     RunNotFound,
-    #[error("attempt does not exist")]
-    AttemptNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
     #[error("project file path or root is invalid")]
