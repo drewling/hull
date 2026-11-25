@@ -45,36 +45,9 @@ fn prior_cursor_macs_match_pre_upgrade_hmac_sha256_vectors() {
     let signer = CursorKeyFile::open_for_database(&database).unwrap();
     let payload = b"prior cursor vector v1";
     let task_result_mac = "r9JE3f_0Z-5ZLmOQHO_umO5gc53C8hQGAALLjNa3i2M";
-    let work_evidence_mac = "ecgTTIowj_nYl-JIP_A_-QeElHPAWWNeQDme5bSXtWY";
 
     assert_eq!(signer.sign(payload).unwrap(), task_result_mac);
     signer.verify(payload, task_result_mac).unwrap();
-    assert_eq!(
-        signer.sign_work_evidence_artifact(payload).unwrap(),
-        work_evidence_mac
-    );
-    signer
-        .verify_work_evidence_artifact(payload, work_evidence_mac)
-        .unwrap();
-}
-
-#[test]
-fn task_result_and_work_evidence_cursors_use_distinct_mac_domains() {
-    let directory = tempdir().unwrap();
-    let (_, signer) = database_and_signer(directory.path());
-    let payload = b"same cursor payload";
-    let task_result_mac = signer.sign(payload).unwrap();
-    let evidence_mac = signer.sign_work_evidence_artifact(payload).unwrap();
-
-    assert_ne!(task_result_mac, evidence_mac);
-    assert!(matches!(
-        signer.verify_work_evidence_artifact(payload, &task_result_mac),
-        Err(StoreError::InvalidCursor)
-    ));
-    assert!(matches!(
-        signer.verify(payload, &evidence_mac),
-        Err(StoreError::InvalidCursor)
-    ));
 }
 
 #[test]

@@ -67,7 +67,6 @@ impl Store {
         if !authorized_projects.contains(&selection.project) {
             return Err(StoreError::WorkNotAuthorized);
         }
-        let key_file = self.inner.cursor_key_file.as_ref();
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -77,7 +76,6 @@ impl Store {
                 selection,
                 artifact,
                 cursor.as_ref(),
-                key_file,
             )?;
             transaction.commit()?;
             Ok(page)
