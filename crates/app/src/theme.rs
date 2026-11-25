@@ -427,6 +427,10 @@ pub(crate) mod learned_layout {
     pub const LEARNING_SWITCH_LEFT_SHIFT: f32 = 1.0;
     pub const FOOTER_COPY_TOP_SHIFT: f32 = 2.0;
     pub const BODY_TOP_SHIFT: f32 = 19.0;
+    pub const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
+    pub const EVIDENCE_TEXT_INSET: f32 = 20.0;
+    pub const FORGET_BUTTON_WIDTH: f32 = 70.0;
+    pub const FORGET_BUTTON_HEIGHT: f32 = 24.0;
     pub const RESET_BUTTON_WIDTH: f32 = 100.0;
     pub const RESET_BUTTON_HEIGHT: f32 = 24.0;
     pub const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
