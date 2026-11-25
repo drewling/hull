@@ -70,11 +70,7 @@ impl DecisionsView {
         }
         if let Some(snapshot) = self.state.selected().cloned() {
             content = self.render_selected_detail(content, &snapshot, window, cx);
-            let selected_command_pending = self.state.selected_has_pending_answer()
-                && self.state.selected().is_some_and(|snapshot| {
-                    snapshot.request.state == hull_core::DecisionState::Open
-                });
-            if !self.state.can_answer() && !selected_command_pending {
+            if !self.answer_entry_visible() {
                 content = content.child(div().text_color(cx.hull_theme().text_muted).child(
                     match snapshot.request.state {
                         hull_core::DecisionState::Open => "Waiting elsewhere",
@@ -86,12 +82,7 @@ impl DecisionsView {
         } else if self.direct_decision_loading.is_some() {
             content = content.child(loading_state("Loading question…", cx));
         }
-        let pending_answer_visible = self.state.selected_has_pending_answer()
-            && self
-                .state
-                .selected()
-                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
-        if self.state.can_answer() || pending_answer_visible {
+        if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
         self.render_detail_status(content, cx)
@@ -175,12 +166,7 @@ impl DecisionsView {
             .overflow_hidden()
             .child(body);
         let can_answer = self.state.can_answer();
-        let pending_answer_visible = self.state.selected_has_pending_answer()
-            && self
-                .state
-                .selected()
-                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
-        if can_answer || pending_answer_visible {
+        if self.answer_entry_visible() {
             let detail = detail.child(self.render_answer_footer(cx));
             if can_answer {
                 detail.children(self.render_triage_retry(cx))
@@ -190,6 +176,14 @@ impl DecisionsView {
         } else {
             detail
         }
+    }
+
+    fn answer_entry_visible(&self) -> bool {
+        self.state.can_answer()
+            || (self.state.selected_has_pending_answer()
+                && self.state.selected().is_some_and(|snapshot| {
+                    snapshot.request.state == hull_core::DecisionState::Open
+                }))
     }
 
     fn render_selected_detail(
@@ -386,12 +380,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut content = content;
-        let selected_command_pending = self.state.selected_has_pending_answer()
-            && self
-                .state
-                .selected()
-                .is_some_and(|snapshot| snapshot.request.state == hull_core::DecisionState::Open);
-        if self.state.can_answer() || selected_command_pending {
+        if self.answer_entry_visible() {
             content = self.render_answer_entry(content, snapshot, window, cx);
         } else if self
             .state
