@@ -225,7 +225,6 @@ impl Runtime {
             store_workers.clone(),
             changes.clone(),
         )?);
-        tools.push(ToolRegistration::github_skill_install());
         let mut route_map = HashMap::new();
         for route in routes {
             if route_map.insert(route.id.clone(), route).is_some() {
@@ -247,7 +246,10 @@ impl Runtime {
             let key = (tool.project_scope(), name.clone());
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
-                || matches!(name.as_str(), "list_projects" | "answer_decision")
+                || matches!(
+                    name.as_str(),
+                    "list_projects" | "answer_decision" | "github_skill_install"
+                )
                 || matches!(
                     name.as_str(),
                     "project.list_dir"

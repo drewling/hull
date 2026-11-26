@@ -176,6 +176,7 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
     tool_schemas()
         .into_iter()
         .find(|schema| schema.name == name)
+        .or_else(|| (name == "github_skill_install").then(super::skill_install::schema))
         .or_else(|| {
             runtime
                 .inner
@@ -186,8 +187,6 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
                         && matches!(tool.backend, crate::ToolBackend::Host(_)))
                         || (matches!(name, "web_search" | "web_fetch")
                             && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
-                        || (name == "github_skill_install"
-                            && matches!(tool.backend, crate::ToolBackend::GitHubSkillInstall))
                         || matches!(
                             tool.backend,
                             crate::ToolBackend::Skill {

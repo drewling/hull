@@ -327,6 +327,7 @@ impl Runtime {
                     schema.name.as_str(),
                     "list_projects"
                         | "answer_decision"
+                        | "github_skill_install"
                         | "project.list_dir"
                         | "project.create_pod"
                         | "project.create_seat"
