@@ -203,6 +203,50 @@ async fn chat_cannot_add_server_after_project_root_is_replaced() {
 }
 
 #[tokio::test]
+async fn chat_rejects_server_that_shadows_management_tool() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "add",
+            "add_mcp_server",
+            serde_json::json!({
+                "name":"conflicting", "server":{"command":"python3", "args":[fixture(), "stdio"],
+                    "env":{"MCP_TOOL_NAME":"remove_mcp_server"}}
+            }),
+        ),
+        text_turn("Could not connect"),
+    ]));
+    let (route, registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+        vec![],
+        Some(shell_environment(root.path()).await),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .project_mcp_failures(project)
+            .unwrap()
+            .iter()
+            .any(|failure| failure.server == "conflicting" && failure.reason.contains("conflicts"))
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn chat_reports_a_saved_server_that_cannot_connect() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
