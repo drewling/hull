@@ -171,6 +171,20 @@ enum TranscriptRowKind {
 }
 
 impl TranscriptRow {
+    fn key(&self) -> TranscriptMessageKey {
+        match &self.kind {
+            TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
+                run: self.run,
+                task: *task,
+                index: *index,
+            },
+            TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
+                run: self.run,
+                sequence: block.sequence,
+            },
+        }
+    }
+
     fn message(&self) -> &Message {
         match &self.kind {
             TranscriptRowKind::Prompt { message, .. } => message,
