@@ -54,7 +54,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
      uncertainty. Confidence is reported honestly, not used as a second permission switch.
 10. **Away mode and a return briefing.** One "I'm away" switch enables autonomous decisions. Ordinary work inside
     Ordinary work inside the project and on the machine, including shell and MCP, needs no approval; there is no ask-first list or per-action gate. Everything is recorded in the transcript.
-    File tools default to paths available to Hull's OS user. An optional default-off project-folder limit, when on, confines them to the selected canonical root and rejects traversal/symlink escapes; `@file`, shell, MCP, skills and commands remain outside its scope.
+    File tools use paths available to Hull's OS user. The optional project-folder limit is outside alpha scope.
     - On return, a briefing lists what happened, which decisions were made on the user's behalf and why, and what still waits.
     - The briefing opens once after return, only when something was recorded or still waits; the user can reopen it, and an empty read looks different from a failed one.
     - Skills, commands and hooks cannot grant more authority or bypass root checks, cancellation or human control.
@@ -69,7 +69,7 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     server per config rather than a copy per seat, and keep idle seats cheap.
     - Memory, processes and connections do not multiply with every agent. The footprint at 1, 5 and 20 seats is measured by one command, with a regression check so it can't quietly balloon.
 14. **A capable, cheap, safe agent harness shared by every conversation.** Seats, the lead, the user's chats and
-    the headless CLI differ only in system prompt and working scope (project, root); every seat shares the tool set and file-path limit.
+    the headless CLI differ only in system prompt and working scope (project, root); every seat shares the tool set and file-path behavior.
     Layered system prompt on the shared `AGENTS.md`
     format; `edit` and `apply_patch` (read before edit); ripgrep-based `grep` and `glob` plus `list_dir`; compaction
     as a plain summarize; prompt caching with hit rate and savings shown per seat; durable structured todos with
