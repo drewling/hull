@@ -3,3 +3,6 @@ shot hull
 click:80,178
 sleep:1000
 shot builder
+click:80,305
+sleep:1000
+shot lead
