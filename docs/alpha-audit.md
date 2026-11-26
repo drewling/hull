@@ -155,7 +155,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-10 Seat state:** Simplify remaining model and todo revisions without changing next-turn model behavior, draft safety or edit races; `model_route_revision` and `todo_revision` remain in the seats table.
 
-**P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
+**P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates. Follow up cross-project in-flight save: switching projects discards the form and retry, including the pre-RoutineId authoring stage; the prior save's outcome may be unknown.
 
 **P2-13 Event delivery:** Replace global admission and provisional streams with per-run delivery for background and externally started runs, preserving live output, admission and cancellation; `runtime_data/bootstrap/seat_stream.rs` still subscribes to both broadcasts.
 
