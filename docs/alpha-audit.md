@@ -25,8 +25,6 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 
 **Current-main premise check (25 Nov, 708cc3694):** `rg -o` across crates found 88 `begin_public_operation`, 208 `ToolBackend`, 398 `CommandId`, 318 `expected_revision`, 29 `snapshot_json`, 124 `wake_intents|occurrence_`, 7 `generation: u64|epoch: u64`, and 74 `unknown.outcome|reconcil` matches. These are occurrences, including tests, not proof that every match is unwanted. Away briefing cursor signing was removed in #3875; recheck each family before deletion.
 
-**Also: code mode.** Add simple pi-rust-style code mode for tool and MCP calls through Hull's existing shared dispatch (P3-29). This is separate from MCP add/remove.
-
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding unrequested states or review gates. In parallel, FigCraft and App take the owner-requested in-app file viewer (P3-38, live thread `128849023457`). Start with one read-only panel beside chat; add the simple project file tree from live thread `128849023459` as a follow-up in the same viewer.
 
 ## 1. Verdict
