@@ -526,6 +526,25 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     }
     assert_eq!(title, "🧭".repeat(2_500));
 
+    let mixed_title = format!("{}🧭{}", "a".repeat(8_191), "b".repeat(300));
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), mixed_title],
+        )
+        .unwrap();
+    drop(connection);
+    let first = store
+        .get_project_task_title_page_for_user(&[project], project, task, None)
+        .unwrap();
+    assert_eq!(first.title.len(), 8_191);
+    let second = store
+        .get_project_task_title_page_for_user(&[project], project, task, first.next_cursor.clone())
+        .unwrap();
+    assert_eq!(second.byte_offset, 8_191);
+    assert_eq!(first.title + &second.title, mixed_title);
+
     let first_outcome = store
         .get_work_outcome_page_for_user(&[project], project, task, None)
         .unwrap()
