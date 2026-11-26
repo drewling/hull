@@ -120,6 +120,9 @@ impl ProviderProfiles {
             return;
         };
 
+        if let Ok(settings) = data.current_route_settings() {
+            self.sync_model_defaults(&settings);
+        }
         let options = data.provider_connection_options();
         self.route_management.set_data(Some(data.clone()), cx);
         let Ok(options) = options else {
@@ -446,6 +449,25 @@ impl ProviderProfiles {
             cx,
         )
         .into_any_element()
+    }
+
+    fn sync_model_defaults(&mut self, settings: &hull_runtime::HostProviderRouteSettings) {
+        for (base, page) in &mut self.model_drafts {
+            page.default_model = settings
+                .route_summaries
+                .iter()
+                .find(|route| {
+                    Some(&route.id) == settings.default_route.as_ref()
+                        && (&route.id == base || route.credential_route.as_ref() == Some(base))
+                })
+                .map(|route| route.model.clone());
+            if let Some(model) = &page.default_model {
+                page.selected.insert(model.clone());
+                if !page.models.contains(model) {
+                    page.models.push(model.clone());
+                }
+            }
+        }
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {
