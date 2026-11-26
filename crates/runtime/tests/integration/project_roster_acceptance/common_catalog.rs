@@ -278,6 +278,102 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn hull_lead_and_worker_load_the_same_user_skill() {
+    let root = TempDir::new().unwrap();
+    let project_root = root.path().join("project");
+    let user_root = root.path().join("home");
+    std::fs::create_dir_all(&project_root).unwrap();
+    let skill = user_root.join(".agents/skills/review/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(
+        &skill,
+        "---\nname: review\ndescription: Shared review\n---\nShared user instructions\n",
+    )
+    .unwrap();
+    let skill = skill.canonicalize().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(
+        (0..3)
+            .flat_map(|index| {
+                [
+                    tool_turn(
+                        &format!("skill-{index}"),
+                        "skill",
+                        serde_json::json!({"name":"review"}),
+                    ),
+                    text_turn("Skill loaded."),
+                ]
+            })
+            .collect(),
+    ));
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    let route = RouteId::from("shared-skill");
+    let provider_id = ProviderId::from("shared-skill-provider");
+    let environment = hull_runtime::capture_login_shell_environment(
+        std::path::Path::new("/bin/sh"),
+        vec![("HOME".into(), user_root.as_os_str().to_owned())],
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let mut tools = hull_runtime::host_tool_registrations(project, &project_root, root.path());
+    tools.push(ToolRegistration::skill(&user_root));
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            route.clone(),
+            provider_id.clone(),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: provider.clone(),
+        }],
+        tools,
+        Some(environment),
+    )
+    .unwrap();
+    runtime
+        .create_project(project, "Project".into(), project_root)
+        .await
+        .unwrap();
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, worker, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
+    send_host(&runtime, &route).await;
+    for seat in [lead, worker] {
+        run_team_request(&runtime, project, seat, &route).await;
+    }
+    provider.requests(|requests| {
+        let skill_schema = |index: usize| requests[index].tools.iter().find(|tool| tool.name == "skill").unwrap().schema.clone();
+        assert_eq!(skill_schema(0), skill_schema(2));
+        assert_eq!(skill_schema(0), skill_schema(4));
+        for index in [0, 2, 4] {
+            assert!(requests[index + 1].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Shared user instructions") && text.contains(skill.to_str().unwrap()))))
+            )));
+        }
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn send_host(runtime: &Runtime, route: &RouteId) {
     runtime
         .send_to_seat_with_cancellation(
