@@ -157,7 +157,7 @@ pub use hull_core::{
     WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
-pub use hull_store::{Store, StoreError, validate_project_root};
+pub use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
