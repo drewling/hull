@@ -427,6 +427,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
     }
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("call", "skill", serde_json::json!({"name":"review"})),
+        tool_turn("invalid", "skill", serde_json::json!({"name":"../outside"})),
         text_turn("done"),
     ]));
     let route = Route::new(
@@ -519,6 +520,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         panic!("skill should succeed")
     };
     assert!(content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("Project instructions") && !text.contains("User instructions"))));
+    assert!(transcript.blocks.iter().flat_map(|block| block.message.content()).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "skill_unavailable"))));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

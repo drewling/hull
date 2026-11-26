@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use gpui::prelude::FluentBuilder as _;
-use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
+use gpui::{AppContext as _, ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
@@ -189,7 +189,7 @@ impl DecisionsView {
                 self.submitted_decisions
                     .insert(snapshot.request.id, snapshot.request.scope.project());
             }
-            self.submit(input, cx);
+            self.submit(input, false, cx);
         } else {
             self.state.error =
                 Some("Check the answer against this question's limits. Your draft is kept.".into());
@@ -208,13 +208,21 @@ impl DecisionsView {
         self.reload_after_answer(cx);
     }
 
-    pub(super) fn submit(&mut self, input: AnswerDecisionInput, cx: &mut Context<Self>) {
+    pub(super) fn submit(
+        &mut self,
+        input: AnswerDecisionInput,
+        retrying: bool,
+        cx: &mut Context<Self>,
+    ) {
         let command = input.answer.command;
         let data = self.data.clone();
+        let window_handle = self.window_handle;
         self.answer_task = Some(cx.spawn(async move |this, cx| {
             let result = data.answer_decision(input).await;
+            let definitive = !matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
+            let retryable = matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
             // The view or window may already be closed.
-            this.update(cx, |this, cx| {
+            let applied = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
                         this.finish_successful_answer(command, cx);
@@ -240,8 +248,37 @@ impl DecisionsView {
                 }
                 this.refresh_pending_inline_answer(cx);
                 cx.notify();
-            })
-            .ok();
+                this.state.can_retry_answer()
+            });
+            if definitive && retrying {
+                cx.update_window(window_handle, |_, window, cx| {
+                    use gpui_component::WindowExt as _;
+                    window.remove_notification1::<DecisionsView>(ANSWER_FAILURE_STATUS, cx);
+                })
+                .ok();
+            }
+            if retryable && matches!(applied, Ok(true)) {
+                cx.update_window(window_handle, |_, window, cx| {
+                    super::retry_toast(
+                        window,
+                        cx,
+                        this.clone(),
+                        ANSWER_FAILURE_STATUS,
+                        move |view, _, cx| {
+                            if view.state.can_retry_answer()
+                                && view
+                                    .state
+                                    .pending_answer
+                                    .as_ref()
+                                    .is_some_and(|pending| pending.answer.command == command)
+                            {
+                                view.retry(cx);
+                            }
+                        },
+                    );
+                })
+                .ok();
+            }
         }));
         cx.notify();
     }
@@ -252,7 +289,7 @@ impl DecisionsView {
         }
         if self.state.can_retry_answer() {
             if let Some(input) = self.state.retry_answer() {
-                self.submit(input, cx);
+                self.submit(input, true, cx);
             }
         } else if let Some((project, decision)) =
             self.direct_decision_target.filter(|(_, decision)| {

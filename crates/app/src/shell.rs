@@ -344,6 +344,7 @@ impl AppShell {
                 cx.set_reduce_motion(
                     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion(),
                 );
+                crate::configure_sidebar_material(window, cx);
             }
         })
         .detach();

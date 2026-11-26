@@ -422,13 +422,17 @@ impl Runtime {
                 .inner
                 .tools
                 .get(&(None, name.clone()))
-                .is_some_and(|host| match (&host.backend, &registration.backend) {
-                    (crate::ToolBackend::Skill { .. }, crate::ToolBackend::Skill { .. }) => false,
-                    (
-                        crate::ToolBackend::BuiltinWeb(host),
-                        crate::ToolBackend::BuiltinWeb(project),
-                    ) => !Arc::ptr_eq(host, project),
-                    _ => true,
+                .is_some_and(|host| {
+                    if host.skill_user_root.is_some() && registration.skill_user_root.is_some() {
+                        return false;
+                    }
+                    match (&host.backend, &registration.backend) {
+                        (
+                            crate::ToolBackend::BuiltinWeb(host),
+                            crate::ToolBackend::BuiltinWeb(project),
+                        ) => !Arc::ptr_eq(host, project),
+                        _ => true,
+                    }
                 });
             if collision
                 || name.trim().is_empty()

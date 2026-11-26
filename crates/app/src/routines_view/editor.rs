@@ -7,6 +7,9 @@ impl RoutinesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.instruction_load_task = None;
+        self.instruction_loaded = routine.is_none();
+        self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
@@ -32,6 +35,9 @@ impl RoutinesView {
         self.instruction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.editor_open = true;
+        if let Some(routine) = routine {
+            self.load_instruction(routine.clone(), window, cx);
+        }
         self.edit_base_state = EditBaseState::Current;
         self.focus_title_after_open = true;
         self.editor_error = if target.is_none() {
@@ -42,7 +48,102 @@ impl RoutinesView {
         cx.notify();
     }
 
+    fn load_instruction(
+        &mut self,
+        routine: RoutineDefinition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.instruction_load_task = None;
+        let data = self.data.clone();
+        let selection = self.selection;
+        let window_handle = window.window_handle();
+        self.instruction_load_task = Some(cx.spawn(async move |view, cx| {
+            let result = data.load_routine_instruction(routine.id).await;
+            cx.update_window(window_handle, |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if this.selection != selection
+                        || !this.editor_open
+                        || this.editing.as_ref().map(|item| (item.id, item.revision))
+                            != Some((routine.id, routine.revision))
+                    {
+                        return;
+                    }
+                    this.instruction_load_task = None;
+                    match result {
+                        Ok((revision, instruction)) if revision == routine.revision => {
+                            this.instruction_loaded = true;
+                            this.instruction_editable = instruction.is_some();
+                            this.instruction_input.update(cx, |input, cx| {
+                                input.set_value(instruction.unwrap_or_default(), window, cx);
+                            });
+                        }
+                        _ => {
+                            use gpui_component::WindowExt as _;
+                            let retry = cx.weak_entity();
+                            window.push_notification(
+                                gpui_component::notification::Notification::new()
+                                    .id1::<Self>("routine-instruction")
+                                    .message("Couldn’t load routine instruction.")
+                                    .action(move |_, _, cx| {
+                                        let retry = retry.clone();
+                                        let routine = routine.clone();
+                                        let notification = cx.weak_entity();
+                                        Button::new("retry-routine-instruction")
+                                            .label("Retry")
+                                            .on_click(move |_, window, cx| {
+                                                notification
+                                                    .update(cx, |notice, cx| {
+                                                        notice.dismiss(window, cx)
+                                                    })
+                                                    .ok();
+                                                retry
+                                                    .update(cx, |view, cx| {
+                                                        if view.selection == selection
+                                                            && view.editor_open
+                                                        {
+                                                            view.load_instruction(
+                                                                routine.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        }
+                                                    })
+                                                    .ok();
+                                            })
+                                    }),
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .ok();
+        }));
+    }
+
+    pub(super) fn discard_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation_busy {
+            return;
+        }
+        let pending_save = self.pending_command.as_ref().is_some_and(|command| {
+            matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
+        });
+        if pending_save || self.pending_author.is_some() {
+            use gpui_component::WindowExt as _;
+            self.pending_command = None;
+            self.pending_author = None;
+            window.remove_notification::<Self>(cx);
+        }
+    }
+
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.instruction_load_task = None;
+        use gpui_component::WindowExt as _;
+        window.remove_notification1::<Self>("routine-instruction", cx);
+        self.discard_failed_save(window, cx);
         if let Some(draft) = self.conflict_draft.as_mut()
             && self
                 .editing
@@ -58,6 +159,8 @@ impl RoutinesView {
             draft.frequency_change = self.frequency_change;
             draft.title = self.outcome_input.read(cx).value().to_string();
             draft.time = self.time_input.read(cx).value().to_string();
+            draft.instruction = self.instruction_input.read(cx).value().to_string();
+            draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
         self.editing = None;
@@ -113,7 +216,8 @@ impl RoutinesView {
         );
     }
 
-    pub(super) fn cycle_target(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cycle_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_failed_save(window, cx);
         let mut targets = self.seat_names.keys().copied().collect::<Vec<_>>();
         targets.sort();
         if targets.is_empty() {
@@ -127,7 +231,8 @@ impl RoutinesView {
         cx.notify();
     }
 
-    pub(super) fn toggle_weekly(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_weekly(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_failed_save(window, cx);
         self.weekly = Some(!self.weekly.unwrap_or(true));
         self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();

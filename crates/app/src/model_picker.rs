@@ -40,7 +40,7 @@ fn has_no_configured_model(settings: Option<&HostProviderRouteSettings>) -> bool
 pub(crate) struct ModelPicker {
     data: RuntimeModelData,
     seat: Option<SeatId>,
-    generation: u64,
+    save_cancellation: CancellationToken,
     selection: Option<SeatModelSelectionView>,
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
@@ -62,7 +62,7 @@ impl ModelPicker {
         Self {
             data,
             seat: None,
-            generation: 0,
+            save_cancellation: CancellationToken::new(),
             selection: None,
             settings: None,
             discovered_models: Vec::new(),
@@ -92,7 +92,8 @@ impl ModelPicker {
             return;
         }
         self.cancel_reload();
-        self.generation = self.generation.wrapping_add(1);
+        self.save_cancellation.cancel();
+        self.save_cancellation = CancellationToken::new();
         self.data = data;
         self.seat = seat;
         self.selection = None;
@@ -156,7 +157,7 @@ impl ModelPicker {
         };
         self.saved_notice_pending = false;
         self.cancel_reload();
-        let generation = self.generation;
+        let cancellation = self.save_cancellation.clone();
         let data = self.data.clone();
         let retry_choice = target.clone();
         self.retry_choice = None;
@@ -169,7 +170,7 @@ impl ModelPicker {
         cx.spawn(async move |this, cx| {
             let outcome = save_model_choice(data, seat, target).await;
             this.update(cx, |this, cx| {
-                if this.generation != generation {
+                if cancellation.is_cancelled() {
                     return;
                 }
                 this.saving = false;

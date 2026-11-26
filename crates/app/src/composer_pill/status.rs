@@ -322,20 +322,66 @@ impl Composer {
                     })
                     .tab_stop(true)
                     .on_click(move |event, window, cx| listener(event, window, cx))
-                    .px(px(spacing::SM))
-                    .py(px(spacing::XS))
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
-                    .border_color(theme.accent)
-                    .bg(theme.accent)
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.on_accent)
-                    .flex_shrink_0()
-                    // The focus colour equals the accent in light mode and on-accent equals the page, so the ring uses the text colour to stay visible on both the fill and the page.
-                    .focus_visible(|style| style.border_2().border_color(theme.text))
-                    .active(|style| style.bg(shade(theme.accent, 0.85)))
-                    .hover(|style| style.bg(shade(theme.accent, 0.93)))
-                    .child(notice.action_label.clone())
+                    .when(notice.inline && self.status.show_open_folder, |button| {
+                        button
+                            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
+                            .flex_1()
+                            .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
+                            .justify_start()
+                            .px(px(crate::theme::WELCOME_CARD_PADDING))
+                            .border_color(theme.border)
+                            .bg(theme.surface)
+                            .text_color(theme.text)
+                            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+                            .focus_visible(|style| style.border_2().border_color(theme.focus))
+                            .active(|style| style.bg(theme.selected))
+                            .hover(|style| style.bg(theme.hover))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(spacing::SM))
+                                    .child(
+                                        gpui_component::Icon::new(
+                                            gpui_kit::assets::IconName::Sparkles,
+                                        )
+                                        .with_size(px(crate::theme::INLINE_ICON_SIZE)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .items_start()
+                                            .child(
+                                                div()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .child("Connect a provider"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(META_SIZE))
+                                                    .text_color(theme.text_muted)
+                                                    .child("Sign in to start chatting."),
+                                            ),
+                                    ),
+                            )
+                    })
+                    .when(!(notice.inline && self.status.show_open_folder), |button| {
+                        button
+                            .px(px(spacing::SM))
+                            .py(px(spacing::XS))
+                            .border_color(theme.accent)
+                            .bg(theme.accent)
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.on_accent)
+                            .flex_shrink_0()
+                            .focus_visible(|style| style.border_2().border_color(theme.text))
+                            .active(|style| style.bg(shade(theme.accent, 0.85)))
+                            .hover(|style| style.bg(shade(theme.accent, 0.93)))
+                            .child(notice.action_label.clone())
+                    })
                     .into_any_element(),
             )
         } else if let Some(focus) = focus {

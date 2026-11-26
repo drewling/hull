@@ -20,8 +20,8 @@ fn ensure_project_tool_names_do_not_collide(
                 scope.is_some()
                     && name == other
                     && !(name == "skill"
-                        && matches!(host.backend, ToolBackend::Skill { .. })
-                        && matches!(scoped.backend, ToolBackend::Skill { .. }))
+                        && host.skill_user_root.is_some()
+                        && scoped.skill_user_root.is_some())
             })
     }) {
         return Err(RuntimeError::InvalidToolRegistration);
