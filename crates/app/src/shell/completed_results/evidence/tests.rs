@@ -150,9 +150,14 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
                 .is_none_or(|label| !label.contains(artifact.path.as_str()))
         }));
     });
-    let more = window
-        .debug_bounds("completed-result-evidence-more")
-        .unwrap();
+    let more = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Show more text"))
+            .unwrap()
+            .bounds()
+    });
     window.simulate_click(more.center(), gpui::Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);

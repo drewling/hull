@@ -224,7 +224,6 @@ impl CompletedResults {
                     let weak = shell.clone();
                     content = content.child(
                         Button::new(format!("evidence-more-{}-{index}", item.task))
-                            .debug_selector(|| "completed-result-evidence-more".to_owned())
                             .label("Show more text")
                             .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
                             .h(px(crate::theme::CONTROL_HEIGHT))
