@@ -248,7 +248,10 @@ impl Runtime {
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
                 || matches!(name.as_str(), "list_projects" | "answer_decision")
-                || matches!(name.as_str(), "project.list_dir" | "project.create_pod")
+                || matches!(
+                    name.as_str(),
+                    "project.list_dir" | "project.create_pod" | "project.rename_seat"
+                )
                 || (matches!(
                     name.as_str(),
                     "project.create_seat" | "project.create_mission" | "project.create_slice"
