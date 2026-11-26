@@ -867,7 +867,6 @@ pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLau
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("SHELL".into(), "/bin/sh".into()),
         ],
-        fixture: None,
     }
 }
 

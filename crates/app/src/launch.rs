@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::view_model::SeatRoster;
 use std::{
     env,
     ffi::OsString,
@@ -12,8 +10,6 @@ pub struct AppLaunch {
     pub data_dir: Option<PathBuf>,
     pub shell_path: Option<PathBuf>,
     pub inherited_shell_environment: Vec<(OsString, OsString)>,
-    #[cfg(test)]
-    pub fixture: Option<SeatRoster>,
 }
 
 impl AppLaunch {
@@ -49,8 +45,6 @@ impl AppLaunch {
             data_dir,
             shell_path: None,
             inherited_shell_environment: Vec::new(),
-            #[cfg(test)]
-            fixture: None,
         })
     }
 }
@@ -133,11 +127,10 @@ mod tests {
     }
 
     #[test]
-    fn explicit_runtime_data_dir_is_preserved_without_fixture_mode() {
+    fn explicit_runtime_data_dir_is_preserved() {
         let path = PathBuf::from("target/u2b-scratch-runtime");
         let launch = parse(&["--data-dir", "target/u2b-scratch-runtime"])
             .expect("explicit Runtime data directory");
-        assert!(launch.fixture.is_none());
         assert_eq!(launch.data_dir, Some(path));
     }
 

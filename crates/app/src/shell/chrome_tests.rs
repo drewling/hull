@@ -4,26 +4,26 @@ use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 use hull_runtime::Store as ProjectStore;
 
 fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
-    let launch = crate::launch::AppLaunch {
-        data_dir: Some(tempfile::tempdir().unwrap().keep()),
-        shell_path: None,
-        inherited_shell_environment: Vec::new(),
-        fixture: Some(crate::view_model::fixture_snapshot(
-            crate::view_model::CaptureState::Populated,
-        )),
-    };
-    AppShell::new(window, cx, launch)
+    mount_populated(window, cx, tempfile::tempdir().unwrap().keep())
 }
 
-fn populated_launch(data_dir: &std::path::Path) -> crate::launch::AppLaunch {
-    crate::launch::AppLaunch {
-        data_dir: Some(data_dir.to_path_buf()),
-        shell_path: None,
-        inherited_shell_environment: Vec::new(),
-        fixture: Some(crate::view_model::fixture_snapshot(
+fn mount_populated(
+    window: &mut Window,
+    cx: &mut Context<AppShell>,
+    data_dir: std::path::PathBuf,
+) -> AppShell {
+    AppShell::mount(
+        window,
+        cx,
+        crate::launch::AppLaunch {
+            data_dir: Some(data_dir),
+            shell_path: None,
+            inherited_shell_environment: Vec::new(),
+        },
+        Some(crate::view_model::fixture_snapshot(
             crate::view_model::CaptureState::Populated,
         )),
-    }
+    )
 }
 
 async fn focus_visible_label(window: &mut gpui::VisualTestContext, label: &str) -> bool {
@@ -115,11 +115,11 @@ fn full_shell_window(
         cx.set_global(KeymapState::default());
     });
     let app_root = tempfile::tempdir().expect("scratch app data");
-    let launch = populated_launch(app_root.path());
+    let data_dir = app_root.path().to_owned();
     let (window_handle, shell) = test_cx
         .update(|cx| {
             gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
-                cx.new(|cx| AppShell::new(window, cx, launch))
+                cx.new(|cx| mount_populated(window, cx, data_dir))
             })
         })
         .expect("full Shell window opens");
