@@ -294,7 +294,7 @@ async fn dispatch_due_foreground_wakes(
 /// A zero idle timeout leaves idle shutdown disabled.
 ///
 /// # Errors
-/// Returns an error when Runtime startup, lifecycle reconciliation, or shutdown fails.
+/// Returns an error when Runtime startup, foreground wake dispatch, or shutdown fails.
 pub async fn run_foreground(
     runtime: &Runtime,
     project: ProjectId,
