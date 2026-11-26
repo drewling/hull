@@ -359,6 +359,13 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .pb(px(WORK_PLAN_TITLE_BOTTOM))
                 .text_size(px(BODY_SIZE))
                 .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
+                .font_weight(
+                    if item.status == TodoStatus::InProgress && item.blocked_reason.is_none() {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    },
+                )
                 .text_color(theme.text)
                 .whitespace_normal()
                 .child(title.to_owned())
