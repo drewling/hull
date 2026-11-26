@@ -413,6 +413,12 @@ fn seat_creation_requires_a_live_project_member_run() {
         store.create_seat_for_run(invalid, None, &work),
         Err(StoreError::InvalidSeatIdentity)
     ));
+    let mut invalid = input.clone();
+    invalid.role_prompt = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
+    assert!(matches!(
+        store.create_seat_for_run(invalid, None, &work),
+        Err(StoreError::InvalidSeatIdentity)
+    ));
     assert!(matches!(
         store.create_seat_for_run(input.clone(), Some(PodId::new()), &work),
         Err(StoreError::PodNotFound)

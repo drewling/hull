@@ -2,6 +2,9 @@ use crate::{Actor, MissionId, PodId, ProjectId, Scope, SeatId, SliceId, Timestam
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Maximum role instructions accepted for a seat.
+pub const MAX_SEAT_ROLE_PROMPT_BYTES: usize = 1_048_576;
+
 /// Approved symbols for agent-created seats, in the same order as the bundled assets.
 pub const SEAT_ICON_NAMES: [&str; 64] = [
     "code-xml",
