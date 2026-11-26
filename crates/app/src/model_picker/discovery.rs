@@ -3,7 +3,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{AsyncApp, Context, WeakEntity};
+use crate::theme::ActiveHullTheme as _;
+use gpui::{
+    AnyWindowHandle, AppContext, AsyncApp, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+};
+use gpui_component::{WindowExt as _, button::Button};
+use gpui_kit::TestSupportExt as _;
 use hull_core::SeatId;
 use hull_runtime::{
     HostProviderRouteSettings, RouteId, RouteModelDiscovery, SeatModelSelectionView,
@@ -19,6 +25,8 @@ mod tests;
 /// Overall budget for listing every connected route before the picker reports a timeout.
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(super) struct DiscoveryToast;
+
 struct ReloadRequest {
     data: RuntimeModelData,
     seat: SeatId,
@@ -26,6 +34,7 @@ struct ReloadRequest {
     discovery_routes: Vec<RouteId>,
     discovery_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
+    window: Option<AnyWindowHandle>,
 }
 
 pub(super) async fn complete_before_timeout<F, T, Timer>(future: F, timer: Timer) -> Result<T, ()>
@@ -40,7 +49,12 @@ where
 }
 
 impl ModelPicker {
-    pub(super) fn reload_selection(&mut self, discover_models: bool, cx: &mut Context<Self>) {
+    pub(super) fn reload_selection(
+        &mut self,
+        discover_models: bool,
+        window: Option<AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_reload();
         if !self.open {
             *self.menu.borrow_mut() = None;
@@ -80,6 +94,7 @@ impl ModelPicker {
             discovery_routes,
             request_cancellation: discovery_cancellation.child_token(),
             discovery_cancellation,
+            window,
         };
         self.reload_task = Some(cx.spawn(async move |this, cx| {
             run_reload(this, cx, request, settings).await;
@@ -114,11 +129,27 @@ async fn run_reload(
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
         let (models, result) = discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
-            let status = discovery_status(result);
-            this.update(cx, |this, cx| {
-                update_discovered_models(this, &request, models, status, cx);
-            })
-            .ok();
+            let failed = discovery_status(result).is_some();
+            if let Some(handle) = request.window {
+                cx.update_window(handle, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        update_discovered_models(
+                            this,
+                            &request,
+                            models,
+                            failed.then_some(window),
+                            cx,
+                        );
+                    })
+                    .ok();
+                })
+                .ok();
+            } else {
+                this.update(cx, |this, cx| {
+                    update_discovered_models(this, &request, models, None, cx);
+                })
+                .ok();
+            }
         }
     }
 }
@@ -260,7 +291,7 @@ fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
     models: Vec<(RouteId, String)>,
-    status: Option<&'static str>,
+    error_window: Option<&mut Window>,
     cx: &mut Context<ModelPicker>,
 ) {
     if request.discovery_cancellation.is_cancelled() {
@@ -268,7 +299,49 @@ fn update_discovered_models(
     }
     this.discovery_cancellation = None;
     this.discovered_models = models;
-    this.status = status.map(str::to_owned);
+    this.status = None;
+    if let Some(window) = error_window {
+        this.discovery_error = true;
+        let weak = cx.weak_entity();
+        window.push_notification(
+            gpui_component::notification::Notification::new()
+                .id::<DiscoveryToast>()
+                .placement(gpui::Anchor::TopRight)
+                .w(px(crate::theme::ERROR_TOAST_WIDTH))
+                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .bg(cx.hull_theme().bg)
+                .autohide(false)
+                .content(|_, _, _| {
+                    div()
+                        .id("model-picker-discovery-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(super::MODEL_DISCOVERY_FAILED)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child(super::MODEL_DISCOVERY_FAILED)
+                        .test_support()
+                        .into_any_element()
+                })
+                .action(move |_, _, cx| {
+                    let weak = weak.clone();
+                    Button::new("model-picker-discovery-retry")
+                        .label("Retry")
+                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
+                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                        .outline()
+                        .bg(cx.hull_theme().bg)
+                        .on_click(move |_, window, cx| {
+                            window.remove_notification::<DiscoveryToast>(cx);
+                            weak.update(cx, |picker, cx| {
+                                picker.discovery_error = false;
+                                picker.set_open(false, window, cx);
+                                picker.reload_selection(true, Some(window.window_handle()), cx);
+                            })
+                            .ok();
+                        })
+                }),
+            cx,
+        );
+    }
     this.sync_open_menu(cx);
     cx.notify();
 }
@@ -276,8 +349,8 @@ fn update_discovered_models(
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
         Ok(DiscoveryStatus::Complete) => None,
-        Ok(DiscoveryStatus::Incomplete) => Some(super::MODEL_DISCOVERY_INCOMPLETE),
-        Ok(DiscoveryStatus::Failed) => Some(super::MODEL_DISCOVERY_FAILED),
-        Err(()) => Some(super::MODEL_DISCOVERY_TIMED_OUT),
+        Ok(DiscoveryStatus::Incomplete | DiscoveryStatus::Failed) | Err(()) => {
+            Some(super::MODEL_DISCOVERY_FAILED)
+        }
     }
 }

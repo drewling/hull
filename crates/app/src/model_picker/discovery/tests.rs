@@ -100,7 +100,7 @@ fn incomplete_route_keeps_returned_models_and_reports_missing_models() {
     assert_eq!(status, Ok(DiscoveryStatus::Incomplete));
     assert_eq!(
         discovery_status(status),
-        Some(super::super::MODEL_DISCOVERY_INCOMPLETE)
+        Some(super::super::MODEL_DISCOVERY_FAILED)
     );
 }
 
@@ -171,7 +171,7 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
         picker.seat = Some(hull_core::SeatId::new());
         picker.include_catalog = true;
         picker.discovered_models = vec![(route.clone(), "gpt-6".to_owned())];
-        picker.reload_selection(true, cx);
+        picker.reload_selection(true, None, cx);
         picker.settings = Some(hull_runtime::HostProviderRouteSettings {
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route,
@@ -192,6 +192,87 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
                 .iter()
                 .any(|choice| choice.label == "GPT-6")
         );
+    });
+    drop(picker);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut TestAppContext) {
+    struct Harness;
+    impl gpui::Render for Harness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root, _store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let picker = test_cx.update(|cx| {
+        let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
+        cx.new(|_| ModelPicker::new(model_data))
+    });
+    let (_, window) = test_cx.add_window_view(|window, cx| {
+        let harness = cx.new(|_| Harness);
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.open = true;
+            let seat = hull_core::SeatId::new();
+            picker.seat = Some(seat);
+            let request = super::ReloadRequest {
+                data: picker.data.clone(),
+                seat,
+                discover_models: true,
+                discovery_routes: vec![route("a")],
+                request_cancellation: cancellation.child_token(),
+                discovery_cancellation: cancellation.clone(),
+                window: Some(window.window_handle()),
+            };
+            super::update_discovered_models(
+                picker,
+                &request,
+                vec![(route("a"), "partial".to_owned())],
+                Some(window),
+                cx,
+            );
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("a"), "partial".to_owned())]
+            );
+        });
+    });
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some(super::super::MODEL_DISCOVERY_FAILED))
+                && snapshots.iter().any(|snapshot| {
+                    snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(24.)
+                })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|snapshot| snapshot.label() == Some("Retry"))
+        .unwrap();
+    window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
+        let picker = picker.read(cx);
+        assert!(!picker.discovery_error, "Retry clears the discovery error");
+        assert!(picker.reload_task.is_some(), "Retry starts a model reload");
     });
     drop(picker);
     executor
@@ -225,7 +306,9 @@ async fn starting_a_new_reload_cancels_the_previous_reload_task(test_cx: &mut Te
         }));
     });
     test_cx.run_until_parked();
-    picker.update(test_cx, |picker, cx| picker.reload_selection(false, cx));
+    picker.update(test_cx, |picker, cx| {
+        picker.reload_selection(false, None, cx)
+    });
     test_cx.run_until_parked();
 
     assert!(dropped.load(Ordering::SeqCst));

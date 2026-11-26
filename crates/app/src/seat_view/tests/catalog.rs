@@ -1,5 +1,119 @@
 use super::*;
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the real menu, failure and Retry together."
+)]
+async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::TestAppContext) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).unwrap();
+            let (status, body) = if attempt == 0 {
+                ("500 Internal Server Error", "{}")
+            } else {
+                ("200 OK", r#"{"data":[{"id":"offered-model"}]}"#)
+            };
+            write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let config = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"base-model"}]});
+    std::fs::write(
+        root.path().join("provider-routes.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let runtime = Runtime::new(
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Retry");
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let view = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t load models."))
+                && snapshots.iter().any(|snapshot| {
+                    snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(24.)
+                })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|snapshot| snapshot.label() == Some("Retry"))
+        .unwrap();
+    window.simulate_click(retry.bounds().center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.open
+                && !picker.is_loading()
+                && picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == crate::model_display::name("offered-model"))
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let trigger = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window
+        .condition(&picker, |picker, _| {
+            picker.open
+                && picker
+                    .choices()
+                    .iter()
+                    .any(|choice| choice.label == crate::model_display::name("offered-model"))
+        })
+        .await;
+    server.join().unwrap();
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -803,7 +917,7 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
     window
         .condition(&picker, |picker, _| picker.open && picker.is_loading())
         .await;
-    window.update(|_, cx| picker.update(cx, |picker, cx| picker.set_open(false, cx)));
+    window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(false, window, cx)));
     window.condition(&picker, |picker, _| !picker.open).await;
     assert!(window.update(|_, cx| picker.read(cx).is_loading()));
 

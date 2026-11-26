@@ -1,5 +1,5 @@
 use super::menu::{selection_notice, unavailable_saved_model_label};
-use super::{MODEL_DISCOVERY_TIMED_OUT, discovery, has_no_configured_model};
+use super::{MODEL_DISCOVERY_FAILED, discovery, has_no_configured_model};
 use crate::model_picker::pending_failure_message;
 use gpui::AppContext;
 use hull_core::{ContentHash, ProjectRelativePath, SeatModelRoute, SourceRevision};
@@ -318,7 +318,7 @@ async fn stalled_provider_discovery_surfaces_a_timeout_error() {
 
     assert_eq!(
         discovery::discovery_status(result),
-        Some(MODEL_DISCOVERY_TIMED_OUT)
+        Some(MODEL_DISCOVERY_FAILED)
     );
 }
 
@@ -328,15 +328,27 @@ async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::
         crate::runtime_data::test_support::decision_runtime_fixture();
     let cancellation = CancellationToken::new();
     let request_cancellation = cancellation.child_token();
-    test_cx.update(|cx| {
+    struct Harness;
+    impl gpui::Render for Harness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+        }
+    }
+    let (_, window) = test_cx.add_window_view(|_, _| Harness);
+    window.update(|window, cx| {
         let picker = cx.new(|_| {
             let model_data =
                 crate::runtime_data::RuntimeModelData::new(data.host_data(), Some(data.project()));
             let mut picker = super::ModelPicker::new(model_data);
+            picker.open = true;
             picker.discovery_cancellation = Some(cancellation.clone());
             picker
         });
-        picker.update(cx, |picker, cx| picker.set_open(false, cx));
+        picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
     });
     assert!(cancellation.is_cancelled());
     assert!(request_cancellation.is_cancelled());
