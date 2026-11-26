@@ -81,7 +81,6 @@ impl TranscriptView {
             apply_activity_attempt_change(
                 &mut self.provisional_text,
                 &mut self.provisional_attempt,
-                &mut self.provisional_sequence,
                 snapshot.attempt,
             );
             self.remeasure_provisional_row();

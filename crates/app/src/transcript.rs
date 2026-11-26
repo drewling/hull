@@ -1030,17 +1030,14 @@ fn append_provisional_output(
         || event
             .active_attempt
             .is_some_and(|active| active != event.attempt)
+        || event.sequence <= *last_sequence
     {
         return false;
     }
     if *displayed_attempt != Some(event.attempt) {
         text.clear();
-        *last_sequence = 0;
     }
     *displayed_attempt = Some(event.attempt);
-    if event.sequence <= *last_sequence {
-        return false;
-    }
     *last_sequence = event.sequence;
     text.push_str(event.delta);
     true
@@ -1049,14 +1046,12 @@ fn append_provisional_output(
 fn apply_activity_attempt_change(
     text: &mut String,
     displayed_attempt: &mut Option<AttemptId>,
-    last_sequence: &mut u64,
     active_attempt: AttemptId,
 ) {
     if *displayed_attempt != Some(active_attempt) {
         text.clear();
     }
     *displayed_attempt = Some(active_attempt);
-    *last_sequence = 0;
 }
 
 fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {
